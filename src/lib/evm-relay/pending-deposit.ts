@@ -34,6 +34,11 @@ export interface PendingRelayDeposit {
   amount: string;
   /** The same amount in base units, decimal text. More than zero. */
   amountBaseUnits: string;
+  /**
+   * `deduct` mode: the part of `amountBaseUnits` that the review kept for the relay fees, in base units of the token,
+   * decimal text. It is below `amountBaseUnits`. A record without it keeps no reserve (0).
+   */
+  feeReserveBaseUnits?: string;
   outputAmount?: string;
   outputSymbol?: string;
   /** Unix milliseconds. */
@@ -54,6 +59,7 @@ const MAX_FORM_VALUE_LENGTH = 2048;
 const MAX_DECIMALS = 36;
 const DECIMAL_TEXT = /^[0-9]{1,78}(\.[0-9]{1,78})?$/;
 const BASE_UNITS = /^[1-9][0-9]{0,77}$/;
+const BASE_UNITS_OR_ZERO = /^(0|[1-9][0-9]{0,77})$/;
 
 /** The storage key of the pending deposits of an account. */
 export const pendingRelayDepositsKey = (accountPublicKey: string): string => `${KEY_PREFIX}${accountPublicKey}`;
@@ -129,6 +135,12 @@ export function parsePendingRelayDeposit(value: unknown, accountPublicKey: strin
     amountBaseUnits,
     createdAt
   };
+  if (value.feeReserveBaseUnits !== undefined) {
+    const reserve = value.feeReserveBaseUnits;
+    if (typeof reserve !== 'string' || !BASE_UNITS_OR_ZERO.test(reserve)) return null;
+    if (BigInt(reserve) >= BigInt(amountBaseUnits)) return null;
+    deposit.feeReserveBaseUnits = reserve;
+  }
   if (value.outputAmount !== undefined) {
     const outputAmount = decimalText(value.outputAmount);
     if (outputAmount === null) return null;

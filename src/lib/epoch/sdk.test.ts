@@ -274,6 +274,20 @@ describe('the SDK of a relay source', () => {
     expect(EpochIntentSDK).toHaveBeenCalledTimes(1);
   });
 
+  it('builds an SDK with relay hooks for the call, and keeps it out of the cache', async () => {
+    const cached = await getEpochSdk({ account: RELAY, chainId: 11155111 });
+    const feeFor = jest.fn();
+
+    const withHooks = await getEpochSdk({ account: RELAY, chainId: 11155111, relayHooks: { feeFor } });
+
+    expect(withHooks).not.toBe(cached);
+    expect(buildEpochWalletClient).toHaveBeenLastCalledWith(RELAY, {
+      chainOverride: 11155111,
+      relayHooks: { feeFor }
+    });
+    expect(await getEpochSdk({ account: RELAY, chainId: 11155111 })).toBe(cached);
+  });
+
   it('builds again for another allocator, chain or relay entry of the config', async () => {
     const first = await getEpochSdk({ account: RELAY, chainId: 11155111 });
     const otherAllocator = await getEpochSdk({ account: RELAY, chainId: 11155111, allocatorUrl: 'https://moved.test' });

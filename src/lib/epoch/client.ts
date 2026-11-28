@@ -3,6 +3,7 @@ import { type Chain, type Transport, type WalletClient, createWalletClient, cust
 import { sepolia } from 'viem/chains';
 
 import { withWalletRpc } from 'lib/evm/rpc-chain';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import { buildRelayProvider, findRelaySource, relayServesChain } from 'lib/evm-relay/source';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
@@ -86,11 +87,12 @@ export async function switchWebWalletChain(chainId: number): Promise<void> {
  *
  * When `address` is the relay address of an account of this wallet, the transport is the relay provider on the
  * requested chain, and no external wallet takes part. The relay never falls back to an external wallet: a chain that
- * the relay does not serve throws `RelayUnavailableError` (`not_configured`).
+ * the relay does not serve throws `RelayUnavailableError` (`not_configured`). `relayHooks` go to each send of the
+ * relay provider (a relay source only; an external wallet ignores them).
  */
 export async function buildEpochWalletClient(
   address: `0x${string}`,
-  opts?: { chainOverride?: number }
+  opts?: { chainOverride?: number; relayHooks?: RelaySendHooks }
 ): Promise<WalletClient> {
   const baseChain = epochChain(opts?.chainOverride);
   const chain = withWalletRpc(baseChain);
@@ -98,15 +100,20 @@ export async function buildEpochWalletClient(
   return createWalletClient({
     account: address,
     chain,
-    transport: await epochTransport(address, chain.id, rpcUrl)
+    transport: await epochTransport(address, chain.id, rpcUrl, opts?.relayHooks)
   });
 }
 
 /** The transport that sends for `address`: the relay provider, the native Reown shim, or the wagmi wallet. */
-async function epochTransport(address: `0x${string}`, chainId: number, rpcUrl: string): Promise<Transport> {
+async function epochTransport(
+  address: `0x${string}`,
+  chainId: number,
+  rpcUrl: string,
+  relayHooks: RelaySendHooks | undefined
+): Promise<Transport> {
   await initBridgeConfig();
   const relay = findRelaySource(address);
-  if (relay !== null) return custom(buildRelayProvider(relay, chainId));
+  if (relay !== null) return custom(buildRelayProvider(relay, chainId, relayHooks));
   // On mobile the EVM session lives in the native Reown plugin (wagmi is never
   // connected), so back the viem walletClient with a native EIP-1193 shim.
   if (isNativeReownAvailable()) return custom(buildNativeReownProvider({ chainId, address, rpcUrl }));
