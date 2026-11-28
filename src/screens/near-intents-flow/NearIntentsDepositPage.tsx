@@ -189,17 +189,7 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
       return (
         <PageFrame
           {...frame}
-          header={
-            <PageHeader
-              title={
-                layout === 'extension'
-                  ? t('depositFlowDepositTokenTitle', { token: origin.symbol })
-                  : t('depositFlowDetailsTitle')
-              }
-              onBack={back}
-              onClose={goHome}
-            />
-          }
+          header={<PageHeader title={t('depositFlowDetailsTitle')} onBack={back} onClose={goHome} />}
           testId="near-intents-deposit-address"
         >
           <DepositAddressView
@@ -215,7 +205,6 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
             arrivesIn={t('nearIntentsTimeEstimate', { minutes: arrivalMinutes(tracking.quote.quote.timeEstimate) })}
             status={status}
             expiresAt={Number.isFinite(deadline) ? deadline : undefined}
-            ownAddress={false}
             memo={tracking.depositMemo}
             onShowQr={() => setQrSheetOpen(true)}
             onOpenWallet={walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined}

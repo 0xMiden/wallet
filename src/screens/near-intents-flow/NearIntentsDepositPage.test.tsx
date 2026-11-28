@@ -164,14 +164,14 @@ describe('NearIntentsDepositPage while the address waits', () => {
     expect(screen.getByTestId('deposit-address-memo-warning')).toHaveTextContent('nearIntentsMemoWarning');
   });
 
-  it('shows the extension view: QR card, copy pill and the "Address expires in" row', () => {
+  it('shows the same Deposit details view on the extension, with the expiry in the waiting strip', () => {
     mockPlatform.extension = true;
     showRow();
     renderPage();
-    expect(screen.getByText('depositFlowDepositTokenTitle:{"token":"USDC"}')).toBeInTheDocument();
-    expect(screen.getByTestId('qr')).toHaveAttribute('data-value', NEAR_TEST_DEPOSIT_ADDRESS);
-    expect(screen.getByTestId('deposit-address-expiry')).toHaveTextContent('depositFlowAddressExpiresIn');
-    expect(screen.getByTestId('deposit-address-expiry')).toHaveTextContent('4:52');
+    expect(screen.getByText('depositFlowDetailsTitle')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-details')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-waiting-body')).toHaveTextContent('depositFlowExpiringBody');
+    expect(screen.getByTestId('deposit-address-waiting-body')).toHaveTextContent('4:52');
     // The address is the provider's, not the wallet's own EVM address.
     expect(screen.getByTestId('deposit-address-facts')).not.toHaveTextContent('depositFlowYourEvmAddress');
   });
