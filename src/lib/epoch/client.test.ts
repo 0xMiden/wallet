@@ -91,12 +91,22 @@ describe('buildEpochWalletClient', () => {
     const client = await buildEpochWalletClient(RELAY, { chainOverride: 11155111 });
     await client.request({ method: 'eth_chainId' });
 
-    expect(mockBuildRelayProvider).toHaveBeenCalledWith(SOURCE, 11155111);
+    expect(mockBuildRelayProvider).toHaveBeenCalledWith(SOURCE, 11155111, undefined);
     expect(client.chain?.id).toBe(11155111);
     expect(client.account?.address).toBe(RELAY);
     expect(methods).toEqual(['relay:eth_chainId']);
     expect(mockBuildNative).not.toHaveBeenCalled();
     expect(mockGetWalletClient).not.toHaveBeenCalled();
+  });
+
+  it('gives the relay hooks to the relay provider', async () => {
+    const feeFor = jest.fn();
+    mockFindRelaySource.mockReturnValue(SOURCE);
+    mockBuildRelayProvider.mockReturnValue(stubProvider('relay', []));
+
+    await buildEpochWalletClient(RELAY, { chainOverride: 11155111, relayHooks: { feeFor } });
+
+    expect(mockBuildRelayProvider).toHaveBeenCalledWith(SOURCE, 11155111, { feeFor });
   });
 
   it('passes on a relay that does not serve the chain, with no fallback to an external wallet', async () => {

@@ -121,6 +121,29 @@ export function relayFeeMicroUsd(amount: bigint, tokenValue: RelayFeeTokenValue)
 }
 
 /**
+ * The highest fee of ONE batch that the wallet accepts on the chain, in base units of the fee token: the fee limit
+ * of the chain (`maxFeeMicroUsd`) at the wallet's price of the token, rounded down. So `relayFeeMicroUsd` of the
+ * result is never above the limit. The result is 0 when the limit buys less than one base unit. Decimals out of
+ * range, a price that is not above 0 or a limit that is not a safe integer of 0 or more is a `TypeError`: it is a
+ * defect of the caller.
+ */
+export function relayMaxFeeUnits(
+  chain: Pick<RelayChainConfig, 'maxFeeMicroUsd'>,
+  tokenValue: RelayFeeTokenValue
+): bigint {
+  const { decimals, priceMicroUsd } = tokenValue;
+  const { maxFeeMicroUsd } = chain;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > MAX_FEE_TOKEN_DECIMALS) {
+    throw new TypeError('relay: the decimals of the fee token are not valid');
+  }
+  if (priceMicroUsd <= 0n) throw new TypeError('relay: the price of the fee token is not valid');
+  if (!Number.isSafeInteger(maxFeeMicroUsd) || maxFeeMicroUsd < 0) {
+    throw new TypeError('relay: the fee limit of the chain is not valid');
+  }
+  return (BigInt(maxFeeMicroUsd) * 10n ** BigInt(decimals)) / priceMicroUsd;
+}
+
+/**
  * Throws `RelayRefusedError` (`fee-not-accepted`) unless the amount is above 0 and its USD value is at most the fee
  * limit of the chain (`maxFeeMicroUsd`: the config `maxFee.l1` or `maxFee.l2`). The limit is a USD value, so it
  * applies to every fee token. The batch module refuses a zero fee call.
