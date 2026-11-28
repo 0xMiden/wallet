@@ -3,17 +3,19 @@ import type { Address } from 'viem';
 import type { BatchCall } from './batch';
 import type { RelayQuoteQuery } from './client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError, RelayUnavailableError } from './errors';
-import { amountAfterRelayFee, quoteRelayFee, relayQuoteFee, type RelayFeeAsset } from './quote';
+import { amountAfterRelayFee, estimateRelayFee, quoteRelayFee, relayQuoteFee, type RelayFeeAsset } from './quote';
 import { CHAIN, FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE, upperHex } from './testing';
-import type { RelayQuote } from './types';
+import type { RelayFeeEstimate, RelayQuote } from './types';
 
 const mockGetRelayChain = jest.fn();
 jest.mock('lib/remote-config/values', () => ({
   getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
 const mockFetchRelayQuote = jest.fn();
+const mockFetchRelayEstimate = jest.fn();
 jest.mock('./client', () => ({
-  fetchRelayQuote: (query: RelayQuoteQuery) => mockFetchRelayQuote(query)
+  fetchRelayQuote: (query: RelayQuoteQuery) => mockFetchRelayQuote(query),
+  fetchRelayEstimate: (query: RelayQuoteQuery) => mockFetchRelayEstimate(query)
 }));
 const mockPriceMicroUsd = jest.fn();
 jest.mock('./fee-price', () => ({
@@ -153,6 +155,102 @@ describe('quoteRelayFee', () => {
       })
     );
     expect(error).toBe(notNeeded);
+  });
+});
+
+describe('estimateRelayFee', () => {
+  const ESTIMATE: RelayFeeEstimate = {
+    chainId: CHAIN.chainId,
+    token: USDC,
+    recipient: FEE_RECIPIENT,
+    fee: 1000n,
+    gas: 210_000n
+  };
+
+  it('asks for the estimate of the calls from a relay source and gives the checked estimate', async () => {
+    const fetchEstimate = jest.fn(async (_query: RelayQuoteQuery) => ESTIMATE);
+    const priceMicroUsd = jest.fn(usdcPrice);
+    const source = { accountPublicKey: 'miden-a', address: RELAY_ADDRESS };
+    const feeToken = { ...USDC_ASSET, address: upperHex(USDC) };
+    const estimate = await estimateRelayFee(source, CHAIN.chainId, CALLS, feeToken, {
+      fetchEstimate,
+      priceMicroUsd,
+      authorization: false
+    });
+    expect(estimate).toEqual({ ...ESTIMATE, tokenValue: USDC_VALUE });
+    expect(priceMicroUsd).toHaveBeenCalledWith(CHAIN.chainId, upperHex(USDC));
+    expect(fetchEstimate).toHaveBeenCalledWith({
+      chainId: CHAIN.chainId,
+      evmAddress: RELAY_ADDRESS,
+      calls: CALLS,
+      feeToken: upperHex(USDC),
+      authorization: false
+    });
+  });
+
+  it('takes an address, and uses the client and the price feed by default; it never asks for a quote', async () => {
+    mockFetchRelayEstimate.mockResolvedValue(ESTIMATE);
+    mockPriceMicroUsd.mockResolvedValue(USDC_VALUE.priceMicroUsd);
+    const estimate = await estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET);
+    expect(estimate.fee).toBe(1000n);
+    expect(mockFetchRelayEstimate).toHaveBeenCalledWith({
+      chainId: CHAIN.chainId,
+      evmAddress: RELAY_ADDRESS,
+      calls: CALLS,
+      feeToken: USDC
+    });
+    expect(mockFetchRelayQuote).not.toHaveBeenCalled();
+  });
+
+  it('refuses a chain that the config does not name, and asks nothing', async () => {
+    const fetchEstimate = jest.fn(async (_query: RelayQuoteQuery) => ESTIMATE);
+    const priceMicroUsd = jest.fn(usdcPrice);
+    const error = await failure(
+      estimateRelayFee(RELAY_ADDRESS, 1, CALLS, USDC_ASSET, { fetchEstimate, priceMicroUsd })
+    );
+    expect(error).toBeInstanceOf(RelayUnavailableError);
+    expect(error).toMatchObject({ reason: 'not_configured' });
+    expect(priceMicroUsd).not.toHaveBeenCalled();
+    expect(fetchEstimate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a fee token with no fresh price, and does not ask the relay', async () => {
+    const fetchEstimate = jest.fn(async (_query: RelayQuoteQuery) => ESTIMATE);
+    const error = await failure(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        fetchEstimate,
+        priceMicroUsd: async () => undefined
+      })
+    );
+    expect(error).toBeInstanceOf(RelayRefusedError);
+    expect(error).toMatchObject({ reason: 'fee-price-unavailable' });
+    expect(fetchEstimate).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, RelayFeeEstimate, RelayFeeAsset, new (...args: never[]) => Error]>([
+    ['for another recipient', { ...ESTIMATE, recipient: TARGET }, USDC_ASSET, RelayMismatchError],
+    ['for another chain', { ...ESTIMATE, chainId: 1 }, USDC_ASSET, RelayMismatchError],
+    ['for another token', ESTIMATE, NATIVE_ASSET, RelayMismatchError],
+    ['above the fee limit', { ...ESTIMATE, fee: 50_001n }, USDC_ASSET, RelayRefusedError]
+  ])('refuses an estimate %s', async (_name, answer, token, type) => {
+    const error = await failure(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, token, {
+        fetchEstimate: async () => answer,
+        priceMicroUsd: usdcPrice
+      })
+    );
+    expect(error).toBeInstanceOf(type);
+  });
+
+  it('passes on a refusal of the relay, such as a batch that reverts as the relayer', async () => {
+    const reverts = new RelayApiError('simulation_failed', 409, 'reverts');
+    const error = await failure(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        fetchEstimate: () => Promise.reject(reverts),
+        priceMicroUsd: usdcPrice
+      })
+    );
+    expect(error).toBe(reverts);
   });
 });
 

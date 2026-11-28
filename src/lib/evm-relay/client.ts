@@ -18,11 +18,20 @@ import {
   lowerHash,
   parseRelayAccount,
   parseRelayError,
+  parseRelayEstimate,
   parseRelayJob,
   parseRelayQuote,
   parseRelayService
 } from './parse';
-import type { RelayAccount, RelayAuthorization, RelayJob, RelayQuote, RelayService, RelaySubmission } from './types';
+import type {
+  RelayAccount,
+  RelayAuthorization,
+  RelayFeeEstimate,
+  RelayJob,
+  RelayQuote,
+  RelayService,
+  RelaySubmission
+} from './types';
 
 /** One request, its body read included, ends after this long. */
 export const RELAY_TIMEOUT_MS = 10_000;
@@ -295,6 +304,22 @@ export function relayQuoteBody(query: RelayQuoteQuery): RelayQuoteBody {
 export async function fetchRelayQuote(query: RelayQuoteQuery, options: RelayClientOptions = {}): Promise<RelayQuote> {
   const body = JSON.stringify(relayQuoteBody(query));
   return answer(await send('/v1/quote', 'POST', body, options), parseRelayQuote);
+}
+
+/**
+ * `POST /v1/estimate`: the fee of a batch of the calls paid in the fee token, before the funds are at the deposit
+ * address. The query and its checks are the ones of `fetchRelayQuote`. The relay simulates the calls as the relayer
+ * and signs nothing, so the answer has no sequence, no expiry and no signature, and the relay never takes it in place
+ * of a quote. The relayer must hold the amount of the calls in the token, else the relay answers `simulation_failed`.
+ * The caller checks the answer with `assertRelayEstimateMatches` (or uses `estimateRelayFee`, which does). In
+ * `sponsor` mode the relay answers `400 fee_not_needed`.
+ */
+export async function fetchRelayEstimate(
+  query: RelayQuoteQuery,
+  options: RelayClientOptions = {}
+): Promise<RelayFeeEstimate> {
+  const body = JSON.stringify(relayQuoteBody(query));
+  return answer(await send('/v1/estimate', 'POST', body, options), parseRelayEstimate);
 }
 
 /** What `GET /v1/relay/{id}` reads. `chainId` is optional. */

@@ -119,6 +119,11 @@ export class FakeReader implements ChainReader {
   state: AccountState = readState();
   relay: RelayState = relayState();
   quote: QuoteState = quoteState();
+  /**
+   * The batch estimate of each account that runs the batch self-call (`simulateAs`, else `evmAddress`), in place of
+   * `quote.batchEstimate`. Null: the batch reverts as that account.
+   */
+  readonly batchEstimates = new Map<Hex, bigint | null>();
   error: Error | null = null;
 
   async readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState> {
@@ -136,7 +141,9 @@ export class FakeReader implements ChainReader {
   async readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState> {
     this.quoteCalls.push({ chainId: chain.chainId, call });
     if (this.error !== null) throw this.error;
-    return this.quote;
+    const account = call.simulateAs ?? call.evmAddress;
+    const estimate = this.batchEstimates.get(account);
+    return estimate === undefined ? this.quote : { ...this.quote, batchEstimate: estimate };
   }
 }
 

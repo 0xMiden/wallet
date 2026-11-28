@@ -4,6 +4,7 @@ import { RelayMismatchError, RelayRefusedError } from './errors';
 import {
   assertFeeWithinCap,
   assertRelayAccountMatches,
+  assertRelayEstimateMatches,
   assertRelayJobMatches,
   assertRelayQuoteMatches,
   assertRelayTakesFeeToken,
@@ -27,7 +28,7 @@ import {
   USDC_VALUE,
   upperHex
 } from './testing';
-import type { RelayAccount, RelayJob, RelayQuote } from './types';
+import type { RelayAccount, RelayFeeEstimate, RelayJob, RelayQuote } from './types';
 
 function account(overrides: Partial<RelayAccount> = {}): RelayAccount {
   return {
@@ -188,6 +189,64 @@ describe('assertRelayQuoteMatches', () => {
 
   it('refuses a fee token that is not an address with a TypeError', () => {
     expect(() => assertRelayQuoteMatches(quote(), CHAIN, '0x12', USDC_VALUE, NOW)).toThrow(TypeError);
+  });
+});
+
+describe('assertRelayEstimateMatches', () => {
+  function estimate(overrides: Partial<RelayFeeEstimate> = {}): RelayFeeEstimate {
+    return { chainId: 8453, token: USDC, recipient: FEE_RECIPIENT, fee: 1000n, gas: QUOTE_PROOF.gas, ...overrides };
+  }
+
+  it.each([
+    ['below the limit', 1n],
+    ['at the limit', 50_000n]
+  ])('accepts a fee %s, for the asked token and the configured recipient in any case', (_name, fee) => {
+    const value = estimate({ fee, recipient: upperHex(FEE_RECIPIENT) });
+    expect(() => assertRelayEstimateMatches(value, CHAIN, upperHex(USDC), USDC_VALUE)).not.toThrow();
+  });
+
+  it('checks a native fee against the same USD limit', () => {
+    const atLimit = estimate({ token: NATIVE, fee: 25_000_000_000_000n });
+    const above = estimate({ token: NATIVE, fee: 25_000_000_000_001n });
+    expect(() => assertRelayEstimateMatches(atLimit, CHAIN, NATIVE, NATIVE_VALUE)).not.toThrow();
+    expect(thrown(() => assertRelayEstimateMatches(above, CHAIN, NATIVE, NATIVE_VALUE))).toMatchObject({
+      name: 'RelayRefusedError',
+      reason: 'fee-not-accepted'
+    });
+  });
+
+  it.each<[string, RelayFeeEstimate, Address, string]>([
+    ['another chain', estimate({ chainId: 1 }), USDC, 'the estimate is for another chain'],
+    [
+      'another recipient',
+      estimate({ recipient: EXECUTOR }),
+      USDC,
+      'the fee recipient is not the configured fee recipient'
+    ],
+    ['another token', estimate({ token: NATIVE }), USDC, 'the estimate is for another fee token']
+  ])('refuses an estimate for %s as a mismatch', (_name, value, token, message) => {
+    const error = thrown(() => assertRelayEstimateMatches(value, CHAIN, token, USDC_VALUE));
+    expect(error).toBeInstanceOf(RelayMismatchError);
+    expect(error).toMatchObject({ message: `relay: ${message}` });
+  });
+
+  it('accepts only an estimate that pays the executor on a chain without a configured fee recipient', () => {
+    const chain = { ...CHAIN, feeRecipient: undefined };
+    expect(() => assertRelayEstimateMatches(estimate({ recipient: EXECUTOR }), chain, USDC, USDC_VALUE)).not.toThrow();
+    expect(() => assertRelayEstimateMatches(estimate(), chain, USDC, USDC_VALUE)).toThrow(RelayMismatchError);
+  });
+
+  it.each<[string, RelayFeeEstimate]>([
+    ['a fee above the limit', estimate({ fee: 50_001n })],
+    ['a fee of 0', estimate({ fee: 0n })]
+  ])('refuses %s', (_name, value) => {
+    const error = thrown(() => assertRelayEstimateMatches(value, CHAIN, USDC, USDC_VALUE));
+    expect(error).toBeInstanceOf(RelayRefusedError);
+    expect(error).toMatchObject({ reason: 'fee-not-accepted' });
+  });
+
+  it('refuses a fee token that is not an address with a TypeError', () => {
+    expect(() => assertRelayEstimateMatches(estimate(), CHAIN, '0x12', USDC_VALUE)).toThrow(TypeError);
   });
 });
 

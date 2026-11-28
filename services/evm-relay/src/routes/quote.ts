@@ -1,6 +1,8 @@
 // POST /v1/quote: the fee that a `deduct` batch must pay, before the wallet signs it. The route simulates the calls
 // with a fee call at their end (quote-gas.ts), prices the gas in the fee token (pricing.ts) and adds QUOTE_MARGIN.
 // Sign the quote so the relay can honor the price when it receives the batch.
+// POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
+// the batch as the relayer and signs nothing.
 import { batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
 import { ChainIntegrityError, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
 import { routeConfig, type ChainConfig } from '../config';
@@ -13,7 +15,7 @@ import { feeIn, isFeeToken } from '../pricing';
 import { calibrationFor, encodeSelfExecution, quoteGasOf } from '../quote-gas';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
-import type { QuoteResponse, RequestContext } from '../types';
+import type { EstimateResponse, QuoteResponse, RequestContext } from '../types';
 import { checkTargets, parseCall, parsed } from './relay';
 
 /** The most calls of a quote request: the relay route takes 8, and the fee call is the 8th. */
@@ -66,7 +68,29 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Quot
   }
 }
 
-export async function quote(context: RequestContext): Promise<Response> {
+/**
+ * The account that runs the batch simulation. `address`: the deposit address itself (a quote). `relayer`: the
+ * relayer, which holds the fee tokens and the native coin (an estimate). The deposit address can then be empty.
+ */
+type SimulationAccount = 'address' | 'relayer';
+
+/** The fee of a batch before any signature: the terms that both routes answer. */
+interface BatchFee {
+  chain: ChainConfig;
+  request: QuoteRequest;
+  recipient: Hex;
+  gas: bigint;
+  fee: bigint;
+  /** The Calibur relay sequence of the deposit address. */
+  sequence: bigint;
+}
+
+/**
+ * Check the request, simulate the batch with a fee call at its end, and price its gas. The two routes share every
+ * check and every term of the gas rule. Only the account of the batch self-call changes (`simulateAs`): the code read
+ * (which decides the authorization), the sequence read and the address charge are always of `evmAddress`.
+ */
+async function batchFee(context: RequestContext, simulateAs: SimulationAccount): Promise<BatchFee> {
   const config = routeConfig(context.env);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
@@ -90,13 +114,9 @@ export async function quote(context: RequestContext): Promise<Response> {
   const calls = [...request.calls, buildFeeCall({ token: request.feeToken, recipient, amount: SIMULATED_FEE })];
   const data = encodeSelfExecution(calls);
   const calibration = await calibrationFor(chain, relayer);
-  const state = await readChain(context, chain, {
-    evmAddress: request.evmAddress,
-    relayer,
-    data,
-    feeToken: request.feeToken,
-    calibration
-  });
+  const call: QuoteCall = { evmAddress: request.evmAddress, relayer, data, feeToken: request.feeToken, calibration };
+  if (simulateAs === 'relayer') call.simulateAs = relayer;
+  const state = await readChain(context, chain, call);
   if (state.batchEstimate === null) throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
   const gas = quoteGasOf({
     batchEstimate: state.batchEstimate,
@@ -110,12 +130,16 @@ export async function quote(context: RequestContext): Promise<Response> {
     gasPrice: state.baseFee + state.priorityFee,
     tokenDecimals: state.feeTokenDecimals
   });
-  const fee = quotedFee(exact);
+  return { chain, request, recipient, gas, fee: quotedFee(exact), sequence: state.sequence };
+}
+
+export async function quote(context: RequestContext): Promise<Response> {
+  const { chain, request, recipient, gas, fee, sequence } = await batchFee(context, 'address');
   const validUntil = Math.floor(Date.now() / 1000) + QUOTE_VALID_SECONDS;
   const signature = await signFeeQuote(context.env, {
     chainId: chain.chainId,
     evmAddress: request.evmAddress,
-    batchNonce: batchNonceOf(state.sequence),
+    batchNonce: batchNonceOf(sequence),
     token: request.feeToken,
     recipient,
     amount: fee,
@@ -128,9 +152,26 @@ export async function quote(context: RequestContext): Promise<Response> {
     recipient,
     fee: fee.toString(),
     gas: gas.toString(),
-    sequence: state.sequence.toString(),
+    sequence: sequence.toString(),
     validUntil,
     signature
+  };
+  return json(answer);
+}
+
+/**
+ * POST /v1/estimate: the fee of a batch that the deposit address cannot pay yet. The wallet builds the calls with a
+ * tiny amount, and the Worker simulates them as the relayer. The route only simulates: it signs nothing, writes to no
+ * Sender, and its answer has no sequence and no expiry, so POST /v1/relay cannot take it.
+ */
+export async function estimate(context: RequestContext): Promise<Response> {
+  const { chain, request, recipient, gas, fee } = await batchFee(context, 'relayer');
+  const answer: EstimateResponse = {
+    chainId: chain.chainId,
+    token: request.feeToken,
+    recipient,
+    fee: fee.toString(),
+    gas: gas.toString()
   };
   return json(answer);
 }

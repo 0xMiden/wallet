@@ -78,6 +78,23 @@ export interface RelayQuote extends RelayFeeQuoteProof {
 }
 
 /**
+ * The fee estimate from `POST /v1/estimate`: the fee terms of a quote, with no sequence, no expiry and no signature.
+ * The relay simulates the batch as the relayer, so the deposit address needs no funds. It is for display only: the
+ * relay never takes it in place of a quote.
+ */
+export interface RelayFeeEstimate {
+  chainId: number;
+  /** The fee token. The zero address is the native coin. */
+  token: Address;
+  /** The fee recipient. The guard requires the configured `relay.feeRecipient`. */
+  recipient: Address;
+  /** The estimated fee in base units of `token`. */
+  fee: bigint;
+  /** The gas that the fee pays for. */
+  gas: bigint;
+}
+
+/**
  * `pending`: not final. `succeeded`, `reverted`: the batch was mined. `expired`: final; the batch was not executed and
  * never will be, and `txHash` is the relayer's cancel transaction.
  */
