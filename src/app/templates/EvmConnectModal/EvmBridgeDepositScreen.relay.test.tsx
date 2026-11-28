@@ -631,7 +631,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     mockPending = [storedEthDeposit()];
     await renderRelay('stored-1');
 
-    expect(screen.getByTestId('deposit-address-mobile')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-details')).toBeInTheDocument();
     expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('1.5');
     fireEvent.click(screen.getByTestId('page-back'));
     await settle();
@@ -641,13 +641,17 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     expect(screen.getByTestId('deposit-amount-input')).toHaveValue('1.5');
   });
 
-  it('shows the extension address with the QR card and the token title', async () => {
+  it('shows the same deposit details step in the extension', async () => {
     mockExtension = true;
     mockPending = [storedEthDeposit()];
     await renderRelay('stored-1');
 
-    expect(screen.getByRole('heading', { name: 'depositFlowDepositTokenTitle {"token":"ETH"}' })).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-address-extension')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'depositFlowDetailsTitle' })).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-details')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('1.5');
+    expect(screen.getByTestId('deposit-address-lines')).toHaveTextContent(getAddress(RELAY));
+    expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingTitle');
+    fireEvent.click(screen.getByTestId('deposit-address-qr'));
     expect(screen.getByTestId('qr')).toHaveAttribute('data-value', getAddress(RELAY));
   });
 
@@ -655,7 +659,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     await renderRelay('missing');
 
     expect(screen.getByTestId('deposit-amount-input')).toHaveValue('');
-    expect(screen.queryByTestId('deposit-address-mobile')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-address-details')).not.toBeInTheDocument();
   });
 
   it('removes the deposit on Back and keeps it on Close', async () => {
