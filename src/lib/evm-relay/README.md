@@ -210,6 +210,19 @@ How a caller reviews a fee:
    (`fee-not-accepted`). It values the amount with the `tokenValue` of the reviewed fee, and reads no price itself. It
    never asks for a quote and never signs a higher fee by itself.
 
+Before the funds are at the deposit address, a quote fails (`simulation_failed`: the batch reverts). For the review
+screen, use the estimate:
+
+- `estimateRelayFee(source or address, chainId, calls, { address, decimals }, options?)` (`quote.ts`) does the steps
+  of `quoteRelayFee` (the wallet's own price first, `fee-price-unavailable` without one), sends `POST /v1/estimate`
+  and checks the answer with `assertRelayEstimateMatches`: the checks of a quote without the expiry. It returns
+  `{ ...estimate, tokenValue }`.
+- Build the calls with a tiny amount of the token. The relay simulates them as the relayer, which must hold that
+  amount of the token on the chain (true after the first fee in that token). Else the relay answers
+  `simulation_failed`, and the review shows the fee limit of the chain.
+- The estimate is for display, and for the amount that the flow holds back for the fee. It has no signature, and it
+  is never given to `submit`: once the funds arrive, the flow asks for a quote and signs the quoted fee.
+
 The submitter sends the relayer's quote signature and checks that the quote is valid for the current relay sequence before it signs. The relay checks the quoted fee terms and the signed batch's gas estimate. The relayer pays any extra gas cost due to a price increase. An expired or mismatched quote, or a batch that exceeds its gas allowance, gives `invalid_fee_quote` with the action `review-again`.
 
 `submit` in `sponsor` mode refuses a supplied `fee` (`unexpected-fee`): the review and the service disagree.
@@ -459,6 +472,9 @@ Each call awaits `initBridgeConfig()` (it does not wait for the network), reads 
   is not a uint256 and calldata that is not whole bytes are a `TypeError`. `authorization` is sent only when given.
   `relayQuoteBody(query)` is the pure JSON body. The caller checks the answer with `assertRelayQuoteMatches`
   (`quoteRelayFee` does).
+- `fetchRelayEstimate(query)`: `POST /v1/estimate`, with the query and the checks of `fetchRelayQuote`. The
+  `RelayFeeEstimate` `{ chainId, token, recipient, fee, gas }` has no sequence, no expiry and no signature. The caller
+  checks the answer with `assertRelayEstimateMatches` (`estimateRelayFee` does).
 - `submitRelay(request: RelaySubmission)`: `POST /v1/relay`. The service answers the same request with the same
   job.
 - `fetchRelayJob({ id, chainId? })`: `GET /v1/relay/{id}`.
@@ -470,7 +486,7 @@ before any request.
 
 ## Parse (`parse.ts`, types in `types.ts`)
 
-`parseRelayAccount`, `parseRelayQuote`, `parseRelayJob` and `parseRelayError` read the body as `unknown`. Amounts, the
+`parseRelayAccount`, `parseRelayQuote`, `parseRelayEstimate`, `parseRelayJob` and `parseRelayError` read the body as `unknown`. Amounts, the
 sequence and the gas become `bigint`, and addresses and hashes become lower case. A job `state` is `pending`,
 `succeeded`, `reverted` or `expired`. A body that does not match throws `RelayUnavailableError` (`bad_response`); there
 is no partial result. Unknown fields are ignored (also the `fees` table of an older service). An account must have
@@ -516,6 +532,8 @@ is no partial result. Unknown fields are ignored (also the `fees` table of an ol
 - `assertRelayQuoteMatches(quote, chain, feeToken, tokenValue, nowSeconds)`: see the fee rule. `assertFeeWithinCap`
   (the USD value of the fee against `chain.maxFeeMicroUsd`, the config `maxFee.l1` or `maxFee.l2`),
   `assertRelayTakesFeeToken` (the account's `feeTokens`) and `relayFeeToken` are the parts that `submit` also uses.
+- `assertRelayEstimateMatches(estimate, chain, feeToken, tokenValue)`: the checks of `assertRelayQuoteMatches` (the
+  chain, `configuredFeeRecipient`, the asked token, `assertFeeWithinCap`) without the expiry. Both share one check.
 - `assertRelayJobMatches(job, expectedId)`: the job id is the EIP-712 digest that the wallet computed. Else it
   throws `RelayMismatchError`.
 
