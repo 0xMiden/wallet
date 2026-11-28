@@ -10878,6 +10878,22 @@
     "message": "Das Relay hat die Einzahlung nicht gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Die Relay-Gebühr ist für diesen Token derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Die Relay-Gebühr ist nun höher als die in Ihrer Übersicht angegebene Gebühr, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Der Vermittler zieht seine Gebühr nicht in diesem Token ein, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin auf Ihrer Einzahlungsadresse.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "In der Gebühr enthalten",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Einzahlung bei Bread",
     "englishSource": "Deposit in Bread"

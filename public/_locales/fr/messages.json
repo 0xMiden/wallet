@@ -10872,6 +10872,22 @@
     "message": "Le relais n’a pas envoyé le dépôt. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer plus tard.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Les frais de relais ne sont pas disponibles pour ce jeton pour le moment. Veuillez réessayer plus tard.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Les frais de relais sont désormais supérieurs aux frais indiqués dans votre relevé ; par conséquent, rien n’a été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer plus tard.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Le relais ne prélève pas ses frais dans ce jeton ; rien n’a donc été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Inclus dans les frais",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Dépôt sur Bread",
     "englishSource": "Deposit in Bread"
