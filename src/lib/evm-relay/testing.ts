@@ -98,6 +98,17 @@ export function quoteBody(fee = '1000'): Record<string, unknown> {
   };
 }
 
+/** A valid `POST /v1/estimate` body for a fee in USDC on chain 8453, with upper-case hex. */
+export function estimateBody(fee = '1000'): Record<string, unknown> {
+  return {
+    chainId: 8453,
+    token: upperHex(USDC),
+    recipient: upperHex(FEE_RECIPIENT),
+    fee,
+    gas: QUOTE_PROOF.gas.toString()
+  };
+}
+
 export function jobBody(state = 'pending'): Record<string, unknown> {
   return { id: JOB_ID, state, txHash: TX_HASH };
 }

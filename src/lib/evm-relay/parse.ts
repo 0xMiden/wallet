@@ -9,7 +9,15 @@ import {
   RelayUnavailableError,
   type RelayErrorCode
 } from './errors';
-import type { RelayAccount, RelayGasMode, RelayJob, RelayJobState, RelayQuote, RelayTokenBalance } from './types';
+import type {
+  RelayAccount,
+  RelayFeeEstimate,
+  RelayGasMode,
+  RelayJob,
+  RelayJobState,
+  RelayQuote,
+  RelayTokenBalance
+} from './types';
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -159,6 +167,16 @@ export function parseRelayQuote(body: unknown): RelayQuote {
   const value = record(body, 'the quote');
   const { signature } = value;
   if (typeof signature !== 'string' || !SIGNATURE.test(signature)) throw malformed('signature');
+  return {
+    ...readFeeTerms(value),
+    sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
+    validUntil: readSafeCount(value.validUntil, 'validUntil'),
+    signature: `0x${signature.slice(2).toLowerCase()}`
+  };
+}
+
+/** The fee terms that a quote and an estimate share: the chain, the token, the recipient, the fee and the gas. */
+function readFeeTerms(value: Record<string, unknown>): RelayFeeEstimate {
   const gas = readUint(value.gas, UINT64_LIMIT, 'gas');
   if (gas === 0n) throw malformed('gas');
   return {
@@ -166,11 +184,17 @@ export function parseRelayQuote(body: unknown): RelayQuote {
     token: readAddress(value.token, 'token'),
     recipient: readAddress(value.recipient, 'recipient'),
     fee: readUint(value.fee, UINT256_LIMIT, 'fee'),
-    gas,
-    sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
-    validUntil: readSafeCount(value.validUntil, 'validUntil'),
-    signature: `0x${signature.slice(2).toLowerCase()}`
+    gas
   };
+}
+
+/**
+ * The body of `POST /v1/estimate`. Throws `RelayUnavailableError` when it does not match, with the rules of
+ * `parseRelayQuote` for the fields that they share. Unknown fields are ignored, also a `signature`: an estimate is
+ * never signed. The guard `assertRelayEstimateMatches` decides whether the wallet may show it.
+ */
+export function parseRelayEstimate(body: unknown): RelayFeeEstimate {
+  return readFeeTerms(record(body, 'the estimate'));
 }
 
 /** The body of `POST /v1/relay` and `GET /v1/relay/{id}`. Throws `RelayUnavailableError` when it does not match. */
