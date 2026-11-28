@@ -2360,7 +2360,7 @@
   "depositFlowRelayExpired": "該筆存款未在時限內發送。您的資金仍存於存款地址中。請重新嘗試。",
   "depositFlowRelayRefused": "中繼器並未發送該筆存款。您的資金仍存於您的存款地址中。請稍後再試。",
   "depositFlowRelayFeeUnavailable": "目前此代幣暫不提供中繼手續費。請稍後再試。",
-  "depositFlowRelayFeeAboveReserve": "中繼手續費現已超過您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
+  "depositFlowRelayFeeAboveReserve": "中繼手續費現已高於您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
   "depositFlowRelayFeeTokenNotAccepted": "中繼節點不會以該代幣收取手續費，因此並未發送任何代幣。您的資金仍存於您的存款地址中。",
   "depositFlowRelayGasIncluded": "費用包含項目",
   "depositFlowTokenGroupInBread": "在 Bread 中存款",

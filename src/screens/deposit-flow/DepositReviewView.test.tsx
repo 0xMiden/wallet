@@ -69,6 +69,16 @@ describe('DepositReviewView', () => {
     expect(screen.getByTestId('deposit-review-facts').nextElementSibling).toBe(screen.getByTestId('extra-notice'));
   });
 
+  it('shows the relay fee in its own row, in the place of the gas row', () => {
+    render(<DepositReviewView {...props({ relayFee: { kind: 'amount', value: { amount: '0.05' } } })} />);
+    const row = screen.getByTestId('deposit-review-relay-fee');
+    expect(row).toHaveTextContent('depositFlowRelayFee');
+    expect(row).toHaveTextContent('0.05');
+    // The bridge fee keeps its own row with its own value.
+    expect(screen.getByTestId('deposit-review-fee')).toHaveTextContent('0.21');
+    expect(screen.getByTestId('deposit-review-facts')).not.toHaveTextContent('depositFlowNetworkGas');
+  });
+
   it('leaves out the USD line when there is no price', () => {
     render(<DepositReviewView {...props({ receivedUsd: undefined })} />);
     expect(screen.getByTestId('deposit-review-hero')).not.toHaveTextContent('depositFlowUsdEstimate');

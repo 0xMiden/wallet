@@ -10861,7 +10861,7 @@
     "englishSource": "The relay fee is not available for this token now. Try again later."
   },
   "depositFlowRelayFeeAboveReserve": {
-    "message": "中繼手續費現已超過您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
+    "message": "中繼手續費現已高於您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
     "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
   },
   "depositFlowRelayFeeTokenNotAccepted": {

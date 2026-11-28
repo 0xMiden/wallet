@@ -10875,7 +10875,7 @@
     "englishSource": "The relay fee is not available for this token now. Try again later."
   },
   "depositFlowRelayFeeAboveReserve": {
-    "message": "Комісія за ретрансляцію зараз перевищує комісію, зазначену у вашому огляді, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій адресі депозиту. Спробуйте ще раз пізніше.",
+    "message": "Комісія за ретрансляцію зараз перевищує комісію, зазначену у вашому огляді, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",
     "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
   },
   "depositFlowRelayFeeTokenNotAccepted": {
