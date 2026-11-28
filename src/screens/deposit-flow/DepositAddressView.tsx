@@ -5,10 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
 import { Button, ButtonVariant } from 'components/Button';
-import { QRCode } from 'components/QRCode';
 import { TokenLogo } from 'components/TokenLogo';
 import { AnimatedCopyIcon } from 'components/ui/AnimatedCopyIcon';
-import { CopyButton } from 'components/ui/CopyButton';
 import { CopyLabel } from 'components/ui/CopyLabel';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -35,8 +33,6 @@ import type {
   DepositTokenDisplay
 } from './types';
 
-/** Resolution of the QR image; on screen the code fills its card. */
-const QR_SIZE = 300;
 /** The mock-up's `lines7`: an address breaks into lines of about this many characters. */
 const ADDRESS_LINE_CHARS = 22;
 /**
@@ -63,12 +59,12 @@ export type DepositAddressStatus =
   | { kind: 'starting' };
 
 export interface DepositAddressViewProps {
-  /** `mobile` is the mock-up's `viewAddressH`; `extension` its `viewAddressQR`. */
+  /**
+   * Both layouts draw the mock-up's `viewAddressH`. `extension` sets the popup's tighter top space and details rows.
+   */
   layout: DepositLayout;
   /** The deposit address, in full. */
   address: string;
-  /** What the QR code carries. Defaults to the address. */
-  qrValue?: string;
   /** The reviewed amount the user must send, in `sourceToken` units. */
   amount: DepositAmountValue;
   sourceToken: DepositTokenDisplay;
@@ -82,21 +78,16 @@ export interface DepositAddressViewProps {
   arrivesIn: string;
   status: DepositAddressStatus;
   /**
-   * The time (Unix milliseconds) after which the address takes no deposit. With it, the extension details card shows
-   * "Address expires in" with a countdown, and the mobile strip says when the address expires. Omit it for an address
-   * that does not expire (the relay address): the screen then shows no countdown.
+   * The time (Unix milliseconds) after which the address takes no deposit. With it, the waiting strip says when the
+   * address expires, with a countdown. Omit it for an address that does not expire (the relay address): the screen
+   * then shows no countdown.
    */
   expiresAt?: number;
-  /**
-   * The address is the wallet's own EVM address (the relay address): the extension details card names it in an
-   * Address row. Set false for an address of a provider (a NEAR Intents deposit address). Default true.
-   */
-  ownAddress?: boolean;
   /** A memo that the deposit must carry. The details card shows it with a copy action, and a warning follows. */
   memo?: string;
-  /** Mobile: opens the QR sheet. */
+  /** Opens the QR sheet. */
   onShowQr: () => void;
-  /** Mobile: opens the wallet sheet. Omit when no wallet link exists: the action is not shown. */
+  /** Opens the wallet sheet. Omit when no wallet link exists: the action is not shown. */
   onOpenWallet?: () => void;
   /** `partial`: goes back to review with the amount that arrived. Omit it when the route cannot do that. */
   onDepositReceived?: () => void;
@@ -119,26 +110,18 @@ export function amountFontClass(text: string): string {
   return 'text-[40px]';
 }
 
-/** The short address of the extension's copy pill: `0x` and 6 characters, an ellipsis, the last 6. */
-function shortAddress(address: string): string {
-  return address.length > 16 ? `${address.slice(0, 8)}…${address.slice(-6)}` : address;
-}
-
 /** True when the status says that the address takes no deposit any more. */
 function addressHidden(status: DepositAddressStatus): boolean {
   return status.kind === 'failed' && status.hideAddress === true;
 }
 
 /**
- * The deposit address screen. Mobile (`viewAddressH`): the amount and the address as tap-to-copy
- * blocks, three actions, the details card and the waiting strip. Extension (`viewAddressQR`): the
- * QR card, the network chip, the copy pill, the details card and the waiting note. The caller draws
- * the page header above it and the QR and wallet sheets beside it.
+ * The deposit address screen (`viewAddressH`), the same on mobile and in the extension: the amount and the address
+ * as tap-to-copy blocks, three actions, the details card and the waiting strip. The body scrolls and the strip stays
+ * pinned under it. The caller draws the page header above it and the QR and wallet sheets beside it.
  */
-export const DepositAddressView: React.FC<DepositAddressViewProps> = props =>
-  props.layout === 'extension' ? <ExtensionAddress {...props} /> : <MobileAddress {...props} />;
-
-const MobileAddress: React.FC<DepositAddressViewProps> = ({
+export const DepositAddressView: React.FC<DepositAddressViewProps> = ({
+  layout,
   address,
   amount,
   sourceToken,
@@ -176,7 +159,7 @@ const MobileAddress: React.FC<DepositAddressViewProps> = ({
       top="header"
       footer={status.kind === 'failed' ? undefined : <WaitingStrip status={status} expiresAt={expiresAt} />}
     >
-      <div className={cn(s.BASE, s.H8, s.TOP_AFTER_HEADER.addressMobile)} data-testid="deposit-address-mobile">
+      <div className={cn(s.BASE, s.H8, s.TOP_AFTER_HEADER.address[layout])} data-testid="deposit-address-details">
         <span className={s.LAB8} aria-live="polite" data-testid="deposit-address-amount-label">
           {amountCopy.copied ? t('depositFlowAmountCopied') : t('depositFlowDepositAmount')}
         </span>
@@ -273,7 +256,7 @@ const MobileAddress: React.FC<DepositAddressViewProps> = ({
             </div>
           </>
         )}
-        <DepositFactCard className={s.H8_DCARD} data-testid="deposit-address-facts">
+        <DepositFactCard layout={layout} className={s.H8_DCARD} data-testid="deposit-address-facts">
           <DepositFactRow label={t('depositFlowBridgeFee')}>
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
           </DepositFactRow>
@@ -294,94 +277,6 @@ const MobileAddress: React.FC<DepositAddressViewProps> = ({
   );
 };
 
-const ExtensionAddress: React.FC<DepositAddressViewProps> = ({
-  address,
-  qrValue,
-  amount,
-  sourceToken,
-  network,
-  received,
-  receivedToken,
-  arrivesIn,
-  status,
-  expiresAt,
-  ownAddress = true,
-  memo,
-  onDepositReceived
-}) => {
-  const { t } = useTranslation();
-  const hidden = addressHidden(status);
-  const note = (() => {
-    switch (status.kind) {
-      case 'waiting':
-      case 'partial':
-        return t('depositFlowWaitingNote');
-      case 'starting':
-        return t('depositFlowStartingNote');
-      case 'failed':
-        return '';
-    }
-  })();
-  return (
-    <HomeGroupPaneBody top="header">
-      <div
-        className={cn(s.BASE, s.BODY_STACK, s.TOP_AFTER_HEADER.body.extension)}
-        data-testid="deposit-address-extension"
-      >
-        {!hidden && (
-          <div className={s.QRCARD_EXT} data-testid="deposit-address-qr-card">
-            <QRCode address={qrValue ?? address} payload="plain" size={QR_SIZE} palette="blue" />
-          </div>
-        )}
-        <span className={s.CHIP_ON} data-testid="deposit-address-network">
-          {network.name}
-        </span>
-        {!hidden && (
-          <CopyButton
-            text={address}
-            label={shortAddress(address)}
-            icon="leading"
-            iconClassName={s.ICON_18}
-            checkClassName="text-positive-ink"
-            disabled={status.kind === 'starting'}
-            aria-label={t('depositFlowCopyAddress')}
-            className={cn(s.COPY_PILL, 'text-[16px] leading-[22px]')}
-            contentClassName="gap-2"
-            data-testid="deposit-address-copy-pill"
-          />
-        )}
-        <StatusNotice status={status} amount={amount} sourceToken={sourceToken} onDepositReceived={onDepositReceived} />
-        <DepositFactCard layout="extension" data-testid="deposit-address-facts">
-          {ownAddress && <DepositFactRow label={t('address')}>{t('depositFlowYourEvmAddress')}</DepositFactRow>}
-          <DepositFactRow label={t('depositFlowYouReceive')}>
-            <DepositAmount value={received} symbol={receivedToken.symbol} rounding="down" />
-          </DepositFactRow>
-          <DepositFactRow label={t('depositFlowYouSend')}>
-            <DepositAmount value={amount} symbol={sourceToken.symbol} rounding="exact" />
-          </DepositFactRow>
-          <DepositFactRow label={t('depositFlowArrivesIn')}>{arrivesIn}</DepositFactRow>
-          {expiresAt !== undefined && (
-            <DepositFactRow label={t('depositFlowAddressExpiresIn')} data-testid="deposit-address-expiry">
-              <Countdown expiresAt={expiresAt} />
-            </DepositFactRow>
-          )}
-          {memo && !hidden && <MemoRow memo={memo} disabled={status.kind === 'starting'} />}
-        </DepositFactCard>
-        {memo && !hidden && <MemoWarning />}
-        <p className={cn(s.NOTE, 'text-center')} aria-live="polite" data-testid="deposit-address-note">
-          {note}
-        </p>
-      </div>
-    </HomeGroupPaneBody>
-  );
-};
-
-/** The time left until `expiresAt` (mock-up `clock()`). Only this text renders again each second. */
-const Countdown: React.FC<{ expiresAt: number }> = ({ expiresAt }) => {
-  const left = useCountdown(expiresAt);
-  return <>{formatCountdown(left)}</>;
-};
-
 /**
  * The second line of the waiting strip of an address that expires: "Address expires in <m:ss>. You can leave Bread.
  * We'll notify you." Only this line renders again each second.
@@ -392,7 +287,7 @@ const ExpiringWaitingBody: React.FC<{ expiresAt: number }> = ({ expiresAt }) => 
   return <>{t('depositFlowExpiringBody', { countdown: formatCountdown(left) })}</>;
 };
 
-/** The mobile footer strip (`.wait4`): a turning ring and two lines. */
+/** The footer strip (`.wait4`): a turning ring and two lines. */
 const WaitingStrip: React.FC<{ status: DepositAddressStatus; expiresAt?: number }> = ({ status, expiresAt }) => {
   const { t } = useTranslation();
   const starting = status.kind === 'starting';

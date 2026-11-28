@@ -7,6 +7,7 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { addressLines, amountFontClass, DepositAddressView, type DepositAddressViewProps } from './DepositAddressView';
+import type { DepositLayout } from './types';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
@@ -21,12 +22,11 @@ jest.mock('components/TokenLogo', () => ({
   TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => <span data-testid={`logo-${faucetId}`} />
 }));
 jest.mock('components/QRCode', () => ({
-  QRCode: ({ address, payload }: { address: string; payload?: string }) => (
-    <span data-testid="qr" data-value={address} data-payload={payload} />
-  )
+  QRCode: () => <span data-testid="qr" />
 }));
 
 const ADDRESS = '0x8E2b41c07A5d39F1b6E4a2C8d0B73f5e169d41c7';
+const LAYOUTS: DepositLayout[] = ['mobile', 'extension'];
 
 function props(overrides: Partial<DepositAddressViewProps> = {}): DepositAddressViewProps {
   return {
@@ -196,38 +196,55 @@ describe('DepositAddressView on mobile', () => {
 });
 
 describe('DepositAddressView in the extension', () => {
-  it('shows the QR of the address, the network, the copy pill, the details and the waiting note', () => {
+  it('draws the same deposit details as mobile: amount, token, what arrives, address, actions, details, strip', () => {
     render(<DepositAddressView {...props({ layout: 'extension' })} />);
-    expect(screen.getByTestId('qr')).toHaveAttribute('data-value', ADDRESS);
-    expect(screen.getByTestId('qr')).toHaveAttribute('data-payload', 'plain');
-    expect(screen.getByTestId('deposit-address-network')).toHaveTextContent('Ethereum');
-    expect(screen.getByTestId('deposit-address-copy-pill')).toHaveTextContent('0x8E2b41…9d41c7');
+    expect(screen.getByTestId('deposit-address-amount-label')).toHaveTextContent('depositFlowDepositAmount');
+    expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('70.25');
+    expect(screen.getByTestId('deposit-address-amount')).toHaveClass('text-[72px]');
+    expect(screen.getByText('depositFlowTokenOnNetwork {"token":"USDC","network":"Ethereum"}')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-receive')).toHaveTextContent('70.04 USDCx');
+    expect(screen.getByTestId('deposit-address-lines').children).toHaveLength(2);
+    for (const id of ['deposit-address-copy', 'deposit-address-qr', 'deposit-address-open-wallet']) {
+      expect(screen.getByTestId(id)).toBeInTheDocument();
+    }
     const facts = screen.getByTestId('deposit-address-facts');
-    expect(facts).toHaveTextContent('depositFlowYourEvmAddress');
-    expect(facts).toHaveTextContent('70.04 USDCx');
-    expect(facts).toHaveTextContent('70.25 USDC');
+    expect(facts).toHaveTextContent('0.21 USDC');
+    expect(facts).toHaveTextContent('Epoch');
     expect(facts).toHaveTextContent('About 2 minutes');
-    expect(screen.getByTestId('deposit-address-note')).toHaveTextContent('depositFlowWaitingNote');
-    expect(screen.queryByTestId('deposit-address-mobile')).not.toBeInTheDocument();
+    expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingTitle');
+    expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingBody');
+    // The popup takes the tighter top space and details rows; no QR card is drawn in the page.
+    expect(screen.getByTestId('deposit-address-details')).toHaveClass('pt-1');
+    expect(screen.queryByTestId('qr')).not.toBeInTheDocument();
   });
 
-  it('carries a caller QR value and copies the full address', async () => {
-    render(<DepositAddressView {...props({ layout: 'extension', qrValue: `ethereum:${ADDRESS}` })} />);
-    expect(screen.getByTestId('qr')).toHaveAttribute('data-value', `ethereum:${ADDRESS}`);
+  it('copies the full address and the exact amount, and opens the QR and wallet sheets', async () => {
+    const onShowQr = jest.fn();
+    const onOpenWallet = jest.fn();
+    render(<DepositAddressView {...props({ layout: 'extension', onShowQr, onOpenWallet })} />);
     await act(async () => {
-      fireEvent.click(screen.getByTestId('deposit-address-copy-pill'));
+      fireEvent.click(screen.getByTestId('deposit-address-copy'));
     });
-    expect(Clipboard.write).toHaveBeenCalledWith({ string: ADDRESS });
+    expect(Clipboard.write).toHaveBeenLastCalledWith({ string: ADDRESS });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('deposit-address-amount'));
+    });
+    expect(Clipboard.write).toHaveBeenLastCalledWith({ string: '70.25' });
+    fireEvent.click(screen.getByTestId('deposit-address-qr'));
+    fireEvent.click(screen.getByTestId('deposit-address-open-wallet'));
+    expect(onShowQr).toHaveBeenCalledTimes(1);
+    expect(onOpenWallet).toHaveBeenCalledTimes(1);
   });
 
-  it('follows each state in the note and the notices', () => {
+  it('follows each state in the strip and the notices', () => {
     const { rerender } = render(
       <DepositAddressView {...props({ layout: 'extension', status: { kind: 'starting' } })} />
     );
-    expect(screen.getByTestId('deposit-address-note')).toHaveTextContent('depositFlowStartingNote');
-    expect(screen.getByTestId('deposit-address-copy-pill')).toBeDisabled();
+    expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowStartingTitle');
+    expect(screen.getByTestId('deposit-address-copy')).toBeDisabled();
+    expect(screen.getByTestId('deposit-address-block')).toBeDisabled();
     rerender(<DepositAddressView {...props({ layout: 'extension', status: { kind: 'failed' } })} />);
-    expect(screen.getByTestId('deposit-address-note')).toHaveTextContent('');
+    expect(screen.queryByTestId('deposit-address-waiting')).not.toBeInTheDocument();
     expect(screen.getByTestId('deposit-address-failed')).toBeInTheDocument();
     rerender(
       <DepositAddressView
@@ -235,7 +252,7 @@ describe('DepositAddressView in the extension', () => {
       />
     );
     expect(screen.getByTestId('deposit-address-partial')).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-address-note')).toHaveTextContent('depositFlowWaitingNote');
+    expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingTitle');
   });
 });
 
@@ -251,16 +268,15 @@ describe('DepositAddressView with an expiry (NEAR Intents)', () => {
     jest.useRealTimers();
   });
 
-  it('keeps the relay layout without an expiry: no countdown, the own-address row', () => {
+  it('shows no countdown without an expiry in both layouts', () => {
     render(<DepositAddressView {...props()} />);
     expect(screen.getByTestId('deposit-address-waiting-body')).toHaveTextContent('depositFlowWaitingBody');
     cleanup();
     render(<DepositAddressView {...props({ layout: 'extension' })} />);
-    expect(screen.queryByTestId('deposit-address-expiry')).not.toBeInTheDocument();
-    expect(screen.getByTestId('deposit-address-facts')).toHaveTextContent('depositFlowYourEvmAddress');
+    expect(screen.getByTestId('deposit-address-waiting-body')).toHaveTextContent('depositFlowWaitingBody');
   });
 
-  it('says in the mobile strip when the address expires, counts down and stops at zero', () => {
+  it('says in the strip when the address expires, counts down and stops at zero', () => {
     render(<DepositAddressView {...props({ expiresAt: NOW + 1_200_000 })} />);
     const body = () => screen.getByTestId('deposit-address-waiting-body');
     expect(body()).toHaveTextContent('depositFlowExpiringBody {"countdown":"20:00"}');
@@ -280,16 +296,14 @@ describe('DepositAddressView with an expiry (NEAR Intents)', () => {
     expect(screen.getByTestId('deposit-address-waiting-body')).toHaveTextContent('depositFlowStartingBody');
   });
 
-  it('shows the "Address expires in" row in the extension and no own-address row for a provider address', () => {
-    render(<DepositAddressView {...props({ layout: 'extension', expiresAt: NOW + 292_000, ownAddress: false })} />);
-    const expiry = screen.getByTestId('deposit-address-expiry');
-    expect(expiry).toHaveTextContent('depositFlowAddressExpiresIn');
-    expect(expiry).toHaveTextContent('4:52');
+  it('says in the extension strip when the address expires and counts down', () => {
+    render(<DepositAddressView {...props({ layout: 'extension', expiresAt: NOW + 292_000 })} />);
+    const body = () => screen.getByTestId('deposit-address-waiting-body');
+    expect(body()).toHaveTextContent('depositFlowExpiringBody {"countdown":"4:52"}');
     act(() => {
       jest.advanceTimersByTime(2_000);
     });
-    expect(expiry).toHaveTextContent('4:50');
-    expect(screen.getByTestId('deposit-address-facts')).not.toHaveTextContent('depositFlowYourEvmAddress');
+    expect(body()).toHaveTextContent('"countdown":"4:50"');
   });
 
   it('shows a memo with its copy and warning in both layouts', async () => {
@@ -304,28 +318,41 @@ describe('DepositAddressView with an expiry (NEAR Intents)', () => {
     expect(hapticLight).toHaveBeenCalled();
     cleanup();
     render(<DepositAddressView {...props({ layout: 'extension', memo: '123456' })} />);
+    expect(screen.getByTestId('deposit-address-facts')).toContainElement(screen.getByTestId('deposit-address-memo'));
     expect(screen.getByTestId('deposit-address-memo')).toHaveTextContent('123456');
     expect(screen.getByTestId('deposit-address-memo-warning')).toBeInTheDocument();
   });
 
-  it('hides the address, its QR code, its actions and the memo of an expired address, and reports nothing', () => {
-    const status = { kind: 'failed', title: 'Expired', reason: 'Get a new address', errorId: null, hideAddress: true };
-    render(<DepositAddressView {...props({ status: { ...status, kind: 'failed' }, memo: '123456' })} />);
-    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('Expired');
-    for (const id of ['deposit-address-block', 'deposit-address-copy', 'deposit-address-qr', 'deposit-address-memo']) {
-      expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+  it.each(LAYOUTS)(
+    'hides the address, its actions and the memo of an expired address, and reports nothing (%s)',
+    layout => {
+      const status = {
+        kind: 'failed',
+        title: 'Expired',
+        reason: 'Get a new address',
+        errorId: null,
+        hideAddress: true
+      };
+      render(<DepositAddressView {...props({ layout, status: { ...status, kind: 'failed' }, memo: '123456' })} />);
+      expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('Expired');
+      for (const id of [
+        'deposit-address-block',
+        'deposit-address-copy',
+        'deposit-address-qr',
+        'deposit-address-open-wallet',
+        'deposit-address-memo',
+        'deposit-address-memo-warning'
+      ]) {
+        expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+      }
+      expect(screen.getByTestId('deposit-address-amount')).toBeDisabled();
+      expect(screen.getByText('depositFlowTokenOnNetwork {"token":"USDC","network":"Ethereum"}')).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).not.toHaveBeenCalled();
     }
-    expect(screen.getByTestId('deposit-address-amount')).toBeDisabled();
-    act(() => {
-      jest.advanceTimersByTime(1000);
-    });
-    expect(reportUserVisibleError).not.toHaveBeenCalled();
-    cleanup();
-    render(<DepositAddressView {...props({ layout: 'extension', status: { ...status, kind: 'failed' } })} />);
-    expect(screen.queryByTestId('qr')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('deposit-address-copy-pill')).not.toBeInTheDocument();
-    expect(screen.getByTestId('deposit-address-network')).toHaveTextContent('Ethereum');
-  });
+  );
 
   it('asks for the rest of a partial deposit when the route cannot deposit what arrived', () => {
     render(

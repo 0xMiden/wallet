@@ -13,15 +13,15 @@ export const BASE = 'face-heading font-heading text-[16px] leading-[22px] text-i
 export const TOP_AFTER_HEADER: {
   amount: Record<DepositLayout, string>;
   body: Record<DepositLayout, string>;
-  addressMobile: string;
+  address: Record<DepositLayout, string>;
   processing: string;
 } = {
   /** `.b3` padding-top 26px. */
   amount: { mobile: 'pt-[18px]', extension: 'pt-[18px]' },
   /** `.body` padding-top 16px, 12px in the extension. */
   body: { mobile: 'pt-2', extension: 'pt-1' },
-  /** `.h8` padding-top 18px. */
-  addressMobile: 'pt-2.5',
+  /** `.h8` padding-top 18px. The extension takes the 12px of its `.body`, as the popup is short. */
+  address: { mobile: 'pt-2.5', extension: 'pt-1' },
   /** `viewProcessing`'s `.body` padding-top 32px. */
   processing: 'pt-6'
 };
@@ -130,7 +130,7 @@ export const DCARD_ROW_EXT = 'py-[9px]';
 /** `.dcard b`. */
 export const DCARD_VALUE = 'text-right text-[17px] font-bold tabular-nums text-ink';
 
-// Address, mobile
+// Address
 
 /** `.h8`. */
 export const H8 = 'flex flex-col items-center pb-4 text-center';
@@ -181,18 +181,10 @@ export const WAIT4_SMALL = 'text-[13px] leading-[18px] font-semibold tabular-num
 export const DOT4 =
   'size-[22px] shrink-0 rounded-full border-[3px] border-fill-pressed border-t-accent-send motion-safe:animate-spin';
 
-// Address, extension
+// QR sheet
 
-/** `.phone.ext .qrcard`: 200px, white, a hairline edge, 10px inside (8px of it is the QR's own). */
-export const QRCARD_EXT = 'size-[200px] shrink-0 self-center rounded-2xl border border-hairline bg-pure-white p-0.5';
-/** `.qrcard` in a sheet: 248px. */
+/** `.qrcard` in a sheet: 248px, white, a hairline edge, 10px inside (8px of it is the QR's own). */
 export const QRCARD = 'size-[248px] shrink-0 self-center rounded-2xl border border-hairline bg-pure-white p-0.5';
-/** `.phone .chip.on.center`. */
-export const CHIP_ON =
-  'inline-flex h-8 items-center gap-1.5 self-center whitespace-nowrap rounded-2xl border border-ink bg-fill px-3 text-[14px] font-bold text-ink';
-/** `.copy`: the address pill. */
-export const COPY_PILL =
-  'flex h-11 w-full shrink-0 items-center justify-center rounded-[22px] bg-fill font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 
 // Home row
 

@@ -3949,11 +3949,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       case 'address':
         return (
           <PageHeader
-            title={
-              layout === 'extension'
-                ? t('depositFlowDepositTokenTitle', { token: pendingDeposit?.token.symbol ?? tokenLabel })
-                : t('depositFlowDetailsTitle')
-            }
+            title={t('depositFlowDetailsTitle')}
             onBack={startPhase === 'starting' ? undefined : handleRelayBack}
             onClose={onExit}
           />
@@ -4033,7 +4029,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           <DepositAddressView
             layout={layout}
             address={getAddress(pendingDeposit.address)}
-            qrValue={getAddress(pendingDeposit.address)}
             amount={{ amount: neededUnits, decimals: pendingDeposit.token.decimals }}
             sourceToken={{ symbol: pendingDeposit.token.symbol, logoFaucetId: outputFaucetId }}
             network={relayNetwork}
