@@ -10905,6 +10905,22 @@
     "message": "Релей не отправил депозит. Ваши средства по-прежнему находятся на вашем депозитном адресе. Попытайтесь позже.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Комиссия за ретрансляцию для этого токена в настоящее время недоступна. Попробуйте позже.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Комиссия за ретрансляцию теперь превышает комиссию, указанную в вашем отчете, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе депозита. Попытайтесь позже.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Релей не взимает комиссию в этом токене, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе депозита.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Включено в комиссию",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Депозит в Bread",
     "englishSource": "Deposit in Bread"

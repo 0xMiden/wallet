@@ -10905,6 +10905,22 @@
     "message": "Przekaźnik nie wysłał wpłaty. Twoje środki nadal znajdują się na Twoim adresie wpłaty. Spróbuj ponownie później.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Opłata za przekazanie nie jest obecnie dostępna dla tego tokenu. Spróbuj ponownie później.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Opłata za przekaz jest obecnie wyższa niż opłata podana w podsumowaniu, więc nic nie zostało wysłane. Twoje środki nadal znajdują się na Twoim adresie depozytowym. Spróbuj ponownie później.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Relay nie pobiera opłaty w tym tokenie, więc nic nie zostało wysłane. Twoje środki nadal znajdują się na Twoim adresie depozytowym.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Wliczone w opłatę",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Wpłata w Bread",
     "englishSource": "Deposit in Bread"

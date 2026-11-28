@@ -10909,6 +10909,22 @@
     "message": "O relé não enviou o depósito. Seus fundos ainda estão no seu endereço de depósito. Tente novamente mais tarde.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "A taxa de retransmissão não está disponível para este token no momento. Tente novamente mais tarde.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "A taxa de retransmissão agora é maior do que a taxa indicada na sua revisão, portanto, nada foi enviado. Seus fundos ainda estão no seu endereço de depósito. Tente novamente mais tarde.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "O intermediário não cobra sua taxa nesse token, portanto, nada foi enviado. Seus fundos ainda estão no seu endereço de depósito.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Incluído na taxa",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Depósito no Bread",
     "englishSource": "Deposit in Bread"
