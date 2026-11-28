@@ -10868,6 +10868,22 @@
     "message": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "The relay fee is not available for this token now. Try again later.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Included in fee",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Deposit in Bread",
     "englishSource": "Deposit in Bread"

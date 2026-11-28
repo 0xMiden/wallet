@@ -10870,6 +10870,22 @@
     "message": "Relay, para yatırma işlemini göndermedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Daha sonra tekrar deneyin.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Bu token için şu anda aktarım ücreti mevcut değildir. Daha sonra tekrar deneyin.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Aktarım ücreti şu anda incelemenizdeki ücretten daha yüksek olduğundan, hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Daha sonra tekrar deneyin.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Relay, ücretini bu token üzerinden almadığından hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Ücrete dahil olanlar",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Bread'e para yatırma",
     "englishSource": "Deposit in Bread"

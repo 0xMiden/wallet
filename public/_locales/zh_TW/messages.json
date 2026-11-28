@@ -10856,6 +10856,22 @@
     "message": "中繼器並未發送該筆存款。您的資金仍存於您的存款地址中。請稍後再試。",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "目前此代幣暫不提供中繼手續費。請稍後再試。",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "中繼手續費現已高於您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "中繼節點不會以該代幣收取手續費，因此並未發送任何代幣。您的資金仍存於您的存款地址中。",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "費用包含項目",
+    "englishSource": "Included in fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "在 Bread 中存款",
     "englishSource": "Deposit in Bread"
