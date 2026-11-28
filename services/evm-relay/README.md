@@ -1,6 +1,6 @@
 # EVM relay
 
-This Worker relays signed EVM batches for the relay addresses of the wallet. A relay address is an EOA that the wallet derives and that delegates to Uniswap Calibur through EIP-7702. The wallet puts the calls that it must send in a Calibur "signed batched call" and signs the batch with the key of the relay address. The Worker checks the batch, simulates it, and submits it from its relayer account, which pays the gas. In `deduct` mode, the last call of the batch pays a fee to a fee recipient: the simulated gas cost of the batch, priced in a fee token (see Fee rule). The wallet asks `POST /v1/quote` for that fee before it signs.
+This Worker relays signed EVM batches for the relay addresses of the wallet. A relay address is an EOA that the wallet derives and that delegates to Uniswap Calibur through EIP-7702. The wallet puts the calls that it must send in a Calibur "signed batched call" and signs the batch with the key of the relay address. The Worker checks the batch, simulates it, and submits it from its relayer account, which pays the gas. In `deduct` mode, the last call of the batch pays a fee to a fee recipient: the simulated gas cost of the batch, priced in a fee token (see Fee rule). The wallet asks `POST /v1/quote` for that fee before it signs. Before the funds are at the deposit address, it asks `POST /v1/estimate` for the same fee, for display only.
 
 This Worker is separate from `services/wallet-api`. The wallet-api Worker stores encrypted backups, and it must not share a deploy with a funded key.
 
@@ -14,6 +14,7 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `GET /v1/chains` | Implemented |
 | `GET /v1/account` | Implemented |
 | `POST /v1/quote` | Implemented |
+| `POST /v1/estimate` | Implemented |
 | `POST /v1/relay` | Implemented |
 | `GET /v1/relay/{id}` | Implemented |
 
@@ -38,7 +39,7 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/routes/health.ts` | `/healthz` |
 | `src/routes/chains.ts` | `GET /v1/chains` |
 | `src/routes/account.ts` | `GET /v1/account` |
-| `src/routes/quote.ts` | `POST /v1/quote` |
+| `src/routes/quote.ts` | `POST /v1/quote` and `POST /v1/estimate` |
 | `src/routes/relay.ts` | `POST /v1/relay` |
 | `src/routes/relay-status.ts` | `GET /v1/relay/{id}` |
 | `src/http.ts` | Responses, body read with the 64 KiB cap, CORS |
@@ -55,7 +56,7 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | `DEPLOYMENT_REVISION` | Worker variable | The source commit that `/healthz` reports |
 | `GAS_MODE` | Worker variable | `sponsor`: the relayer pays the gas. `deduct`: each batch pays its simulated gas cost, priced in a fee token, to `feeRecipient` |
 | `RELAY_CONFIG` | Worker variable | JSON of the Calibur pin, the fee recipient and the values that are different on each chain, below |
-| `READ_RATE_LIMIT` | Rate limit binding | About 60 requests per caller IP per 60 seconds, on the key `read:<CF-Connecting-IP>`. Counts `GET /v1/chains`, `GET /v1/account`, `POST /v1/quote` and `GET /v1/relay/{id}`. `GET /v1/account` and `POST /v1/quote` also count on the key `read-address:<address>`, so all callers of one address share one budget |
+| `READ_RATE_LIMIT` | Rate limit binding | About 60 requests per caller IP per 60 seconds, on the key `read:<CF-Connecting-IP>`. Counts `GET /v1/chains`, `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `GET /v1/relay/{id}`. `GET /v1/account`, `POST /v1/quote` and `POST /v1/estimate` also count on the key `read-address:<address>`, so all callers of one address share one budget |
 | `RELAY_RATE_LIMIT` | Rate limit binding | About 10 requests per caller IP per 60 seconds, on the key `relay:<CF-Connecting-IP>`. Counts `POST /v1/relay`. A relay that passes the signature checks also counts on the key `relay-address:<evmAddress>` |
 | `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id |
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, `0x` and 64 hex characters. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
@@ -115,7 +116,7 @@ In `sponsor` mode a chain without `allowedTargets` (also a served chain without 
 
 `/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. It never puts a variable or a secret in its body.
 
-The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` writes one fixed line when a fee token does not answer `decimals()` (or answers more than 36), and the quote route when its calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`). The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
+The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), and when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`). The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
 
 ## Account read
 
@@ -168,6 +169,17 @@ A price is accepted only as plain decimal text above 0 (at most 30 integer digit
 
 A revert of the batch estimate gives `409 simulation_failed`. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
 
+### Estimate
+
+A quote works only when the funds are at the deposit address already: before that, the batch reverts in simulation (`409 simulation_failed`). `POST /v1/estimate` gives the fee of a batch before the funds arrive, so the wallet can show it on the review screen. It takes the body of `POST /v1/quote`, does the same checks in the same order, charges the same keys, and reads the chain in the same JSON-RPC batch. The gas rule, the floors, the buffer and the price rules are the same (`batchFee` in `src/routes/quote.ts`). There is one difference: the estimate of the batch as the address itself (the first estimate below) runs as the relayer. It is `execute(BatchedCall)` from the relayer to the relayer, with the delegation to the pinned Calibur put on the relayer by the state override (`simulateAs` of the quote read in `src/chain.ts`). The code read, which decides whether the relay needs the EIP-7702 authorization, and the sequence read stay on `evmAddress`.
+
+Two conditions apply:
+
+- The wallet builds the calls with a tiny amount. The gas of a batch does not depend on the amount in a way that matters.
+- The relayer must hold at least that amount of the token on the chain. This is true after the first fee in that token, because the relayer receives the fees. Else the batch reverts and the answer is `409 simulation_failed`; the wallet then shows its fee limit.
+
+The route only simulates. It signs nothing, writes nothing to a Sender, and answers no sequence, no expiry and no signature, so `POST /v1/relay` cannot take an estimate. The fee that the wallet signs always comes from a quote, once the funds are at the address.
+
 ### Quote gas
 
 At quote time the batch has no signature, so the Worker cannot simulate the real relay transaction, `execute(SignedBatchedCall, signature)` from the relayer. `src/quote-gas.ts` builds the quote gas from two simulations and named constants:
@@ -216,6 +228,7 @@ The tests in `quote.test.ts` submit the quoted fee after a gas price increase. T
 | Request | RPC HTTP requests | Price HTTP requests |
 | --- | --- | --- |
 | `POST /v1/quote` | 1 (one JSON-RPC batch of 8 or 9 calls) | 0 when the prices are young or not needed, 1 (Binance), 2 when Binance fails (Kraken) |
+| `POST /v1/estimate` | 1 (the same batch as a quote) | The same as a quote |
 | `POST /v1/relay` | 2 (the read batch and the broadcast) | 0 |
 
 A quote costs 4 `eth_estimateGas` in its batch. Each isolate signs one calibration batch per chain (two secp256k1 signatures) and keeps it.
@@ -225,6 +238,7 @@ A quote costs 4 `eth_estimateGas` in its batch. Each isolate signs one calibrati
 - The signed fee is fixed. The relayer keeps any surplus and pays any shortfall after the transaction is mined.
 - The quote gas is an estimate: the quote-gas formula and the live measurements above bound the relay estimate, but a batch whose gas depends on the fee amount (a token with a fee on transfer, a rebasing token as the fee token) or on the state at the time of the relay can need more. The relay route always decides from its own estimate of the signed batch.
 - The quote needs a chain RPC that takes a state override in `eth_estimateGas` (Geth, Reth, Nethermind and Erigon do). A provider that refuses it gives `502 rpc_unavailable` on every quote; relays still work. Test a new RPC URL with one quote before it serves users.
+- An estimate runs the batch as the relayer, not as the deposit address, so the storage that the calls touch is the relayer's. When the fee recipient is the relayer, the simulated fee call is a transfer to itself, which costs less than the real one. A call to `evmAddress` itself runs differently too (the wallet never sends one). The estimate can thus be a little below the quote of the same calls; it is for display, and the signed fee always comes from a quote.
 - The calibration batch measures an empty account. An address that has native coin pays less for its authorization than the empty calibration account, so its first quote is high (on Ethereum Sepolia, up to about 200 000 gas too high with an authorization; on Base Sepolia, about 10 000).
 - A price is the last trade against USDT on Binance, or against USD on Kraken. USDT and USD are taken as equal. The stale limit (300 seconds) bounds how old a price can be when both sources fail.
 - Binance names no symbol in its "Invalid symbol" answer, so a log line for two symbols names both.
@@ -402,6 +416,23 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - The caller IP is charged on `read:<CF-Connecting-IP>` and the address on `read-address:<evmAddress>`, as `GET /v1/account`.
 - Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
 
+`POST /v1/estimate` (`deduct` mode) gives the fee of a batch before the funds are at the deposit address (see Estimate):
+
+```
+{ chainId: <number>, evmAddress,
+  calls: [ { to: <0x40hex>, value: "<decimal string>", data: "<0x hex, even length, may be 0x>" } ],   1 to 7 calls, without the fee call
+  feeToken: <0x40hex; the zero address is the native coin>,
+  authorization?: true | false }
+→ 200 { chainId, token: <the fee token>, recipient: <feeRecipient>,
+        fee: "<base units of token>", gas: "<decimal; the quote gas>" }
+```
+
+- The body is the body of `POST /v1/quote`, with the same rules. `evmAddress` is the deposit address, and `authorization` has the same meaning: without it, the chain decides for `evmAddress`.
+- Build the calls with a tiny amount of the token. The relayer runs them in the simulation, so it must hold at least that amount of the token on the chain.
+- The answer has no `sequence`, no `validUntil` and no `signature`. It is for display, and for the amount that the wallet holds back for the fee. Ask `POST /v1/quote` for the fee to sign once the funds are at the address.
+- The response has `Cache-Control: private, no-store`. The caller IP and the address are charged as for a quote.
+- Errors: the same codes as `POST /v1/quote`. `409 simulation_failed` when the calls revert as the relayer (for example, the relayer holds none of the token yet); the wallet then shows its fee limit.
+
 `POST /v1/relay` with
 
 ```
@@ -444,7 +475,7 @@ An error body contains `error`, `message` and optional fields `retryAfter` and `
 | `fee_too_low` | 400 | The last call of a deduct batch must pay the configured fee recipient |
 | `invalid_fee_quote` | 400 | The quote is missing, expired, does not match the fee terms, or covers less gas than the signed estimate |
 | `fee_token_not_accepted` | 400 | In `deduct` mode, the fee token is not the native coin and not in the chain's `feeTokens` |
-| `fee_not_needed` | 400 | `POST /v1/quote` in `sponsor` mode: the relayer pays the gas |
+| `fee_not_needed` | 400 | `POST /v1/quote` or `POST /v1/estimate` in `sponsor` mode: the relayer pays the gas |
 | `bad_signature` | 400 | The signature or the authorization does not verify |
 | `stale_request` | 409 | The deadline is too near or too far, the authorization is missing or has an old nonce, or the sequence in `batchNonce` is not the current `getSeq(RELAY_NONCE_KEY)` of the address (an earlier batch used it, or the chain has not reached it): read `/v1/account` and sign again |
 | `simulation_failed` | 409 | The batch fails in simulation |

@@ -10,6 +10,7 @@ import {
   MAX_RELAY_RESPONSE_BYTES,
   RELAY_TIMEOUT_MS,
   fetchRelayAccount,
+  fetchRelayEstimate,
   fetchRelayJob,
   fetchRelayQuote,
   relayQuoteBody,
@@ -32,6 +33,7 @@ import {
   USDC,
   accountBody,
   deductAccountBody,
+  estimateBody,
   jobBody,
   quoteBody,
   relayConfig,
@@ -426,6 +428,86 @@ describe('fetchRelayQuote', () => {
   ])('maps the refusal %s', async (code, status) => {
     const fetchFn = fetchReturning(stubResponse(status, { error: code, message: 'text' }));
     const error = await failure(fetchRelayQuote(QUOTE_QUERY, { fetch: fetchFn }));
+    expect(error).toBeInstanceOf(RelayApiError);
+    expect(error).toMatchObject({ code, status });
+  });
+});
+
+describe('fetchRelayEstimate', () => {
+  const ESTIMATE_CALL: BatchCall = { to: upperHex(TARGET), value: 7n, data: '0xABCDEF' };
+  const ESTIMATE_QUERY = {
+    chainId: 8453,
+    evmAddress: upperHex(RELAY_ADDRESS),
+    calls: [ESTIMATE_CALL],
+    feeToken: USDC
+  };
+
+  it('posts the body of a quote request to the estimate route, and reads the estimate', async () => {
+    const fetchFn = fetchReturning(stubResponse(200, { ...estimateBody(), extra: 1 }));
+    const estimate = await fetchRelayEstimate({ ...ESTIMATE_QUERY, authorization: true }, { fetch: fetchFn });
+    expect(estimate).toEqual({
+      chainId: 8453,
+      token: USDC,
+      recipient: FEE_RECIPIENT,
+      fee: 1000n,
+      gas: QUOTE_PROOF.gas
+    });
+    expect(call(0).url).toBe(`${BASE}/v1/estimate`);
+    expect(call(0).init).toMatchObject({ method: 'POST', cache: 'no-store', credentials: 'omit' });
+    expect(JSON.parse(call(0).init.body ?? '')).toEqual({
+      chainId: 8453,
+      evmAddress: RELAY_ADDRESS,
+      calls: [{ to: TARGET, value: '7', data: '0xabcdef' }],
+      feeToken: USDC,
+      authorization: true
+    });
+  });
+
+  it('keeps only the fee terms of a body that also has quote fields', async () => {
+    const fetchFn = fetchReturning(stubResponse(200, quoteBody()));
+    const estimate = await fetchRelayEstimate(ESTIMATE_QUERY, { fetch: fetchFn });
+    expect(Object.keys(estimate).sort()).toEqual(['chainId', 'fee', 'gas', 'recipient', 'token']);
+  });
+
+  it.each<[string, Partial<RelayQuoteQuery>]>([
+    ['a chain id of 0', { chainId: 0 }],
+    ['an address that is not valid', { evmAddress: '0x12' }],
+    ['a fee token that is not valid', { feeToken: '0x12' }],
+    ['no call', { calls: [] }],
+    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
+    ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
+    ['calldata of half a byte', { calls: [{ to: TARGET, value: 0n, data: '0x123' }] }]
+  ])('refuses %s before any request', async (_name, change) => {
+    const fetchFn = fetchReturning(stubResponse(200, estimateBody()));
+    await expect(fetchRelayEstimate({ ...ESTIMATE_QUERY, ...change }, { fetch: fetchFn })).rejects.toBeInstanceOf(
+      TypeError
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['a body that is not an object', []],
+    ['a missing chain id', { chainId: undefined }],
+    ['a token that is not an address', { token: 'usdc' }],
+    ['a missing recipient', { recipient: undefined }],
+    ['a fee as a number', { fee: 1000 }],
+    ['a fee of 2^256', { fee: (1n << 256n).toString() }],
+    ['gas of 2^64', { gas: (1n << 64n).toString() }],
+    ['a zero gas estimate', { gas: '0' }]
+  ])('refuses %s', async (_name, change) => {
+    const body = Array.isArray(change) ? change : { ...estimateBody(), ...change };
+    const error = await failure(fetchRelayEstimate(ESTIMATE_QUERY, { fetch: fetchReturning(stubResponse(200, body)) }));
+    expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+  });
+
+  it.each([
+    ['fee_not_needed', 400],
+    ['fee_token_not_accepted', 400],
+    ['price_unavailable', 503],
+    ['simulation_failed', 409]
+  ])('maps the refusal %s', async (code, status) => {
+    const fetchFn = fetchReturning(stubResponse(status, { error: code, message: 'text' }));
+    const error = await failure(fetchRelayEstimate(ESTIMATE_QUERY, { fetch: fetchFn }));
     expect(error).toBeInstanceOf(RelayApiError);
     expect(error).toMatchObject({ code, status });
   });

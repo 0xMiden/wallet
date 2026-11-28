@@ -10,6 +10,7 @@ import {
   CALIBUR_PIN,
   FEE_RECIPIENT,
   NATIVE,
+  ORIGIN,
   TARGET,
   TEST_EXECUTOR,
   USDC,
@@ -261,6 +262,157 @@ describe('POST /v1/quote', () => {
     const response = await send(harnessFor(), '/v1/quote', { headers: CALLER });
     expect(response.status).toBe(405);
     expect(response.headers.get('Allow')).toBe('POST');
+  });
+});
+
+describe('POST /v1/estimate', () => {
+  function postEstimate(harness: Harness, body: unknown, headers: Record<string, string> = CALLER) {
+    return send(harness, '/v1/estimate', { method: 'POST', body: JSON.stringify(body), headers });
+  }
+
+  it('estimates a batch that the deposit address cannot pay, as the relayer, and answers no quote terms', async () => {
+    const harness = harnessFor();
+    // The deposit address holds no funds yet: its own simulation reverts. The relayer holds the fee tokens.
+    harness.reader.batchEstimates.set(EVM, null);
+    harness.reader.batchEstimates.set(TEST_EXECUTOR, 150_000n);
+    await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
+
+    const response = await postEstimate(harness, quoteBody());
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    const { data, gas, fee } = expected(harness, CALLS, USDC, false);
+    // Exactly these fields: no sequence, no validUntil and no signature.
+    await expect(bodyOf(response)).resolves.toEqual({
+      chainId: 8453,
+      token: USDC,
+      recipient: FEE_RECIPIENT,
+      fee: fee.toString(),
+      gas: gas.toString()
+    });
+    const read = harness.reader.quoteCalls[1];
+    expect(read?.chainId).toBe(8453);
+    expect(read?.call).toMatchObject({
+      evmAddress: EVM,
+      relayer: TEST_EXECUTOR,
+      simulateAs: TEST_EXECUTOR,
+      data,
+      feeToken: USDC
+    });
+    // The quote read has no other account.
+    expect(harness.reader.quoteCalls[0]?.call).not.toHaveProperty('simulateAs');
+    // The address is charged, not the relayer.
+    expect(harness.readLimit.keys.slice(-2)).toEqual(['read:203.0.113.7', `read-address:${EVM}`]);
+    expect(harness.relayLimit.keys).toEqual([]);
+  });
+
+  it('answers the fee and gas of the quote when both accounts can pay: the gas rule is the same', async () => {
+    const harness = harnessFor();
+    const quote = await bodyOf(await postQuote(harness, quoteBody()));
+    const estimate = await bodyOf(await postEstimate(harness, quoteBody()));
+    expect(estimate.fee).toBe(quote.fee);
+    expect(estimate.gas).toBe(quote.gas);
+    expect(typeof quote.signature).toBe('string');
+  });
+
+  it('writes to no Sender and does not charge the relay limit', async () => {
+    const harness = harnessFor();
+    expect((await postEstimate(harness, quoteBody())).status).toBe(200);
+    expect(harness.senders.broadcasts).toEqual([]);
+    // The route never reaches a Sender: no Sender storage was opened.
+    expect(harness.senders.databases.size).toBe(0);
+    expect(harness.reader.relayCalls).toEqual([]);
+    expect(harness.relayLimit.keys).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>, boolean, boolean]>([
+    ['the chain says the deposit address delegates', {}, true, false],
+    ['the chain says the deposit address does not delegate', {}, false, true],
+    ['the request says true', { authorization: true }, true, true],
+    ['the request says false', { authorization: false }, false, false]
+  ])('adds the authorization overhead when %s', async (_name, extra, delegated, authorization) => {
+    const harness = harnessFor();
+    // The code read is of the deposit address. The relayer's own code does not decide.
+    harness.reader.quote = quoteState({ delegated });
+    const body = await bodyOf(await postEstimate(harness, quoteBody(extra)));
+    expect(body.gas).toBe(expected(harness, CALLS, USDC, authorization).gas.toString());
+  });
+
+  it('estimates a fee in the native coin with no price request', async () => {
+    const harness = harnessFor();
+    harness.reader.quote = quoteState({ feeTokenDecimals: 18 });
+    const body = await bodyOf(await postEstimate(harness, quoteBody({ feeToken: NATIVE })));
+    expect(body.fee).toBe(expected(harness, CALLS, NATIVE, false).fee.toString());
+    expect(harness.prices.requests).toEqual([]);
+  });
+
+  it('answers 400 fee_not_needed in sponsor mode for any body and reads nothing', async () => {
+    const harness = harnessFor('sponsor');
+    await expectError(await postEstimate(harness, quoteBody()), 400, 'fee_not_needed');
+    await expectError(await postEstimate(harness, {}), 400, 'fee_not_needed');
+    expect(harness.reader.quoteCalls).toEqual([]);
+    expect(harness.prices.requests).toEqual([]);
+  });
+
+  it('answers 409 simulation_failed when the batch reverts as the relayer', async () => {
+    const harness = harnessFor();
+    harness.reader.batchEstimates.set(TEST_EXECUTOR, null);
+    await expectError(await postEstimate(harness, quoteBody()), 409, 'simulation_failed');
+    expect(harness.prices.requests).toEqual([]);
+  });
+
+  it.each<[string, unknown, number, string]>([
+    ['an empty body', {}, 400, 'invalid_request'],
+    ['an unknown field', quoteBody({ sequence: '7' }), 400, 'invalid_request'],
+    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
+    ['the relayer as evmAddress', quoteBody({ evmAddress: TEST_EXECUTOR }), 400, 'invalid_request'],
+    ['an unknown chain', quoteBody({ chainId: 10 }), 400, 'unsupported_chain'],
+    ['a token the chain takes no fee in', quoteBody({ feeToken: OTHER_TOKEN }), 400, 'fee_token_not_accepted']
+  ])(
+    'refuses %s as the quote does, before the chain read and the address charge',
+    async (_name, body, status, error) => {
+      const harness = harnessFor();
+      await expectError(await postEstimate(harness, body), status, error);
+      expect(harness.reader.quoteCalls).toEqual([]);
+      expect(harness.readLimit.keys).toEqual(['read:203.0.113.7']);
+    }
+  );
+
+  it('applies the target rule to the calls of the request', async () => {
+    const harness = harnessFor('deduct', TARGETED_CONFIG);
+    expect((await postEstimate(harness, quoteBody({ feeToken: NATIVE }))).status).toBe(200);
+    const stray = quoteBody({ calls: wire([{ ...BRIDGE_CALL, to: STRANGER }]) });
+    await expectError(await postEstimate(harness, stray), 400, 'target_not_allowed');
+  });
+
+  it('answers 502 rpc_unavailable and 503 price_unavailable as the quote does', async () => {
+    const harness = harnessFor();
+    harness.prices.prices.clear();
+    await expectError(await postEstimate(harness, quoteBody()), 503, 'price_unavailable');
+    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    await expectError(await postEstimate(harness, quoteBody()), 502, 'rpc_unavailable');
+    expect(harness.reader.quoteCalls).toHaveLength(2);
+  });
+
+  it('shares the read budget of the address with the quote', async () => {
+    const harness = harnessFor();
+    harness.readLimit.allow(1);
+    expect((await postQuote(harness, quoteBody())).status).toBe(200);
+    const other = { 'CF-Connecting-IP': '198.51.100.1' };
+    await expectError(await postEstimate(harness, quoteBody(), other), 429, 'rate_limited');
+    expect(harness.reader.quoteCalls).toHaveLength(1);
+  });
+
+  it('allows only POST, and applies the origin rule', async () => {
+    const harness = harnessFor();
+    const get = await send(harness, '/v1/estimate', { headers: CALLER });
+    expect(get.status).toBe(405);
+    expect(get.headers.get('Allow')).toBe('POST');
+    const allowed = await postEstimate(harness, quoteBody(), { ...CALLER, Origin: ORIGIN });
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    const refused = await postEstimate(harness, quoteBody(), { ...CALLER, Origin: 'https://evil.example' });
+    await expectError(refused, 403, 'origin_not_allowed');
   });
 });
 

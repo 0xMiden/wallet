@@ -6,7 +6,7 @@ import { limitRead, limitRelay } from './rate-limit';
 import { account } from './routes/account';
 import { chains } from './routes/chains';
 import { healthz } from './routes/health';
-import { quote } from './routes/quote';
+import { estimate, quote } from './routes/quote';
 import { relay } from './routes/relay';
 import { relayStatus } from './routes/relay-status';
 import type { SenderDirectory } from './sender';
@@ -16,13 +16,16 @@ const RELAY_STATUS_PATH = /^\/v1\/relay\/([^/]+)$/;
 /** A relay id: the EIP-712 digest of the batch. */
 const RELAY_ID = /^0x[0-9a-fA-F]{64}$/;
 
-type Route = { name: 'healthz' | 'chains' | 'account' | 'quote' | 'relay' } | { name: 'relayStatus'; id: Hex };
+type Route =
+  | { name: 'healthz' | 'chains' | 'account' | 'quote' | 'estimate' | 'relay' }
+  | { name: 'relayStatus'; id: Hex };
 
 const ALLOWED_METHODS: Readonly<Record<Route['name'], string>> = {
   healthz: 'GET',
   chains: 'GET',
   account: 'GET',
   quote: 'POST',
+  estimate: 'POST',
   relay: 'POST',
   relayStatus: 'GET'
 };
@@ -43,6 +46,8 @@ function matchRoute(pathname: string): Route {
       return { name: 'account' };
     case '/v1/quote':
       return { name: 'quote' };
+    case '/v1/estimate':
+      return { name: 'estimate' };
     case '/v1/relay':
       return { name: 'relay' };
     default:
@@ -66,10 +71,12 @@ function handlerFor(route: Route): Handler {
       return limited(limitRead, chains);
     case 'account':
       return limited(limitRead, account);
-    // A quote reads the chain like an account read, so it has the same limits: the caller IP here, the address in
-    // the route.
+    // A quote and an estimate read the chain like an account read, so they have the same limits: the caller IP here,
+    // the address in the route.
     case 'quote':
       return limited(limitRead, quote);
+    case 'estimate':
+      return limited(limitRead, estimate);
     case 'relay':
       return limited(limitRelay, relay);
     case 'relayStatus': {
