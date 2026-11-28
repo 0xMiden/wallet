@@ -4,6 +4,7 @@ import { EpochIntentSDK } from '@epoch-protocol/epoch-intents-sdk';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { sepolia } from 'viem/chains';
 
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import { findRelaySource, relayServesChain } from 'lib/evm-relay/source';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
@@ -26,8 +27,13 @@ let signingCache: SdkCache | null = null;
 // relay entry (a new document) builds a new SDK.
 let relayCache: (SdkCache & { relayChain: RelayChainConfig }) | null = null;
 
-async function buildSdk(address: `0x${string}`, apiBaseUrl: string, chainOverride?: number): Promise<EpochIntentSDK> {
-  const walletClient = await buildEpochWalletClient(address, { chainOverride });
+async function buildSdk(
+  address: `0x${string}`,
+  apiBaseUrl: string,
+  chainOverride?: number,
+  relayHooks?: RelaySendHooks
+): Promise<EpochIntentSDK> {
+  const walletClient = await buildEpochWalletClient(address, { chainOverride, relayHooks });
   return new EpochIntentSDK({ apiBaseUrl, walletClient });
 }
 
@@ -46,18 +52,23 @@ async function buildSdk(address: `0x${string}`, apiBaseUrl: string, chainOverrid
  *
  * When `account` is the relay address of an account of this wallet (and the flow is not `forMidenFlow`), no external
  * wallet takes part: the SDK sends through the relay provider on `chainId` (`buildEpochWalletClient`), and it is cached
- * under its own key. It is null when the relay does not serve `chainId`.
+ * under its own key. It is null when the relay does not serve `chainId`. `relayHooks` (a relay source only) go to each
+ * relay send of that SDK, for example the fee of each send in `deduct` mode; an SDK with hooks is built for the call
+ * and is not cached.
  */
 export async function getEpochSdk(opts?: {
   forMidenFlow?: boolean;
   chainId?: number;
   allocatorUrl?: string;
   account?: `0x${string}`;
+  relayHooks?: RelaySendHooks;
 }): Promise<EpochIntentSDK | null> {
   if (opts?.account !== undefined && !opts.forMidenFlow) {
     await initBridgeConfig();
     const relay = findRelaySource(opts.account);
-    if (relay !== null) return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl);
+    if (relay !== null) {
+      return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl, opts.relayHooks);
+    }
   }
   const { address } = await getEvmConnection();
   if (!address) {
@@ -85,15 +96,20 @@ export async function getEpochSdk(opts?: {
   return sdk;
 }
 
-/** The SDK of the relay address `address` on `chainId`, or null when the relay does not serve that chain. */
+/**
+ * The SDK of the relay address `address` on `chainId`, or null when the relay does not serve that chain. With
+ * `relayHooks`, a new SDK whose relay sends use them, which the cache does not keep.
+ */
 async function getRelaySdk(
   address: `0x${string}`,
   chainId: number,
-  allocatorUrl: string | undefined
+  allocatorUrl: string | undefined,
+  relayHooks: RelaySendHooks | undefined
 ): Promise<EpochIntentSDK | null> {
   const relayChain = getRelayChain(chainId);
   if (relayChain === null || !relayServesChain(chainId)) return null;
   const apiBaseUrl = allocatorUrl ?? getEpochAllocatorUrl();
+  if (relayHooks !== undefined) return buildSdk(address, apiBaseUrl, chainId, relayHooks);
   const cached = relayCache;
   if (
     cached?.address === address &&

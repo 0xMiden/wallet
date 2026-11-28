@@ -12,6 +12,7 @@ import {
 } from 'lib/bridge/operation';
 import { openRelayJobError } from 'lib/evm-relay/errors';
 import { type OpenRelayJobWatch, watchOpenRelayJobs } from 'lib/evm-relay/open-jobs';
+import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import { registerPendingBridgeIn, resolveBridgeInNoteId } from 'lib/miden/activity/bridge-in';
 import type { IBridgedReceiveExtraInputs, IEpochLockedDeposit, ITransaction } from 'lib/miden/db/types';
@@ -72,9 +73,17 @@ interface MidenExecuteOpts {
   createMidenP2IDENote?: SolveIntentParams['createMidenP2IDENote'];
 }
 
+interface EvmExecuteOpts {
+  /**
+   * A relay source in `deduct` gas mode: the reviewed fee of each relay send (the Epoch SDK sends `approve`, then the
+   * deposit, as two relays). Without it, a relay that asks for a fee refuses the send before any signature.
+   */
+  relayFeeFor?: RelaySendFee;
+}
+
 interface EpochActions {
   quoteEVMToMiden(params: EVMToMidenIntentParams, sponsorAddress: string): Promise<void>;
-  executeEVMToMiden(bridgeReceiveTxId?: string): Promise<void>;
+  executeEVMToMiden(bridgeReceiveTxId?: string, opts?: EvmExecuteOpts): Promise<void>;
   quoteMidenToEVM(params: CrossChainIntentParams, sponsorAddress: string): Promise<void>;
   executeMidenToEVM(opts?: MidenExecuteOpts): Promise<void>;
   poll(): Promise<void>;
@@ -201,6 +210,12 @@ function relaySdkAccount(connection: EvmConnection, sourceAddress: string): { ac
   return { account: sourceAddress, chainId: connection.chainId };
 }
 
+/** The relay hooks of a relay source's SDK: the fee of each send in `deduct` mode. Empty for an external wallet. */
+function relaySdkHooks(connection: EvmConnection, feeFor: RelaySendFee | undefined): { relayHooks?: RelaySendHooks } {
+  if (!connection.isRelay || feeFor === undefined) return {};
+  return { relayHooks: { feeFor } };
+}
+
 /**
  * The relay job that a relay send of this attempt left open (`RelayUnknownOutcomeError`, `RelayStillPendingError`), or
  * undefined. The cause chain of `err` is read first. The Epoch SDK gives a send error back as a new error with the
@@ -289,7 +304,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
     }
   },
 
-  async executeEVMToMiden(bridgeReceiveTxId) {
+  async executeEVMToMiden(bridgeReceiveTxId, opts) {
     const row = bridgeReceiveTxId ? await Repo.transactions.get(bridgeReceiveTxId) : undefined;
     if (bridgeReceiveTxId !== undefined && (!bridgeReceiveTxId.trim() || !row)) return;
     const tagged = row !== undefined && hasBridgeOperation(row);
@@ -369,7 +384,8 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const sdk = await getEpochSdk({
         chainId: sourceChainId,
         allocatorUrl,
-        ...relaySdkAccount(connection, reviewedSource)
+        ...relaySdkAccount(connection, reviewedSource),
+        ...relaySdkHooks(connection, opts?.relayFeeFor)
       });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
       const assertOwnedCurrent = async () => {
