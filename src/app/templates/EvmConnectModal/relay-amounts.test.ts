@@ -26,8 +26,15 @@ const input = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
   epochReceive: null,
   epochSend: null,
   loadingText: 'loading',
+  relayReserve: { agglayer: 0n, epoch: 0n, usdcx: 0n },
+  relayReserveUnavailable: false,
   ...overrides
 });
+
+/** `deduct` mode: the reserve of each route (Epoch keeps two relays of an ERC-20). */
+const RESERVE = 10n ** 16n;
+const deduct = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
+  input({ relayReserve: { agglayer: RESERVE, epoch: 2n * RESERVE, usdcx: RESERVE }, ...overrides });
 
 describe('relayRouteView: the typed amount is what the user sends', () => {
   it('sends and receives the typed amount on Agglayer, with no fee', () => {
@@ -141,6 +148,99 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
     expect(relayRouteView('usdcx', input({ typedUnits: null, typedText: '', circleExecutor: true })).fee).toEqual({
       kind: 'rate',
       text: '–'
+    });
+  });
+});
+
+describe('relayRouteView: the relay fee reserve of deduct mode', () => {
+  it('bridges the typed amount less the reserve on Agglayer, and shows the reserve as the fee', () => {
+    expect(relayRouteView('agglayer', deduct())).toEqual({
+      sendUnits: ONE,
+      received: { amount: ONE - RESERVE, decimals: 18 },
+      fee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } },
+      feeShare: Number(RESERVE) / Number(ONE),
+      noFit: false
+    });
+  });
+
+  it('shows one fee on the executor route: the Circle fee plus the reserve', () => {
+    const view = relayRouteView(
+      'usdcx',
+      deduct({
+        typedUnits: 1_500_000n,
+        typedText: '1.5',
+        sourceDecimals: 6,
+        circleExecutor: true,
+        circleFee: 20_000n,
+        relayReserve: { agglayer: 50_000n, epoch: 100_000n, usdcx: 50_000n }
+      })
+    );
+
+    // The burn is 1.45 less the Circle fee: 1.43.
+    expect(view.received).toEqual({ amount: 1_430_000n, decimals: 6 });
+    expect(view.fee).toEqual({ kind: 'amount', value: { amount: 70_000n, decimals: 6 } });
+    expect(view.feeShare).toBeCloseTo(70_000 / 1_500_000);
+  });
+
+  it('shows the reserve as the fee of a direct xReserve deposit', () => {
+    const view = relayRouteView(
+      'usdcx',
+      deduct({
+        typedUnits: 1_500_000n,
+        typedText: '1.5',
+        sourceDecimals: 6,
+        relayReserve: { agglayer: 50_000n, epoch: 100_000n, usdcx: 50_000n }
+      })
+    );
+
+    expect(view.received).toEqual({ amount: 1_450_000n, decimals: 6 });
+    expect(view.fee).toEqual({ kind: 'amount', value: { amount: 50_000n, decimals: 6 } });
+  });
+
+  it('takes the Epoch fee and the reserve as one fee: the typed amount less what arrives', () => {
+    // The search ran for 1 POL less two reserves; 0.97 POL arrives.
+    const receive = ONE - 3n * RESERVE;
+    const view = relayRouteView('epoch', deduct({ epochReceive: { units: receive, decimals: 18 } }));
+
+    expect(view.sendUnits).toBe(ONE);
+    expect(view.fee).toEqual({ kind: 'amount', value: { amount: 3n * RESERVE, decimals: 18 } });
+  });
+
+  it('has no fit when the reserve takes all of the typed amount', () => {
+    const view = relayRouteView('agglayer', deduct({ typedUnits: RESERVE, typedText: '0.01' }));
+
+    expect(view).toMatchObject({ sendUnits: null, received: undefined, noFit: true, fee: { kind: 'rate', text: '–' } });
+    expect(relayRouteView('epoch', deduct({ typedUnits: 2n * RESERVE })).noFit).toBe(true);
+  });
+
+  it('waits while the reserve is not known, and has no review', () => {
+    const view = relayRouteView('agglayer', input({ relayReserve: { agglayer: null, epoch: null, usdcx: null } }));
+
+    expect(view).toMatchObject({ sendUnits: null, noFit: false, fee: { kind: 'rate', text: 'loading' } });
+  });
+
+  it('does not wait when the reserve cannot be known', () => {
+    const view = relayRouteView(
+      'agglayer',
+      input({ relayReserve: { agglayer: null, epoch: null, usdcx: null }, relayReserveUnavailable: true })
+    );
+
+    expect(view).toMatchObject({ sendUnits: null, noFit: false, fee: { kind: 'rate', text: '–' } });
+  });
+
+  it('gives each route row its own reserve', () => {
+    const rows = relayRouteRows({
+      routes: ['agglayer', 'epoch'],
+      selected: 'agglayer',
+      chainId: 1,
+      amounts: deduct(),
+      nameOf: route => route,
+      arrivesInOf: route => `${route}-time`
+    });
+
+    expect(rows.find(row => row.id === 'agglayer')).toMatchObject({
+      received: { amount: ONE - RESERVE, decimals: 18 },
+      fee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } }
     });
   });
 });

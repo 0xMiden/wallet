@@ -11,7 +11,8 @@ import {
   deductFeeRecipient,
   relayFeeMicroUsd,
   relayFeeToken,
-  type RelayFeeTokenValue
+  type RelayFeeTokenValue,
+  relayMaxFeeUnits
 } from './guards';
 import {
   CHAIN,
@@ -286,6 +287,38 @@ describe('relayFeeMicroUsd', () => {
     ['a negative price', 1n, { decimals: 6, priceMicroUsd: -1n }]
   ])('refuses %s with a TypeError', (_name, amount, tokenValue) => {
     expect(() => relayFeeMicroUsd(amount, tokenValue)).toThrow(TypeError);
+  });
+});
+
+describe('relayMaxFeeUnits', () => {
+  it.each<[string, number, RelayFeeTokenValue, bigint]>([
+    ['USDC at 1 USD on an L2', 50_000, USDC_VALUE, 50_000n],
+    ['USDC at 1 USD on an L1', 500_000, USDC_VALUE, 500_000n],
+    ['a coin at 2,000 USD', 50_000, NATIVE_VALUE, 25_000_000_000_000n],
+    ['a token at 0.999 USD, rounded down', 50_000, { decimals: 6, priceMicroUsd: 999_000n }, 50_050n],
+    ['a limit that buys less than one base unit', 50_000, { decimals: 0, priceMicroUsd: 60_000n }, 0n],
+    ['a limit of 0', 0, USDC_VALUE, 0n]
+  ])('gives the highest fee of one batch for %s', (_name, maxFeeMicroUsd, tokenValue, units) => {
+    expect(relayMaxFeeUnits({ maxFeeMicroUsd }, tokenValue)).toBe(units);
+  });
+
+  it('gives a fee that the fee limit accepts, and one base unit more is above it', () => {
+    const tokenValue: RelayFeeTokenValue = { decimals: 6, priceMicroUsd: 999_000n };
+    const units = relayMaxFeeUnits(CHAIN, tokenValue);
+    expect(() => assertFeeWithinCap(CHAIN, units, tokenValue)).not.toThrow();
+    expect(() => assertFeeWithinCap(CHAIN, units + 1n, tokenValue)).toThrow(RelayRefusedError);
+  });
+
+  it.each<[string, number, RelayFeeTokenValue]>([
+    ['negative decimals', 50_000, { decimals: -1, priceMicroUsd: 1n }],
+    ['decimals that are not an integer', 50_000, { decimals: 6.5, priceMicroUsd: 1n }],
+    ['decimals above 36', 50_000, { decimals: 37, priceMicroUsd: 1n }],
+    ['a price of 0', 50_000, { decimals: 6, priceMicroUsd: 0n }],
+    ['a negative price', 50_000, { decimals: 6, priceMicroUsd: -1n }],
+    ['a negative limit', -1, USDC_VALUE],
+    ['a limit that is not an integer', 0.5, USDC_VALUE]
+  ])('refuses %s with a TypeError', (_name, maxFeeMicroUsd, tokenValue) => {
+    expect(() => relayMaxFeeUnits({ maxFeeMicroUsd }, tokenValue)).toThrow(TypeError);
   });
 });
 

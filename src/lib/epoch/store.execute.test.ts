@@ -237,6 +237,27 @@ describe('a relay source', () => {
     expect(mockRegister).toHaveBeenCalledWith(RELAY, 'nonce-1', expect.anything());
   });
 
+  it('gives the relay fee of each send to the relay SDK in deduct mode, and none without it', async () => {
+    const relayFeeFor = jest.fn();
+    useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayQuote });
+    await useEpochStore.getState().executeEVMToMiden('row-1', { relayFeeFor });
+    expect(mockGetEpochSdk).toHaveBeenCalledWith(
+      expect.objectContaining({ account: RELAY, relayHooks: { feeFor: relayFeeFor } })
+    );
+
+    mockGetEpochSdk.mockClear();
+    useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayQuote });
+    await useEpochStore.getState().executeEVMToMiden('row-1');
+    expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+  });
+
+  it('gives no relay hooks to the SDK of an external wallet', async () => {
+    mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
+    useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+    await useEpochStore.getState().executeEVMToMiden('row-1', { relayFeeFor: jest.fn() });
+    expect(mockGetEpochSdk).toHaveBeenCalledWith({ chainId: 11155111, allocatorUrl: 'https://allocator.document' });
+  });
+
   it('reports a refused solve with no wallet request client', async () => {
     mockBuildIntent.mockResolvedValue({ taskTypeString: 'bridge', intentData: {}, error: 'refused' });
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayQuote });

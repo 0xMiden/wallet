@@ -85,7 +85,19 @@ describe('parsePendingRelayDeposit', () => {
     expect(parsePendingRelayDeposit(native, ACCOUNT)).toEqual(native);
   });
 
+  it('reads the fee reserve of a deduct deposit, and a reserve of 0', () => {
+    const reserved = deposit({ feeReserveBaseUnits: '100000' });
+    expect(parsePendingRelayDeposit(reserved, ACCOUNT)).toEqual(reserved);
+    const none = deposit({ feeReserveBaseUnits: '0' });
+    expect(parsePendingRelayDeposit(none, ACCOUNT)).toEqual(none);
+  });
+
   it.each<[string, Record<string, unknown>]>([
+    ['a fee reserve that is a number', { feeReserveBaseUnits: 100 }],
+    ['a fee reserve that is not base units', { feeReserveBaseUnits: '0.1' }],
+    ['a fee reserve with a leading zero', { feeReserveBaseUnits: '01' }],
+    ['a fee reserve equal to the amount', { feeReserveBaseUnits: '12500000' }],
+    ['a fee reserve above the amount', { feeReserveBaseUnits: '12500001' }],
     ['another account', { accountPublicKey: 'other' }],
     ['an empty id', { id: '' }],
     ['a long id', { id: 'x'.repeat(65) }],

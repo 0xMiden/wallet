@@ -7,6 +7,8 @@
  * - Circle's executor route: the burn is the amount less the fee that Circle quoted for it (`executorSendSplit`).
  * - Epoch: the allocator quotes in reverse, so the screen searches for the largest amount to receive whose deposit is
  *   not above the typed amount (`searchEpochSendQuote`). Its fee is the typed amount less what arrives.
+ * - In `deduct` gas mode each route first keeps the relay fee reserve out of the typed amount (`relay-fee-reserve.ts`):
+ *   it bridges the rest, and the fee that the screen shows is the route's fee plus the reserve, as one number.
  *
  * These are module functions, not code in the screen: each branch in the screen's body counts against the hooks lint
  * rule (see `EvmBridgeDepositScreen.tsx`).
@@ -21,6 +23,7 @@ import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types'
 import { rankRouteOptions } from './deposit-routes';
 import { NO_FEE_YET } from './near-deposit';
 import type { RelayRoute } from './relay-deposit-record';
+import { relayBridgeUnitsOf, type RelayReserves } from './relay-fee-reserve';
 
 /** The Epoch search that the screen keeps for one typed amount. */
 export interface EpochSendQuote {
@@ -52,6 +55,14 @@ export interface RelayAmountsInput {
   epochSend: EpochSendQuote | null;
   /** The text of a fee that a quote is still computing ("Loading"). */
   loadingText: string;
+  /**
+   * The relay fee reserve of each route in source base units (`relay-fee-reserve.ts`): 0 in `sponsor` mode, null while
+   * it is not known. A route bridges the typed amount less its reserve, and its fee is its own fee plus the reserve.
+   * The Epoch search and Circle's fee are for that bridged amount.
+   */
+  relayReserve: RelayReserves;
+  /** The reserve cannot be known now (no price of the token): the fee has no value, and nothing waits for one. */
+  relayReserveUnavailable: boolean;
 }
 
 /** What one route gives for the typed amount. */
@@ -84,25 +95,36 @@ export function epochReceiveOf(
   return { units: send.receiveUnits, decimals };
 }
 
-/** What arrives and the fee in source base units, or null while not known. */
+/**
+ * What arrives and the fee in source base units, or null while not known. The fee is the route's own fee plus the
+ * relay fee reserve: one number.
+ */
 function receivedAndFee(
   route: RelayRoute,
   input: RelayAmountsInput,
   typedUnits: bigint
 ): { received: DepositAmountValue; feeUnits: bigint } | null {
-  const oneToOne = { received: { amount: typedUnits, decimals: input.sourceDecimals }, feeUnits: 0n };
+  const reserve = input.relayReserve[route];
+  if (reserve === null) return null;
+  const bridgedUnits = relayBridgeUnitsOf(typedUnits, reserve);
+  if (bridgedUnits === null) return null;
+  const oneToOne = { received: { amount: bridgedUnits, decimals: input.sourceDecimals }, feeUnits: reserve };
   switch (route) {
     case 'agglayer':
       return oneToOne;
     case 'usdcx': {
       if (!input.circleExecutor) return oneToOne;
       if (input.circleFee === undefined) return null;
-      const split = executorSendSplit(typedUnits, input.circleFee);
+      const split = executorSendSplit(bridgedUnits, input.circleFee);
       return split === null
         ? null
-        : { received: { amount: split.burnUnits, decimals: input.sourceDecimals }, feeUnits: split.feeUnits };
+        : {
+            received: { amount: split.burnUnits, decimals: input.sourceDecimals },
+            feeUnits: split.feeUnits + reserve
+          };
     }
     case 'epoch': {
+      // The search ran for the bridged amount, so what the typed amount loses is the Epoch fee plus the reserve.
       const { epochReceive } = input;
       if (epochReceive === null) return null;
       const inSource = convertUnits(epochReceive.units, epochReceive.decimals, input.sourceDecimals, 'down');
@@ -114,23 +136,33 @@ function receivedAndFee(
   }
 }
 
-/** True for a 1:1 route, which takes no bridge fee: Agglayer, and a direct Circle xReserve deposit. */
+/**
+ * True for a 1:1 route with no relay fee, which takes no fee: Agglayer, and a direct Circle xReserve deposit, in
+ * `sponsor` mode.
+ */
 function takesNoFee(route: RelayRoute, input: RelayAmountsInput): boolean {
-  return route === 'agglayer' || (route === 'usdcx' && !input.circleExecutor);
+  const oneToOne = route === 'agglayer' || (route === 'usdcx' && !input.circleExecutor);
+  return oneToOne && input.relayReserve[route] === 0n;
 }
 
 /** True when the route has an answer for the typed amount that no deposit fits. */
 function noFitOf(route: RelayRoute, input: RelayAmountsInput): boolean {
   if (input.typedUnits === null) return false;
+  const reserve = input.relayReserve[route];
+  // The reserve is known, and it takes all of the typed amount.
+  if (reserve !== null && relayBridgeUnitsOf(input.typedUnits, reserve) === null) return true;
   switch (route) {
     case 'agglayer':
       return false;
-    case 'usdcx':
+    case 'usdcx': {
+      const bridgedUnits = reserve === null ? null : relayBridgeUnitsOf(input.typedUnits, reserve);
       return (
         input.circleExecutor &&
         input.circleFee !== undefined &&
-        executorSendSplit(input.typedUnits, input.circleFee) === null
+        bridgedUnits !== null &&
+        executorSendSplit(bridgedUnits, input.circleFee) === null
       );
+    }
     case 'epoch':
       return (
         input.epochSend !== null && input.epochSend.send === input.typedText && input.epochSend.receiveUnits === null
@@ -143,7 +175,7 @@ export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): Rel
   const noFit = noFitOf(route, input);
   const known = input.typedUnits === null ? null : receivedAndFee(route, input, input.typedUnits);
   if (known === null || input.typedUnits === null) {
-    const quoteFailed = route === 'usdcx' && input.circleQuoteFailed;
+    const quoteFailed = (route === 'usdcx' && input.circleQuoteFailed) || input.relayReserveUnavailable;
     const waiting = input.typedUnits !== null && !noFit && !quoteFailed;
     // With no amount the receipt shows the route's rate (the mock-up's `quote()`): "None" for a 1:1 route.
     const fee: DepositFee = takesNoFee(route, input)
