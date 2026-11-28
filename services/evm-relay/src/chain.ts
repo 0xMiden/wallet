@@ -82,6 +82,12 @@ export interface QuoteCall {
   relayer: Hex;
   /** The calldata of the self-call `execute(BatchedCall)`, with the fee call at its end. */
   data: Hex;
+  /**
+   * The account that runs the self-call of the batch. Absent: `evmAddress`. POST /v1/estimate sets the relayer, which
+   * holds the fee tokens and the native coin. The other reads of the batch (the code, the sequence) stay on
+   * `evmAddress`.
+   */
+  simulateAs?: Hex;
   feeToken: Hex;
   calibration: {
     address: Hex;
@@ -100,7 +106,7 @@ export interface QuoteState {
   delegated: boolean;
   baseFee: bigint;
   priorityFee: bigint;
-  /** The gas estimate of the unsigned batch as the address itself, or null when it reverts. */
+  /** The gas estimate of the unsigned batch as the address itself (or as `simulateAs`), or null when it reverts. */
   batchEstimate: bigint | null;
   /** The Calibur sequence for the next relay batch. */
   sequence: bigint;
@@ -441,12 +447,14 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const url = rpcUrlOf(env, chain.chainId);
     if (url === null) throw notConfigured();
     const { evmAddress, relayer, calibration } = call;
+    const batchAccount = call.simulateAs ?? evmAddress;
     const delegationCode = caliburDelegationCode(chain.calibur);
     const known = knownDecimals(chain, call.feeToken);
     // One batch. Each simulation puts the EIP-7702 delegation to the pinned Calibur on its account with a state
     // override, as the getSeq read of readRelay does: for an address that delegates already, it changes nothing. The
     // signed calibration batch with an authorization has no override: its authorization puts the delegation there, as
-    // the real transaction of an address that does not delegate yet does.
+    // the real transaction of an address that does not delegate yet does. Only the batch self-call runs as
+    // `batchAccount`; the code read and the sequence read are always of `evmAddress`.
     const outcomes = await sendBatch(
       fetcher,
       url,
@@ -454,7 +462,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         getCode(evmAddress),
         FEE_HISTORY,
         PRIORITY_FEE,
-        selfEstimate(evmAddress, call.data, delegationCode),
+        selfEstimate(batchAccount, call.data, delegationCode),
         selfEstimate(calibration.address, calibration.selfData, delegationCode),
         {
           method: 'eth_estimateGas',

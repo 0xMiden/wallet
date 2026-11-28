@@ -10,7 +10,14 @@ import type { RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
 import { lowerAddress } from './parse';
-import type { RelayAccount, RelayFeeQuoteProof, RelayJob, RelayQuote, RelayService } from './types';
+import type {
+  RelayAccount,
+  RelayFeeEstimate,
+  RelayFeeQuoteProof,
+  RelayJob,
+  RelayQuote,
+  RelayService
+} from './types';
 
 function sameHex(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
@@ -151,14 +158,43 @@ export function assertRelayQuoteMatches(
   tokenValue: RelayFeeTokenValue,
   nowSeconds: number
 ): void {
+  assertFeeTermsMatch(quote, chain, feeToken, tokenValue, 'quote');
+  if (quote.validUntil <= nowSeconds) throw new RelayRefusedError('quote-expired');
+}
+
+/**
+ * Throws unless the wallet may show the estimate to the user and hold back its fee. The rules are the ones of
+ * `assertRelayQuoteMatches` without the expiry, which an estimate does not have:
+ * - `RelayMismatchError` when the estimate is for another chain, the recipient is not `configuredFeeRecipient` of the
+ *   chain, or the token is not the asked `feeToken`;
+ * - `RelayRefusedError` (`fee-not-accepted`) when the fee is 0, or its USD value (from `tokenValue`) is above the fee
+ *   limit of the chain.
+ * A `feeToken` that is not an address, or a `tokenValue` that is not valid, is a `TypeError`.
+ */
+export function assertRelayEstimateMatches(
+  estimate: RelayFeeEstimate,
+  chain: RelayChainConfig,
+  feeToken: Address,
+  tokenValue: RelayFeeTokenValue
+): void {
+  assertFeeTermsMatch(estimate, chain, feeToken, tokenValue, 'estimate');
+}
+
+/** The checks that a quote and an estimate share. `what` names the answer in the error message. */
+function assertFeeTermsMatch(
+  terms: RelayFeeEstimate,
+  chain: RelayChainConfig,
+  feeToken: Address,
+  tokenValue: RelayFeeTokenValue,
+  what: 'quote' | 'estimate'
+): void {
   const token = relayFeeToken(feeToken);
-  if (quote.chainId !== chain.chainId) throw new RelayMismatchError('relay: the quote is for another chain');
-  if (!sameHex(quote.recipient, configuredFeeRecipient(chain))) {
+  if (terms.chainId !== chain.chainId) throw new RelayMismatchError(`relay: the ${what} is for another chain`);
+  if (!sameHex(terms.recipient, configuredFeeRecipient(chain))) {
     throw new RelayMismatchError('relay: the fee recipient is not the configured fee recipient');
   }
-  if (!sameHex(quote.token, token)) throw new RelayMismatchError('relay: the quote is for another fee token');
-  assertFeeWithinCap(chain, quote.fee, tokenValue);
-  if (quote.validUntil <= nowSeconds) throw new RelayRefusedError('quote-expired');
+  if (!sameHex(terms.token, token)) throw new RelayMismatchError(`relay: the ${what} is for another fee token`);
+  assertFeeWithinCap(chain, terms.fee, tokenValue);
 }
 
 /** Throws `RelayMismatchError` unless the job id is the EIP-712 digest that the wallet computed for the batch. */

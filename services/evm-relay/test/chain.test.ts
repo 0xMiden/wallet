@@ -75,8 +75,10 @@ class FakeNode {
   /** The raw `getSeq` result, in place of the encoded sequence 9, when it is not null. */
   sequenceResult: Hex | null = null;
   sendError: RpcError | null = null;
-  /** The error of the estimate of the quote batch (from ADDRESS to ADDRESS), when it is not null. */
+  /** The error of the estimate of the quote batch (from `selfEstimateAccount` to itself), when it is not null. */
   selfEstimateError: RpcError | null = null;
+  /** The account whose self-call estimate answers `selfEstimateError`. */
+  selfEstimateAccount: Hex = ADDRESS;
   /** The `decimals()` answer of a token: a number, or an error. */
   decimals: number | RpcError = 6;
   /** The `eth_getTransactionReceipt` result of each hash. A missing hash answers null. */
@@ -108,7 +110,8 @@ class FakeNode {
         return { jsonrpc: '2.0', id, result: { oldestBlock: '0x10', baseFeePerGas: ['0x3b9aca00', '0x77359400'] } };
       case 'eth_estimateGas': {
         const [transaction] = call.params;
-        const self = isRecord(transaction) && transaction.from === ADDRESS && transaction.to === ADDRESS;
+        const account = this.selfEstimateAccount;
+        const self = isRecord(transaction) && transaction.from === account && transaction.to === account;
         const error = self && this.selfEstimateError !== null ? this.selfEstimateError : this.estimateError;
         return error === null ? { jsonrpc: '2.0', id, result: '0x30d40' } : { jsonrpc: '2.0', id, error };
       }
@@ -546,6 +549,41 @@ describe('createRpcReader quote read', () => {
     const state = await setup(node).reader.readQuote(chainOf(), quoteCall);
     expect(state.batchEstimate).toBeNull();
     expect(state.calibration.self).toBe(200_000n);
+  });
+
+  it('runs only the batch self-call as `simulateAs`, and reads the code and the sequence of the address', async () => {
+    const node = new FakeNode();
+    // The batch reverts as the address (no funds there yet), and not as the relayer.
+    node.selfEstimateError = { code: 3, message: 'execution reverted' };
+    const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, simulateAs: RELAYER });
+    expect(state.batchEstimate).toBe(200_000n);
+    expect(state.delegated).toBe(true);
+    const [batch] = node.batches;
+    expect(batch).toHaveLength(9);
+    expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
+    expect(batch?.[3]).toEqual({
+      method: 'eth_estimateGas',
+      params: [{ from: RELAYER, to: RELAYER, data: DATA, value: '0x0' }, 'latest', { [RELAYER]: { code: DELEGATION } }]
+    });
+    expect(batch?.[7]).toEqual({
+      method: 'eth_call',
+      params: [
+        {
+          to: ADDRESS,
+          data: encodeFunctionData({ abi: CALIBUR_ABI, functionName: 'getSeq', args: [RELAY_NONCE_KEY] })
+        },
+        'latest',
+        { [ADDRESS]: { code: DELEGATION } }
+      ]
+    });
+  });
+
+  it('reads a revert of the batch as the relayer as a null estimate', async () => {
+    const node = new FakeNode();
+    node.selfEstimateAccount = RELAYER;
+    node.selfEstimateError = { code: 3, message: 'execution reverted' };
+    const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, simulateAs: RELAYER });
+    expect(state.batchEstimate).toBeNull();
   });
 
   it('maps a revert of the calibration batch to ChainIntegrityError', async () => {

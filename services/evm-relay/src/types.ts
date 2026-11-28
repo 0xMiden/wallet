@@ -36,7 +36,7 @@ export type ErrorCode =
  * The chains that have this secret are the chains that the Worker serves (`servedChainIds` in config.ts).
  */
 export interface Env {
-  /** Per caller IP, on GET /v1/chains, GET /v1/account, POST /v1/quote and GET /v1/relay/{id}. */
+  /** Per caller IP, on GET /v1/chains, GET /v1/account, POST /v1/quote, POST /v1/estimate and GET /v1/relay/{id}. */
   READ_RATE_LIMIT?: RateLimit;
   /** Per caller IP and per address, on POST /v1/relay. */
   RELAY_RATE_LIMIT?: RateLimit;
@@ -131,3 +131,9 @@ export interface QuoteResponse {
   /** The relayer's signature of the quote terms. */
   signature: Hex;
 }
+
+/**
+ * The fee estimate from `POST /v1/estimate`: the fields of a quote with no sequence, no expiry and no signature. The
+ * Worker never signs an estimate, so `POST /v1/relay` cannot take it.
+ */
+export type EstimateResponse = Pick<QuoteResponse, 'chainId' | 'token' | 'recipient' | 'fee' | 'gas'>;
