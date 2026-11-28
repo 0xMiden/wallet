@@ -3510,7 +3510,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const relaySendUnits = relayView.sendUnits;
   const relaySent = unitsValue(relaySendUnits, sourceDecimals);
   const relayReceived = relayView.received;
-  const relayFee = relayView.fee;
+  // Two rows: the fee of the route, and the relay fee (`deduct` gas mode only; undefined in `sponsor` mode).
+  const relayBridgeFee = relayView.bridgeFee;
+  const relayGasFee = relayView.relayFee;
   const relayFeeShare = relayView.feeShare;
   const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
   const relayReceivedUsd = amountValueUsd(relayReceived, depositPrice.priceUsd);
@@ -3991,8 +3993,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   })();
 
   const relayBody = ((): React.ReactNode => {
-    // `deduct` mode: the relayer takes its gas out of the deposit, as part of the one fee on screen.
-    const networkGas = gasMode === 'deduct' ? t('depositFlowRelayGasIncluded') : undefined;
     switch (relayStep) {
       case 'restoring':
         return (
@@ -4013,7 +4013,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             network={relayNetwork}
             onSelectToken={handleOpenTokenDrawer}
             // Every relay route takes its fee out of the amount sent, so the fee reads with a minus sign.
-            bridgeFee={relayFee}
+            bridgeFee={relayBridgeFee}
+            // `deduct` mode: the relayer takes its gas out of the deposit, and the gas row shows that relay fee.
+            relayFee={relayGasFee}
             routeName={routeNameOf(relayRoute)}
             routeCount={sheetRouteOptions.length}
             onChangeRoute={() => setRouteSheetOpen(true)}
@@ -4021,7 +4023,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             arrivesIn={relayRoute === 'usdcx' ? undefined : arrivesInOf(relayRoute, sourceChainId)}
             received={relayReceived}
             receivedUsd={relayReceivedUsd}
-            networkGas={networkGas}
             depositCapUsd={capVerdict.state === 'exceeded' ? capVerdict.capUsd : undefined}
             depositCapUnpriced={capVerdict.state === 'unpriced' ? capHoldError?.text : undefined}
             notice={
@@ -4045,11 +4046,11 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             amount={relaySent ?? ZERO_AMOUNT}
             sourceToken={relaySourceToken}
             network={relayNetwork}
-            bridgeFee={relayFee}
+            bridgeFee={relayBridgeFee}
+            relayFee={relayGasFee}
             routeName={routeNameOf(relayRoute)}
             arrivesIn={arrivesInOf(relayRoute, sourceChainId)}
             feeShare={relayFeeShare}
-            networkGas={networkGas}
             onConfirm={handleRelaySlide}
             confirmDisabled={relaySendUnits === null || !canConfirmRoute}
             confirmResetKey={slideResetKey}

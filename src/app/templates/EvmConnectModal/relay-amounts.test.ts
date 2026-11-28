@@ -42,6 +42,8 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
       sendUnits: ONE,
       received: { amount: ONE, decimals: 18 },
       fee: { kind: 'none' },
+      bridgeFee: { kind: 'none' },
+      relayFee: undefined,
       feeShare: 0,
       noFit: false
     });
@@ -137,6 +139,8 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
       sendUnits: null,
       received: undefined,
       fee: { kind: 'none' },
+      bridgeFee: { kind: 'none' },
+      relayFee: undefined,
       feeShare: undefined,
       noFit: false
     });
@@ -153,14 +157,34 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
 });
 
 describe('relayRouteView: the relay fee reserve of deduct mode', () => {
-  it('bridges the typed amount less the reserve on Agglayer, and shows the reserve as the fee', () => {
+  it('bridges the typed amount less the reserve on Agglayer, and shows the reserve as the relay fee', () => {
     expect(relayRouteView('agglayer', deduct())).toEqual({
       sendUnits: ONE,
       received: { amount: ONE - RESERVE, decimals: 18 },
       fee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } },
+      // Agglayer has no fee of its own: the one fee is the relay fee.
+      bridgeFee: { kind: 'none' },
+      relayFee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } },
       feeShare: Number(RESERVE) / Number(ONE),
       noFit: false
     });
+  });
+
+  it('gives the relay fee its own value while the numbers of the route are not known', () => {
+    // No typed amount: the reserve is known, the fee of the Epoch route is not.
+    const idle = relayRouteView('epoch', deduct({ typedUnits: null, typedText: '' }));
+    expect(idle.relayFee).toEqual({ kind: 'amount', value: { amount: 2n * RESERVE, decimals: 18 } });
+    expect(idle.bridgeFee).toEqual({ kind: 'rate', text: '–' });
+    // The reserve is not known yet: the relay fee row waits, and a 1:1 route still has no fee of its own.
+    const loading = relayRouteView('agglayer', input({ relayReserve: { agglayer: null, epoch: null, usdcx: null } }));
+    expect(loading.relayFee).toEqual({ kind: 'rate', text: 'loading' });
+    expect(loading.bridgeFee).toEqual({ kind: 'none' });
+    // No price of the token: the relay fee has no value, and nothing waits for one.
+    const unavailable = relayRouteView(
+      'agglayer',
+      input({ relayReserve: { agglayer: null, epoch: null, usdcx: null }, relayReserveUnavailable: true })
+    );
+    expect(unavailable.relayFee).toEqual({ kind: 'rate', text: '–' });
   });
 
   it('shows one fee on the executor route: the Circle fee plus the reserve', () => {
@@ -179,6 +203,9 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
     // The burn is 1.45 less the Circle fee: 1.43.
     expect(view.received).toEqual({ amount: 1_430_000n, decimals: 6 });
     expect(view.fee).toEqual({ kind: 'amount', value: { amount: 70_000n, decimals: 6 } });
+    // The two rows: Circle's fee, and the relay fee reserve.
+    expect(view.bridgeFee).toEqual({ kind: 'amount', value: { amount: 20_000n, decimals: 6 } });
+    expect(view.relayFee).toEqual({ kind: 'amount', value: { amount: 50_000n, decimals: 6 } });
     expect(view.feeShare).toBeCloseTo(70_000 / 1_500_000);
   });
 

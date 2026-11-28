@@ -779,11 +779,12 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       mockReservePerRelay = RESERVE;
     });
 
-    it('shows one fee, the Circle fee plus the relay fee reserve, and records the reserve', async () => {
+    it('shows the Circle fee and the relay fee reserve in two rows, and records the reserve', async () => {
       await renderRelay();
       await typeAmount('1.5');
 
-      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.07 USDC');
+      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.02 USDC');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.05 USDC');
       expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.43 USDCx');
       await toAddress();
       expect(mockPending[0]).toEqual(

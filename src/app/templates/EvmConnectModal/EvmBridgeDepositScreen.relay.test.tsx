@@ -1044,13 +1044,16 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
     mockReservePerRelay = RESERVE;
   });
 
-  it('offers the relay route and shows one fee: the route fee plus the relay fee reserve', async () => {
+  it('offers the relay route and shows two fee rows: the fee of the route, and the relay fee reserve', async () => {
     await renderRelay();
     await typeAmount('1.5');
 
-    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.01 ETH');
+    // Agglayer has no fee of its own, so the bridge fee row says none and the relay fee has its own row.
+    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
+    expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('depositFlowRelayFee');
+    expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.01 ETH');
+    expect(screen.queryByTestId('deposit-receipt-gas')).not.toBeInTheDocument();
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.49 ETH');
-    expect(screen.getByTestId('deposit-receipt-gas')).toHaveTextContent('depositFlowRelayGasIncluded');
     expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
     await toAddress();
 
@@ -1147,8 +1150,10 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       '1503000',
       '1501500'
     ]);
-    // One fee: the Epoch fee and the reserve, 1.505 less the 1.5015 that arrives.
-    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.0035 USDC');
+    // Two rows: the Epoch fee (0.0015), and the reserve of two relays (0.002). 1.505 less both is the 1.5015 that
+    // arrives.
+    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.0015 USDC');
+    expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.002 USDC');
     await toAddress();
     expect(mockPending[0]).toEqual(
       expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: (2n * reserve).toString(), amount: '1.505' })
@@ -1175,7 +1180,7 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       await renderRelay();
       await typeAmount('1.5');
 
-      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.004 ETH');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.004 ETH');
       expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.496 ETH');
       // One estimate of the native deposit, built with one base unit, from the relay address.
       expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
@@ -1196,7 +1201,7 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       await renderRelay();
       await typeAmount('1.5');
 
-      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.01 ETH');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.01 ETH');
       expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.49 ETH');
       expect(screen.queryByTestId('deposit-quote-failed')).not.toBeInTheDocument();
       expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();

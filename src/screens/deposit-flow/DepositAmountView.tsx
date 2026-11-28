@@ -70,6 +70,11 @@ export interface DepositAmountViewProps {
    * routes' value.
    */
   networkGas?: string;
+  /**
+   * The relay fee, when the relayer takes its gas out of the deposit. The gas row then reads "Relay fee" with this
+   * value, in the source token, in the place of `networkGas`.
+   */
+  relayFee?: DepositFee;
   /** What arrives, in `receivedToken` units. Omit while there is no quote: the total reads 0.00. */
   received?: DepositAmountValue;
   /** `received` in USD. */
@@ -112,6 +117,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   onChangeRoute,
   arrivesIn,
   networkGas,
+  relayFee,
   received,
   receivedUsd,
   depositCapUsd,
@@ -226,10 +232,19 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
               <b className={s.RC3_VALUE}>{arrivesIn}</b>
             </div>
           )}
-          <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-gas">
-            <span className={s.ROW_LABEL}>{t('depositFlowNetworkGas')}</span>
-            <b className={s.RC3_VALUE}>{networkGas ?? t('depositFlowPaidByBread')}</b>
-          </div>
+          {relayFee === undefined ? (
+            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-gas">
+              <span className={s.ROW_LABEL}>{t('depositFlowNetworkGas')}</span>
+              <b className={s.RC3_VALUE}>{networkGas ?? t('depositFlowPaidByBread')}</b>
+            </div>
+          ) : (
+            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-relay-fee">
+              <span className={s.ROW_LABEL}>{t('depositFlowRelayFee')}</span>
+              <b className={s.RC3_VALUE}>
+                <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
+              </b>
+            </div>
+          )}
           <div className={cn(s.TOT, ext && s.TOT_EXT)} data-testid="deposit-receipt-total">
             <span className={s.TOT_LABEL}>{t('depositFlowYouReceive')}</span>
             <b className={s.TOT_VALUE}>

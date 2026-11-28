@@ -10912,7 +10912,7 @@
     "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
   },
   "depositFlowRelayFeeTokenNotAccepted": {
-    "message": "Relay, ücretini bu token ile almadığından hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
+    "message": "Relay, ücretini bu token üzerinden almadığından hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
     "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
   },
   "depositFlowRelayGasIncluded": {

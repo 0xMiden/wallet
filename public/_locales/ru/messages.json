@@ -10914,7 +10914,7 @@
     "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
   },
   "depositFlowRelayFeeTokenNotAccepted": {
-    "message": "Релей не взимает комиссию в этом токене, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе депозита.",
+    "message": "Релей не взимает комиссию в этом токене, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе хранения.",
     "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
   },
   "depositFlowRelayGasIncluded": {

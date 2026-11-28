@@ -10910,7 +10910,7 @@
     "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
   },
   "depositFlowRelayFeeTokenNotAccepted": {
-    "message": "중개자는 이 토큰으로 수수료를 받지 않으므로, 아무것도 전송되지 않았습니다. 귀하의 자금은 여전히 입금 주소에 있습니다.",
+    "message": "중개자는 이 토큰으로 수수료를 받지 않으므로, 아무것도 전송되지 않았습니다. 귀하의 자금은 여전히 입금 주소에 남아 있습니다.",
     "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
   },
   "depositFlowRelayGasIncluded": {

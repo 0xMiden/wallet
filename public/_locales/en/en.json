@@ -2369,6 +2369,7 @@
   "depositFlowRelayFeeAboveReserve": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later.",
   "depositFlowRelayFeeTokenNotAccepted": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address.",
   "depositFlowRelayGasIncluded": "Included in fee",
+  "depositFlowRelayFee": "Relay fee",
   "depositFlowTokenGroupInBread": "Deposit in Bread",
   "depositFlowTokenGroupPortal": "On the bridge portal",
   "depositFlowTokenGroupNotYet": "Not available yet",
