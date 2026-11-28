@@ -8,7 +8,8 @@
  * - Epoch: the allocator quotes in reverse, so the screen searches for the largest amount to receive whose deposit is
  *   not above the typed amount (`searchEpochSendQuote`). Its fee is the typed amount less what arrives.
  * - In `deduct` gas mode each route first keeps the relay fee reserve out of the typed amount (`relay-fee-reserve.ts`):
- *   it bridges the rest, and the fee that the screen shows is the route's fee plus the reserve, as one number.
+ *   it bridges the rest. The receipt and the review show two rows: the fee of the route ("Bridge fee") and the reserve
+ *   ("Relay fee"). The route sheet has one fee for each route: the sum.
  *
  * These are module functions, not code in the screen: each branch in the screen's body counts against the hooks lint
  * rule (see `EvmBridgeDepositScreen.tsx`).
@@ -73,9 +74,16 @@ export interface RelayRouteView {
   sendUnits: bigint | null;
   /** What arrives, or undefined while it is not known. */
   received: DepositAmountValue | undefined;
-  /** The bridge fee, taken out of the amount sent. */
+  /** Every fee as one number, taken out of the amount sent: the fee of the route plus the relay fee. */
   fee: DepositFee;
-  /** The fee as a share of the amount sent, for the review's high-fee notice. */
+  /** The fee of the route alone (Epoch's fee, Circle's fee, or none): `fee` without the relay fee. */
+  bridgeFee: DepositFee;
+  /**
+   * The relay fee alone (the reserve of the route in `deduct` gas mode), for its own row. Undefined in `sponsor` mode:
+   * the relayer pays the gas, and the row says so.
+   */
+  relayFee: DepositFee | undefined;
+  /** Every fee as a share of the amount sent, for the review's high-fee notice. */
   feeShare: number | undefined;
   /** No quote fits the typed amount: the fee takes all of it, or no Epoch quote fits in three tries. */
   noFit: boolean;
@@ -143,8 +151,29 @@ function receivedAndFee(
  * `sponsor` mode.
  */
 function takesNoFee(route: RelayRoute, input: RelayAmountsInput): boolean {
-  const oneToOne = route === 'agglayer' || (route === 'usdcx' && !input.circleExecutor);
-  return oneToOne && input.relayReserve[route] === 0n;
+  return isOneToOne(route, input) && input.relayReserve[route] === 0n;
+}
+
+/** True for a route that has no fee of its own: Agglayer, and a direct Circle xReserve deposit. */
+function isOneToOne(route: RelayRoute, input: RelayAmountsInput): boolean {
+  return route === 'agglayer' || (route === 'usdcx' && !input.circleExecutor);
+}
+
+/** A fee of `units` source base units, or "None" for 0. */
+function feeOfUnits(units: bigint, decimals: number): DepositFee {
+  return units > 0n ? { kind: 'amount', value: { amount: units, decimals } } : { kind: 'none' };
+}
+
+/**
+ * The relay fee of the route for its own row: the reserve in `deduct` gas mode, a text while the reserve is not known,
+ * and undefined in `sponsor` mode (a reserve of 0).
+ */
+function relayFeeOf(route: RelayRoute, input: RelayAmountsInput): DepositFee | undefined {
+  const reserve = input.relayReserve[route];
+  if (reserve === null) {
+    return { kind: 'rate', text: input.relayReserveUnavailable ? NO_FEE_YET : input.loadingText };
+  }
+  return reserve === 0n ? undefined : feeOfUnits(reserve, input.sourceDecimals);
 }
 
 /** True when the route has an answer for the typed amount that no deposit fits. */
@@ -175,25 +204,28 @@ function noFitOf(route: RelayRoute, input: RelayAmountsInput): boolean {
 /** The numbers of one route for the typed amount. */
 export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): RelayRouteView {
   const noFit = noFitOf(route, input);
+  const relayFee = relayFeeOf(route, input);
   const known = input.typedUnits === null ? null : receivedAndFee(route, input, input.typedUnits);
   if (known === null || input.typedUnits === null) {
     const quoteFailed = (route === 'usdcx' && input.circleQuoteFailed) || input.relayReserveUnavailable;
     const waiting = input.typedUnits !== null && !noFit && !quoteFailed;
     // With no amount the receipt shows the route's rate (the mock-up's `quote()`): "None" for a 1:1 route.
-    const fee: DepositFee = takesNoFee(route, input)
-      ? { kind: 'none' }
-      : { kind: 'rate', text: waiting ? input.loadingText : NO_FEE_YET };
-    return { sendUnits: null, received: undefined, fee, feeShare: undefined, noFit };
+    const notKnown: DepositFee = { kind: 'rate', text: waiting ? input.loadingText : NO_FEE_YET };
+    const fee: DepositFee = takesNoFee(route, input) ? { kind: 'none' } : notKnown;
+    // A 1:1 route has no fee of its own, whatever the relay fee is.
+    const bridgeFee: DepositFee = isOneToOne(route, input) ? { kind: 'none' } : notKnown;
+    return { sendUnits: null, received: undefined, fee, bridgeFee, relayFee, feeShare: undefined, noFit };
   }
   const sendUnits = input.typedUnits;
-  const fee: DepositFee =
-    known.feeUnits > 0n
-      ? { kind: 'amount', value: { amount: known.feeUnits, decimals: input.sourceDecimals } }
-      : { kind: 'none' };
+  // The numbers are known, so the reserve is known: the fee of the route is the rest of the one fee.
+  const reserve = input.relayReserve[route] ?? 0n;
+  const routeFeeUnits = known.feeUnits > reserve ? known.feeUnits - reserve : 0n;
   return {
     sendUnits,
     received: known.received,
-    fee,
+    fee: feeOfUnits(known.feeUnits, input.sourceDecimals),
+    bridgeFee: feeOfUnits(routeFeeUnits, input.sourceDecimals),
+    relayFee,
     feeShare: sendUnits > 0n ? Number(known.feeUnits) / Number(sendUnits) : undefined,
     noFit
   };
