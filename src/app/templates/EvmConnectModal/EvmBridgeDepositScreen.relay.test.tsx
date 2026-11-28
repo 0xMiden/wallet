@@ -8,8 +8,9 @@ import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayRevertedError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
 import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
+import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
-import type { RelaySubmitOptions } from 'lib/evm-relay/submit';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'lib/miden/activity';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
@@ -22,6 +23,7 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { legacyBridgeReceiveFixture } from './bridge-receive-test-fixture';
 import { EvmBridgeDepositScreen } from './EvmBridgeDepositScreen';
+import type { RelayFeeReserveInput } from './useRelayFeeReserve';
 
 const CHAIN_ID = 11155111;
 const RELAY = '0x00000000000000000000000000000000000000e5';
@@ -105,7 +107,9 @@ jest.mock('lib/remote-config/values', () => {
         : [],
     selectAgglayerDepositTokens: () => [],
     selectAgglayerRegistryToken: () => null,
-    selectBridgeInMaxBalanceUsd: () => null
+    selectBridgeInMaxBalanceUsd: () => null,
+    // The relay entry of the chain: a fee limit of 0.05 USD for one relay.
+    getRelayChain: () => ({ chainId, maxFeeMicroUsd: 50_000 })
   };
 });
 jest.mock('lib/remote-config/token-labels', () => ({
@@ -290,16 +294,44 @@ jest.mock('lib/walletconnect/config', () => ({
   getChain: () => ({ rpcUrl: 'https://rpc.test', name: 'Sepolia' })
 }));
 
-const mockRelaySendCalls = jest.fn<Promise<string>, [BatchCall[], RelaySubmitOptions]>();
-const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, hooks: RelaySubmitOptions = {}) => ({
+const mockRelaySendCalls = jest.fn<Promise<string>, [BatchCall[], RelaySendHooks]>();
+const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, hooks: RelaySendHooks = {}) => ({
   sendCalls: (calls: BatchCall[]) => mockRelaySendCalls(calls, hooks)
 }));
 jest.mock('lib/evm-relay/source', () => ({
   relayServesChain: (chainId: number) => chainId === 11155111,
-  buildRelayProvider: (source: RelaySource, chainId: number, hooks?: RelaySubmitOptions) =>
+  buildRelayProvider: (source: RelaySource, chainId: number, hooks?: RelaySendHooks) =>
     mockBuildRelayProvider(source, chainId, hooks),
   findRelaySource: () => null,
   relaySourceOf: () => null
+}));
+
+// `deduct` mode: the highest fee of one relay at the wallet's price (`useRelayFeeReserve`), and the relay's quote.
+// A case that sets `mockRealReserve` runs the real hook, with the price, the chain config and the estimate below.
+let mockReservePerRelay = 0n;
+let mockReserveStatus: 'ready' | 'unavailable' = 'ready';
+let mockRealReserve = false;
+jest.mock('./useRelayFeeReserve', () => {
+  const actual = jest.requireActual<typeof import('./useRelayFeeReserve')>('./useRelayFeeReserve');
+  return {
+    useRelayFeeReserve: (input: RelayFeeReserveInput) => {
+      // The real hook runs in every case, so the hooks keep one order; only a real case lets it ask for estimates.
+      const real = actual.useRelayFeeReserve({ ...input, active: input.active && mockRealReserve });
+      if (mockRealReserve) return real;
+      if (input.gasMode !== 'deduct') return { status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n } };
+      const units = mockReserveStatus === 'ready' ? mockReservePerRelay : 0n;
+      return { status: mockReserveStatus, perRelay: { agglayer: units, epoch: units, usdcx: units } };
+    }
+  };
+});
+let mockPriceMicroUsd: bigint | undefined;
+jest.mock('lib/evm-relay/fee-price', () => ({ relayFeeTokenPriceMicroUsd: async () => mockPriceMicroUsd }));
+const mockQuoteRelayFee = jest.fn();
+const mockEstimateRelayFee = jest.fn();
+jest.mock('lib/evm-relay/quote', () => ({
+  ...jest.requireActual('lib/evm-relay/quote'),
+  quoteRelayFee: (...args: unknown[]) => mockQuoteRelayFee(...args),
+  estimateRelayFee: (...args: unknown[]) => mockEstimateRelayFee(...args)
 }));
 
 // The relay's view of the address: the balance of the deposit's token and the gas mode.
@@ -433,7 +465,6 @@ const settle = () =>
     await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-const onRelayUnsupported = jest.fn();
 const onClose = jest.fn();
 const onExit = jest.fn();
 // The chains that the relay service serves (`GET /v1/chains`), as the Deposit flow gives them.
@@ -443,8 +474,9 @@ const relayScreen = (pendingDepositId?: string) => (
     evmAddress={RELAY}
     relaySource={RELAY_SOURCE}
     relayServedChains={mockServedChains}
+    // The flow reads the same gas mode from the service as the arrival read gives.
+    relayGasMode={mockRelayMode}
     midenAccount={midenAccount}
-    onRelayUnsupported={onRelayUnsupported}
     onClose={onClose}
     onExit={onExit}
     pendingDepositId={pendingDepositId}
@@ -473,8 +505,11 @@ const toAddress = async () => {
 };
 const sentCalls = (): BatchCall[] => mockRelaySendCalls.mock.calls[0]?.[0] ?? [];
 const failedWrites = () => jest.mocked(updateBridgedReceivePhase).mock.calls.filter(([, phase]) => phase === 'failed');
+// As the relay provider does: the fee of the send (`feeFor`, `deduct` mode) comes first, and its throw sends nothing.
+const reviewedFees: bigint[] = [];
 const relayAnswers = (outcome: () => Promise<string>, events: string[] = []) =>
-  mockRelaySendCalls.mockImplementation(async (_calls, hooks) => {
+  mockRelaySendCalls.mockImplementation(async (calls, hooks) => {
+    if (hooks.feeFor !== undefined) reviewedFees.push((await hooks.feeFor(calls)).amount);
     await hooks.beforeSign?.();
     await hooks.onJob?.(JOB);
     events.push('post');
@@ -505,6 +540,11 @@ beforeEach(() => {
   mockRow = undefined;
   mockRelayBalance = null;
   mockRelayMode = 'sponsor';
+  mockReservePerRelay = 0n;
+  mockReserveStatus = 'ready';
+  mockRealReserve = false;
+  mockPriceMicroUsd = undefined;
+  reviewedFees.length = 0;
   mockArrivalReads.length = 0;
   mockArrivalError = undefined;
   mockServedChains = [CHAIN_ID];
@@ -663,16 +703,6 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
   });
 
-  it('says that a relay in deduct mode is not supported when the address step reads it', async () => {
-    mockRelayMode = 'deduct';
-    mockPending = [storedEthDeposit()];
-    await renderRelay('stored-1');
-
-    expect(onRelayUnsupported).toHaveBeenCalled();
-    await setRelayBalance(ETH_DEPOSIT);
-    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
-  });
-
   it('reads no account and no balance of the deposit address before the address step', async () => {
     await renderRelay();
     await pickUsdc();
@@ -786,6 +816,9 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
 
     expect(readEvmErc20Allowance).not.toHaveBeenCalled();
     expect(sentCalls()).toHaveLength(1);
+    // `sponsor` mode: no fee hook, and the deposit is the whole typed amount.
+    expect(mockRelaySendCalls.mock.calls[0]?.[1].feeFor).toBeUndefined();
+    expect(mockQuoteRelayFee).not.toHaveBeenCalled();
     const [deposit] = sentCalls();
     expect(deposit).toMatchObject({ to: L1_BRIDGE, value: ETH_DEPOSIT });
     expect(decodeFunctionData({ abi: AGGLAYER_BRIDGE_ABI, data: deposit?.data ?? '0x' }).args).toEqual([
@@ -986,6 +1019,209 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
   });
 });
 
+describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
+  /** The highest fee of one relay: 0.01 ETH, and 0.01 USDC at the suite's 18 decimals. */
+  const RESERVE = 10n ** 16n;
+  const checkedQuote = (fee: bigint, token: `0x${string}` = NATIVE): RelayCheckedQuote => ({
+    chainId: CHAIN_ID,
+    token,
+    recipient: '0x00000000000000000000000000000000000000fe',
+    fee,
+    gas: 210_000n,
+    sequence: 3n,
+    validUntil: 1_900_000_000,
+    signature: `0x${'ab'.repeat(65)}`,
+    tokenValue: { decimals: 18, priceMicroUsd: 2_000_000_000n }
+  });
+  const storedDeductEthDeposit = (): PendingRelayDeposit => ({
+    ...storedEthDeposit(),
+    feeReserveBaseUnits: RESERVE.toString(),
+    outputAmount: '1.49'
+  });
+
+  beforeEach(() => {
+    mockRelayMode = 'deduct';
+    mockReservePerRelay = RESERVE;
+  });
+
+  it('offers the relay route and shows one fee: the route fee plus the relay fee reserve', async () => {
+    await renderRelay();
+    await typeAmount('1.5');
+
+    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.01 ETH');
+    expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.49 ETH');
+    expect(screen.getByTestId('deposit-receipt-gas')).toHaveTextContent('depositFlowRelayGasIncluded');
+    expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
+    await toAddress();
+
+    expect(mockPending).toEqual([
+      expect.objectContaining({
+        amount: '1.5',
+        amountBaseUnits: ETH_DEPOSIT.toString(),
+        feeReserveBaseUnits: RESERVE.toString(),
+        outputAmount: '1.49'
+      })
+    ]);
+    // The address waits for the typed amount: what the user sends.
+    expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('1.5');
+  });
+
+  it('holds Review while the reserve takes all of the amount', async () => {
+    await renderRelay();
+    await typeAmount('0.01');
+
+    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowAmountBelowFee');
+    expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+  });
+
+  it('sends the typed amount less the reserve on Agglayer, with the checked fee of the quote', async () => {
+    const posts: string[] = [];
+    relayAnswers(async () => MINED, posts);
+    mockQuoteRelayFee.mockResolvedValue(checkedQuote(4_000_000_000_000_000n));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+
+    const bridged = ETH_DEPOSIT - RESERVE;
+    const [deposit] = sentCalls();
+    expect(sentCalls()).toHaveLength(1);
+    expect(deposit).toMatchObject({ to: L1_BRIDGE, value: bridged });
+    expect(decodeFunctionData({ abi: AGGLAYER_BRIDGE_ABI, data: deposit?.data ?? '0x' }).args?.[2]).toBe(bridged);
+    // The quote is for the calls of the send, in the bridged token, and the send pays its fee.
+    expect(mockQuoteRelayFee).toHaveBeenCalledWith(RELAY_SOURCE, CHAIN_ID, [deposit], {
+      address: NATIVE,
+      decimals: 18
+    });
+    expect(reviewedFees).toEqual([4_000_000_000_000_000n]);
+    expect(posts).toEqual(['post']);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'agglayer', amount: bridged, sourceAmount: '1.49' })
+    );
+  });
+
+  it('signs and sends nothing when the quoted fee is above the reserve of one relay', async () => {
+    const posts: string[] = [];
+    relayAnswers(async () => MINED, posts);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQuoteRelayFee.mockResolvedValue(checkedQuote(RESERVE + 1n));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+
+    expect(posts).toEqual([]);
+    expect(reviewedFees).toEqual([]);
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'failed',
+      expect.objectContaining({ error: 'depositFlowRelayFeeAboveReserve', errorId: 'raw_bridge_deposit_failed' })
+    );
+  });
+
+  it('says why when the relay takes no fee in the token', async () => {
+    relayAnswers(async () => MINED);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQuoteRelayFee.mockRejectedValue(new RelayApiError('fee_token_not_accepted', 400, 'not this token'));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'failed',
+      expect.objectContaining({ error: 'depositFlowRelayFeeTokenNotAccepted' })
+    );
+  });
+
+  it('searches Epoch for the typed amount less two relay fees, and gives the store a fee for each send', async () => {
+    const reserve = 10n ** 15n;
+    mockReservePerRelay = reserve;
+    await renderRelay();
+    await pickUsdc();
+    await typeAmount('1.505');
+
+    // 1.505 less two reserves of 0.001: the search asks for 1.503 out, then for it less the Epoch fee.
+    expect(mockEpochState.quoteEVMToMiden.mock.calls.map(([params]) => params.minTokenOut)).toEqual([
+      '1503000',
+      '1501500'
+    ]);
+    // One fee: the Epoch fee and the reserve, 1.505 less the 1.5015 that arrives.
+    expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.0035 USDC');
+    await toAddress();
+    expect(mockPending[0]).toEqual(
+      expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: (2n * reserve).toString(), amount: '1.505' })
+    );
+    await setRelayBalance(USDC_DEPOSIT);
+    await settle();
+
+    await waitFor(() =>
+      expect(mockEpochState.executeEVMToMiden).toHaveBeenCalledWith('bridge-tx', {
+        relayFeeFor: expect.any(Function)
+      })
+    );
+  });
+
+  describe('with the relay estimate', () => {
+    beforeEach(() => {
+      mockRealReserve = true;
+      // ETH at 5 USD: the fee limit of 0.05 USD is 0.01 ETH, the `RESERVE` of the suite.
+      mockPriceMicroUsd = 5_000_000n;
+    });
+
+    it('shows the Agglayer fee from the estimate times two, below the fee limit', async () => {
+      mockEstimateRelayFee.mockResolvedValue({ fee: 2_000_000_000_000_000n });
+      await renderRelay();
+      await typeAmount('1.5');
+
+      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.004 ETH');
+      expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.496 ETH');
+      // One estimate of the native deposit, built with one base unit, from the relay address.
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+      const [from, chainId, calls, feeToken] = mockEstimateRelayFee.mock.calls[0] ?? [];
+      expect([from, chainId, feeToken]).toEqual([RELAY, CHAIN_ID, { address: NATIVE, decimals: 18 }]);
+      expect(calls).toEqual([expect.objectContaining({ to: L1_BRIDGE, value: 1n })]);
+      await typeAmount('1.6');
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+      await toAddress();
+      expect(mockPending[0]).toEqual(expect.objectContaining({ feeReserveBaseUnits: '4000000000000000' }));
+    });
+
+    it('shows the fee limit when the estimate fails, with no error on screen', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockEstimateRelayFee.mockRejectedValue(
+        new RelayApiError('simulation_failed', 409, 'the relayer holds too little')
+      );
+      await renderRelay();
+      await typeAmount('1.5');
+
+      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.01 ETH');
+      expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.49 ETH');
+      expect(screen.queryByTestId('deposit-quote-failed')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
+    });
+
+    it('asks for no estimate in sponsor mode', async () => {
+      mockRelayMode = 'sponsor';
+      await renderRelay();
+      await typeAmount('1.5');
+
+      expect(mockEstimateRelayFee).not.toHaveBeenCalled();
+      expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
+    });
+  });
+
+  it('shows the relay fee error and holds Review when the wallet has no price of the token', async () => {
+    mockReserveStatus = 'unavailable';
+    await renderRelay();
+    await typeAmount('1.5');
+
+    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowRelayFeeUnavailable');
+    expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+  });
+});
+
 describe('EvmBridgeDepositScreen from a relay source: sheets', () => {
   it('lists the relay tokens, with no connect-wallet action', async () => {
     await renderRelay();
@@ -1033,7 +1269,7 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
         relaySource={RELAY_SOURCE}
         relayServedChains={[CHAIN_ID]}
         midenAccount={midenAccount}
-        onRelayUnsupported={onRelayUnsupported}
+        relayGasMode="sponsor"
         onClose={onClose}
         onFormChange={onFormChange}
       />
@@ -1052,7 +1288,7 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
         relaySource={RELAY_SOURCE}
         relayServedChains={[CHAIN_ID]}
         midenAccount={midenAccount}
-        onRelayUnsupported={onRelayUnsupported}
+        relayGasMode="sponsor"
         onClose={onClose}
         tokenSheet={{
           networks: [
@@ -1095,7 +1331,7 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
         relaySource={RELAY_SOURCE}
         relayServedChains={[CHAIN_ID]}
         midenAccount={midenAccount}
-        onRelayUnsupported={onRelayUnsupported}
+        relayGasMode="sponsor"
         onClose={onClose}
         otherRoutes={[nearRoute]}
         onOtherRoute={onOtherRoute}

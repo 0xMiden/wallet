@@ -114,13 +114,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('DepositFlow', () => {
-  it('says the flow is not available when the relay answers deduct mode for a pair NEAR Intents does not serve', () => {
+  it('gives the gas mode of the service to the relay screen', () => {
     render(<DepositFlow {...props()} />);
-    act(() => relayProps?.onFormChange?.({ chainId: 1, token: 'ETH', amount: '5', step: 'amount' }));
-    act(() => relayProps?.onRelayUnsupported?.());
 
-    expect(screen.getByTestId('unavailable')).toHaveAttribute('data-cause', 'deduct');
-    expect(screen.queryByTestId('relay-screen')).not.toBeInTheDocument();
+    expect(relayProps?.relayGasMode).toBe('sponsor');
   });
 });
 
@@ -161,15 +158,17 @@ describe('DepositFlow: the relay service', () => {
     expect(screen.getByTestId('unavailable')).toHaveAttribute('data-cause', 'unreachable');
   });
 
-  it('says that deduct mode is not supported when the service answers it and NEAR Intents has no route', () => {
+  it('offers the relay routes in deduct mode too, and gives that mode to the screen', () => {
     mockService = {
       status: 'ready',
       service: { mode: 'deduct', executor: '0x00000000000000000000000000000000000000e1', chains: [1] }
     };
     render(<DepositFlow {...props({ pendingDepositId: undefined })} />);
 
-    expect(screen.getByTestId('unavailable')).toHaveAttribute('data-cause', 'deduct');
-    expect(relayProps).toBeUndefined();
+    expect(screen.getByTestId('relay-screen')).toBeInTheDocument();
+    expect(screen.queryByTestId('unavailable')).not.toBeInTheDocument();
+    expect(mockSourceNetworkChains[mockSourceNetworkChains.length - 1]).toEqual([1]);
+    expect(relayProps?.relayGasMode).toBe('deduct');
   });
 
   it('says the flow is off when the service serves no chain of the document', () => {

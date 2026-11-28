@@ -7,6 +7,7 @@ import { NetworkModeBanner } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
 import { Spinner } from 'components/ui/Spinner';
 import type { RelaySource } from 'lib/evm-relay/source';
+import type { RelayGasMode } from 'lib/evm-relay/types';
 import { type RelayServiceState, useRelayService } from 'lib/evm-relay/use-relay-service';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import type { WalletAccount } from 'lib/shared/types';
@@ -57,7 +58,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
         : relayTokenChoices(bridgeConfig, depositSourceNetworks(bridgeConfig, relayChains)),
     [bridgeConfig, relayChains, relaySource]
   );
-  // The relay routes are offered only when the service answered in `sponsor` mode and serves a chain with a token.
+  // The relay routes are offered only when the service answered and serves a chain with a token, in either gas mode.
   const relayOffered = relaySource !== null && relayChoices.length > 0;
   // A pending deposit (`?pending=<id>`) opens on the relay screen whatever the service answered: the user already has
   // its address. Its address step reads the arrival and says when its chain is not served. Once the screen leaves that
@@ -75,24 +76,14 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     if (form.step === 'amount' || form.step === 'review') setPendingOpen(false);
   }, []);
 
-  // The relay answers `deduct` gas mode, which the flow does not support yet: the flow is not available.
-  const [relayUnsupported, setRelayUnsupported] = useState(false);
-  const handleRelayUnsupported = useCallback(() => {
-    setRelayUnsupported(true);
-  }, []);
-
-  if (relaySource !== null && relayUnsupported) {
-    return <DepositUnavailable cause="deduct" onBack={onClose} onClose={onExit} />;
-  }
-
   if (relaySource !== null && relayShown) {
     return (
       <EvmBridgeDepositScreen
         evmAddress={relaySource.address}
         relaySource={relaySource}
         relayServedChains={servedChains}
+        relayGasMode={relayGasModeOf(relayService)}
         midenAccount={midenAccount}
-        onRelayUnsupported={handleRelayUnsupported}
         onClose={onClose}
         onExit={onExit}
         pendingDepositId={pendingDepositId}
@@ -135,14 +126,19 @@ function servedChainsOf(state: RelayServiceState): readonly number[] | undefined
   return state.status === 'ready' ? state.service.chains : undefined;
 }
 
-/** The chains of the relay routes: the served chains while the service answers in `sponsor` mode, else null. */
+/** The chains of the relay routes: the served chains once the service answers, in either gas mode, else null. */
 function relayChainsOf(state: RelayServiceState): readonly number[] | null {
-  return state.status === 'ready' && state.service.mode === 'sponsor' ? state.service.chains : null;
+  return state.status === 'ready' ? state.service.chains : null;
+}
+
+/** The gas mode of the service (`sponsor` or `deduct`), or undefined while its answer is not known. */
+function relayGasModeOf(state: RelayServiceState): RelayGasMode | undefined {
+  return state.status === 'ready' ? state.service.mode : undefined;
 }
 
 /**
  * Why the flow is not available when no route serves it: the relay is off for the account (`relayOffCause`), the
- * service cannot be reached, it answers `deduct` gas mode, or it serves no chain with a token (`off`).
+ * service cannot be reached, or it serves no chain with a token (`off`).
  */
 function unavailableCauseOf(
   relaySource: RelaySource | null,
@@ -154,7 +150,6 @@ function unavailableCauseOf(
     case 'unreachable':
       return 'unreachable';
     case 'ready':
-      return state.service.mode === 'deduct' ? 'deduct' : 'off';
     case 'off':
     case 'loading':
     default:
