@@ -5,7 +5,7 @@ import type { AccountScope } from 'lib/miden-chain/account-scope';
 import type { KlinePoint, Timeframe, TokenPrices } from 'lib/prices/binance';
 
 import type { RedactionMap } from './redactor';
-import type { AiCompilerOutput, PerformanceFocus } from './schema';
+import type { AiCompilerOutput, PerformanceWindow } from './schema';
 
 export type PerformanceQuery = Extract<AiCompilerOutput, { op: 'query_performance' }>;
 
@@ -53,7 +53,6 @@ export interface PerformanceResult {
   /** `value` in USD; `amounts` when no token has a USD price; `recorded` from stored values; `empty` with nothing held. */
   mode: 'value' | 'amounts' | 'recorded' | 'empty';
   assetSymbol: string | null;
-  focus: PerformanceFocus;
   startMs: number;
   endMs: number;
   startValue: number;
@@ -73,7 +72,6 @@ export interface PerformanceResult {
 export interface PerformanceInput {
   period: PerformancePeriod;
   nowMs: number;
-  focus: PerformanceFocus;
   tokens: readonly PerformanceToken[];
   rows: readonly ITransaction[];
   history: ReadonlyMap<string, readonly KlinePoint[]>;
@@ -94,7 +92,7 @@ export interface PerformanceContext {
 }
 
 export function resolvePerformancePeriod(
-  _query: Pick<PerformanceQuery, 'window' | 'count' | 'unit' | 'since_month' | 'since_day'>,
+  _window: PerformanceWindow,
   _nowMs: number,
   _firstActivityMs?: number
 ): PerformancePeriod {

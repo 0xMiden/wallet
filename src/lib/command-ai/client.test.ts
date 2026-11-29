@@ -127,14 +127,12 @@ describe('command-ai client', () => {
         JSON.stringify({
           output: {
             result: {
-              op: 'query_performance',
+              op: 'query_ledger',
+              query: 'performance',
               asset: null,
-              window: 'prev_month',
-              count: null,
-              unit: null,
-              since_month: null,
-              since_day: null,
-              focus: 'overall'
+              counterparty_ref: null,
+              direction: 'all',
+              window: 'prev_month'
             }
           }
         })

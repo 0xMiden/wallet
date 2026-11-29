@@ -37,11 +37,6 @@ const query = (changes: Partial<PerformanceQuery> = {}): PerformanceQuery => ({
   op: 'query_performance',
   asset: null,
   window: 'last_30d',
-  count: null,
-  unit: null,
-  since_month: null,
-  since_day: null,
-  focus: 'overall',
   ...changes
 });
 
@@ -85,52 +80,28 @@ const ETH_HISTORY = new Map([
 const october = { startMs: OCT_1, endMs: NOW, clipped: false };
 
 describe('resolvePerformancePeriod', () => {
-  const start = (changes: Partial<PerformanceQuery>, first?: number) =>
-    resolvePerformancePeriod(query(changes), NOW, first);
-
   it('resolves calendar periods in local time', () => {
-    expect(start({ window: 'prev_month' })).toEqual({
+    expect(resolvePerformancePeriod('prev_month', NOW)).toEqual({
       startMs: new Date(2026, 8, 1).getTime(),
       endMs: OCT_1,
       clipped: false
     });
-    expect(start({ window: 'this_week' }).startMs).toBe(new Date(2026, 9, 12).getTime());
-    expect(start({ window: 'today' }).startMs).toBe(new Date(2026, 9, 15).getTime());
-    expect(start({ window: 'this_month' }).startMs).toBe(OCT_1);
-    expect(start({ window: 'this_year' }).startMs).toBe(new Date(2026, 0, 1).getTime());
-    expect(start({ window: 'last_24h' }).startMs).toBe(NOW - DAY);
-    expect(start({ window: 'last_7d' }).startMs).toBe(NOW - 7 * DAY);
-    expect(start({ window: 'last_30d' }).startMs).toBe(NOW - 30 * DAY);
-  });
-
-  it('counts back whole units and falls back to 30 days for a count it cannot read', () => {
-    expect(start({ window: 'last_n', count: 3, unit: 'month' }).startMs).toBe(new Date(2026, 6, 15, 12, 0).getTime());
-    expect(start({ window: 'last_n', count: 2, unit: 'week' }).startMs).toBe(NOW - 14 * DAY);
-    expect(start({ window: 'last_n', count: 90, unit: 'day' }).startMs).toBe(NOW - 90 * DAY);
-    expect(start({ window: 'last_n', count: null, unit: 'day' }).startMs).toBe(NOW - 30 * DAY);
-    expect(start({ window: 'last_n', count: 0, unit: 'week' }).startMs).toBe(NOW - 30 * DAY);
-  });
-
-  it('takes the most recent past occurrence of a date and keeps it inside its month', () => {
-    expect(start({ window: 'since_date', since_month: 3, since_day: 3 }).startMs).toBe(new Date(2026, 2, 3).getTime());
-    expect(start({ window: 'since_date', since_month: 12, since_day: 3 }).startMs).toBe(
-      new Date(2025, 11, 3).getTime()
-    );
-    expect(start({ window: 'since_date', since_month: 2, since_day: 31 }).startMs).toBe(
-      new Date(2026, 1, 28).getTime()
-    );
-    expect(start({ window: 'since_date', since_month: 10, since_day: null }).startMs).toBe(OCT_1);
-    expect(start({ window: 'since_date', since_month: null, since_day: null }).startMs).toBe(NOW - 30 * DAY);
+    expect(resolvePerformancePeriod('this_week', NOW).startMs).toBe(new Date(2026, 9, 12).getTime());
+    expect(resolvePerformancePeriod('today', NOW).startMs).toBe(new Date(2026, 9, 15).getTime());
+    expect(resolvePerformancePeriod('this_month', NOW).startMs).toBe(OCT_1);
+    expect(resolvePerformancePeriod('this_year', NOW).startMs).toBe(new Date(2026, 0, 1).getTime());
+    expect(resolvePerformancePeriod('last_7d', NOW).startMs).toBe(NOW - 7 * DAY);
+    expect(resolvePerformancePeriod('last_30d', NOW).startMs).toBe(NOW - 30 * DAY);
   });
 
   it('starts all time at the first activity and clips anything older than a year', () => {
-    expect(start({ window: 'all_time' }, SEP_20)).toEqual({ startMs: SEP_20, endMs: NOW, clipped: false });
-    expect(start({ window: 'all_time' }, NOW - 800 * DAY)).toEqual({
+    expect(resolvePerformancePeriod('all_time', NOW, SEP_20)).toEqual({ startMs: SEP_20, endMs: NOW, clipped: false });
+    expect(resolvePerformancePeriod('all_time', NOW, NOW - 800 * DAY)).toEqual({
       startMs: NOW - 365 * DAY,
       endMs: NOW,
       clipped: true
     });
-    expect(start({ window: 'last_n', count: 24, unit: 'month' }).clipped).toBe(true);
+    expect(resolvePerformancePeriod('all_time', NOW).startMs).toBe(NOW - 365 * DAY);
   });
 });
 
@@ -139,7 +110,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: october,
       nowMs: NOW,
-      focus: 'overall',
       tokens: [eth(2n * UNIT), usdcx(500n * UNIT)],
       rows: [
         row(SEP_20, { faucetId: 'faucet-eth', amount: UNIT }),
@@ -154,8 +124,9 @@ describe('computePerformance', () => {
     expect(result.deposits).toBeCloseTo(605);
     expect(result.withdrawals).toBeCloseTo(0);
     expect(result.change).toBeCloseTo(15);
-    // Modified Dietz: 15 / (100 + 500 * 10/14 + 105 * 7/14).
-    expect(result.changePct).toBeCloseTo((15 / (100 + (500 * 10) / 14 + 105 * 0.5)) * 100);
+    // Modified Dietz: each deposit counts for the share of the period it was held.
+    const weight = (at: number) => (NOW - at) / (NOW - OCT_1);
+    expect(result.changePct).toBeCloseTo((15 / (100 + 500 * weight(OCT_5) + 105 * weight(OCT_8))) * 100);
     expect(result.movers).toEqual([{ symbol: 'ETH', change: expect.closeTo(15), pricePct: expect.closeTo(10) }]);
     expect(result.series.length).toBeGreaterThanOrEqual(3);
     expect(result.series[0]).toEqual({ at: OCT_1, value: expect.closeTo(100) });
@@ -173,7 +144,7 @@ describe('computePerformance', () => {
         extraInputs: { swapOrderTxId: 'tx-swap', swapSettleKind: 'fill' }
       })
     ];
-    const input = { period: october, nowMs: NOW, focus: 'overall' as const, rows, history: ETH_HISTORY };
+    const input = { period: october, nowMs: NOW, rows, history: ETH_HISTORY };
     const whole = computePerformance({ ...input, tokens: [eth(0n), usdcx(105n * UNIT)] });
     expect(whole.deposits).toBeCloseTo(0);
     expect(whole.withdrawals).toBeCloseTo(0);
@@ -195,7 +166,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: october,
       nowMs: NOW,
-      focus: 'overall',
       tokens: [eth(490_000n)],
       rows: [
         row(SEP_20, { faucetId: 'faucet-eth', amount: UNIT }),
@@ -219,7 +189,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: october,
       nowMs: NOW,
-      focus: 'overall',
       tokens: [eth(UNIT), { key: 'faucet-foo', symbol: 'FOO', decimals: 6, heldNow: 9n * UNIT }],
       rows: [row(SEP_20, { faucetId: 'faucet-eth', amount: UNIT })],
       history: ETH_HISTORY
@@ -232,7 +201,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: october,
       nowMs: NOW,
-      focus: 'overall',
       tokens: [{ key: 'faucet-miden', symbol: 'MIDEN', decimals: 6, heldNow: 1450n * UNIT }],
       rows: [
         row(SEP_20, { faucetId: 'faucet-miden', amount: 1200n * UNIT }),
@@ -248,7 +216,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: october,
       nowMs: NOW,
-      focus: 'overall',
       tokens: [eth(UNIT / 2n)],
       rows: [row(OCT_8, { faucetId: 'faucet-eth', amount: UNIT }), row(OCT_5, { type: 'send' })],
       history: ETH_HISTORY
@@ -261,7 +228,6 @@ describe('computePerformance', () => {
     const result = computePerformance({
       period: { ...october, clipped: true },
       nowMs: NOW,
-      focus: 'overall',
       tokens: [eth(UNIT)],
       rows: [row(OCT_8, { faucetId: 'faucet-eth', amount: UNIT })],
       history: ETH_HISTORY,
@@ -271,10 +237,9 @@ describe('computePerformance', () => {
   });
 
   it('has nothing to compare for a wallet with no tokens', () => {
-    expect(
-      computePerformance({ period: october, nowMs: NOW, focus: 'overall', tokens: [], rows: [], history: new Map() })
-        .mode
-    ).toBe('empty');
+    expect(computePerformance({ period: october, nowMs: NOW, tokens: [], rows: [], history: new Map() }).mode).toBe(
+      'empty'
+    );
   });
 });
 

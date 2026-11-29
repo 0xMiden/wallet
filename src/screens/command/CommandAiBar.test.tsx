@@ -1406,7 +1406,6 @@ describe('CommandAiBar portfolio performance', () => {
   const performance = (changes: Partial<PerformanceResult> = {}): PerformanceResult => ({
     mode: 'value',
     assetSymbol: null,
-    focus: 'overall',
     startMs: OCT_1,
     endMs: OCT_31,
     startValue: 3820,
@@ -1429,16 +1428,7 @@ describe('CommandAiBar portfolio performance', () => {
     notes: [{ kind: 'unpriced', symbols: ['FOO'] }],
     ...changes
   });
-  const question = {
-    op: 'query_performance',
-    asset: null,
-    window: 'prev_month',
-    count: null,
-    unit: null,
-    since_month: null,
-    since_day: null,
-    focus: 'overall'
-  } as const;
+  const question = { op: 'query_performance', asset: null, window: 'prev_month' } as const;
 
   function ask(text: string) {
     const input = screen.getByTestId('command-ai-input');
@@ -1469,16 +1459,6 @@ describe('CommandAiBar portfolio performance', () => {
     expect(within(card).getByTestId('command-ai-performance-chart').querySelector('path')).not.toBeNull();
     expect(screen.queryByTestId('command-ai-help-answer')).not.toBeInTheDocument();
     expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
-  });
-
-  it('names the best or worst token when the question asks for it', async () => {
-    mockHidden = false;
-    jest.mocked(compileCommandPrompt).mockResolvedValueOnce({ ...question, focus: 'worst' });
-    jest.mocked(loadPerformance).mockResolvedValueOnce(performance({ focus: 'worst' }));
-    renderBar();
-    ask('which token dragged my portfolio down');
-    const card = await screen.findByTestId('command-ai-performance-result');
-    expect(card).toHaveTextContent('commandAiPerformanceWorst BTC');
   });
 
   it('masks every figure and the chart while balances are hidden', async () => {

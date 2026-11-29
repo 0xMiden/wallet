@@ -186,33 +186,12 @@ describe('command-ai privacy redactor', () => {
     expect(sentenceEnd.redactedText).toBe('send <AMT_1> usdc to <CONTACT_1>.');
   });
 
-  it('keeps the day of a date the user names as the start of a period', () => {
-    expect(redactPrompt('how much value did I lose since March 3', { contacts }).redactedText).toBe(
-      'how much value did I lose since March 3'
-    );
-    expect(redactPrompt('my gains since 3rd of march', { contacts }).redactedText).toBe('my gains since 3rd of march');
-    expect(redactPrompt('portfolio from Oct 12 to now', { contacts }).redactedText).toBe(
-      'portfolio from Oct 12 to now'
-    );
-    expect(redactPrompt('send 3 eth on march 3', { contacts }).redactedText).toBe('send <AMT_1> eth on march <AMT_2>');
-    expect(redactPrompt('since 3 send eth', { contacts }).redactedText).toBe('since <AMT_1> send eth');
-  });
-
   it('checks the token of a performance question', () => {
     const { map } = redactPrompt('how did ZORK do this week', {
       contacts,
       heldNicheTickers: [{ symbol: 'ZORK', tokenId: 'faucet-zork' }]
     });
-    const query = {
-      op: 'query_performance',
-      asset: 'TOKEN_1',
-      window: 'this_week',
-      count: null,
-      unit: null,
-      since_month: null,
-      since_day: null,
-      focus: 'overall'
-    } as const;
+    const query = { op: 'query_performance', asset: 'TOKEN_1', window: 'this_week' } as const;
     expect(verifyProvenance(query, map)).toBe(true);
     expect(verifyProvenance({ ...query, asset: 'TOKEN_2' }, map)).toBe(false);
   });

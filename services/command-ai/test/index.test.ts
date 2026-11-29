@@ -166,14 +166,12 @@ describe('command-ai standalone Worker', () => {
   it('offers the performance answer only to an app that says it can show one', async () => {
     const performance = {
       result: {
-        op: 'query_performance',
+        op: 'query_ledger',
+        query: 'performance',
         asset: null,
-        window: 'prev_month',
-        count: null,
-        unit: null,
-        since_month: null,
-        since_day: null,
-        focus: 'overall'
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'prev_month'
       }
     };
     const fetchMock = groqOkFetch(performance);
@@ -199,9 +197,10 @@ describe('command-ai standalone Worker', () => {
       JSON.parse(String((fetchMock.mock.calls[index] as [string, RequestInit])[1].body));
     const [withFlag, , without] = [readRequest(0), readRequest(1), readRequest(2)];
     expect(withFlag.messages[0].content).toContain(PERFORMANCE_RULES);
-    expect(JSON.stringify(withFlag.response_format)).toContain('"query_performance"');
+    expect(JSON.stringify(withFlag.response_format)).toContain('"performance"');
+    expect(JSON.stringify(withFlag.response_format)).toContain('"this_year"');
     expect(without.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
-    expect(JSON.stringify(without.response_format)).not.toContain('query_performance');
+    expect(JSON.stringify(without.response_format)).not.toContain('performance');
 
     for (const answers of [['charts'], 'performance', ['performance', 'performance']]) {
       const refused = await send(service, env, '/v1/compile', {

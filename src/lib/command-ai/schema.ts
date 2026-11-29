@@ -40,20 +40,8 @@ export interface PatchIntentSlots {
 export type LedgerQueryType = 'balance' | 'tx_sum' | 'tx_list';
 export type LedgerDirection = 'in' | 'out' | 'all';
 export type LedgerTimeWindow = 'today' | 'last_7d' | 'this_month' | 'prev_month' | 'all_time';
-export type PerformanceWindow =
-  | 'today'
-  | 'last_24h'
-  | 'this_week'
-  | 'last_7d'
-  | 'this_month'
-  | 'prev_month'
-  | 'last_30d'
-  | 'this_year'
-  | 'last_n'
-  | 'since_date'
-  | 'all_time';
-export type PerformanceUnit = 'day' | 'week' | 'month';
-export type PerformanceFocus = 'overall' | 'best' | 'worst';
+/** A query_ledger "performance" window: the ledger's own, and three a performance question names. */
+export type PerformanceWindow = LedgerTimeWindow | 'this_week' | 'last_30d' | 'this_year';
 export type CommandHelpTopic = keyof typeof helpFacts.topics;
 export const commandHelpTopicIds = Object.keys(helpFacts.topics) as CommandHelpTopic[];
 
@@ -70,16 +58,8 @@ export type AiCompilerOutput =
       direction: LedgerDirection;
       window: LedgerTimeWindow;
     }
-  | {
-      op: 'query_performance';
-      asset: string | null;
-      window: PerformanceWindow;
-      count: number | null;
-      unit: PerformanceUnit | null;
-      since_month: number | null;
-      since_day: number | null;
-      focus: PerformanceFocus;
-    }
+  /** A query_ledger "performance" reply, answered on the device from balances, history and prices. */
+  | { op: 'query_performance'; asset: string | null; window: PerformanceWindow }
   | { op: 'cancel' }
   | { op: 'unsupported'; reason: string; suggested_route: CommandAiAction | null };
 
