@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { generateMnemonic } from '@miden/hd-key';
+import type { BridgeRoute } from 'lib/bridge/core/routes';
 import { CommandAiClientError, compileCommandPrompt } from 'lib/command-ai/client';
 import { containsCommandSecret } from 'lib/command-ai/help';
 import { executeLocalLedgerQuery } from 'lib/command-ai/local-query';
@@ -15,7 +16,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
 
-import { CommandAiPlanBanner, CommandAiPlanProvider } from './command-ai-plan';
+import { CommandAiPlanBanner, CommandAiPlanProvider, stepDisplayLabels } from './command-ai-plan';
 import { CommandDraftProvider, useCommandDrafts } from './command-drafts';
 import type { CommandRoute } from './command-routes';
 import { CommandAiBar } from './CommandAiBar';
@@ -51,30 +52,33 @@ jest.mock('lib/command-ai/local-query', () => {
   };
 });
 
+let mockBridgeRoutes: Pick<BridgeRoute, 'id' | 'provider' | 'mode' | 'source' | 'destination'>[] | undefined;
+
 jest.mock('lib/bridge/catalog', () => ({
-  deriveBridgeRoutes: () => [
-    {
-      id: 'testnet:epoch:usdc:faucet-usdcx:receive',
-      provider: 'epoch',
-      mode: 'receive',
-      source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
-      destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
-    },
-    {
-      id: 'testnet:agglayer:usdc:faucet-usdcx:receive',
-      provider: 'agglayer',
-      mode: 'receive',
-      source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
-      destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
-    },
-    {
-      id: 'testnet:xreserve:usdc:faucet-usdcx:receive',
-      provider: 'xreserve',
-      mode: 'receive',
-      source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
-      destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
-    }
-  ]
+  deriveBridgeRoutes: () =>
+    mockBridgeRoutes ?? [
+      {
+        id: 'testnet:epoch:usdc:faucet-usdcx:receive',
+        provider: 'epoch',
+        mode: 'receive',
+        source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
+        destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
+      },
+      {
+        id: 'testnet:agglayer:usdc:faucet-usdcx:receive',
+        provider: 'agglayer',
+        mode: 'receive',
+        source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
+        destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
+      },
+      {
+        id: 'testnet:xreserve:usdc:faucet-usdcx:receive',
+        provider: 'xreserve',
+        mode: 'receive',
+        source: { kind: 'erc20', network: 'sepolia', symbol: 'USDC', decimals: 6, address: '0x1' },
+        destination: { kind: 'miden', network: 'miden-testnet', symbol: 'USDCx', decimals: 6, faucetId: 'faucet-usdcx' }
+      }
+    ]
 }));
 
 let mockEarnVaultCatalog: unknown[] | null = null;
@@ -96,13 +100,42 @@ jest.mock('lib/miden/portfolio-observations', () => ({
   readPortfolioObservations: jest.fn().mockResolvedValue([])
 }));
 
-jest.mock('components/TokenLogo', () => ({ TokenLogo: () => <span aria-hidden="true" /> }));
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId?: string }) => (
+    <span aria-hidden="true" data-testid="token-logo" data-faucet={faucetId} />
+  )
+}));
 jest.mock('lib/miden/front/storage', () => ({
   useStorage: () => [true, jest.fn()]
 }));
+// Rows the figure shows from an older proof: no action may resolve an amount from them.
+const mockFigureRows: TokenBalanceData[] = [
+  {
+    tokenId: 'figure-only',
+    tokenSlug: 'FIG',
+    metadata: { symbol: 'FIG', name: 'Figure', decimals: 6 },
+    balance: 1,
+    balanceBaseUnits: '1000000',
+    fiatPrice: 0,
+    change24h: 0
+  }
+];
+let mockPortfolioAssets: unknown[] = [];
+const mockWalletDataBalances: unknown[] = [];
+jest.mock('./command-ai-context', () => {
+  const actual = jest.requireActual<typeof import('./command-ai-context')>('./command-ai-context');
+  return {
+    ...actual,
+    useCommandAiWalletData: (...args: Parameters<typeof actual.useCommandAiWalletData>) => {
+      mockWalletDataBalances.push(args[1]);
+      return actual.useCommandAiWalletData(...args);
+    }
+  };
+});
 jest.mock('./useCommandPortfolio', () => ({
   useCommandPortfolio: () => ({
-    assets: [],
+    assets: mockPortfolioAssets,
+    actionBalances: [],
     allocation: [],
     tokenPrices: {},
     value: '0',
@@ -154,7 +187,10 @@ jest.mock('utils/miden', () => {
 });
 
 beforeEach(() => {
+  mockPortfolioAssets = [];
+  mockWalletDataBalances.length = 0;
   jest.clearAllMocks();
+  mockBridgeRoutes = undefined;
   mockEarnVaultCatalog = null;
   mockMidenUsdcFaucetId = null;
   const account: WalletAccount = {
@@ -200,6 +236,89 @@ function renderBar(route: CommandRoute = { kind: 'dashboard' }) {
 }
 
 describe('CommandAiBar', () => {
+  it('cancels a pending request when the command view closes', async () => {
+    jest.mocked(compileCommandPrompt).mockReset();
+    jest.mocked(compileCommandPrompt).mockReturnValue(new Promise(() => undefined));
+    const view = renderBar();
+    const input = screen.getByTestId('command-ai-input');
+    fireEvent.change(input, { target: { value: 'send 1 MIDEN' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalled());
+    const { signal } = jest.mocked(compileCommandPrompt).mock.calls[0]![0];
+    expect(signal!.aborted).toBe(false);
+
+    view.unmount();
+
+    expect(signal!.aborted).toBe(true);
+  });
+
+  describe('what a clarification follow-up sends', () => {
+    it('uses a placeholder for a held symbol the action rows leave out', async () => {
+      useWalletStore.setState({
+        balances: {
+          [scope.accountId]: [
+            { ...assets[0]!, tokenId: 'faucet-hidden', metadata: { symbol: 'ZORK', name: 'Zork', decimals: 6 } }
+          ]
+        }
+      });
+      jest.mocked(compileCommandPrompt).mockReset();
+      jest.mocked(compileCommandPrompt).mockResolvedValue({ op: 'cancel' });
+      renderBar();
+      const input = screen.getByTestId('command-ai-input');
+      fireEvent.change(input, { target: { value: 'what is my ZORK balance' } });
+      fireEvent.submit(input.closest('form')!);
+
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalled());
+      expect(jest.mocked(compileCommandPrompt).mock.calls[0]![0].redactedText).toBe('what is my <TOKEN_1> balance');
+    });
+
+    const SECOND_ACCOUNT = 'mtst1second0000000000000000000000000';
+    const send: AiCompilerOutput = {
+      op: 'set_intent',
+      action: 'send',
+      amount: { kind: 'exact_ref', ref: 'AMT_1' },
+      asset: 'MIDEN',
+      to_asset: null,
+      from_chain: null,
+      to_chain: null,
+      recipient_ref: null,
+      provider: null,
+      note_type: null,
+      earn_op: null
+    };
+
+    it.each([
+      ['a recipient to pick', 'send 1 MIDEN', send],
+      ['an address prefix with saved matches', 'send 1 MIDEN to 0x02323', { ...send, recipient_ref: 'ADDR_1' }]
+    ])('sends per-request option ids for %s', async (_label, prompt, intent) => {
+      useWalletStore.setState(state => ({
+        accounts: [...state.accounts, { ...state.accounts[0]!, publicKey: SECOND_ACCOUNT, name: 'Savings' }]
+      }));
+      jest.mocked(compileCommandPrompt).mockReset();
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce(intent).mockResolvedValue({ op: 'cancel' });
+      renderBar();
+      const submit = (value: string) => {
+        const input = screen.getByTestId('command-ai-input');
+        fireEvent.change(input, { target: { value } });
+        fireEvent.submit(input.closest('form')!);
+      };
+
+      submit(prompt);
+      await screen.findByTestId('command-ai-clarification');
+      submit('the work one');
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(3));
+
+      const requests = jest.mocked(compileCommandPrompt).mock.calls.map(([{ signal: _signal, ...request }]) => request);
+      const ids = requests[2]!.snapshot!.allowedOptionIds;
+      expect(ids.length).toBeGreaterThan(0);
+      expect(ids).toEqual(ids.map((_, index) => `option_${index + 1}`));
+      const sent = JSON.stringify(requests).toLowerCase();
+      for (const localValue of [ALICE_ADDR, ALICE_WORK_ADDR, SECOND_ACCOUNT, scope.accountId, 'contact:', 'account:']) {
+        expect(sent).not.toContain(localValue.toLowerCase());
+      }
+    });
+  });
+
   describe('review regression', () => {
     beforeEach(() => {
       jest.mocked(compileCommandPrompt).mockReset();
@@ -809,8 +928,12 @@ describe('CommandAiBar', () => {
   it('morphs cleanly between 1-line input and multi-line composer', () => {
     renderBar();
     expect(screen.getByTestId('command-ai-input').tagName).toBe('INPUT');
+    // The chevron files set fill="none" on their root: without a fill here the toggle draws nothing.
+    const chevron = () => screen.getByTestId('command-ai-morph-toggle').querySelector('svg');
+    expect(chevron()).toHaveAttribute('fill', 'currentColor');
     fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
     expect(screen.getByTestId('command-ai-input').tagName).toBe('TEXTAREA');
+    expect(chevron()).toHaveAttribute('fill', 'currentColor');
     fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
     expect(screen.getByTestId('command-ai-input').tagName).toBe('INPUT');
   });
@@ -875,7 +998,18 @@ describe('CommandAiBar', () => {
     expect(compileCommandPrompt).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('command-ai-chip-testnet:epoch:usdc:faucet-usdcx:receive')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
+    const chip = screen.getByRole('button', {
+      name: 'commandBridgeFrom: USDC, Sepolia. commandBridgeTo: USDCx, miden. commandBridgeVia commandBridgeProvider_agglayer'
+    });
+    expect(chip).toHaveTextContent('commandBridgeFromUSDCSepoliacommandBridgeToUSDCxmiden');
+    expect(chip.textContent).not.toMatch(/miden-testnet|sepolia|· agglayer/);
+    // Both sides take the logo of the carried Miden token, keyed by its faucet id.
+    expect(
+      within(chip)
+        .getAllByTestId('token-logo')
+        .map(logo => logo.getAttribute('data-faucet'))
+    ).toEqual(['faucet-usdcx', 'faucet-usdcx']);
+    fireEvent.click(chip);
     expect(compileCommandPrompt).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
     expect(readDraft()('bridge')).toMatchObject({
@@ -884,6 +1018,67 @@ describe('CommandAiBar', () => {
       amount: '500',
       autoReview: true
     });
+  });
+
+  it.each(['receive', 'send'] as const)('disambiguates duplicate bridge route labels in %s mode', async mode => {
+    const provider = mode === 'receive' ? 'agglayer' : 'epoch';
+    const first = '0xaaaaa' + '1'.repeat(31) + 'bbbb';
+    const second = '0xaaaaa' + '2'.repeat(31) + 'bbbb';
+    const distinct = '0xccccc' + '0'.repeat(31) + 'dddd';
+    const miden = {
+      kind: 'miden',
+      network: 'miden-testnet',
+      symbol: 'ETH',
+      decimals: 18,
+      faucetId: 'faucet-eth'
+    } as const;
+    const routeId = (address?: string) => `testnet:${provider}:${address ?? 'native'}:faucet-eth:${mode}`;
+    mockBridgeRoutes = [undefined, first, second, distinct].map(address => {
+      const evm = {
+        ...(address ? ({ kind: 'erc20', address } as const) : ({ kind: 'native' } as const)),
+        network: 'sepolia',
+        symbol: 'ETH',
+        decimals: 18
+      };
+      return {
+        id: routeId(address),
+        provider,
+        mode,
+        source: mode === 'receive' ? evm : miden,
+        destination: mode === 'receive' ? miden : evm
+      };
+    });
+    const toChain = mode === 'receive' ? 'miden' : 'sepolia';
+    jest.mocked(compileCommandPrompt).mockResolvedValue({
+      op: 'set_intent',
+      action: 'bridge',
+      amount: { kind: 'exact_ref', ref: 'AMT_1' },
+      asset: 'ETH',
+      to_asset: null,
+      from_chain: null,
+      to_chain: toChain,
+      recipient_ref: null,
+      provider: null,
+      note_type: null,
+      earn_op: null
+    });
+    const { readDraft } = renderBar();
+    const input = screen.getByTestId('command-ai-input');
+    fireEvent.change(input, { target: { value: `bridge 500 eth to ${toChain}` } });
+    fireEvent.submit(input.closest('form')!);
+
+    const chips = within(await screen.findByTestId('command-ai-clarification'));
+    const [from, to] = mode === 'receive' ? ['Sepolia', 'miden'] : ['miden', 'Sepolia'];
+    const label = `commandBridgeFrom: ETH, ${from}. commandBridgeTo: ETH, ${to}. commandBridgeVia commandBridgeProvider_${provider}`;
+    const firstChip = chips.getByRole('button', { name: `${label}. ${first}` });
+    expect(firstChip).toHaveTextContent(first);
+    expect(chips.getByRole('button', { name: `${label}. ${second}` })).toBeInTheDocument();
+    expect(chips.getByRole('button', { name: `${label}. 0xccccc…dddd` })).toBeInTheDocument();
+    expect(chips.getByRole('button', { name: label })).toBeInTheDocument();
+
+    fireEvent.click(firstChip);
+    expect(readDraft()('bridge')).toMatchObject({ route: routeId(first) });
+    expect(compileCommandPrompt).toHaveBeenCalledTimes(1);
   });
 
   it('shows contact prefix disambiguation for 0x02323 without padding hex', async () => {
@@ -1024,6 +1219,7 @@ describe('CommandAiBar', () => {
   });
 
   it('shows multi-step plan card with animated Bread mascot, steps through Bridge -> Swap, and supports Stop', async () => {
+    mockPortfolioAssets = mockFigureRows;
     _setSwapTokensForTest([
       { symbol: 'USDCx', faucetId: 'faucet-usdcx', decimals: 6 },
       { symbol: 'MIDEN', faucetId: 'faucet-miden', decimals: 6 }
@@ -1070,6 +1266,25 @@ describe('CommandAiBar', () => {
       expect(screen.getByTestId('command-ai-plan-step-0')).toBeInTheDocument();
       expect(screen.getByTestId('command-ai-plan-step-1')).toBeInTheDocument();
 
+      const routeName = /^commandBridgeFrom: USDC, Sepolia\. commandBridgeTo: USDCx, miden\./;
+      expect(
+        within(screen.getByTestId('command-ai-plan-card')).getAllByRole('button', { name: routeName })
+      ).toHaveLength(2);
+      const bannerView = render(
+        <CommandDraftProvider scope={scope}>
+          <CommandAiPlanProvider scope={scope}>
+            <CommandAiBar scope={scope} assets={assets} tokenPrices={{}} />
+            <CommandAiPlanBanner scope={scope} route={{ kind: 'flow', action: 'bridge' }} />
+          </CommandAiPlanProvider>
+        </CommandDraftProvider>
+      );
+      const second = within(bannerView.container);
+      fireEvent.change(second.getByTestId('command-ai-input'), { target: { value: 'bridge 50 usdc in, then swap' } });
+      fireEvent.submit(second.getByTestId('command-ai-input').closest('form')!);
+      const banner = await second.findByTestId('command-ai-plan-banner');
+      expect(within(banner).getAllByRole('button', { name: routeName })).toHaveLength(2);
+      bannerView.unmount();
+
       // Click bridge route chip -> navigates to Step 1 workbench and updates draft.
       fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
       expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
@@ -1084,6 +1299,9 @@ describe('CommandAiBar', () => {
           </CommandAiPlanProvider>
         </CommandDraftProvider>
       );
+      // The banner resolves the next step from current-proof balances, never the figure's older rows.
+      expect(screen.getByTestId('command-ai-plan-banner')).toBeInTheDocument();
+      expect(mockWalletDataBalances).not.toContain(mockFigureRows);
 
       // Advance to Step 2 -> opens Swap prefilled with carried amount 50.
       fireEvent.click(screen.getByTestId('command-ai-plan-banner-next'));
@@ -1101,6 +1319,28 @@ describe('CommandAiBar', () => {
     } finally {
       _setSwapTokensForTest(undefined);
     }
+  });
+
+  it('names networks and providers in bridge plan steps', () => {
+    const t = (key: string) => key;
+    const detail = (draft: Parameters<typeof stepDisplayLabels>[0]) => stepDisplayLabels(draft, t).summary;
+    expect(
+      detail({ action: 'bridge', amount: '5', assetQuery: 'usdc', toChain: 'base-sepolia', provider: 'epoch' })
+    ).toBe('5 USDC (→ Base Sepolia · commandBridgeProvider_epoch)');
+    expect(detail({ action: 'bridge', amount: '5', fromChain: 'ethereum-mainnet', provider: 'xreserve' })).toBe(
+      '5 (Ethereum → Miden · commandBridgeProvider_xreserve)'
+    );
+    const translated = (key: string) => (key === 'miden' ? '米登' : key);
+    expect(
+      stepDisplayLabels(
+        { action: 'bridge', amount: '5', fromChain: 'miden-testnet', toChain: 'sepolia', provider: 'near-intents' },
+        translated
+      ).summary
+    ).toBe('5 (→ Sepolia · bridgeRouteNearIntents)');
+    // A name the wallet does not know stays as the user stated it.
+    expect(detail({ action: 'bridge', amount: '5', toChain: 'elsewhere', provider: 'someone' })).toBe(
+      '5 (→ elsewhere · someone)'
+    );
   });
 
   it('cycles animated sample prompt placeholders while empty and stops when typing', () => {

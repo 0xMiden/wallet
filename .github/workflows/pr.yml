@@ -179,6 +179,10 @@ jobs:
         timeout-minutes: 1
         run: node --test .github/scripts/run-dapp-presentation-gesture-api36.test.mjs
 
+      - name: Check UI smoothness harness
+        timeout-minutes: 1
+        run: node --test scripts/home-swipe-score.test.mjs scripts/home-swipe-onboarding.test.mjs scripts/ui-smoothness-artifact.test.mjs .github/scripts/render-ui-smoothness-comment.test.mjs
+
       # comment=false (default): translations is the designated
       # comment-poster - see its `Inject` step for rationale. Other
       # jobs just need the package.json mutation, not the comment.
@@ -337,6 +341,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Upload Home tab switch frames
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: home-tab-switch-frames
+          path: test-results/**/home-tab-switch-*.png
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Upload posture screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -421,7 +434,7 @@ jobs:
           "$GITHUB_WORKSPACE/node_modules/.bin/playwright" test --config playwright.token-detail-visual.config.ts
 
       - name: Capture TokenDetail candidate
-        if: github.event_name == 'pull_request' && (github.head_ref == 'issue/2027-token-detail-layout' || contains(github.event.pull_request.body, '#2027'))
+        if: github.event_name == 'pull_request' && (contains(fromJSON('["issue/2027-token-detail-layout","issue/2028-token-detail-phase2","issue/2029-position-cost-basis"]'), github.head_ref) || contains(github.event.pull_request.body, '#2027'))
         timeout-minutes: 5
         env:
           TOKEN_DETAIL_CAPTURE: after
@@ -430,7 +443,7 @@ jobs:
           yarn playwright test --config playwright.token-detail-visual.config.ts
 
       - name: Upload TokenDetail visual acceptance
-        if: always() && github.event_name == 'pull_request' && (github.head_ref == 'issue/2027-token-detail-layout' || contains(github.event.pull_request.body, '#2027'))
+        if: always() && github.event_name == 'pull_request' && (contains(fromJSON('["issue/2027-token-detail-layout","issue/2028-token-detail-phase2","issue/2029-position-cost-basis"]'), github.head_ref) || contains(github.event.pull_request.body, '#2027'))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: token-detail-visual

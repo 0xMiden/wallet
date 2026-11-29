@@ -442,7 +442,8 @@ describe('native NEAR stage failure cause', () => {
 
 describe.each([
   ['45334301017', 90],
-  ['45828549283', 100]
+  ['45828549283', 100],
+  ['46112750047', 108]
 ])('quoteless NEAR preflight stop gate for run %s', (runId, expectedNonce) => {
   beforeEach(() => {
     jest.clearAllMocks();

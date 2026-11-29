@@ -1,8 +1,72 @@
 # Changelog
 
-## 1.18.3 (TBD)
+## 1.18.4 (TBD)
 
 - [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
+
+## 1.18.3 (2026-11-29)
+
+- [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
+- [FIX][ci] Record a sanitized one-line cause in the mainnet nightly's swap failure record, as the NEAR stage record already does, so a failed swap leg names why it stopped instead of only its stage.
+- [FIX][ci] Re-request the mainnet nightly's NEAR forward quote when a fresh one is below the floor its prepare step authorized, inside the same 600 s authority window, instead of stopping and leaving a checkpoint every later nightly refuses until it is pinned by hand; a forward that finds no quote at the floor closes its checkpoint as unspent before anything is armed or sent, so the next nightly starts fresh. The floor, loss budget and send authorization are unchanged.
+- [FIX][ci] Start the mainnet nightly's prior-checkpoint history walk at the green scheduled run 45946655415 instead of an older run, so it no longer turns every nightly red once the retained report behind an older read-only legacy failure expires on 2026-12-26, and retry its GitHub API reads on server, rate-limit and network errors.
+- [FIX][ios] Ask for Face ID, Touch ID or the passcode once when setting up a biometric wallet, instead of on two screens (#2417).
+- [FIX][ci] Recognize the mainnet nightly NEAR checkpoint of the scheduled 2026-11-28 run 46112750047, whose fresh 1Click quote failed checkpoint validation before it was saved and before any Send review, as unspent so recovery clears it instead of refusing it as an unresolved principal and failing every later nightly; digest-bound to that exact checkpoint, run and source, with the live Arbitrum nonce, balances and Miden inventory still verified at recovery, and nothing is quoted, signed or sent.
+- [FEAT][all] Record what each token cost when a mainnet payment completes on this device, and show its unrealized profit and loss on the token page, or say it is not known when the recorded payments do not explain the balance.
+- [FIX][all] Keep the token you picked when your reply to a Bread assistant question repeats its symbol and you hold two tokens with that symbol, never replace a picked token that is no longer available with another token of the same symbol, and stop a swap from receiving the only available pair when the token you named to receive is not listed.
+- [CHANGE][all] Add small motion cues: a rejected code shakes, inline errors open in place, the progress meter travels to its value, revealed recovery words fade in, a new unread dot pops in, and token rows show a pressed fill. Success receipts stack each label above its value.
+- [FIX][all] Show the bridge routes the Bread assistant offers with token and network logos and names, from and to, and the provider's name, instead of internal network and provider ids; bridge steps in a plan use the same names.
+- [FIX][all] Distinguish Swap review checks from initiation failures in opt-in reports.
+- [FIX][extension] Keep the fullscreen button in the Home balance card.
+- [CHANGE][ios] On iOS, require device authentication when opening a biometric wallet, move an existing wallet to a new device key at its next unlock, and show one prompt per action, with text naming that action (revealing the everyday key and exporting the wallet file each asked twice).
+- [FIX][all] Distinguish Earn deposit checks from position-opening failures in opt-in reports.
+- [FIX][all] Keep the whole typed dotted name when a contact name is only part of it, and cancel a pending assistant request when the command view closes.
+- [CHANGE][all] Send only per-request option ids and common token symbols in assistant follow-up requests, use placeholders for saved addresses in any typed format and for every held token symbol, and use the newly named asset when a follow-up changes it.
+- [FIX][extension] Identify the attempted action behind a connection warning in opt-in reports.
+- [FIX][all] Distinguish a still-active retry attempt from a missing acknowledgement in opt-in reports.
+- [FIX][all] Identify whether standard Send or Command Send showed an invalid amount warning in opt-in reports.
+- [FIX][extension] Identify the step that produced a browser backup export warning in opt-in reports.
+- [FIX][all] Tell you when no bridge route matches what you asked the Bread assistant for (asset, token pair, network or provider) and let you choose one of the other routes, instead of ignoring the part that did not match and listing or opening a different route.
+- [FIX][all] Show the specific reason Command swap review is blocked by insufficient fees, invalid amounts, or an unavailable pair.
+- [FIX][all] Identify which amount screen showed an unknown token precision warning in opt-in diagnostics.
+- [CHORE][all] Add the exact average-cost calculation for since-arrival token profit and loss; the wallet does not record or show it yet (#2029).
+- [FIX][extension] Clear the offscreen call timeout if browser messaging fails during dispatch.
+- [FIX][extension] Distinguish browser messaging failures in opt-in diagnostics without reporting raw browser error text.
+- [FIX][mobile] Report unobserved queue visibility after a restart when the wallet could not measure the full wait.
+- [FIX][all] Wait for balances before validating the amount on the USDCx withdrawal review screen.
+- [FIX][all] Explain what Guardian can see and when the wallet shares transaction details for remote proving (#2361).
+- [FIX][all] Require a fresh verified price before Bread Command drafts a dollar-denominated send.
+- [FIX][all] Tell the Bread assistant that a private account's data comes back either with the recovery phrase and a Guardian that has a current copy, or from a current Encrypted Wallet File and its password, and not to add anything a backup contains or restores, because its answer about a broken phone was wrong.
+- [FIX][all] Keep Send’s Available balance within the amount the wallet can accept for high-precision tokens.
+- [FIX][extension] Keep a running sync alive when a queued delivery check times out.
+- [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.18.2.
+- [FEATURE][all] With usage sharing enabled, report which main navigation, Home action, and Receive funding controls were visible or selected, using fixed labels without wallet details (#1969).
+- [FIX][all] Show the spendable Available balance in Swap and Earn when a large balance exceeds the number precision limit.
+- [FIX][all] Show USD price source and 10-minute freshness on Token detail (hiding stale and unavailable values instead of showing zero), warn when a balance refresh fails while keeping the last confirmed balance, display Failed/Not confirmed status badges beside Retry on claim cards, reset page state on token switches, and explain disabled Send actions (#2028).
+- [CHORE][ci] Add the multi-device E2E suite: device roles, claims of one note on several devices, the encrypted backup and swaps across devices, on testnet against a local wallet-api Worker, dispatched from Release E2E.
+- [FIX][all] Keep the existing wallet and network override intact across Forgot password until replacement validation succeeds, surface honest replacement confirmation with cancel/back-out, and support Guardian hot-key recovery during password reset (#2360).
+- [FIX][all] Recheck Guardian proof freshness after the submitting database update and submission gate so a slow write never submits an expired proof, retracting the pre-submit crossing and re-executing with a fresh proof instead (#2325).
+- [FIX][all] Index transaction status, completion-by-status, and held note IDs and chunk background and history transaction reads so wallet page reads no longer block background transaction writes (#2327).
+- [CHORE][all] Guardian connectivity reports distinguish repeated unreachable responses from the request timeout fuse without including account or endpoint details.
+- [FIX][extension] Show the balance at once when the Sidebar or Bread Command opens, instead of a dash while prices load, when a held token has no price or a recent price is cached.
+- [FIX][all] Name each bridge route's assets on the assistant's route chips, so routes that differ only by token no longer read as identical chips.
+- [CHANGE][all] Answer an assistant clarification that has a single option with that option instead of asking, except for the recipient, where choosing it stays your click.
+- [FIX][all] Make the Bread assistant say that Bread accounts are private by default and that a recipient can read a private note's amount, instead of calling the sender's account public, and forbid it from calling a transaction anonymous or unlinkable, because it told a user that validators cannot link a transaction to them, which no source supports.
+- [FIX][all] Answer Bread and Miden questions in the assistant from checked English answers, including what a Guardian is, and say it does not know and point to support.miden.xyz when no checked answer fits, because it could invent product claims; add AI-written answers built only from those cards' facts and shown only after code checks and a second model check, off for every card until its evaluation passes; also accept typed replies to the assistant's follow-up questions, which failed with a service error because the model's reply was refused, and answer that the change is not supported when such a reply would change the token, bridge route or action of the pending request, because the released app would keep the old one; a request to cancel or get back a payment already sent gets the take-back answer instead of ending the conversation or starting a send (#2359).
+- [FEATURE][all] When you share usage data, also report which screen you are on and how long it is visible (overview, send, receive, funding, swap, earn, explore, activity, me), with how you got there and whether it ran in the popup, side panel, full page or app, never a page address, account, contact, amount or anything typed, and describe it in the consent text and privacy policy (#1969, first slice).
+- [FEATURE][all] Turn the primary accent and the strip above every page from orange to blue while the wallet is on testnet, so the network reads at a glance; mainnet and devnet are unchanged (#1874).
+- [CHANGE][all] Token detail labels the headline Available, lists claimable and claiming amounts as separate lines, says when the balance is updating or could not be loaded, keeps every claim note represented in token history, and lists the latest five activity rows with a See all link to Activity.
+- [FEATURE][extension] Choose the bridge network and token separately in Bread Command, with logos and token search.
+- [FIX][extension] Show the expand arrow on the Bread Command bar.
+- [FEATURE][all] Claim and view `.miden` names and use them in Send and Address Book.
+- [FEATURE][all] Group Activity transactions by the dApp that initiated them and show saved contact names on those transactions (#801).
+- [FIX][mobile,desktop] Keep local claimable-notes polling, cache updates, and metadata-triggered refreshes recovering after offline/hidden errors, sync-fuse pauses, and overlapping sync refreshes (#2329).
+- [FIX][all] Clarify what Bread Command shares when answering a help question.
+- [FIX][all] Show when Claim All is waiting for an automatic retry.
+- [FIX][all] Show USDCx bridge deposits as Pending until the wallet receives the funds.
+- [FIX][all] Keep token detail fiat values unavailable when an asset has no quote, even with nominal test-network pricing enabled (#2028).
+- [FIX][all] Give Bread Command clearer guidance for questions about sharing recovery phrases.
+- [FIX][all] Make Bread Command name the public sender account and the wallet’s Public and Private payment choices.
 - [FIX][ci] Update the mainnet nightly test for the larger default runner.
 - [FIX][all] Clarify what declining a transfer does and what data is needed to recover a private account in Bread Command.
 - [FIX][ci] Avoid provisioning a development certificate for iOS Store archives, then verify the exported production signature and entitlements.
@@ -11,6 +75,8 @@
 - [FIX][all] Ground Bread Command answers about privacy, refunds, and what information the assistant receives in the wallet facts.
 - [FIX][ci] Pin signed iOS store archives to the last working Xcode 26.6 toolchain.
 - [FIX][ci] Align the cached solver registry test with the token list readiness field.
+- [CHANGE][all] Choose a network before entering a cross-chain recipient, compare bridge quotes, and preselect the fastest eligible provider while keeping the other routes available (#1451).
+- [FIX][all] Identify which step stopped a Home faucet request in opt-in reports.
 
 ## 1.18.2 (TBD)
 
