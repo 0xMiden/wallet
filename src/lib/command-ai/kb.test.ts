@@ -60,7 +60,9 @@ describe('knowledge base page (docs/kb)', () => {
   });
 
   it('keeps every in-page link pointing at an existing id', () => {
-    for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) expect(ids.has(id)).toBe(true);
+    const links = [...html.matchAll(/href="#([^"]+)"/g)].map(([, id]) => id);
+    expect(links.length).toBeGreaterThan(0);
+    for (const id of links) expect(ids.has(id)).toBe(true);
   });
 
   it('contains no em or en dash bytes', () => {
@@ -90,5 +92,159 @@ describe('knowledge base page (docs/kb)', () => {
     expect(html).not.toMatch(/<script\b(?![^>]*\bsrc=)[^>]*>/);
     expect(html).not.toMatch(/\sstyle=|<style\b/);
     expect(html).not.toMatch(/\b(?:src|href)="(?:https?:)?\/\/(?!0xmiden\.github\.io|support\.miden\.xyz|github\.com)/);
+  });
+});
+
+const chapterIds = (page: string) =>
+  [...page.matchAll(/<section\b[^>]*>/g)]
+    .map(([tag]) => tag)
+    .filter(tag => /\bclass="[^"]*\bchapter\b/.test(tag))
+    .map(tag => tag.match(/\bid="([^"]+)"/)?.[1] ?? '');
+const unlinkedChapterIds = (page: string) => chapterIds(page).filter(id => !page.includes(`href="#${id}"`));
+
+describe('knowledge base chapter links', () => {
+  const html = readKb('index.html').toString('utf8');
+
+  it('links every chapter from the page', () => {
+    expect(chapterIds(html)).toHaveLength(ANCHORS.length);
+    expect(unlinkedChapterIds(html)).toEqual([]);
+  });
+
+  it('reports chapters that nothing links to', () => {
+    const fixture =
+      '<section id="using-bread" class="chapter p1"></section><section id="privacy" class="chapter p3"></section>';
+    expect(unlinkedChapterIds(fixture)).toEqual(['using-bread', 'privacy']);
+  });
+
+  it('qualifies the validators row with the policy wording', () => {
+    const row = html.match(/<tr data-party="validators">[\s\S]*?<\/tr>/)?.[0] ?? '';
+    expect(row).toMatch(/stored encrypted; any two validators acting together can decrypt them/);
+  });
+});
+
+describe('knowledge base page script', () => {
+  const observers: { cb: IntersectionObserverCallback; targets: Element[] }[] = [];
+  const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+  const intersect = (el: Element, isIntersecting = true) => {
+    const io = observers.find(o => o.targets.includes(el) && (el.classList.contains('hero') || o.targets.length > 1));
+    io!.cb([{ target: el, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+  };
+  const byId = (id: string) => document.getElementById(id)!;
+  const arriveAt = (hash: string) => {
+    window.history.replaceState(null, '', hash);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  };
+
+  beforeAll(() => {
+    const html = readKb('index.html').toString('utf8');
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, '');
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    window.matchMedia = ((q: string) => ({
+      matches: true,
+      media: q,
+      addEventListener() {},
+      removeEventListener() {}
+    })) as never;
+    window.IntersectionObserver = class {
+      targets: Element[] = [];
+      constructor(cb: IntersectionObserverCallback) {
+        observers.push({ cb, targets: this.targets });
+      }
+      observe(el: Element) {
+        this.targets.push(el);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as never;
+    Element.prototype.scrollIntoView = () => {};
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    // Browsers queue the close event as a task after close() returns.
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      setTimeout(() => this.dispatchEvent(new Event('close')));
+    };
+    // The page script is a classic script with no exports, so run its source directly.
+    // eslint-disable-next-line no-new-func
+    new Function(readKb('kb.js').toString('utf8'))();
+  });
+
+  it('opens the status answer when a status heading is the target', () => {
+    arriveAt('#pending-and-stuck--claim-asset-h');
+    expect(byId('pending-and-stuck--claim-asset').classList.contains('on')).toBe(true);
+    expect(
+      document.querySelector('[data-picker] a[href="#pending-and-stuck--claim-asset"]')!.getAttribute('aria-current')
+    ).toBe('true');
+  });
+
+  it('runs one backdrop close per click however often a dialog opens', async () => {
+    const sheet = document.querySelector<HTMLDialogElement>('[data-sheet]')!;
+    const pill = document.querySelector<HTMLElement>('[data-pill]')!;
+    pill.click();
+    sheet.close();
+    await tick();
+    pill.click();
+    const close = jest.spyOn(sheet, 'close');
+    sheet.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockRestore();
+    await tick();
+  });
+
+  it('leaves focus on the heading a search link opened', async () => {
+    document.querySelector<HTMLElement>('[data-search-open]')!.click();
+    document.querySelector<HTMLElement>('[data-palette] a[href="#privacy"]')!.click();
+    await tick();
+    expect(document.activeElement!.id).toBe('privacy-title');
+  });
+
+  it('keeps a subsection hash when its chapter becomes active', async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown'));
+    intersect(byId('how-miden-works'));
+    arriveAt('#using-bread-unlock');
+    intersect(byId('using-bread'));
+    await tick(350);
+    expect(window.location.hash).toBe('#using-bread-unlock');
+    arriveAt('#privacy');
+    intersect(byId('using-bread'));
+    intersect(byId('notes'));
+    await tick(350);
+    expect(window.location.hash).toBe('#notes');
+  });
+
+  it('keeps the hero paused while it is offscreen and the tab becomes visible', () => {
+    const hero = document.querySelector('.hero')!;
+    intersect(hero, false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(hero.classList.contains('paused')).toBe(true);
+  });
+
+  it('caps search input at 80 characters', () => {
+    const q = document.querySelector<HTMLInputElement>('[data-q]')!;
+    expect(q.getAttribute('maxlength')).toBe('80');
+    q.value = `${'a'.repeat(80)}Z`;
+    q.dispatchEvent(new Event('input'));
+    expect(q.value).toHaveLength(80);
+  });
+
+  it('keeps the proving service in the lens for bridges and Earn with on-device proving', () => {
+    const rows = () => [...document.querySelectorAll('[data-rows] .lrow')];
+    const pick = (value: string) => {
+      const radio = document.querySelector<HTMLInputElement>(`input[name="lens"][value="${value}"]`)!;
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change'));
+    };
+    const remote: Record<string, RegExp> = { '3': /bridge withdrawals/, '4': /Earn deposits/ };
+    document.querySelector<HTMLElement>('[data-prove]')!.click();
+    for (const value of ['0', '1', '2', '3', '4']) {
+      pick(value);
+      const validators = rows().find(r => r.textContent!.includes('Validators'))!;
+      expect(validators.textContent).toMatch(/can decrypt/);
+      const proving = rows().find(r => r.textContent!.includes('Proving service'))!;
+      expect(proving.classList.contains('muted')).toBe(remote[value] === undefined);
+      expect(proving.textContent).toMatch(remote[value] ?? /off: proving on your device/);
+    }
   });
 });
