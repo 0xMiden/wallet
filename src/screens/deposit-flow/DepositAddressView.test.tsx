@@ -78,6 +78,8 @@ describe('DepositAddressView on mobile', () => {
     expect(screen.getByTestId('deposit-address-amount-label')).toHaveTextContent('depositFlowDepositAmount');
     expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('70.25');
     expect(screen.getByTestId('deposit-address-amount')).toHaveClass('text-[72px]');
+    // The size class must not remove the line height: without it the 72px amount sits in a 22px line and overlaps.
+    expect(screen.getByTestId('deposit-address-amount')).toHaveClass('leading-[1.05]');
     expect(screen.getByText('depositFlowTokenOnNetwork {"token":"USDC","network":"Ethereum"}')).toBeInTheDocument();
     expect(screen.getByTestId('deposit-address-receive')).toHaveTextContent('70.04 USDCx');
     expect(screen.getByTestId('deposit-address-lines').children).toHaveLength(2);
@@ -201,6 +203,8 @@ describe('DepositAddressView in the extension', () => {
     expect(screen.getByTestId('deposit-address-amount-label')).toHaveTextContent('depositFlowDepositAmount');
     expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('70.25');
     expect(screen.getByTestId('deposit-address-amount')).toHaveClass('text-[72px]');
+    // The size class must not remove the line height: without it the 72px amount sits in a 22px line and overlaps.
+    expect(screen.getByTestId('deposit-address-amount')).toHaveClass('leading-[1.05]');
     expect(screen.getByText('depositFlowTokenOnNetwork {"token":"USDC","network":"Ethereum"}')).toBeInTheDocument();
     expect(screen.getByTestId('deposit-address-receive')).toHaveTextContent('70.04 USDCx');
     expect(screen.getByTestId('deposit-address-lines').children).toHaveLength(2);
@@ -213,8 +217,9 @@ describe('DepositAddressView in the extension', () => {
     expect(facts).toHaveTextContent('About 2 minutes');
     expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingTitle');
     expect(screen.getByTestId('deposit-address-waiting')).toHaveTextContent('depositFlowWaitingBody');
-    // The popup takes the tighter top space and details rows; no QR card is drawn in the page.
-    expect(screen.getByTestId('deposit-address-details')).toHaveClass('pt-1');
+    // The popup takes the mock-up's top space and details rows, as the phone does; no QR card is drawn in the page.
+    expect(screen.getByTestId('deposit-address-details')).toHaveClass('pt-2.5');
+    expect(facts.firstElementChild).not.toHaveClass('py-[9px]');
     expect(screen.queryByTestId('qr')).not.toBeInTheDocument();
   });
 

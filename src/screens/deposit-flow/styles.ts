@@ -20,8 +20,8 @@ export const TOP_AFTER_HEADER: {
   amount: { mobile: 'pt-[18px]', extension: 'pt-[18px]' },
   /** `.body` padding-top 16px, 12px in the extension. */
   body: { mobile: 'pt-2', extension: 'pt-1' },
-  /** `.h8` padding-top 18px. The extension takes the 12px of its `.body`, as the popup is short. */
-  address: { mobile: 'pt-2.5', extension: 'pt-1' },
+  /** `.h8` padding-top 18px, in the two layouts: the mock-up has no popup rule for `.h8`. */
+  address: { mobile: 'pt-2.5', extension: 'pt-2.5' },
   /** `viewProcessing`'s `.body` padding-top 32px. */
   processing: 'pt-6'
 };
@@ -138,9 +138,14 @@ export const H8 = 'flex flex-col items-center pb-4 text-center';
 export const LAB8 = 'text-[18px] leading-6 font-bold text-muted';
 /** `.lab8.s`. */
 export const LAB8_S = 'mt-3.5 text-[16px] leading-[22px]';
-/** `.amt8`: 1.05 line height, -0.02em; the size comes from `amountFontSize`. */
+/** `.amt8`: -0.02em; the size comes from `amountFontClass` and the line height from `AMT8_LEADING`. */
 export const AMT8 =
-  'mt-1.5 max-w-full text-center leading-[1.05] font-extrabold tracking-[-0.02em] tabular-nums text-ink [overflow-wrap:anywhere] disabled:cursor-default';
+  'mt-1.5 max-w-full text-center font-extrabold tracking-[-0.02em] tabular-nums text-ink [overflow-wrap:anywhere] disabled:cursor-default';
+/**
+ * `.amt8`: 1.05 line height. Put it after the size class in `cn()`: a size class removes a line-height class that
+ * comes before it, and the amount then takes the 22px line of `BASE` and overlaps the lines above and below it.
+ */
+export const AMT8_LEADING = 'leading-[1.05]';
 /** `.tok8`. */
 export const TOK8 = 'mt-1.5 inline-flex items-center gap-2 text-[20px] leading-7 font-extrabold text-muted';
 /** `.rcv8`. */
