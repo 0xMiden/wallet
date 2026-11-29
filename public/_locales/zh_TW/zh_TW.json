@@ -33,6 +33,7 @@
   "passkeySetupFailed": "無法啟用密鑰解鎖功能。請檢查您的錢包密碼，並使用支援此功能的服務提供商。",
   "passkeyOnboardingSetupFailed": "無法啟用密鑰解鎖功能。您稍後可在「設定」中進行設定。",
   "passkeyPromptTitle": "啟用密鑰",
+  "passkeyPromptBody": "請透過裝置登入來解鎖您的錢包。",
   "passkeyRemoveFailed": "無法移除密鑰解鎖。請重試。您的錢包密碼仍然有效。",
   "passkeyUnlockFailed": "無法使用此通行密鑰解鎖。請使用您的錢包密碼並檢查通行密鑰設定。",
   "seedBackupRequiredTitle": "備份您的種子短語",

@@ -140,6 +140,10 @@
     "message": "Увімкнути пароль-ключ",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Розблокуйте свій гаманець за допомогою входу на пристрої.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Не вдалося видалити розблокування за допомогою пароля. Спробуйте ще раз. Пароль вашого гаманця все ще діє.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

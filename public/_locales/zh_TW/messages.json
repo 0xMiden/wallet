@@ -140,6 +140,10 @@
     "message": "啟用密鑰",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "請透過裝置登入來解鎖您的錢包。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "無法移除密鑰解鎖。請重試。您的錢包密碼仍然有效。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

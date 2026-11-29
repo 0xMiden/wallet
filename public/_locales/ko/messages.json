@@ -140,6 +140,10 @@
     "message": "패스키 활성화",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "기기 로그인을 통해 지갑 잠금을 해제하세요.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "패스키 잠금 해제를 제거할 수 없습니다. 다시 시도해 주십시오. 지갑 비밀번호는 여전히 유효합니다.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

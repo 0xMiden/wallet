@@ -33,6 +33,7 @@
   "passkeySetupFailed": "No se ha podido habilitar el desbloqueo con clave de acceso. Comprueba la contraseña de tu monedero y utiliza un proveedor que admita esta función.",
   "passkeyOnboardingSetupFailed": "No se ha podido habilitar el desbloqueo con clave de acceso. Puedes configurarlo más tarde en Ajustes.",
   "passkeyPromptTitle": "Habilitar clave de acceso",
+  "passkeyPromptBody": "Desbloquea tu monedero con el inicio de sesión de tu dispositivo.",
   "passkeyRemoveFailed": "No se ha podido eliminar el desbloqueo con clave de acceso. Inténtalo de nuevo. La contraseña de tu monedero sigue funcionando.",
   "passkeyUnlockFailed": "No se ha podido desbloquear con esta clave de acceso. Utiliza la contraseña de tu monedero y comprueba la configuración de la clave de acceso.",
   "seedBackupRequiredTitle": "Haz una copia de seguridad de tu frase semilla",

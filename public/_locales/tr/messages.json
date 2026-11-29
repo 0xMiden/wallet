@@ -140,6 +140,10 @@
     "message": "Geçiş anahtarını etkinleştir",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Cihazınızla oturum açarak cüzdanınızın kilidini açın.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Şifre kilidini kaldıramadı. Lütfen tekrar deneyin. Cüzdan şifreniz hâlâ geçerlidir.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

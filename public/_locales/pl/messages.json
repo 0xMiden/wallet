@@ -140,6 +140,10 @@
     "message": "Włącz hasło dostępu",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Odblokuj swój portfel, logując się za pomocą urządzenia.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Nie udało się usunąć odblokowania za pomocą klucza dostępu. Spróbuj ponownie. Hasło do portfela nadal działa.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

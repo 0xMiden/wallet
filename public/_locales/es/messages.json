@@ -140,6 +140,10 @@
     "message": "Habilitar clave de acceso",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Desbloquea tu monedero con el inicio de sesión de tu dispositivo.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "No se ha podido eliminar el desbloqueo con clave de acceso. Inténtalo de nuevo. La contraseña de tu monedero sigue funcionando.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

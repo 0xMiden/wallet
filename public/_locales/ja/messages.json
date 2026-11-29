@@ -140,6 +140,10 @@
     "message": "パスキーを有効にする",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "デバイスでのサインインにより、ウォレットのロックを解除してください。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "パスキーによるロック解除を解除できませんでした。もう一度お試しください。ウォレットのパスワードは引き続き有効です。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

@@ -33,6 +33,7 @@
   "passkeySetupFailed": "Nie udało się włączyć odblokowania za pomocą klucza dostępu. Sprawdź hasło do portfela i skorzystaj z usług dostawcy obsługującego tę funkcję.",
   "passkeyOnboardingSetupFailed": "Nie udało się włączyć odblokowywania za pomocą klucza dostępu. Możesz to skonfigurować później w Ustawieniach.",
   "passkeyPromptTitle": "Włącz hasło dostępu",
+  "passkeyPromptBody": "Odblokuj swój portfel, logując się za pomocą urządzenia.",
   "passkeyRemoveFailed": "Nie udało się usunąć odblokowania za pomocą klucza dostępu. Spróbuj ponownie. Hasło do portfela nadal działa.",
   "passkeyUnlockFailed": "Nie udało się odblokować za pomocą tego klucza dostępu. Użyj hasła do portfela i sprawdź ustawienia klucza dostępu.",
   "seedBackupRequiredTitle": "Utwórz kopię zapasową frazy seed",

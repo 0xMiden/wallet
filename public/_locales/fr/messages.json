@@ -140,6 +140,10 @@
     "message": "Activer la clé d’accès",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Déverrouillez votre portefeuille à l’aide de votre identifiant de connexion.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Impossible de supprimer le déverrouillage par mot de passe. Veuillez réessayer. Le mot de passe de votre portefeuille fonctionne toujours.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

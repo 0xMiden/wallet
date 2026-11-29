@@ -140,6 +140,10 @@
     "message": "Ativar senha de acesso",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Desbloqueie sua carteira com o login do seu dispositivo.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Não foi possível remover o desbloqueio por senha. Tente novamente. A senha da sua carteira ainda funciona.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

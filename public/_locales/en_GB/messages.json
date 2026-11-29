@@ -140,6 +140,10 @@
     "message": "Enable passkey",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Unlock your wallet with your device sign-in.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Could not remove passkey unlock. Please try again. Your wallet password still works.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

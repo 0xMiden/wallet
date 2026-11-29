@@ -140,6 +140,10 @@
     "message": "Включить пароль",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Разблокируйте свой кошелек с помощью входа на устройстве.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Не удалось снять блокировку с помощью пароля. Попробуйте ещё раз. Пароль вашего кошелька по-прежнему действует.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

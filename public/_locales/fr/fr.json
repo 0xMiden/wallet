@@ -33,6 +33,7 @@
   "passkeySetupFailed": "Impossible d’activer le déverrouillage par mot de passe. Vérifiez le mot de passe de votre portefeuille et utilisez un fournisseur prenant en charge cette fonctionnalité.",
   "passkeyOnboardingSetupFailed": "Impossible d’activer le déverrouillage par mot de passe. Vous pouvez le configurer ultérieurement dans les Paramètres.",
   "passkeyPromptTitle": "Activer la clé d’accès",
+  "passkeyPromptBody": "Déverrouillez votre portefeuille à l’aide de votre identifiant de connexion.",
   "passkeyRemoveFailed": "Impossible de supprimer le déverrouillage par mot de passe. Veuillez réessayer. Le mot de passe de votre portefeuille fonctionne toujours.",
   "passkeyUnlockFailed": "Impossible de déverrouiller avec cette clé d’accès. Utilisez le mot de passe de votre portefeuille et vérifiez les paramètres de la clé d’accès.",
   "seedBackupRequiredTitle": "Sauvegardez votre phrase de récupération",

@@ -140,6 +140,10 @@
     "message": "Passkey aktivieren",
     "englishSource": "Enable passkey"
   },
+  "passkeyPromptBody": {
+    "message": "Entsperren Sie Ihre Wallet mit Ihrer Geräteanmeldung.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Die Entsperrung per Passwort konnte nicht durchgeführt werden. Bitte versuchen Sie es erneut. Ihr Wallet-Passwort funktioniert weiterhin.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
