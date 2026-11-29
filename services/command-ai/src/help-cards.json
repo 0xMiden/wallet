@@ -3397,7 +3397,7 @@
     {
       "id": "assistant_sees",
       "pick": "what the assistant receives and can do",
-      "use": "what this chat or assistant receives about me; can it look into my account",
+      "use": "what this chat or assistant receives about me; can it look into my account; can it send, pay or act for me on its own or without asking me",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

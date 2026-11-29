@@ -361,6 +361,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       name: JSON.parse(String(init.body)).response_format?.json_schema?.name ?? null,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
+      ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       ...(response.ok && data?.choices?.[0]?.finish_reason === 'stop'
         ? {}
         : {
@@ -385,6 +386,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       status: response.status,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
+      ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       latencyMs: Date.now() - started,
       respondedAt: Date.now(),
       headers: limits
@@ -420,9 +422,10 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
 
   const estimateOf = (name, fallback = 4000) => heaviest[name] ?? fallback;
 
-  /** Every model one compile may ask: the router, and the writer and checker when a card can be written. */
-  function estimatesFor(data) {
-    const wanted = { [model]: estimateOf(model) };
+  /** Every model one compile may ask: the router (with the card selector and answer check on help), and the writer and checker when a card can be written. */
+  function estimatesFor(data, body) {
+    const help = body.helpContext !== undefined && !body.snapshot;
+    const wanted = { [model]: estimateOf(model) * (help ? 3 : 1) };
     const { writer, checker, cards } = data.writing;
     if (cards.length > 0 && ![writer, checker].includes(model)) {
       for (const name of [writer, checker]) wanted[name] = (wanted[name] ?? 0) + estimateOf(name);
@@ -458,7 +461,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
   }
 
   async function compile(body, { dataset: override = dataset } = {}) {
-    const { release, waitedMs } = await admit(estimatesFor(override ?? helpDataset()));
+    const { release, waitedMs } = await admit(estimatesFor(override ?? helpDataset(), body));
     const seen = {};
     try {
       return await context.run(seen, async () => {
