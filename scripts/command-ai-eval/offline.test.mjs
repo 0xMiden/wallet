@@ -791,6 +791,14 @@ test('sends redacted selection questions and takes the served card from the trac
     Array(2).fill(JSON.stringify({ utterance: 'send <AMT_1> USDCx to <CONTACT_1>, how', previousHelpTopic: 'Wallet' }))
   );
   assert.equal(results[0].set, 'holdout');
+  // The sent prompt is counted from each request body: the router's help prompt is the larger.
+  for (const run of results[0].runs) {
+    const [router, select] = run.calls.map(call => call.sentTokens);
+    assert.ok(router > 3000 && router < 3600 && select > 1500 && select < router, `${router} ${select}`);
+    assert.equal(run.sentTokens, router);
+    delete run.sentTokens;
+    for (const call of run.calls) delete call.sentTokens;
+  }
   assert.deepEqual(results[0].runs, [
     {
       op: 'explain',
@@ -856,8 +864,34 @@ test('scores selection by cluster, with unsupported refusing only actions and fr
     unknownIds: ['x_card'],
     unsupportedOnHelp: ['n2'],
     maxPromptTokens: 3700,
+    providerMaxPromptTokens: 3700,
     requestErrors: []
   });
+});
+
+test('gates the prompt bar on the prompt sent, and reports the provider count beside it', () => {
+  const sent = (sentTokens, promptTokens) => result('a', {}, [{ ...run('usdcx'), sentTokens, promptTokens }]);
+  const score = evaluation.scoreSelection([sent(3400, 4630), sent(3100, 3200)]);
+  assert.equal(score.maxPromptTokens, 3400);
+  assert.equal(score.providerMaxPromptTokens, 4630);
+  assert.deepEqual(
+    evaluation.selectionFailures({ ...score }).filter(line => line.startsWith('maxPrompt')),
+    []
+  );
+  const over = evaluation.scoreSelection([sent(3601, 3000)]);
+  assert.deepEqual(
+    evaluation.selectionFailures(over).filter(line => line.startsWith('maxPrompt')),
+    ['maxPromptTokens 3601 is over 3600']
+  );
+});
+
+test('counts a sent prompt from its messages and schema with the framing allowance', () => {
+  const body = schema => ({
+    messages: [{ content: 'hello world' }, { content: 'hi' }],
+    response_format: { json_schema: { schema } }
+  });
+  assert.equal(evaluation.sentPromptTokens(body(null)), 120 + 2 + 1 + 1);
+  assert.ok(evaluation.sentPromptTokens(body({ type: 'object' })) > evaluation.sentPromptTokens(body(null)));
 });
 
 test('fails a selection run that leaves the dev help questions unanswered', () => {

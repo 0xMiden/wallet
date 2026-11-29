@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
@@ -336,6 +337,21 @@ const loadHelpWrite = () => loadTsModule('services/command-ai/src/help-write.ts'
  * The real Worker with paced provider calls. `compile` also returns the Worker's help trace, and `call` makes one
  * writer or checker call. Waits happen between requests, never inside one: the Worker gives writing 9 seconds.
  */
+// Chat framing around the messages and schema, above the 80 to 110 tokens the provider adds when it counts no cache.
+const PROMPT_FRAMING_TOKENS = 120;
+
+/**
+ * The prompt a request sends, counted with gpt-oss's o200k tokenizer. The provider's own count adds cache blocks of
+ * 256 tokens at random, so the same request has read anywhere from 2,250 to 4,630.
+ */
+export function sentPromptTokens(body) {
+  const text = [
+    ...(body.messages ?? []).map(message => String(message.content ?? '')),
+    JSON.stringify(body.response_format?.json_schema?.schema ?? null)
+  ];
+  return text.reduce((sum, part) => sum + encode(part).length, PROMPT_FRAMING_TOKENS);
+}
+
 export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard = false, paced = true } = {}) {
   const stats = { maxPromptTokens: 0, promptTokens: 0, rateLimitHeaders: null, pacedMs: 0, models: {}, last: {} };
   const limiter = createLimiter();
@@ -346,7 +362,9 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
   const workerModule = loadWorker();
 
   const fetchImpl = async (url, init) => {
-    const requested = JSON.parse(String(init.body)).model;
+    const sentBody = JSON.parse(String(init.body));
+    const requested = sentBody.model;
+    const sentTokens = sentPromptTokens(sentBody);
     const seen = context.getStore() ?? {};
     seen.providerFailureDetail = undefined;
     const started = Date.now();
@@ -357,8 +375,10 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       data = JSON.parse(body);
     } catch {}
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
+    seen.sentTokens = Math.max(seen.sentTokens ?? 0, sentTokens);
     (seen.calls ??= []).push({
-      name: JSON.parse(String(init.body)).response_format?.json_schema?.name ?? null,
+      name: sentBody.response_format?.json_schema?.name ?? null,
+      sentTokens,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
       ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
@@ -483,6 +503,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
             ...(await response.json()),
             trace: seen.trace,
             promptTokens: seen.promptTokens ?? 0,
+            sentTokens: seen.sentTokens ?? 0,
             calls: seen.calls ?? [],
             waitedMs,
             rejectedShape: seen.rejectedShape
@@ -549,6 +570,7 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           selector: reply.trace?.selector ?? null,
           checked: reply.trace?.checked ?? null,
           promptTokens: reply.promptTokens,
+          sentTokens: reply.sentTokens,
           calls: reply.calls
         });
       } catch (error) {
@@ -611,7 +633,9 @@ export function scoreSelection(results) {
     helpAsIntent: idsWith(isHelp, (_, run) => INTENT_OPS.includes(run.op)),
     unknownIds: [...new Set(allRuns.flatMap(run => run.unknownIds))],
     unsupportedOnHelp: idsWith(isHelp, (_, run) => run.op === 'unsupported'),
-    maxPromptTokens: Math.max(0, ...allRuns.map(run => run.promptTokens)) || null,
+    // The bar is on the prompt sent; the provider's count is reported beside it.
+    maxPromptTokens: Math.max(0, ...allRuns.map(run => run.sentTokens ?? run.promptTokens)) || null,
+    providerMaxPromptTokens: Math.max(0, ...allRuns.map(run => run.promptTokens)) || null,
     requestErrors: idsWith(
       () => true,
       (_, run) => run.op === 'error'
