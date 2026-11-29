@@ -242,18 +242,20 @@
     chapters.forEach(function (s) {
       reveal.observe(s);
     });
-    var hero = $('.hero');
+    var hero = $('.hero'),
+      heroOnScreen = true;
+    var pauseHero = function () {
+      hero.classList.toggle('paused', !heroOnScreen || d.hidden);
+    };
     new IntersectionObserver(
       function (es) {
-        var vis = es[0].isIntersecting;
-        pill.classList.toggle('hide', vis);
-        hero.classList.toggle('paused', !vis || d.hidden);
+        heroOnScreen = es[0].isIntersecting;
+        pill.classList.toggle('hide', heroOnScreen);
+        pauseHero();
       },
       { threshold: 0.15 }
     ).observe(hero);
-    d.addEventListener('visibilitychange', function () {
-      hero.classList.toggle('paused', d.hidden);
-    });
+    d.addEventListener('visibilitychange', pauseHero);
   }
 
   // Contents sheet.
