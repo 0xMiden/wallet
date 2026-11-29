@@ -787,6 +787,33 @@ describe('card selector', () => {
     expect(reply).toEqual({ output: explainReply(card('not_covered')) });
   });
 
+  it('serves not_covered when both models classify a how-to question as an action', async () => {
+    const run = setupPair(
+      {
+        result: {
+          op: 'set_intent',
+          action: 'send',
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: null,
+          note_type: null,
+          earn_op: null
+        }
+      },
+      { kind: 'action', cards: [] }
+    );
+    const response = await compile(run.service, {
+      redactedText: 'How do I send funds from the wallet app?',
+      helpContext: null
+    });
+    expect(run.fetchMock).toHaveBeenCalledTimes(2);
+    expect(response).toEqual({ status: 200, body: { output: explainReply(card('not_covered')) } });
+  });
+
   it('keeps the router command when the selector says it is an action', async () => {
     const send = { result: { op: 'set_intent', action: 'send', recipient_ref: 'CONTACT_1' } };
     const run = setupPair(send, { kind: 'action', cards: [] });
