@@ -170,7 +170,8 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
   onBusyChange,
   address,
   initialName,
-  network
+  network,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
@@ -189,6 +190,7 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
     // SendManager's back handler closes this sheet, holding it while a save is in flight.
     <Drawer
       closeOnBack={false}
+      anchorRef={anchorRef}
       open={open}
       onOpenChange={next => {
         if (!next && saving) return;

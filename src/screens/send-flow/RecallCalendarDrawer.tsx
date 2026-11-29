@@ -89,7 +89,8 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   onRecallTimeChange,
   onCalendarTargetChange,
   skipUnchangedConfirm = false,
-  onRecallNever
+  onRecallNever,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
@@ -149,6 +150,7 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   return (
     <Drawer
       open={open}
+      anchorRef={anchorRef}
       onOpenChange={next => {
         // A past-time selection must be corrected before the drawer can close
         // (swipe-down / backdrop included) — otherwise the stale valid

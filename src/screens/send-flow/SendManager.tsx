@@ -272,6 +272,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Token picker is a bottom sheet over the Amount step, not a Navigator step.
   const [showTokenDrawer, setShowTokenDrawer] = useState(false);
   const tokenAnchorRef = useRef<HTMLButtonElement>(null);
+  const recipientPillsRef = useRef<HTMLDivElement>(null);
   // Contact picker is likewise a bottom sheet over the recipient step.
   const [showContactsDrawer, setShowContactsDrawer] = useState(false);
   // EVM destination networks are selected in a bottom sheet from the recipient step.
@@ -1717,6 +1718,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     onSelectNetwork,
     onScan: isScanAvailable() ? onScan : undefined,
     onPaste: isMobile() ? onPaste : undefined,
+    pillsAnchorRef: recipientPillsRef,
     onConfirm: () => {
       if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) {
         recordSendActionWithoutProgress();
@@ -1828,6 +1830,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         recipientAccountId={recipientAddress}
         accounts={allContactsList}
         onSelectContact={onSelectContact}
+        anchorRef={recipientPillsRef}
       />
 
       <AddContactDrawer
@@ -1837,6 +1840,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         address={effectiveRecipientAddress ?? ''}
         initialName={resolvedMidenName ? formatMidenName(resolvedMidenName.label) : undefined}
         network={chain === 'ethereum' ? bridgeNetwork : undefined}
+        anchorRef={recipientPillsRef}
       />
 
       <ScanQrDrawer
@@ -1844,6 +1848,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         onOpenChange={setShowScanDrawer}
         onDetected={applyScannedAddress}
         onError={applyScanError}
+        anchorRef={recipientPillsRef}
       />
     </>
   );

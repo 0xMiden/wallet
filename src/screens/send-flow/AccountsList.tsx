@@ -45,7 +45,8 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
   onOpenChange,
   recipientAccountId,
   accounts,
-  onSelectContact
+  onSelectContact,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,7 +112,7 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
 
   // SendManager's back handler closes this sheet, so the sheet does not register its own.
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} screenKey="accounts" closeOnBack={false}>
+    <Drawer open={open} onOpenChange={onOpenChange} screenKey="accounts" closeOnBack={false} anchorRef={anchorRef}>
       <DrawerContent>
         <DrawerHeader>
           <DrawerTitle>{t('addressBook')}</DrawerTitle>

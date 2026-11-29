@@ -43,7 +43,8 @@ export const ScanQrDrawer: React.FC<ScanQrDrawerProps> = ({
   onOpenChange,
   onDetected,
   onError,
-  rawPayload = false
+  rawPayload = false,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const isMounted = useIsMounted();
@@ -182,7 +183,7 @@ export const ScanQrDrawer: React.FC<ScanQrDrawerProps> = ({
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} screenKey="scan-qr">
+    <Drawer open={open} onOpenChange={onOpenChange} screenKey="scan-qr" anchorRef={anchorRef}>
       <DrawerContent>
         <DrawerHeader>
           <DrawerTitle>{t('scanQrTitle')}</DrawerTitle>

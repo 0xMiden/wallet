@@ -55,15 +55,15 @@ jest.mock('lib/ui/drawer', () => ({
     onOpenChange: (open: boolean) => void;
     anchorRef?: unknown;
     children: React.ReactNode;
-  }) => (
-    (mockDrawerAnchor = anchorRef),
-    (
+  }) => {
+    mockDrawerAnchor = anchorRef;
+    return (
       <div data-testid="drawer" data-open={String(open)}>
         <button data-testid="drawer-onOpenChange-false" onClick={() => onOpenChange(false)} />
         {children}
       </div>
-    )
-  ),
+    );
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-content">{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-header">{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-title">{children}</div>

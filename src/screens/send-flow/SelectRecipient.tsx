@@ -82,6 +82,7 @@ export interface SelectRecipientProps {
   onScan?: () => void;
   /** Fills the recipient from the clipboard. Shown only while the address field is empty. */
   onPaste?: () => void;
+  /** The pill row the address book, add-contact and scan dropdowns hang from in Command. */
   pillsAnchorRef?: React.RefObject<HTMLDivElement>;
   onConfirm: () => void;
 }
@@ -106,6 +107,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   onSelectNetwork,
   onScan,
   onPaste,
+  pillsAnchorRef,
   onConfirm
 }) => {
   const { t } = useTranslation();
@@ -305,6 +307,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         <AnimatePresence initial={false} mode="wait">
           <motion.div
             key={pillSet}
+            ref={pillsAnchorRef}
             // The pills wrap onto a second line rather than scrolling sideways. A sideways
             // scroller here was the horizontal gesture's handler, so it — not the home carousel —
             // won the swipe, and the pane could no longer be swiped to the next tab.

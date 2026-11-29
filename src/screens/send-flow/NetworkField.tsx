@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -37,6 +37,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
   const { t } = useTranslation();
   const nested = useIsInDrawer();
   const [open, setOpen] = useState(false);
+  const rowRef = useRef<HTMLButtonElement>(null);
   const kind = chain === undefined ? undefined : sendNetworkKind(chain);
   const offered: readonly NetworkOption[] = networks ?? BRIDGE_NETWORKS;
   const options = chain === undefined ? offered : offered.filter(option => (option.kind ?? 'evm') === kind);
@@ -53,6 +54,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
       <SectionHeader>{t('network')}</SectionHeader>
       <ListGroup surface="outline">
         <ListRow
+          ref={rowRef}
           title={isMiden ? t('miden') : (destination?.name ?? t('selectNetwork'))}
           avatar={<NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
           onClick={choosable ? () => setOpen(true) : undefined}
@@ -69,6 +71,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
         nested={nested}
         open={open && choosable}
         onOpenChange={setOpen}
+        anchorRef={rowRef}
         screenKey={`${testIdPrefix}-destination-network`}
       >
         <DrawerContent>

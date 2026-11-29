@@ -357,3 +357,13 @@ describe('DetailDisclosure', () => {
     expect(screen.getByTestId('advanced-summary')).not.toHaveClass('text-muted');
   });
 });
+
+it('hands its ref to the row, so a dropdown can hang from it', () => {
+  const ref = React.createRef<HTMLElement>();
+  render(
+    <DetailRow ref={ref} label="Type" onClick={() => {}} data-testid="row">
+      Private
+    </DetailRow>
+  );
+  expect(ref.current).toBe(screen.getByTestId('row'));
+});

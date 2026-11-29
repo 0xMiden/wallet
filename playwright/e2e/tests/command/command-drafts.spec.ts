@@ -1,7 +1,7 @@
 import { IS_LOCALNET } from '../../config/environments';
 import { expect, test } from '../../fixtures/two-wallets';
 
-test.describe('Command unsigned Send drafts in the existing localnet E2E job', () => {
+test.describe('Command Send drafts and pickers in the existing localnet E2E job', () => {
   test.skip(!IS_LOCALNET, 'isolated localnet account only; do not add faucet grants to public-network jobs');
 
   test('two fullpage tabs isolate unsigned Send amounts and a reload clears the first tab', async ({ walletA }) => {
@@ -33,5 +33,32 @@ test.describe('Command unsigned Send drafts in the existing localnet E2E job', (
     } finally {
       await secondTab.close();
     }
+  });
+
+  test('Command pickers open as dropdowns under their control, never as bottom sheets', async ({ walletA }) => {
+    test.setTimeout(180_000);
+    await walletA.createNewWallet();
+    const page = walletA.page;
+    const sheet = page.locator('[data-slot="drawer-content"]');
+    const dropdown = page.locator('[data-command-popover]');
+
+    await walletA.navigateTo('/send');
+    const composer = page.getByTestId('command-shell').getByTestId('command-send-composer');
+    await expect(composer).toBeVisible({ timeout: 30_000 });
+    await composer.getByTestId('send-address-book').click();
+    await expect(dropdown).toBeVisible();
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+
+    await walletA.navigateTo('/receive');
+    const picker = page.getByTestId('command-shell').getByTestId('receive-asset-picker');
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    await picker.click();
+    await expect(dropdown).toBeVisible();
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await expect(picker).toBeFocused();
   });
 });

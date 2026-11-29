@@ -166,6 +166,7 @@ export function CommandReceive({
           onOpenChange={open => (open ? setPickerOpen(true) : closePicker())}
           screenKey="receive-asset"
           closeOnBack={false}
+          anchorRef={pickerTrigger}
         >
           <DrawerContent data-receive-asset-picker="true">
             <DrawerHeader>

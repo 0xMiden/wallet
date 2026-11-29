@@ -3,12 +3,16 @@ import React, { useEffect, useRef } from 'react';
 import {
   autoUpdate,
   FloatingFocusManager,
+  FloatingNode,
+  FloatingTree,
   flip,
   offset,
   shift,
   size,
   useDismiss,
   useFloating,
+  useFloatingNodeId,
+  useFloatingParentNodeId,
   useInteractions,
   useRole
 } from '@floating-ui/react';
@@ -32,8 +36,9 @@ export interface PopoverProps {
   /** The control the panel hangs from — normally the `IconButton` that opened it. */
   anchorRef: React.RefObject<HTMLElement | null>;
   align?: PopoverAlign;
-  /** Accessible name: a focus-trapped panel is a dialog and has to be named. */
-  'aria-label': string;
+  /** Accessible name: a focus-trapped panel is a dialog and has to be named, by a label or a heading's id. */
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
   /** Names this popover's overlay segment for the E2E screen key. */
   screenKey?: string;
   children: React.ReactNode;
@@ -59,12 +64,23 @@ const ANCHOR_GAP = 8;
  * the 16px page margin and, if it would run off the bottom, scrolls rather than flipping above a
  * control that is usually already at the top of the screen.
  */
-export const Popover: React.FC<PopoverProps> = ({
+/** A popover opened from inside another joins its tree, so a press in the inner one is not outside the outer. */
+export const Popover: React.FC<PopoverProps> = props =>
+  useFloatingParentNodeId() === null ? (
+    <FloatingTree>
+      <PopoverNode {...props} />
+    </FloatingTree>
+  ) : (
+    <PopoverNode {...props} />
+  );
+
+const PopoverNode: React.FC<PopoverProps> = ({
   open,
   onClose,
   anchorRef,
   align = 'end',
   'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
   screenKey,
   children,
   'data-testid': dataTestId
@@ -72,7 +88,9 @@ export const Popover: React.FC<PopoverProps> = ({
   const motionTokens = useTabBarMotion();
   const command = useFlowPresentation() === 'command';
 
+  const nodeId = useFloatingNodeId();
   const { refs, floatingStyles, context } = useFloating({
+    nodeId,
     open,
     onOpenChange: next => {
       if (!next) onClose();
@@ -122,37 +140,40 @@ export const Popover: React.FC<PopoverProps> = ({
   useCloseOnBack(open, onClose);
 
   return (
-    <Portal>
-      {/* Outside AnimatePresence and disabled once closed, so the page stops being hidden and
+    <FloatingNode id={nodeId}>
+      <Portal>
+        {/* Outside AnimatePresence and disabled once closed, so the page stops being hidden and
           focus returns to the anchor as the panel starts its exit, not after it. */}
-      <FloatingFocusManager context={context} disabled={!open}>
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              key="panel"
-              ref={refs.setFloating}
-              aria-modal="true"
-              aria-label={ariaLabel}
-              data-command-popover={command ? '' : undefined}
-              data-testid={dataTestId}
-              style={{ ...floatingStyles, transformOrigin: align === 'start' ? 'top left' : 'top right' }}
-              initial={{ opacity: 0, scale: 0.94, y: -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: -4 }}
-              transition={motionTokens.highlight}
-              className={cn(
-                'z-50 w-72 overflow-y-auto overscroll-contain rounded-2xl bg-page outline-none',
-                'border border-hairline shadow-raised no-scrollbar',
-                command && 'dark w-88 max-w-[calc(100vw-2rem)] text-ink'
-              )}
-              {...getFloatingProps()}
-            >
-              {children}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </FloatingFocusManager>
-    </Portal>
+        <FloatingFocusManager context={context} disabled={!open}>
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                key="panel"
+                ref={refs.setFloating}
+                aria-modal="true"
+                aria-label={ariaLabel}
+                aria-labelledby={ariaLabelledBy}
+                data-command-popover={command ? '' : undefined}
+                data-testid={dataTestId}
+                style={{ ...floatingStyles, transformOrigin: align === 'start' ? 'top left' : 'top right' }}
+                initial={{ opacity: 0, scale: 0.94, y: -6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                transition={motionTokens.highlight}
+                className={cn(
+                  'z-50 w-72 overflow-y-auto overscroll-contain rounded-2xl bg-page outline-none',
+                  'border border-hairline shadow-raised no-scrollbar',
+                  command && 'dark w-88 max-w-[calc(100vw-2rem)] text-ink'
+                )}
+                {...getFloatingProps()}
+              >
+                {children}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </FloatingFocusManager>
+      </Portal>
+    </FloatingNode>
   );
 };
 
