@@ -46,8 +46,6 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium } from '@playwright/test';
 
-const TRACE_DIR = process.env.BENCH_TRACE_DIR;
-
 import {
   analyzeSwipe,
   analyzeTap,
@@ -973,7 +971,6 @@ async function measure(args) {
       const toId = HOME_IDS[toIndex];
       await page.evaluate(ids => window.__PERF__.start(ids), [fromId, toId]);
       await sleep(50);
-      if (TRACE_DIR) await page.evaluate(name => performance.mark(name), `tap ${from} -> ${to}`);
       const t0 = await tapTab(page, cdp, toIndex);
       await sleep(TAP_CAPTURE_MS);
       const raw = await page.evaluate(
@@ -1032,21 +1029,6 @@ async function measure(args) {
       return { taps, interrupted, guarded };
     };
 
-    if (TRACE_DIR) {
-      await cdp.send('Tracing.start', {
-        transferMode: 'ReturnAsStream',
-        traceConfig: {
-          includedCategories: [
-            'devtools.timeline',
-            'disabled-by-default-devtools.timeline',
-            'disabled-by-default-devtools.timeline.frame',
-            'blink.user_timing',
-            'v8.execute',
-            'disabled-by-default-v8.cpu_profiler'
-          ]
-        }
-      });
-    }
     console.log('tap warmup pass');
     const warm = await tapPass('tap warmup', 0);
     const taps = [];
@@ -1064,20 +1046,6 @@ async function measure(args) {
         if (pass.guarded) swipeGuards.passed += 1;
         else tapFailures += 1;
       } else if (swipeRemoved) tapFailures += 1;
-    }
-    if (TRACE_DIR) {
-      const complete = new Promise(done => cdp.once('Tracing.tracingComplete', done));
-      await cdp.send('Tracing.end');
-      const { stream } = await complete;
-      mkdirSync(TRACE_DIR, { recursive: true });
-      const file = resolve(TRACE_DIR, `${args.label}-taps.json`);
-      writeFileSync(file, '');
-      for (;;) {
-        const chunk = await cdp.send('IO.read', { handle: stream, size: 1 << 20 });
-        appendFileSync(file, chunk.base64Encoded ? Buffer.from(chunk.data, 'base64') : chunk.data);
-        if (chunk.eof) break;
-      }
-      await cdp.send('IO.close', { handle: stream });
     }
     const tapSummary = summarizeTaps(taps);
     console.log(
