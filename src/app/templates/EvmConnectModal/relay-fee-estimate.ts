@@ -4,17 +4,23 @@
  * the calls as the relayer, which holds only a little of each token. So the estimate calls carry a tiny amount
  * (`RELAY_ESTIMATE_UNITS`). The fee does not change with the amount in a way that matters.
  *
- * Only two routes get an estimate:
+ * These routes get an estimate:
  * - Agglayer: `approve(bridge, 1)` and `bridgeAsset` of 1 base unit for an ERC-20, `bridgeAsset` with a value of 1
  *   for the native coin.
  * - A direct Circle xReserve deposit: `approve(xReserve, 1)` and `depositToRemote` of 1 base unit.
- * The Circle executor route has no estimate: its burn must be above Circle's own fee. The Epoch route has no estimate:
- * the Epoch SDK sends two transactions, and the second needs the allowance of the first. These routes keep the fee
- * limit as their reserve.
+ * - Epoch: `approve(compact, 1)` and `depositERC20AndRegister` of 1 base unit for an ERC-20,
+ *   `depositNativeAndRegister` with a value of 1 for the native coin. The Epoch SDK sends the approval and the deposit
+ *   as two transactions, and the deposit alone cannot be simulated (it needs the allowance of the approval). So the
+ *   estimate is of the two calls in ONE batch, and the review uses it for EACH of the two relays: it is above the fee
+ *   of each one. The calls need the lock settings of the allocator (`useEpochLockConfig`).
+ * The Circle executor route has no estimate: its burn must be above Circle's own fee. It keeps the fee limit as its
+ * reserve.
  */
-import { type Address, encodeFunctionData, formatUnits, type Hex } from 'viem';
+import { createLockTag, getAllocatorId } from '@epoch-protocol/epoch-intents-sdk';
+import { type Address, encodeFunctionData, formatUnits, type Hex, parseAbi } from 'viem';
 
 import { AGGLAYER_BRIDGE_ABI, midenAddrToEvmAddr } from 'lib/agglayer';
+import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
@@ -99,6 +105,47 @@ export function xReserveDepositCalls(
   return approval === null ? [deposit] : [erc20ApproveCall(usdc, approval), deposit];
 }
 
+/** The two deposits of The Compact that the Epoch SDK sends (`buildCompactDepositCallsFromAllowance`). */
+export const COMPACT_DEPOSIT_ABI = parseAbi([
+  'function depositERC20AndRegister(address token, bytes12 lockTag, uint256 amount, bytes32 claimHash, bytes32 typehash) returns (uint256)',
+  'function depositNativeAndRegister(bytes12 lockTag, bytes32 claimHash, bytes32 typehash) payable returns (uint256)'
+]);
+
+/**
+ * The claim hash and the type hash of the estimate calls. The Compact stores the two words and does not check them, so
+ * the gas is that of a real deposit. They are not zero: a real deposit writes values that are not zero.
+ */
+export const ESTIMATE_CLAIM_HASH: Hex = `0x${'00'.repeat(31)}01`;
+export const ESTIMATE_TYPEHASH: Hex = `0x${'00'.repeat(31)}02`;
+
+/** The lock tag of the allocator as the 12 bytes that the deposit takes, as the Epoch SDK writes it. */
+export function compactLockTagOf(lock: Pick<CompactLockConfig, 'allocator' | 'resetPeriod' | 'scope'>): Hex {
+  const tag = createLockTag(BigInt(lock.resetPeriod), BigInt(lock.scope), getAllocatorId(lock.allocator));
+  return `0x${tag.toString(16).padStart(24, '0')}`;
+}
+
+/**
+ * The calls of an Epoch deposit of `amount` base units of `token` into The Compact: the approval and
+ * `depositERC20AndRegister` for an ERC-20, one `depositNativeAndRegister` for the native coin (the zero address).
+ */
+export function compactDepositCalls(lock: CompactLockConfig, token: Address, amount: bigint): BatchCall[] {
+  const lockTag = compactLockTagOf(lock);
+  if (token.toLowerCase() === NATIVE_TOKEN_ADDRESS) {
+    const data = encodeFunctionData({
+      abi: COMPACT_DEPOSIT_ABI,
+      functionName: 'depositNativeAndRegister',
+      args: [lockTag, ESTIMATE_CLAIM_HASH, ESTIMATE_TYPEHASH]
+    });
+    return [{ to: lock.compact, value: amount, data }];
+  }
+  const data = encodeFunctionData({
+    abi: COMPACT_DEPOSIT_ABI,
+    functionName: 'depositERC20AndRegister',
+    args: [token, lockTag, amount, ESTIMATE_CLAIM_HASH, ESTIMATE_TYPEHASH]
+  });
+  return [erc20ApproveCall(token, { spender: lock.compact, value: amount }), { to: lock.compact, value: 0n, data }];
+}
+
 /** The estimate calls of each route that has an estimate. A route that is not in it keeps the fee limit. */
 export type RelayEstimateCalls = Readonly<Partial<Record<RelayRoute, readonly BatchCall[]>>>;
 
@@ -114,6 +161,8 @@ export interface RelayEstimateCallsInput {
   agglayer: AgglayerRecoveryConfig | undefined;
   /** Circle's source on the chain, or undefined when it has none. */
   usdcxSource: UsdcxSourceChain | undefined;
+  /** The lock settings of the Epoch allocator on the chain, or undefined while they are not known. */
+  epochLock: CompactLockConfig | undefined;
 }
 
 function isAddressText(value: string | undefined): value is Address {
@@ -153,6 +202,16 @@ function xReserveEstimateCalls(input: RelayEstimateCallsInput): BatchCall[] | un
   }
 }
 
+function epochEstimateCalls(input: RelayEstimateCallsInput, token: Address): BatchCall[] | undefined {
+  const lock = input.epochLock;
+  if (lock === undefined) return undefined;
+  try {
+    return compactDepositCalls(lock, token, RELAY_ESTIMATE_UNITS);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The estimate calls of the routes of the picked token, in `deduct` mode only (`sponsor` mode asks for no estimate).
  * A route whose calls cannot be built (a config value is missing or does not parse) has no estimate.
@@ -173,8 +232,11 @@ export function relayEstimateCallsOf(input: RelayEstimateCallsInput): RelayEstim
         if (usdcxCalls !== undefined) calls.usdcx = usdcxCalls;
         break;
       }
-      case 'epoch':
+      case 'epoch': {
+        const epochCalls = epochEstimateCalls(input, token);
+        if (epochCalls !== undefined) calls.epoch = epochCalls;
         break;
+      }
     }
   }
   return calls;

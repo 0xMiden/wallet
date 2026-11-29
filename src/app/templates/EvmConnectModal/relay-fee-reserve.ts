@@ -3,10 +3,14 @@
  * of it, and the relay fee is one more fee. A quote that the wallet can sign needs the funds at the deposit address,
  * so the review keeps a reserve for each relay of the route, in the source token:
  * - the relay estimate of the route times `RELAY_ESTIMATE_MARGIN`, when the relay gives an estimate
- *   (`relay-fee-estimate.ts`: Agglayer and a direct Circle xReserve deposit), but never above the fee limit;
+ *   (`relay-fee-estimate.ts`: Agglayer, Epoch and a direct Circle xReserve deposit), but never above the fee limit;
  * - else the fee limit: the highest fee that the wallet accepts for one relay (`relayMaxFeeUnits`).
  * Each route bridges the typed amount less the reserve. At the send, each relay asks for its quote and refuses a fee
  * above the reserve of one relay (`relayFeeHooks`). In `sponsor` mode the reserve is 0 and nothing changes.
+ *
+ * The reserve is the highest fee that the user reviewed, not what the deposit pays. When the funds are at the address,
+ * the wallet gets the exact fees (`RelayArrivalFees`, `relay-arrival-fee.ts`), and they take the place of the reserve:
+ * the route then bridges the typed amount less the exact fees, and nothing stays at the deposit address.
  *
  * These are module functions, not code in the screen: each branch in the screen's body counts against the hooks lint
  * rule (see `EvmBridgeDepositScreen.tsx`).
@@ -14,6 +18,7 @@
 import { formatUnits, parseUnits } from 'viem';
 
 import { RelayApiError, RelayRefusedError } from 'lib/evm-relay/errors';
+import type { RelayReviewedFee } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
 import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee } from 'lib/evm-relay/provider';
@@ -57,8 +62,9 @@ export const RELAY_ESTIMATE_MARGIN = 2n;
 
 /**
  * The estimate of one route:
- * - `none`: the route has no estimate (Epoch, the Circle executor route): it keeps the fee limit;
- * - `pending`: its first estimate is in flight;
+ * - `none`: the route has no estimate (the Circle executor route, the Epoch route with no lock settings): it keeps
+ *   the fee limit;
+ * - `pending`: its first estimate is in flight, or its calls are not known yet;
  * - `fee`: the estimated fee of one relay;
  * - `failed`: the estimate failed for a reason other than the price: the route keeps the fee limit;
  * - `no-price`: the wallet has no price of the token (`fee-price-unavailable`).
@@ -152,17 +158,56 @@ const NO_RESERVES: RelayReserves = { agglayer: 0n, epoch: 0n, usdcx: 0n };
 const UNKNOWN_RESERVES: RelayReserves = { agglayer: null, epoch: null, usdcx: null };
 
 /**
+ * The exact relay fees of a pending deposit, known when its funds are at the address (`relay-arrival-fee.ts`). They
+ * take the place of the reserve of the review, so the route bridges all of the rest of the typed amount.
+ */
+export interface RelayArrivalFees {
+  /** The pending deposit that the fees are for. */
+  depositId: string;
+  route: RelayRoute;
+  /**
+   * The part of the typed amount that the address no longer holds, in base units of the source token: a fee that this
+   * deposit paid already (the approval relay of the Epoch route). 0 when the address holds all of the typed amount.
+   */
+  paidUnits: bigint;
+  /** The signed fee of the one relay that is still to send. */
+  fee: RelayReviewedFee;
+}
+
+/** A pending deposit as the reserve reads it. The id is not necessary for a record that has no exact fees. */
+export type ReservedDeposit = Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> & { id?: string };
+
+/** The exact fees of `deposit`, when `arrival` holds the fees of that deposit. Else undefined. */
+export function arrivalFeesFor(
+  deposit: ReservedDeposit | null,
+  arrival: RelayArrivalFees | null | undefined
+): RelayArrivalFees | undefined {
+  if (deposit === null || arrival === null || arrival === undefined) return undefined;
+  return deposit.id === arrival.depositId ? arrival : undefined;
+}
+
+/** Every relay fee that the exact fees take out of the typed amount: the fee paid already and the fee to pay. */
+export function arrivalFeeUnits(arrival: Pick<RelayArrivalFees, 'paidUnits' | 'fee'>): bigint {
+  return arrival.paidUnits + arrival.fee.amount;
+}
+
+/**
  * The reserve of each route. A pending deposit (the address step and the start) uses the reserve of its record, not a
- * new price. Else each route keeps the reserve of one relay of the route for each of its relays.
+ * new price; when `arrival` holds the exact fees of that deposit, its route uses those fees in the place of the
+ * reserve. Else each route keeps the reserve of one relay of the route for each of its relays.
  */
 export function relayReservesOf(
   reserve: RelayFeeReserve,
   tokenAddress: string | undefined,
-  deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> | null
+  deposit: ReservedDeposit | null,
+  arrival: RelayArrivalFees | null = null
 ): RelayReserves {
   if (deposit !== null) {
     const recorded = recordedFeeReserveOf(deposit);
-    return { agglayer: recorded, epoch: recorded, usdcx: recorded };
+    const exact = arrivalFeesFor(deposit, arrival);
+    const of = (route: RelayRoute) =>
+      exact !== undefined && exact.route === route ? arrivalFeeUnits(exact) : recorded;
+    return { agglayer: of('agglayer'), epoch: of('epoch'), usdcx: of('usdcx') };
   }
   switch (reserve.status) {
     case 'off':
@@ -289,8 +334,62 @@ export interface RelayFeeHooksInput {
   /** The number of relays of the route (`relayCountOf`). */
   relays: number;
   texts: RelayFeeTexts;
-  /** Tests replace the quote. */
+  /**
+   * The signed fee of the one relay that is still to send, when the exact fees of the deposit are known
+   * (`RelayArrivalFees.fee`). The route amount was made from this fee, so the send must pay exactly this fee or less.
+   */
+  prepared?: RelayReviewedFee;
+  /** Tests replace the quote and the clock (ms). */
   quote?: typeof quoteRelayFee;
+  now?: () => number;
+}
+
+/**
+ * A prepared fee is used only while its quote is valid for at least this many seconds more. Else the send asks for a
+ * new quote: the submitter refuses a quote that is past its time.
+ */
+export const PREPARED_FEE_MIN_SECONDS = 10;
+
+/** The checked quote of the calls of one send. A fee refusal of the relay becomes a `RelayFeeRefusedError`. */
+async function checkedQuoteOf(
+  input: RelayFeeHooksInput,
+  address: `0x${string}`,
+  calls: Parameters<RelaySendFee>[0]
+): Promise<RelayCheckedQuote> {
+  const quote = input.quote ?? quoteRelayFee;
+  try {
+    return await quote(input.source, input.chainId, calls, { address, decimals: input.feeToken.decimals });
+  } catch (err) {
+    const refusal = relayFeeRefusalOf(err);
+    if (refusal === undefined) throw err;
+    throw new RelayFeeRefusedError(refusal, input.texts[refusal], { cause: err });
+  }
+}
+
+/**
+ * The fee hook of a deposit whose exact fees are known. The route amount is the typed amount less these fees, so the
+ * address holds exactly the calls and the prepared fee:
+ * - the ONE send that is still to come pays the prepared fee, with its signed quote;
+ * - when that quote is almost past its time, the send asks for a new quote and takes it only when its fee is not
+ *   above the prepared fee (a lower fee leaves the difference at the address);
+ * - a second send is refused: the deposit has no funds for one more fee. A send whose new quote failed got no fee,
+ *   so it does not count.
+ */
+function preparedFeeFor(input: RelayFeeHooksInput, address: `0x${string}`, prepared: RelayReviewedFee): RelaySendFee {
+  const now = input.now ?? (() => Date.now());
+  const refused = () => new RelayFeeRefusedError('above-reserve', input.texts['above-reserve']);
+  let used = false;
+  return async calls => {
+    if (used) throw refused();
+    if (prepared.quote.validUntil - PREPARED_FEE_MIN_SECONDS > now() / 1000) {
+      used = true;
+      return prepared;
+    }
+    const checked = await checkedQuoteOf(input, address, calls);
+    if (checked.fee > prepared.amount) throw refused();
+    used = true;
+    return relayQuoteFee(checked);
+  };
 }
 
 /**
@@ -299,27 +398,23 @@ export interface RelayFeeHooksInput {
  * signed, a fee above the reserve of one relay (the reserve over the relays of the route), and a fee that would take
  * the sum of the fees of this deposit above the reserve.
  *
- * Known limit: the route amounts exclude the whole reserve, so the address holds the calls and the real fee. The part
- * of the reserve that the real fees do not use stays at the deposit address.
+ * With `prepared` (the exact fees of the deposit are known), the hook is `preparedFeeFor`: the send pays the prepared
+ * fee, and nothing stays at the deposit address.
+ *
+ * Without `prepared`, the route amounts exclude the whole reserve, so the address holds the calls and the real fee.
+ * The part of the reserve that the real fees do not use then stays at the deposit address.
  */
 export function relayFeeHooks(input: RelayFeeHooksInput): { feeFor?: RelaySendFee } {
   if (input.gasMode !== 'deduct') return {};
-  const { source, chainId, feeToken, texts } = input;
-  const quote = input.quote ?? quoteRelayFee;
+  const { feeToken, texts, prepared } = input;
   const reserve = input.reserveUnits ?? 0n;
   const perRelay = input.relays > 0 ? reserve / BigInt(input.relays) : 0n;
   const address = lowerAddress(feeToken.address);
+  if (address !== null && prepared !== undefined) return { feeFor: preparedFeeFor(input, address, prepared) };
   let spent = 0n;
   const feeFor: RelaySendFee = async calls => {
     if (address === null) throw new RelayFeeRefusedError('token-not-accepted', texts['token-not-accepted']);
-    let checked: RelayCheckedQuote;
-    try {
-      checked = await quote(source, chainId, calls, { address, decimals: feeToken.decimals });
-    } catch (err) {
-      const refusal = relayFeeRefusalOf(err);
-      if (refusal === undefined) throw err;
-      throw new RelayFeeRefusedError(refusal, texts[refusal], { cause: err });
-    }
+    const checked = await checkedQuoteOf(input, address, calls);
     if (checked.fee > perRelay || spent + checked.fee > reserve) {
       throw new RelayFeeRefusedError('above-reserve', texts['above-reserve']);
     }
