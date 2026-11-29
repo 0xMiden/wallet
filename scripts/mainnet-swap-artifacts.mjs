@@ -486,11 +486,11 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
   throw new Error('Swap checkpoint history did not reach the verified baseline; refusing to bootstrap');
 }
 
-async function github(path) {
+export async function github(path, { fetchImpl = fetch } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
-  const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+  const response = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
     signal: AbortSignal.timeout(30_000)
   });
