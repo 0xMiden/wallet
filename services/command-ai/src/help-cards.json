@@ -3153,7 +3153,7 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
-      "use": "withdraw or bridge out to another network; received less; a withdrawal or payout late; cancel a withdrawal. Not: a bank",
+      "use": "bridge out from Bread to another network: how to withdraw, less received, delayed payout or arrival, canceling that withdrawal. Not: a bank or a swap",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
