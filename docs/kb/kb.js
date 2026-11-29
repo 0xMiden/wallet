@@ -212,8 +212,7 @@
     if (scrolled) {
       clearTimeout(hashTimer);
       hashTimer = setTimeout(function () {
-        if (location.hash.indexOf('--') < 0 || sectionFor(location.hash.slice(1)) !== sec)
-          history.replaceState(null, '', '#' + id);
+        if (sectionFor(location.hash.slice(1)) !== sec) history.replaceState(null, '', '#' + id);
       }, 300);
     }
   }
