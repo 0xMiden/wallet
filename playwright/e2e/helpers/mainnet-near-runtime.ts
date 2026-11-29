@@ -19,6 +19,7 @@ import {
   type MainnetNearCheckpoint
 } from './mainnet-near-checkpoint';
 import { sanitizedErrorCause } from '../../../scripts/mainnet-log-tail.mjs';
+import { NEAR_PRESEND_KEYS } from '../../../scripts/mainnet-swap-artifacts.mjs';
 import { verifyRetiredNearReturnAbsence } from './mainnet-near-return-absence';
 import { nearNativeRequestDiagnostic } from './mainnet-near-native-request-diagnostic';
 import { armRecallBlocks } from './recall';
@@ -40,6 +41,7 @@ import {
 import { createMainnetOneClickOriginFetcher } from './mainnet-one-click-origin';
 import { fetchMainnetOneClickUsdPrices, mainnetOneClickPriceId } from './mainnet-one-click-prices';
 import {
+  preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
   signedMainnetNearFees,
@@ -186,10 +188,11 @@ export async function runMainnetNearStage(
   });
   if (mode === 'recover') {
     let readOnlyRecorded = false;
+    const pinned = Boolean(previous && auditedUnspentNearNonce.has(previous.sourceRunId));
     if (
       process.env.MAINNET_NEAR_PREAUTH_UNSPENT === 'true' &&
       previous &&
-      auditedUnspentNearNonce.has(previous.sourceRunId)
+      (pinned || previous.evm.nonce !== undefined)
     ) {
       const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
       if (!keyPair) throw new Error('Original Guardian is required for live NEAR unspent verification');
@@ -202,7 +205,7 @@ export async function runMainnetNearStage(
       mkdirSync('test-results', { recursive: true });
       writeFileSync(
         'test-results/mainnet-near-recovery.json',
-        `${JSON.stringify({ recoveryOnly: true, sourceRunId: previous.sourceRunId })}\n`
+        `${JSON.stringify(pinned ? { recoveryOnly: true, sourceRunId: previous.sourceRunId } : { recoveryOnly: false })}\n`
       );
       return;
     }
@@ -434,6 +437,13 @@ export async function runMainnetNearStage(
         throw error;
       }
     }
+  );
+  const nonceClient = createPublicClient({
+    chain: mainnetChain(state.evm.chainId),
+    transport: http(mainnetRpc(state.evm.chainId))
+  });
+  state.evm.nonce = await preparedMainnetNearNonce(blockTag =>
+    nonceClient.getTransactionCount({ address: getAddress(state.evm.account), blockTag })
   );
   saveMainnetNearCheckpoint(MAINNET_NEAR_STATE_PATH, state);
   if (info) {
@@ -1309,12 +1319,16 @@ export async function verifyUnstartedNearForward(
   parseMainnetNearCheckpoint(state);
   const quote = state.forwardQuote;
   const windowEnd = Math.max(Date.parse(state.createdAt), Date.parse(state.pricedAt)) + 600_000;
-  const expectedNonce = auditedUnspentNearNonce.get(state.sourceRunId);
+  const pinnedNonce = auditedUnspentNearNonce.get(state.sourceRunId);
+  // Pinned runs keep their audited nonce; a checkpoint with a nonce recorded at prepare must hold nothing beyond it.
+  const expectedNonce = pinnedNonce ?? state.evm.nonce;
+  const recorded = pinnedNonce === undefined;
   if (
     expectedNonce === undefined ||
+    (recorded && !Object.keys(state).every(key => NEAR_PRESEND_KEYS.includes(key) || key === 'forwardQuote')) ||
     state.authorizationRunId !== state.sourceRunId ||
     state.phase !== 'forward-authorized' ||
-    (!quote && !unquotedUnspentNearRuns.has(state.sourceRunId)) ||
+    (!quote && !recorded && !unquotedUnspentNearRuns.has(state.sourceRunId)) ||
     state.sendAuthority ||
     state.forwardMidenTxId ||
     state.forwardEvmTxHash ||
@@ -1333,7 +1347,7 @@ export async function verifyUnstartedNearForward(
     state.realizedCostUsdMicros !== undefined ||
     state.paidMidenFees !== '0' ||
     state.paidEvmFees !== '0' ||
-    state.evm.chainId !== 42161 ||
+    (state.evm.chainId !== 42161 && !recorded) ||
     !Number.isFinite(windowEnd) ||
     Date.now() <= windowEnd ||
     (quote && Date.now() <= Date.parse(quote.deadline)) ||
