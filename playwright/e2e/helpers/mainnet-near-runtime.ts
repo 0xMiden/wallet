@@ -109,10 +109,13 @@ const auditedUnspentNearNonce = new Map([
   ['45334301017', 90],
   // Its forward launch hung in the second wallet's fixture before any quote; 100 is the Arbitrum nonce read on 11-26
   // after the Ethereum Epoch loop, and balances equal the checkpoint.
-  ['45828549283', 100]
+  ['45828549283', 100],
+  // Its fresh 1Click quote failed checkpoint validation when saved, before Send review, so nothing was signed or sent;
+  // 108 is the Arbitrum nonce read on 11-29, and balances equal the checkpoint.
+  ['46112750047', 108]
 ]);
 
-const unquotedUnspentNearRuns = new Set(['45334301017', '45828549283']);
+const unquotedUnspentNearRuns = new Set(['45334301017', '45828549283', '46112750047']);
 
 const STAGE_FILE = 'test-results/mainnet-near-forward-stage.json';
 
