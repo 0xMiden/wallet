@@ -183,7 +183,8 @@ const PROBLEM =
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 
 export const isProceduralQuestion = (op: unknown, text: string): boolean =>
-  ASKED_OPS.has(op) && /^\W*how\s+(?:to|(?:do|can|could|should|would)\s+i)\b/i.test(text);
+  ASKED_OPS.has(op) &&
+  /^\W*how\s+(?:to|(?:do|can|could|should|would)\s+i|send|swap|bridge|deposit|withdraw|receive)\b/i.test(text);
 
 /** Whether the selector should check a router reply: every help pick, and a command or refusal worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {
