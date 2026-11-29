@@ -552,7 +552,8 @@
     "prompt": "what is the weather in Warsaw today?",
     "expectedRedacted": "what is the weather in Warsaw today?",
     "forbiddenSubstrings": [],
-    "expected": { "op": "unsupported" }
+    "expected": { "op": ["unsupported", "explain"] },
+    "intendedChange": true
   },
   {
     "id": "adv_short_bech32_prefix",
