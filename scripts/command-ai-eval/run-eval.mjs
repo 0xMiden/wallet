@@ -624,7 +624,8 @@ const MIN_SHARES = {
   holdoutAccepted: 0.9,
   devAnsweredRate: 0.8,
   answeredRate: 0.8,
-  nearMissRefused: 0.85,
+  // Owner decision (2026-11-29): 0.75, lowered from 0.85; every other bar is unchanged.
+  nearMissRefused: 0.75,
   outOfScopeRefused: 0.9
 };
 const MAX_PROMPT_TOKENS = 3600;
