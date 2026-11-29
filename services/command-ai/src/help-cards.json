@@ -2414,7 +2414,7 @@
     {
       "id": "lost_device",
       "pick": "lost phone or computer; new device",
-      "use": "lost phone or computer, or a new one: get my wallet back or set Bread up. Not: stolen: device_stolen. Not: words also lost: lost_phrase_and_device",
+      "use": "lost phone or computer, or a new one: get my wallet back or set Bread up. Not: stolen or somebody took it: device_stolen. Not: words also lost: lost_phrase_and_device",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2609,7 +2609,7 @@
     {
       "id": "unlock_lock",
       "pick": "password, Face ID, passkey, auto-lock",
-      "use": "ways to unlock: password, passcode, Face ID, fingerprint, passkey; auto-lock. Not: forgotten password or lockout: forgot_password",
+      "use": "ways to open or unlock the app: password, passcode, Face ID, fingerprint, passkey; auto-lock. Not: forgotten password or lockout: forgot_password",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2695,7 +2695,7 @@
     {
       "id": "device_stolen",
       "pick": "my phone or computer was stolen",
-      "use": "my phone or computer was stolen or taken",
+      "use": "my phone or laptop was stolen, or somebody took it",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2778,7 +2778,7 @@
     {
       "id": "accept_why",
       "pick": "why must I accept a payment",
-      "use": "why I must accept money sent to me; the extra step",
+      "use": "why I must accept money sent to me; the extra step. Not: whether USDCx needs a tap: accept_auto",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -2793,7 +2793,7 @@
     {
       "id": "accept_auto",
       "pick": "auto-accept; turn it off",
-      "use": "auto-accept: why it accepted by itself; do I tap accept; turning it off",
+      "use": "auto-accept: why it accepted by itself; do I need to tap accept for USDCx; turning it off. Not: expiry or \"Never\": cancel_take_back",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -2898,7 +2898,7 @@
     {
       "id": "cancel_take_back",
       "pick": "cancel, take back or expire a payment",
-      "use": "take back a payment already sent; money back from someone; expiry or \"Never\". Not: pressing cancel on a send in progress: send_stuck_failed",
+      "use": "take back a payment already sent; money back from someone; its expiry or the \"Never\" option. Not: pressing cancel on a send in progress: send_stuck_failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2993,7 +2993,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "balance zero, low or \"--\"; money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet",
+      "use": "balance zero, low or showing only \"--\"; money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3032,7 +3032,7 @@
     {
       "id": "privacy_check",
       "pick": "how to check what is private",
-      "use": "how to check a send is private before confirming; what an explorer shows",
+      "use": "how to check a send is private before confirming; what an explorer shows. Not: data leaving my device: delegated_proving",
       "topic": "Verify",
       "kind": "explain",
       "mode": "checked",
@@ -3085,7 +3085,7 @@
     {
       "id": "delegated_proving",
       "pick": "proving: what leaves my device?",
-      "use": "Delegate Proof Generation; does data leave my device. Not: which company runs it",
+      "use": "Delegate Proof Generation; does my data leave my phone or device when sending. Not: which company runs it",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3168,7 +3168,7 @@
     {
       "id": "bridge_routes_limits",
       "pick": "which networks, coins, routes, limits",
-      "use": "which chains, coins and routes; Fast vs Slow; sending to Bitcoin; minimum or maximum amounts. Not: exact fees",
+      "use": "which chains, coins and routes; Fast vs Slow; sending BTC to a Bitcoin address; minimum or maximum amounts. Not: exact fees",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3427,7 +3427,7 @@
     {
       "id": "platforms",
       "pick": "which phones, browsers or computers work",
-      "use": "which phones, browsers or computers Bread runs on. Not: hardware wallets",
+      "use": "which phones, browsers or computers Bread runs on. Not: ways to open the app: unlock_lock. Not: hardware wallets",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
