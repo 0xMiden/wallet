@@ -136,6 +136,14 @@ describe('useRelayFeeReserve', () => {
     expect(result.current.perRelay.agglayer).toBe(20_000n);
   });
 
+  it('gives no reserve to a route whose estimate calls are not known yet', async () => {
+    const { result } = renderHook(() => useRelayFeeReserve(input({ pendingRoutes: ['epoch'] })));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    expect(result.current.perRelay).toEqual({ agglayer: 50_000n, epoch: null, usdcx: 50_000n });
+    expect(mockEstimate).not.toHaveBeenCalled();
+  });
+
   it('gives the fee limit after a failed estimate, and is unavailable when the estimate finds no price', async () => {
     mockEstimate.mockRejectedValueOnce(new RelayApiError('simulation_failed', 409, 'no'));
     const failed = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));

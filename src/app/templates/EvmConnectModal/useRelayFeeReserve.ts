@@ -90,6 +90,11 @@ export interface RelayFeeReserveInput {
   active: boolean;
   /** The estimate calls of each route that has an estimate (`relayEstimateCallsOf`). */
   estimateCalls: RelayEstimateCalls;
+  /**
+   * The routes whose estimate calls are not known yet (the Epoch route while its lock settings load). Such a route has
+   * no reserve (null), as while its first estimate is in flight.
+   */
+  pendingRoutes?: readonly RelayRoute[];
 }
 
 /** A key of the calls: the same calls give the same key, whatever object holds them. */
@@ -113,9 +118,10 @@ interface WantedEstimate {
  * - The estimate of a route is asked once for each chain, token and calls (the calls do not change with the typed
  *   amount), only while `active`, and again every `RELAY_FEE_ESTIMATE_REFRESH_MS` while it stays active. One request
  *   of a route runs at a time. While the first estimate of a route is in flight, that route has no reserve (null).
+ *   The same applies to a route of `pendingRoutes`, whose calls are not known yet.
  */
 export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve {
-  const { gasMode, chainId, decimals, active, estimateCalls } = input;
+  const { gasMode, chainId, decimals, active, estimateCalls, pendingRoutes = [] } = input;
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
@@ -178,8 +184,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const limit = read !== null && read.key === limitKey ? read.limit : LOADING;
   const stateOf = (route: RelayRoute): RelayEstimateState => {
     const entry = wanted.find(candidate => candidate.route === route);
-    if (entry === undefined) return { kind: 'none' };
-    return estimates[entry.key] ?? { kind: 'pending' };
+    if (entry !== undefined) return estimates[entry.key] ?? { kind: 'pending' };
+    return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const next =
     gasMode === 'deduct'
