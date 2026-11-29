@@ -10,9 +10,8 @@
  * - A direct Circle xReserve deposit: `approve(xReserve, 1)` and `depositToRemote` of 1 base unit.
  * - Epoch: `approve(compact, 1)` and `depositERC20AndRegister` of 1 base unit for an ERC-20,
  *   `depositNativeAndRegister` with a value of 1 for the native coin. The Epoch SDK sends the approval and the deposit
- *   as two transactions, and the deposit alone cannot be simulated (it needs the allowance of the approval). So the
- *   estimate is of the two calls in ONE batch, and the review uses it for EACH of the two relays: it is above the fee
- *   of each one. The calls need the lock settings of the allocator (`useEpochLockConfig`).
+ *   as ONE EIP-5792 batch through the relay provider, so the estimate is of the two calls in one batch: the one relay
+ *   of the route. The calls need the lock settings of the allocator (`useEpochLockConfig`).
  * The Circle executor route has no estimate: its burn must be above Circle's own fee. It keeps the fee limit as its
  * reserve.
  */

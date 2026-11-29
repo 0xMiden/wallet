@@ -52,13 +52,12 @@ import {
   type PendingRelayDeposit,
   readPendingRelayDeposits,
   removePendingRelayDeposit,
-  savePendingRelayDeposit,
-  setPendingRelayDepositApproval
+  savePendingRelayDeposit
 } from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee } from 'lib/evm-relay/provider';
-import { buildRelayProvider, buildRelaySubmitter, type RelaySource } from 'lib/evm-relay/source';
+import { buildRelayProvider, type RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
-import { type DepositArrival, useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
+import { useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'lib/miden/activity';
 import { startBridgeReceiveSubmission } from 'lib/miden/activity/bridge-receive';
@@ -456,57 +455,18 @@ function relayStepAsksEstimate(step: RelayStep): boolean {
 }
 
 /**
- * True when the funds of the pending deposit count as arrived. The approval relay of the pricing step pays its fee
- * out of the typed amount, so the balance read can then be below the typed amount: a deposit that is in its pricing
- * step, or that has its pricing, stays arrived.
+ * True while the start of the pending deposit runs: the deposit starts, or it gets its exact relay fees. The address
+ * step then shows "starting" and does not go back.
  */
-function arrivalHolds(
-  state: DepositArrival['state'],
-  phase: RelayStartPhase,
-  deposit: PendingRelayDeposit,
-  pricing: RelayArrivalPricing | null
-): boolean {
-  return state === 'arrived' || phase === 'pricing' || pricing?.depositId === deposit.id;
-}
-
-/**
- * True while the address step cannot go back: the deposit starts, or its pricing step runs (the approval relay of the
- * Epoch route can be in flight, and it pays a fee).
- */
-function startHoldsBack(phase: RelayStartPhase): boolean {
+function startUnderWay(phase: RelayStartPhase): boolean {
   return phase === 'starting' || phase === 'pricing';
 }
 
 /**
- * True while the start of the pending deposit is in progress, whatever the balance read says: the address step then
- * shows "starting". A deposit that has its pricing and whose balance read is still `arrived` is not in this rule: the
- * address step then reads the balance state, which can show a hold.
+ * The reads of the pricing of a pending deposit (`priceRelayArrival`), for the relay address `source` and the source
+ * token. The pricing reads and quotes only: it sends nothing.
  */
-function startUnderWay(
-  phase: RelayStartPhase,
-  state: DepositArrival['state'],
-  deposit: PendingRelayDeposit | null,
-  pricing: RelayArrivalPricing | null
-): boolean {
-  if (startHoldsBack(phase)) return true;
-  return deposit !== null && pricing?.depositId === deposit.id && state !== 'arrived';
-}
-
-/**
- * The reads, the relay and the record writes of the pricing of the pending deposit `deposit` (`priceRelayArrival`),
- * for the relay address `source` and the source token.
- * - The relay sends through the relay provider with the reviewed fee, and waits for the batch. It sends nothing after
- *   the screen closed (`open` is false): the pricing of a closed screen must not pay a fee.
- * - A stored approval relay is followed through the relay submitter.
- * - The approval relay is stored on the record of the deposit, which keeps it after the screen closes.
- */
-function relayArrivalEffects(
-  source: RelaySource,
-  chainId: number,
-  token: string | undefined,
-  deposit: Pick<PendingRelayDeposit, 'accountPublicKey' | 'id'>,
-  open: () => boolean
-): RelayArrivalEffects {
+function relayArrivalEffects(source: RelaySource, chainId: number, token: string | undefined): RelayArrivalEffects {
   const sourceToken = (): `0x${string}` => {
     if (token === undefined || !isAddress(token)) throw walletRaised(new Error('The deposit has no source token.'));
     return token;
@@ -518,15 +478,7 @@ function relayArrivalEffects(
         ? readEthBalance(source.address, chainId)
         : readErc20Balance(source.address, address, chainId);
     },
-    readAllowance: spender => readEvmErc20Allowance(sourceToken(), source.address, spender, chainId),
-    relay: async (calls, fee, onJob) => {
-      if (!open()) throw walletRaised(new Error('The deposit screen closed before the approval was sent.'));
-      await buildRelayProvider(source, chainId, { fee, onJob }).sendCalls(calls);
-    },
-    resumeApproval: async job => {
-      await buildRelaySubmitter(source, chainId).resume(job);
-    },
-    saveApproval: approval => setPendingRelayDepositApproval(deposit.accountPublicKey, deposit.id, approval)
+    readAllowance: spender => readEvmErc20Allowance(sourceToken(), source.address, spender, chainId)
   };
 }
 
@@ -3773,7 +3725,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   // Back on the address step: Review again, and the pending deposit is removed (the mock-up's `back`). Not while the
   // bridge starts.
   const leaveAddressStep = useCallback(() => {
-    if (startHoldsBack(startPhase)) return;
+    if (startUnderWay(startPhase)) return;
     if (pendingDeposit !== null) {
       removePendingRelayDeposit(pendingDeposit.accountPublicKey, pendingDeposit.id).catch(err =>
         console.error('[EvmBridgeDepositScreen] the pending deposit removal failed', err)
@@ -3836,20 +3788,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     [handleConfirm, onExit, t]
   );
 
-  // False after the screen closed. The pricing of a pending deposit continues after that, and must then send nothing.
-  const screenOpen = useRef(true);
-  useEffect(() => {
-    screenOpen.current = true;
-    return () => {
-      screenOpen.current = false;
-    };
-  }, []);
-
-  // The exact relay fees of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
-  // The Epoch route can send its approval here, as its own relay, before the row exists. That relay is stored on the
-  // record of the deposit, so a screen that opens the deposit again follows it and sends no second approval. A
-  // failure shows on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start
-  // continues from `idle`.
+  // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
+  // The pricing reads and quotes only: nothing is sent and no fee is paid before the deposit starts. A failure shows
+  // on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
   const priceArrival = useCallback(
     async (deposit: PendingRelayDeposit, source: RelaySource) => {
       try {
@@ -3864,7 +3805,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           epochLock: epochLock.config,
           knownCompact: COMPACT_ADDRESS[sourceChainId],
           texts: relayFeeTexts,
-          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress, deposit, () => screenOpen.current)
+          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
         });
         setArrivalPricing({ depositId: deposit.id, fees });
       } catch (err) {
@@ -3892,14 +3833,21 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   // reviewed amount less `RELAY_ARRIVAL_TOLERANCE_BPS` (`arrivalTermsHold`). Else the address step fails with its own
   // text, the pending deposit stays, and nothing is signed for worse terms than the review.
   //
-  // In `deduct` gas mode a deposit that is ready to start first gets its exact relay fees (`priceArrival`), which take
-  // the place of the reserve of the review. The Epoch route then quotes again for the larger amount, against a
-  // reviewed amount that grows by the same ratio (`arrivalReceiveFloor`), and only then starts. So the terms are
-  // checked one time before the approval relay pays its fee, and one time for the amount that the deposit bridges.
+  // In `deduct` gas mode the deposit first gets its exact relay fee (`priceArrival`), which takes the place of the
+  // reserve of the review. The pricing sends nothing. The Epoch route then quotes for the larger amount, against a
+  // reviewed amount that grows by the same ratio (`arrivalReceiveFloor`). Circle has no exact fee
+  // (`priceRelayArrival`): its deposit keeps the reserve and does not go through that step.
   useEffect(() => {
     if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
     if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
-    if (!arrivalHolds(relayArrival.state, startPhase, pendingDeposit, arrivalPricing)) return;
+    if (relayArrival.state !== 'arrived') return;
+    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
+    if (relayRoute !== 'usdcx' && arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
+      if (startPhase !== 'idle' || capHold) return;
+      setStartPhase('pricing');
+      priceArrival(pendingDeposit, relaySource);
+      return;
+    }
     const termsChanged = () => {
       quoteRequestedFor.current = null;
       setStartPhase('idle');
@@ -3943,8 +3891,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             return;
           }
           // The accepted quote deposits at most the send amount, which the address holds.
-          if (!fastReady || quotedTokenIn === null) return;
-          if (relayArrival.balance === null || relayArrival.balance < quotedTokenIn) return;
+          if (!fastReady || quotedTokenIn === null || relayArrival.balance < quotedTokenIn) return;
           break;
         }
         case 'pricing':
@@ -4001,13 +3948,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       return;
     }
     if (!canConfirmRoute) return;
-    // The deposit is ready to start: its exact relay fees first. The answer sets the phase to `idle` again. Circle has
-    // no exact fees (`priceRelayArrival`), so its deposit keeps the reserve and does not go through this step.
-    if (relayRoute !== 'usdcx' && arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
-      setStartPhase('pricing');
-      priceArrival(pendingDeposit, relaySource);
-      return;
-    }
     startedIds.current.add(pendingDeposit.id);
     setStartPhase('starting');
     startRelayDeposit(pendingDeposit);
@@ -4017,6 +3957,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     arrivalPricing,
     bridgeAmounts.usdcx,
     canConfirmRoute,
+    capHold,
     debouncedAmount,
     epochError,
     epochSend,
@@ -4054,8 +3995,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       errorId
     });
     if (relayStartError !== null) return failed(relayStartError.text, relayStartError.id);
-    // The pricing step can lower the balance (the approval relay pays its fee): the step still says "starting".
-    if (startUnderWay(startPhase, relayArrival.state, pendingDeposit, arrivalPricing)) return { kind: 'starting' };
+    if (startUnderWay(startPhase)) return { kind: 'starting' };
     // The relay service no longer serves the deposit's chain: the deposit cannot start, so the step does not wait.
     if (!pendingServed) {
       return failed(t('depositFlowChainNotServed', { network: relayNetwork.name }), 'raw_bridge_deposit_failed');
@@ -4154,7 +4094,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         return (
           <PageHeader
             title={t('depositFlowDetailsTitle')}
-            onBack={startHoldsBack(startPhase) ? undefined : handleRelayBack}
+            onBack={startUnderWay(startPhase) ? undefined : handleRelayBack}
             onClose={onExit}
           />
         );

@@ -5,14 +5,11 @@ import {
   MAX_PENDING_RELAY_DEPOSITS,
   parsePendingRelayDeposit,
   parsePendingRelayDeposits,
-  pendingRelayDepositNeededUnits,
   pendingRelayDepositsKey,
   readPendingRelayDeposits,
   removePendingRelayDeposit,
   savePendingRelayDeposit,
-  setPendingRelayDepositApproval,
   usePendingRelayDeposits,
-  type PendingRelayApproval,
   type PendingRelayDeposit
 } from './pending-deposit';
 import { NATIVE, RELAY_ADDRESS, upperHex, USDC } from './testing';
@@ -49,12 +46,6 @@ function deposit(overrides: Partial<PendingRelayDeposit> = {}): PendingRelayDepo
     ...overrides
   };
 }
-
-/** An approval relay of the deposit of `deposit()`: a fee of 0.004 USDC and a job on its chain. */
-const APPROVAL: PendingRelayApproval = {
-  feeBaseUnits: '4000',
-  job: { chainId: 8453, id: `0x${'ab'.repeat(32)}`, deadline: 1_900_000_000 }
-};
 
 beforeEach(() => {
   storage.clear();
@@ -99,29 +90,6 @@ describe('parsePendingRelayDeposit', () => {
     expect(parsePendingRelayDeposit(reserved, ACCOUNT)).toEqual(reserved);
     const none = deposit({ feeReserveBaseUnits: '0' });
     expect(parsePendingRelayDeposit(none, ACCOUNT)).toEqual(none);
-  });
-
-  it('reads the approval relay of a deposit, with its job id in lower case', () => {
-    const approved = deposit({ approval: APPROVAL });
-    expect(parsePendingRelayDeposit(approved, ACCOUNT)).toEqual(approved);
-    const upper = { ...approved, approval: { ...APPROVAL, job: { ...APPROVAL.job, id: upperHex(APPROVAL.job.id) } } };
-    expect(parsePendingRelayDeposit(upper, ACCOUNT)).toEqual(approved);
-  });
-
-  it.each<[string, unknown]>([
-    ['is not an object', 'approved'],
-    ['has no job', { feeBaseUnits: '4000' }],
-    ['has a fee of 0', { ...APPROVAL, feeBaseUnits: '0' }],
-    ['has a fee that is not base units', { ...APPROVAL, feeBaseUnits: '0.004' }],
-    ['has a fee that is a number', { ...APPROVAL, feeBaseUnits: 4000 }],
-    ['has a fee equal to the amount', { ...APPROVAL, feeBaseUnits: '12500000' }],
-    ['has a job of another chain', { ...APPROVAL, job: { ...APPROVAL.job, chainId: 137 } }],
-    ['has a job id that is not 32 bytes', { ...APPROVAL, job: { ...APPROVAL.job, id: '0xab' } }],
-    ['has a job id that is not text', { ...APPROVAL, job: { ...APPROVAL.job, id: 7 } }],
-    ['has a deadline of 0', { ...APPROVAL, job: { ...APPROVAL.job, deadline: 0 } }],
-    ['has a deadline that is not a number', { ...APPROVAL, job: { ...APPROVAL.job, deadline: '1900000000' } }]
-  ])('drops a record whose approval %s', (_name, approval) => {
-    expect(parsePendingRelayDeposit({ ...deposit(), approval }, ACCOUNT)).toBeNull();
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -221,54 +189,6 @@ describe('the storage writers', () => {
     await removePendingRelayDeposit(ACCOUNT, 'missing');
 
     await expect(readPendingRelayDeposits(ACCOUNT)).resolves.toEqual([deposit({ id: 'd2', createdAt: 2 })]);
-  });
-
-  it('stores and removes the approval relay of one deposit, in one storage turn of the key', async () => {
-    await savePendingRelayDeposit(deposit({ id: 'd1', createdAt: 1, feeReserveBaseUnits: '100000' }));
-    await savePendingRelayDeposit(deposit({ id: 'd2', createdAt: 2 }));
-    turns.length = 0;
-
-    await setPendingRelayDepositApproval(ACCOUNT, 'd1', APPROVAL);
-    expect(turns).toEqual([KEY]);
-    await expect(readPendingRelayDeposits(ACCOUNT)).resolves.toEqual([
-      deposit({ id: 'd2', createdAt: 2 }),
-      deposit({ id: 'd1', createdAt: 1, feeReserveBaseUnits: '100000', approval: APPROVAL })
-    ]);
-
-    await setPendingRelayDepositApproval(ACCOUNT, 'd1', null);
-    await expect(readPendingRelayDeposits(ACCOUNT)).resolves.toEqual([
-      deposit({ id: 'd2', createdAt: 2 }),
-      deposit({ id: 'd1', createdAt: 1, feeReserveBaseUnits: '100000' })
-    ]);
-  });
-
-  it('does not put back a deposit that is no longer in the list', async () => {
-    await savePendingRelayDeposit(deposit({ id: 'd2', createdAt: 2 }));
-
-    await setPendingRelayDepositApproval(ACCOUNT, 'started', APPROVAL);
-
-    await expect(readPendingRelayDeposits(ACCOUNT)).resolves.toEqual([deposit({ id: 'd2', createdAt: 2 })]);
-  });
-
-  it('refuses an approval that the record cannot hold, and changes nothing', async () => {
-    await savePendingRelayDeposit(deposit());
-    mockPut.mockClear();
-
-    await expect(
-      setPendingRelayDepositApproval(ACCOUNT, 'deposit-1', { ...APPROVAL, feeBaseUnits: '12500000' })
-    ).rejects.toThrow(TypeError);
-    expect(mockPut).not.toHaveBeenCalled();
-    await expect(readPendingRelayDeposits(ACCOUNT)).resolves.toEqual([deposit()]);
-  });
-});
-
-describe('pendingRelayDepositNeededUnits', () => {
-  it('is the amount for a deposit with no approval relay', () => {
-    expect(pendingRelayDepositNeededUnits(deposit())).toBe(12_500_000n);
-  });
-
-  it('is the amount less the fee of the approval relay that the deposit sent', () => {
-    expect(pendingRelayDepositNeededUnits(deposit({ approval: APPROVAL }))).toBe(12_496_000n);
   });
 });
 

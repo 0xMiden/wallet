@@ -107,20 +107,6 @@ describe('useDepositArrival', () => {
     });
   });
 
-  it('needs the amount less the fee of the approval relay that the deposit sent already', () => {
-    const approved: PendingRelayDeposit = {
-      ...DEPOSIT,
-      approval: { feeBaseUnits: '4000', job: { chainId: 8453, id: `0x${'ab'.repeat(32)}`, deadline: 1_900_000_000 } }
-    };
-    // The approval relay took 0.004 out of the 10 that arrived.
-    mockUseRelayAccount.mockReturnValue({ account: account(9_996_000n), error: undefined, isLoading: false });
-    expect(renderHook(() => useDepositArrival(approved)).result.current.state).toBe('arrived');
-    expect(renderHook(() => useDepositArrival(DEPOSIT)).result.current.state).toBe('partial');
-
-    mockUseRelayAccount.mockReturnValue({ account: account(9_995_999n), error: undefined, isLoading: false });
-    expect(renderHook(() => useDepositArrival(approved)).result.current.state).toBe('partial');
-  });
-
   it('matches the token in any letter case, and waits when the answer has no balance of it', () => {
     mockUseRelayAccount.mockReturnValue({
       account: account(null, { balances: [{ token: upperHex(USDC), balance: 10_000_000n }] }),

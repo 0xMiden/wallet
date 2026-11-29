@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import type { Address } from 'viem';
 
-import { type PendingRelayDeposit, pendingRelayDepositNeededUnits } from './pending-deposit';
+import type { PendingRelayDeposit } from './pending-deposit';
 import type { RelayGasMode } from './types';
 import { useRelayAccount } from './use-relay-account';
 
@@ -46,8 +46,7 @@ export function useDepositArrival(deposit: PendingRelayDeposit | null): DepositA
     account && tokenAddress
       ? (account.balances.find(entry => entry.token.toLowerCase() === tokenAddress.toLowerCase())?.balance ?? null)
       : null;
-  // A deposit that sent its approval relay already paid that fee out of the amount: the address holds less.
-  const amount = deposit ? pendingRelayDepositNeededUnits(deposit) : 0n;
+  const amount = deposit ? BigInt(deposit.amountBaseUnits) : 0n;
   return {
     ...depositArrivalOf(deposit ? balance : null, amount),
     needsAuthorization: account?.needsAuthorization ?? null,
