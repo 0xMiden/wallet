@@ -26,6 +26,13 @@ export interface OpenWalletSheetProps {
 }
 
 /**
+ * The Open wallet action of the Deposit details step is off for now. While this is false, a page that shows the step
+ * gives it no `onOpenWallet`, so the step shows Copy and QR code only and this sheet does not open. Set it to true
+ * to show the action again.
+ */
+export const OPEN_WALLET_ACTION_ENABLED: boolean = false;
+
+/**
  * The "Open in" sheet (mock-up `sheet === 'openin'`): one row for each wallet that can take the
  * deposit with the address and amount filled in, then a note. A wallet that does not open shows the
  * same message as the NEAR Intents deposit page.

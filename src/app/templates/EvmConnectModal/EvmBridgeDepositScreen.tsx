@@ -73,7 +73,7 @@ import { quotedPrice } from 'lib/prices/binance';
 import { evmQuote } from 'lib/prices/evm';
 import type { FeatureAvailability } from 'lib/remote-config/availability';
 import type { MidenUsdc } from 'lib/remote-config/e2e-overrides';
-import { evmUsdcLabel } from 'lib/remote-config/token-labels';
+import { epochArrivingTokenName, evmUsdcLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot, useFeatureAvailability } from 'lib/remote-config/use-feature-availability';
 import { selectNativeEthFaucet } from 'lib/remote-config/values';
 import {
@@ -141,7 +141,7 @@ import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
 import { DepositReviewView } from 'screens/deposit-flow/DepositReviewView';
 import { type DepositRouteOption, DepositRouteSheet } from 'screens/deposit-flow/DepositRouteSheet';
 import { DepositTokenSheet } from 'screens/deposit-flow/DepositTokenSheet';
-import { OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
+import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
 import { DepositNotice } from 'screens/deposit-flow/parts';
 import type { DepositAmountValue, DepositFee, DepositLayout } from 'screens/deposit-flow/types';
 import { approxFiatAmount } from 'screens/send-flow/amount-format';
@@ -1306,8 +1306,11 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   })();
   // The Miden token another Epoch token arrives as; the Epoch USDC arrives under its label, as it always has.
   const deliveredSymbol = fastKey === 'USDC' ? undefined : fastToken?.midenSymbol;
+  // The name of the Miden token that an Epoch deposit arrives as, from the faucet the solver delivers into and never
+  // from the EVM token: USDC arrives as USDCx where that is its faucet. Undefined while the route lists no such token.
+  const epochArrivingName = fastToken === null ? undefined : epochArrivingTokenName(bridgeConfig, fastToken);
   // The route stays chosen when the user steps back, so the amount step names the arriving token as the Review does.
-  const arrivingName = arrivingTokenName(route, tokenSymbol, tokenLabel, deliveredSymbol);
+  const arrivingName = arrivingTokenName(route, tokenSymbol, tokenLabel, epochArrivingName);
   const usdcDecimals = fastToken?.decimals ?? 0;
   // The decimals a Slow (AggLayer) deposit converts the typed amount with: the picked token's own.
   const slowSourceDecimals = (() => {
@@ -3104,7 +3107,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
               label={tokenLabel}
               sourceQuote={evmQuote(usdPrices, sourceChainId, sourceTokenAddress, bridgeConfig)}
               outputFaucetId={outputFaucetId}
-              deliveredSymbol={route === 'epoch' ? deliveredSymbol : undefined}
+              deliveredSymbol={route === 'epoch' ? epochArrivingName : undefined}
               route={route}
               outputAmount={formatMoneyAmount(outputAmount, 'typed')}
               fee={usdcxQuotedFee}
@@ -3242,7 +3245,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       usdPrices,
       sourceTokenAddress,
       outputFaucetId,
-      deliveredSymbol,
+      epochArrivingName,
       fastNative,
       token,
       bridgeConfig,
@@ -3462,6 +3465,10 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const relayInputDecimals = sourceDecimals;
   const relaySourceToken = { symbol: tokenLabel, logoFaucetId: outputFaucetId };
   const relayReceivedToken = { symbol: arrivingName, logoFaucetId: outputFaucetId };
+  // The name of what a pending deposit arrives as. The pending deposit opens with its own token, chain and route, so
+  // the name of that selection is its name, from the same source as its logo. The name that the record keeps is only
+  // for the time before the selection is read: a record from an earlier build can name the EVM token there.
+  const pendingArrivingName = arrivingName || (pendingDeposit?.outputSymbol ?? '');
   const relayNetwork = { id: bridgeNetwork?.id ?? '', name: networkName };
   // A quote that failed on the amount step is said under the receipt: Epoch's, or Circle's fee quote of the executor
   // route.
@@ -4016,13 +4023,15 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             sourceToken={{ symbol: pendingDeposit.token.symbol, logoFaucetId: outputFaucetId }}
             network={relayNetwork}
             received={pendingDepositReceived(pendingDeposit)}
-            receivedToken={{ symbol: pendingDeposit.outputSymbol ?? arrivingName, logoFaucetId: outputFaucetId }}
+            receivedToken={{ symbol: pendingArrivingName, logoFaucetId: outputFaucetId }}
             bridgeFee={pendingDepositFee(pendingDeposit)}
             routeName={routeNameOf(pendingRoute)}
             arrivesIn={arrivesInOf(pendingRoute, pendingDeposit.chainId)}
             status={relayAddressStatus}
             onShowQr={() => setQrSheetOpen(true)}
-            onOpenWallet={walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined}
+            onOpenWallet={
+              OPEN_WALLET_ACTION_ENABLED && walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined
+            }
             onDepositReceived={handleDepositReceived}
           />
         );
@@ -4037,7 +4046,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             }}
             received={{
               value: pendingDeposit.outputAmount === undefined ? undefined : { amount: pendingDeposit.outputAmount },
-              symbol: pendingDeposit.outputSymbol ?? arrivingName,
+              symbol: pendingArrivingName,
               rounding: 'down'
             }}
             networkName={relayNetwork.name}

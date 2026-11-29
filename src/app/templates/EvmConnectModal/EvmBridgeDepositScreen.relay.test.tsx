@@ -122,7 +122,9 @@ jest.mock('lib/remote-config/values', () => {
 });
 jest.mock('lib/remote-config/token-labels', () => ({
   ...jest.requireActual('lib/remote-config/token-labels'),
-  evmUsdcLabel: (_snapshot: unknown, symbol: string) => symbol
+  evmUsdcLabel: (_snapshot: unknown, symbol: string) => symbol,
+  // The name of what an Epoch deposit arrives as: the symbol of its Miden faucet, with no testnet label here.
+  epochArrivingTokenName: (_snapshot: unknown, token: { midenSymbol: string }) => token.midenSymbol
 }));
 jest.mock('lib/agglayer', () => ({
   AGGLAYER_BRIDGE_ABI: [
