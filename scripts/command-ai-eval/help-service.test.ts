@@ -1020,6 +1020,19 @@ describe('card selector', () => {
   });
 
   it.each([
+    'whats the weather',
+    'hows earn work',
+    'whos running my guardian',
+    'wheres my seed',
+    'whens mainnet',
+    'whys it pending',
+    'dont you know',
+    'isnt it private'
+  ])('reads an unpunctuated contraction as a question: %s', text => {
+    expect(needsSelection('unsupported', text)).toBe(true);
+  });
+
+  it.each([
     ['query_ledger', 'updated app and my balance is zero'],
     ['query_ledger', 'balance show -- only'],
     ['set_intent', 'how withdraw to ethereum'],

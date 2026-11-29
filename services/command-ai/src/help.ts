@@ -175,8 +175,9 @@ export const SELECT_SCHEMA = {
   }
 };
 
+// Question words, with the contractions people type without an apostrophe ("whats", "dont").
 const QUESTION =
-  /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if)\b/i;
+  /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
 const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|wrong|help)\b|--/i;
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
