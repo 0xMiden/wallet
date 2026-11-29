@@ -132,6 +132,14 @@
     "message": "无法启用密钥解锁。请检查您的钱包密码，并使用支持此功能的提供商。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "无法启用密钥解锁。您稍后可在“设置”中进行配置。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "启用通行密钥",
+    "englishSource": "Enable passkey"
+  },
   "passkeyRemoveFailed": {
     "message": "无法移除密钥解锁。请重试。您的钱包密码仍然有效。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

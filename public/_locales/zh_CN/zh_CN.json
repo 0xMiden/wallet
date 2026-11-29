@@ -31,6 +31,8 @@
   "passkeySidePanelFailed": "无法打开侧边栏。请从钱包工具栏打开侧边栏，然后重试。",
   "passkeyCanceled": "密钥请求已被取消或不可用。您仍可使用钱包密码。",
   "passkeySetupFailed": "无法启用密钥解锁。请检查您的钱包密码，并使用支持此功能的提供商。",
+  "passkeyOnboardingSetupFailed": "无法启用密钥解锁。您稍后可在“设置”中进行配置。",
+  "passkeyPromptTitle": "启用通行密钥",
   "passkeyRemoveFailed": "无法移除密钥解锁。请重试。您的钱包密码仍然有效。",
   "passkeyUnlockFailed": "无法使用此密钥解锁。请使用您的钱包密码并检查密钥设置。",
   "seedBackupRequiredTitle": "备份您的助记词",

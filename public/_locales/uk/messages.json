@@ -132,6 +132,14 @@
     "message": "Не вдалося увімкнути розблокування за допомогою пароля. Перевірте пароль свого гаманця та скористайтеся послугами провайдера, який підтримує цю функцію.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Не вдалося увімкнути розблокування за допомогою пароля. Ви можете налаштувати це пізніше в розділі «Налаштування».",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Увімкнути пароль-ключ",
+    "englishSource": "Enable passkey"
+  },
   "passkeyRemoveFailed": {
     "message": "Не вдалося видалити розблокування за допомогою пароля. Спробуйте ще раз. Пароль вашого гаманця все ще діє.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
