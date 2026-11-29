@@ -109,8 +109,8 @@ export function PerformanceAnswer({
     <>
       <div className="rounded-2xl border border-hairline bg-page/80 px-4 py-3.5 shadow-xs">
         <p className="text-caption text-muted">
-          {result.mode === 'recorded' ? t('commandAiPerformanceRecordedChange') : t('commandAiPerformancePriceChange')}
-          {' · '}
+          {result.mode !== 'amounts' &&
+            `${t(result.mode === 'recorded' ? 'commandAiPerformanceRecordedChange' : 'commandAiPerformancePriceChange')} · `}
           {period}
         </p>
         {result.mode !== 'amounts' && (
