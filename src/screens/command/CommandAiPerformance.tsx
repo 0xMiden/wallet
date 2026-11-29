@@ -82,7 +82,11 @@ export function PerformanceAnswer({
 }): React.ReactElement {
   const { t } = useTranslation();
   const masked = t('commandMaskedBalance');
-  const period = t('commandAiPerformancePeriod', { start: formatDate(result.startMs), end: formatDate(result.endMs) });
+  // A calendar period ends at the next one's start, so its last day is the one before.
+  const period = t('commandAiPerformancePeriod', {
+    start: formatDate(result.startMs),
+    end: formatDate(result.endMs - 1)
+  });
   const notes = [
     ...(result.mode === 'amounts' ? [t('commandAiPerformanceNoteAmounts')] : []),
     ...result.notes.map(note => noteText(note, t))
