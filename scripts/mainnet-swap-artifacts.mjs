@@ -245,6 +245,148 @@ function nearForwardStopped(jobs, auditedPreAck) {
   });
 }
 
+// Every key a NEAR checkpoint can hold before its send authority is saved; any other key means the leg went further.
+export const NEAR_PRESEND_KEYS = [
+  'version',
+  'network',
+  'account',
+  'accountHex',
+  'sourceRunId',
+  'authorizationRunId',
+  'phase',
+  'createdAt',
+  'pricedAt',
+  'updatedAt',
+  'native',
+  'evm',
+  'nativeAssetId',
+  'evmAssetId',
+  'serviceUrl',
+  'appFees',
+  'baseFee',
+  'principal',
+  'forwardMinimum',
+  'reverseMinimum',
+  'lossBudgetUsdMicros',
+  'feeBudget',
+  'evmFeeBudget',
+  'paidMidenFees',
+  'paidEvmFees'
+];
+const NEAR_PRESEND_EVM_KEYS = [
+  'chainId',
+  'account',
+  'token',
+  'tokenBalance',
+  'nativeBalance',
+  'tokenUsdMicros',
+  'nativeUsdMicros',
+  'nonce'
+];
+// Fresh-loop steps from the forward gate on. Recovery and fresh uploads share the two names counted twice, and every
+// recovery upload also leaves an artifact of this run, which the listing check refuses.
+const NEAR_GATE_ONWARD_STEPS = [
+  ['Upload NEAR native forward authority', ['failure', 'cancelled', 'skipped'], 1],
+  ['Wait for mainnet NEAR forward', ['skipped'], 1],
+  ['Run mainnet near reverse', ['skipped'], 1],
+  ['Upload NEAR reverse authority', ['skipped'], 1],
+  ['Upload mainnet near signed EVM 1', ['skipped'], 2],
+  ['Upload mainnet near native return claim', ['skipped'], 2],
+  ['Wait for mainnet NEAR return', ['skipped'], 1]
+];
+const MINUTE = 60_000;
+
+const exactKeys = (value, required, optional = []) =>
+  value !== null &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  required.every(key => Object.hasOwn(value, key)) &&
+  Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+
+// A send needs the wallet's held request released, which happens only after the gate step uploaded
+// mainnet-1click-forward-authorized-<run> and after the test saved sendAuthority, and never after
+// min(quote deadline, pricedAt + 600 s) on the stopped runner's clock. `now` is GitHub's own Date header, read before
+// the artifact list, so a stopped runner that kept going past that window could not upload anything the list misses.
+// The recovery runtime still checks the live nonce, balances and provider status before closing anything.
+export async function provenUnspentNearPreSend(checkpoint, run, current, jobs, now, listArtifacts) {
+  let state;
+  try {
+    state = JSON.parse(checkpoint);
+  } catch {
+    return false;
+  }
+  const quote = state?.forwardQuote;
+  const created = Date.parse(run?.created_at);
+  const windowStart = Math.max(
+    Date.parse(state?.createdAt),
+    Date.parse(state?.pricedAt),
+    quote === undefined ? -Infinity : Date.parse(quote?.deadline)
+  );
+  if (
+    !exactKeys(state, NEAR_PRESEND_KEYS, ['forwardQuote']) ||
+    !exactKeys(state.evm, NEAR_PRESEND_EVM_KEYS) ||
+    (quote !== undefined && (quote === null || typeof quote !== 'object')) ||
+    state.phase !== 'forward-authorized' ||
+    !Number.isSafeInteger(state.evm.nonce) ||
+    state.evm.nonce < 0 ||
+    state.paidMidenFees !== '0' ||
+    state.paidEvmFees !== '0' ||
+    !Array.isArray(state.appFees) ||
+    state.appFees.length ||
+    !Number.isSafeInteger(run?.id) ||
+    state.sourceRunId !== String(run.id) ||
+    state.authorizationRunId !== state.sourceRunId ||
+    !Number.isSafeInteger(current?.repository?.id) ||
+    run.repository?.id !== current.repository.id ||
+    !Number.isSafeInteger(current.workflow_id) ||
+    run.workflow_id !== current.workflow_id ||
+    run.head_branch !== 'main' ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    !['failure', 'cancelled', 'timed_out'].includes(run.conclusion) ||
+    !Number.isSafeInteger(now) ||
+    !Number.isFinite(created) ||
+    // Artifacts are kept 90 days; past that a missing gate artifact proves nothing.
+    now - created > 85 * 24 * 60 * MINUTE ||
+    !Number.isFinite(windowStart) ||
+    // The 600 s authority, then ten minutes for the stopped runner's clock.
+    now <= windowStart + 600_000 + 10 * MINUTE ||
+    !Array.isArray(jobs?.jobs)
+  )
+    return false;
+  const matching = jobs.jobs.filter(job => job.name === 'Chrome mainnet round trip');
+  if (matching.length !== 1 || matching[0].status !== 'completed' || !Array.isArray(matching[0].steps)) return false;
+  let unfinished = false;
+  for (const [name, allowed, count] of NEAR_GATE_ONWARD_STEPS) {
+    const steps = matching[0].steps.filter(step => step.name === name);
+    if (steps.length > count) return false;
+    if (steps.length < count) unfinished = true;
+    for (const step of steps) {
+      if (step.status !== 'completed') unfinished = true;
+      else if (!allowed.includes(step.conclusion)) return false;
+    }
+  }
+  // A lost runner can leave steps unreported while it keeps running, so they are trusted only well after the job ended.
+  if (unfinished) {
+    const ended = Date.parse(matching[0].completed_at);
+    if (!Number.isFinite(ended) || now <= ended + 60 * MINUTE) return false;
+  }
+  const listing = await listArtifacts();
+  if (
+    !Array.isArray(listing?.artifacts) ||
+    listing.artifacts.length > 100 ||
+    listing.total_count !== listing.artifacts.length
+  )
+    return false;
+  const allowed = [`mainnet-1click-preflight-${run.id}`, `mainnet-1click-final-${run.id}`];
+  return listing.artifacts.every(
+    artifact =>
+      typeof artifact?.name === 'string' &&
+      (!artifact.name.startsWith('mainnet-1click-') || allowed.includes(artifact.name))
+  );
+}
+
 function validateProvider(provider) {
   if (!['swap', 'epoch', 'near'].includes(provider)) throw new Error('Invalid mainnet loop provider');
 }
@@ -488,7 +630,7 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
 }
 
 // Every call is a read, so transient failures are safe to retry.
-export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000] } = {}) {
+export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000], withDate = false } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
@@ -502,7 +644,12 @@ export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 
     } catch (error) {
       if (attempt >= delays.length) throw error;
     }
-    if (response?.ok) return response.json();
+    if (response?.ok && !withDate) return response.json();
+    if (response?.ok) {
+      const date = Date.parse(response.headers?.get('date') ?? '');
+      if (!Number.isSafeInteger(date)) throw new Error('Checkpoint GitHub API response has no server date');
+      return { body: await response.json(), date };
+    }
     if (response && ((response.status !== 429 && response.status < 500) || attempt >= delays.length))
       throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
     await new Promise(resolve => setTimeout(resolve, delays[attempt]));
@@ -527,7 +674,7 @@ async function main() {
       ['reverse', state.authorizationRunId ?? state.sourceRunId]
     ]) {
       if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid checkpoint source workflow identity');
-      const run = await github(`actions/runs/${id}`);
+      const { body: run, date: serverNow } = await github(`actions/runs/${id}`, { withDate: true });
       const current = await github(`actions/runs/${process.env.GITHUB_RUN_ID}`);
       if (run.workflow_id !== current.workflow_id) throw new Error('Checkpoint source belongs to a different workflow');
       const jobs = await github(`actions/runs/${id}/jobs?per_page=100`);
@@ -560,7 +707,10 @@ async function main() {
             audit,
             auditJobs
           );
-        }
+        } else
+          verified = await provenUnspentNearPreSend(checkpoint, run, current, jobs, serverNow, () =>
+            github(`actions/runs/${id}/artifacts?per_page=100`)
+          );
         output('forward_pre_authority_unspent', verified);
       }
       if (provider === 'epoch' && leg === 'forward')
