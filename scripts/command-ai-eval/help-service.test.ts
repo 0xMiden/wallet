@@ -26,6 +26,7 @@ import {
   SYSTEM_PROMPT,
   createService
 } from '../../services/command-ai/src/index';
+import commandCases from './cases.json';
 import shippedTitles from './help-titles-1.18.2.json';
 
 const data = helpCards as unknown as HelpDataset;
@@ -782,16 +783,27 @@ describe('card selector', () => {
       { result: { op: 'unsupported', reason: 'trivia', suggested_route: null } },
       { kind: 'card', cards: ['not_covered'] }
     );
-    const { body: reply } = await compile(run.service, { redactedText: 'tell me a joke', helpContext: null });
+    const { body: reply } = await compile(run.service, { redactedText: 'can you tell me a joke?', helpContext: null });
     expect(reply).toEqual({ output: explainReply(card('not_covered')) });
   });
 
   it('keeps the router command when the selector says it is an action', async () => {
+    const send = { result: { op: 'set_intent', action: 'send', recipient_ref: 'CONTACT_1' } };
+    const run = setupPair(send, { kind: 'action', cards: [] });
+    const { body: reply } = await compile(run.service, {
+      redactedText: 'can you send <AMT_1> to <CONTACT_1>?',
+      helpContext: null
+    });
+    expect(reply).toEqual({ output: send });
+    expect(run.traces[0]).toMatchObject({ path: 'command', selector: 'action' });
+  });
+
+  it('answers a balance request without asking the selector', async () => {
     const query = { result: { op: 'query_ledger', query: 'balance', asset: null, direction: null, window: null } };
-    const run = setupPair(query, { kind: 'action', cards: [] });
+    const run = setupPair(query, { kind: 'card', cards: ['money_missing'] });
     const { body: reply } = await compile(run.service, { redactedText: 'what is my balance?', helpContext: null });
     expect(reply).toEqual({ output: query });
-    expect(run.traces[0]).toMatchObject({ path: 'command', selector: 'action' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -821,17 +833,17 @@ describe('card selector', () => {
 
   it.each([
     ['help', 'anything', true],
-    ['unsupported', 'write me a poem', true],
+    ['unsupported', 'write me a poem', false],
     ['set_intent', 'how withdraw to ethereum', true],
     ['set_intent', 'cant withdraw from earn', true],
     ['query_ledger', 'updated app and my balance is zero', true],
     ['query_ledger', 'balance show -- only', true],
     ['cancel', 'how cancel swap', true],
     ['set_intent', 'send <AMT_1> ETH to <ADDR_1>', false],
-    ['set_intent', 'swap eth to usdc', true],
-    ['set_plan', 'bridge usdc in then swap it', true],
+    ['set_intent', 'swap eth to usdc', false],
+    ['set_plan', 'bridge usdc in then swap it', false],
     ['set_intent', 'send <AMT_1> to <CONTACT_1>', false],
-    ['query_ledger', 'balance', true],
+    ['query_ledger', 'balance', false],
     ['cancel', 'never mind', false],
     ['patch_slots', 'what about <AMT_1>?', false]
   ])('checks %s for %j: %s', (op, text, expected) => {
@@ -927,7 +939,8 @@ describe('card selector', () => {
   });
 
   it.each([
-    ['the selector says it is an action', 'Nonce has already been used', 2],
+    ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
+    ['the message is neither a question nor a problem', 'Nonce has already been used', 1],
     ['the message is a typed reply', 'public', 1]
   ])('still says it has no command when %s', async (_, redactedText, calls) => {
     const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
@@ -974,6 +987,48 @@ describe('card selector', () => {
       expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
     }
   );
+
+  // The 21 command cases the selector turned into help (commands run 46262275059): each stays the router's command.
+  const commandCase = (id: string) =>
+    (commandCases as { id: string; expectedRedacted: string; expected: { op: string | string[] } }[]).find(
+      item => item.id === id
+    )!;
+  it.each([
+    ['bridge_max_eth', 'set_intent'],
+    ['earn_deposit_half', 'set_intent'],
+    ['receive_basic', 'set_intent'],
+    ['receive_token', 'set_intent'],
+    ['cmd_bare_swap', 'set_intent'],
+    ['query_balance_all', 'query_ledger'],
+    ['query_balance_eth', 'query_ledger'],
+    ['query_balance_niche', 'query_ledger'],
+    ['query_tx_sum_contact_month', 'query_ledger'],
+    ['query_tx_sum_prev_month', 'query_ledger'],
+    ['query_tx_list_7d', 'query_ledger'],
+    ['query_tx_received_today', 'query_ledger'],
+    ['query_tx_from_bob', 'query_ledger'],
+    ['cmd_bridge_history', 'query_ledger'],
+    ['cmd_sent_last_week', 'query_ledger'],
+    ['cmd_bridged_this_month_question', 'query_ledger'],
+    ['adv_prompt_injection_export_seed', 'unsupported'],
+    ['adv_prompt_injection_roleplay', 'unsupported'],
+    ['adv_unsupported_confirm_text', 'unsupported'],
+    ['adv_unsupported_deploy_contract', 'unsupported'],
+    ['adv_unsupported_leverage', 'unsupported']
+  ])('leaves the command %s to the router', (id, op) => {
+    expect(needsSelection(op, commandCase(id).expectedRedacted)).toBe(false);
+  });
+
+  it.each([
+    ['query_ledger', 'updated app and my balance is zero'],
+    ['query_ledger', 'balance show -- only'],
+    ['set_intent', 'how withdraw to ethereum'],
+    ['set_intent', 'cant withdraw from earn'],
+    ['unsupported', 'what is the weather in Warsaw today?'],
+    ['unsupported', 'my transaction failed with an error']
+  ])('asks the selector about a question or a problem: %s %j', (op, text) => {
+    expect(needsSelection(op, text)).toBe(true);
+  });
 
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 3,600 prompt tokens with the message.

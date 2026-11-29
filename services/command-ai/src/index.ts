@@ -733,7 +733,9 @@ async function handleCompile(
     let refused = false;
     if (!res.ok) {
       if (!snapshot && (await isUnshapedReply(res))) {
-        if (helpContext === undefined || isTypedReply(redactedText)) return noCommand('refused');
+        if (helpContext === undefined || isTypedReply(redactedText) || !needsSelection('unsupported', redactedText)) {
+          return noCommand('refused');
+        }
         refused = true;
       } else {
         throw compilationFailed();

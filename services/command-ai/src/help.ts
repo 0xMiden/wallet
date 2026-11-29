@@ -178,17 +178,17 @@ export const SELECT_SCHEMA = {
 const QUESTION =
   /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if)\b/i;
 const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|wrong|help)\b|--/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|wrong|help)\b|--/i;
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 
-/** Whether the selector should check a router reply: every help pick, refusal and ledger query, and an action worded as a question or a problem. */
+/** Whether the selector should check a router reply: every help pick, and a command or refusal worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {
-  if (op === 'help' || op === 'explain' || op === 'unsupported') return true;
+  if (op === 'help' || op === 'explain') return true;
+  // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
+  if (op === 'query_ledger') return PROBLEM.test(text);
   if (op === 'cancel') return QUESTION.test(text);
-  // A balance that shows 0 or "--" reads as a balance query, in any language.
-  if (op === 'query_ledger') return true;
-  // An action naming no amount, address or contact is cheap to check: the app would ask for them anyway.
-  return ASKED_OPS.has(op) && (QUESTION.test(text) || PROBLEM.test(text) || !NAMES_A_TARGET.test(text));
+  // Any other command or refusal becomes help only when it is worded as a question or a problem report.
+  return (ASKED_OPS.has(op) || op === 'unsupported') && (QUESTION.test(text) || PROBLEM.test(text));
 }
 
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
