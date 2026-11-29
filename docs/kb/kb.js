@@ -585,7 +585,7 @@
       ],
       DET = [['Some or all details', 1]];
     var common = {
-      'Validators (three today)': [['Private details', 1]],
+      'Validators (three today)': [['Private details (stored encrypted; any two validators together can decrypt them)', 1]],
       'Guardian company': [['Account and payments (assume so)', 1]],
       'Proving service (on by default)': DET
     };
@@ -630,6 +630,7 @@
         }
       },
       {
+        remote: 'bridge withdrawals',
         sum: 'Bridge: the services see the tokens, amounts and addresses. Anyone may see the destination address and amount, and activity on the other network may be public too.',
         rows: {
           'Anyone (public chain)': ANY.concat([
@@ -644,6 +645,7 @@
         }
       },
       {
+        remote: 'Earn deposits',
         sum: 'Earn: the deposit amount and your Miden account are public. The provider receives details of your Earn activity, and your address and amounts show on the other network.',
         rows: {
           'Anyone (public chain)': ANY.concat([['Deposit amount', 1]]),
@@ -672,7 +674,8 @@
         local = proveBtn.getAttribute('aria-pressed') === 'true';
       rowsEl.innerHTML = Object.keys(sc.rows)
         .map(function (p) {
-          var muted = local && /Proving/.test(p);
+          var prover = local && /Proving/.test(p),
+            muted = prover && !sc.remote;
           var chips = sc.rows[p]
             .map(function (f) {
               return (
@@ -690,7 +693,7 @@
             (muted ? ' muted' : '') +
             '"><b>' +
             p +
-            (muted ? ' (off: proving on your device)' : '') +
+            (muted ? ' (off: proving on your device)' : prover ? ' (still used for ' + sc.remote + ')' : '') +
             '</b><div class="fchips">' +
             chips +
             '</div></div>'
