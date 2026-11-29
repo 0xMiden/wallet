@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Loader } from 'components/Loader';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -14,6 +15,7 @@ import { SearchInput } from 'components/ui/SearchInput';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { cn } from 'lib/ui/util';
 import { contactNetwork, contactNetworkName } from 'screens/contacts/contact-network';
 import { truncateAddress } from 'utils/string';
 
@@ -49,6 +51,8 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
   anchorRef
 }) => {
   const { t } = useTranslation();
+  // A Command dropdown fits its content; only the sheet keeps a fixed height.
+  const dropdown = useFlowPresentation() === 'command';
   const [searchQuery, setSearchQuery] = useState('');
   const refreshBackup = useWalletStore(state => state.refreshBackup);
   const [refreshing, setRefreshing] = useState(open);
@@ -117,7 +121,10 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
         <DrawerHeader>
           <DrawerTitle>{t('addressBook')}</DrawerTitle>
         </DrawerHeader>
-        <div className="flex h-120 min-h-0 flex-col px-4 pb-4" data-testid="send-contacts-list">
+        <div
+          className={cn('flex min-h-0 flex-col px-4 pb-4', dropdown ? 'max-h-120' : 'h-120')}
+          data-testid="send-contacts-list"
+        >
           {refreshing && (
             <Notice variant="inline" role="status" data-testid="send-contacts-loading">
               <span className="flex items-center gap-2">
