@@ -3972,6 +3972,7 @@ describe('ReviewTransaction — send telemetry', () => {
   function enterRealReviewRoute(entry: string) {
     setCompactReview(entry);
     mockUseRealReviewRouting = true;
+    navigateMock.mockImplementation(realWoozie.navigate);
     realWoozie.navigate(`/send/review?${mockSearch}`, realWoozie.HistoryAction.Replace);
   }
 
