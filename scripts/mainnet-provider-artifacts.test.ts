@@ -852,3 +852,84 @@ describe('known quoteless NEAR preflight stop of the 11-26 dispatch', () => {
     expect(source.indexOf("id === '45828549283'")).toBeLessThan(source.indexOf('else if (auditRunId)'));
   });
 });
+
+describe('known NEAR preflight stop of the 11-28 nightly, whose fresh quote failed validation before it was saved', () => {
+  const digest = '6834e187a9d7d8054ab7145dd393b5f8aa4d0bdd1c2fd2dc45b1ff931820ba72';
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  const run = () => ({
+    id: 46112750047,
+    repository: { id: 853430876 },
+    workflow_id: 391951744,
+    head_sha: 'd1a41615254bd7a891d34fc5cb2c43cf699831e9',
+    head_branch: 'main',
+    event: 'schedule',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure'
+  });
+  // The run's real NEAR steps, in order.
+  const stopJobs = () => ({
+    jobs: [
+      {
+        name: 'Chrome mainnet round trip',
+        status: 'completed',
+        conclusion: 'failure',
+        steps: [
+          ['Recover prior mainnet NEAR', 'success'],
+          ['Authorize original NEAR reverse', 'success'],
+          ['Upload mainnet near signed EVM 1', 'skipped'],
+          ['Upload mainnet near native return claim', 'skipped'],
+          ['Authorize original near return claim', 'skipped'],
+          ['Authorize original near refund', 'skipped'],
+          ['Wait for original NEAR recovery', 'success'],
+          ['Prepare mainnet NEAR loop', 'success'],
+          ['Upload native NEAR read-only preflight', 'success'],
+          ['Run mainnet near forward', 'success'],
+          ['Upload NEAR native forward authority', 'failure'],
+          ['Wait for mainnet NEAR forward', 'skipped'],
+          ['Run mainnet near reverse', 'skipped'],
+          ['Upload NEAR reverse authority', 'skipped'],
+          ['Upload mainnet near signed EVM 1', 'skipped'],
+          ['Upload mainnet near native return claim', 'skipped'],
+          ['Wait for mainnet NEAR return', 'skipped'],
+          ['Verify no new provider principal remains unresolved', 'failure'],
+          ['Retain mainnet NEAR checkpoint', 'success']
+        ].map(([name, conclusion]) => ({ name, status: 'completed', conclusion }))
+      }
+    ]
+  });
+  it('recognizes only the exact checkpoint of the failed 11-28 nightly after its live window expired', () => {
+    expect(knownUnspentNearPreflight(digest, run(), stopJobs(), now)).toBe(true);
+  });
+  it.each([
+    { id: 46112750048 },
+    { repository: { id: 1 } },
+    { head_sha: 'a'.repeat(40) },
+    { head_branch: 'wiktor/other' },
+    { event: 'workflow_dispatch' },
+    { run_attempt: 2 },
+    { conclusion: 'success' },
+    { workflow_id: 1 },
+    { status: 'in_progress' }
+  ])('rejects changed provenance %j', changed => {
+    expect(knownUnspentNearPreflight(digest, { ...run(), ...changed }, stopJobs(), now)).toBe(false);
+  });
+  it('rejects another checkpoint, an earlier pin digest, a live window, or later provider execution', () => {
+    expect(knownUnspentNearPreflight('b'.repeat(64), run(), stopJobs(), now)).toBe(false);
+    const earlierDigest = '5a43f5726982251d4b1af16d3e0798ca5e01308200f89c184f3ce4d44db0d0bc';
+    expect(knownUnspentNearPreflight(earlierDigest, run(), stopJobs(), now)).toBe(false);
+    expect(knownUnspentNearPreflight(digest, run(), stopJobs(), Date.parse('2026-11-28T05:56:00Z'))).toBe(false);
+    const later = stopJobs();
+    later.jobs[0]!.steps[10]!.conclusion = 'success';
+    expect(knownUnspentNearPreflight(digest, run(), later, now)).toBe(false);
+  });
+  it('never lets an earlier pin excuse this run or this pin excuse an earlier run', () => {
+    expect(knownUnspentNearPreflight(digest, { ...run(), id: 45828549283 }, stopJobs(), now)).toBe(false);
+    expect(knownUnspentNearPreflight(digest, { ...run(), id: 45334301017 }, stopJobs(), now)).toBe(false);
+  });
+  it('source guard: this run is checked before the audited-run table in the script entry point', () => {
+    const source = readFileSync(resolve(__dirname, 'mainnet-swap-artifacts.mjs'), 'utf8');
+    expect(source.indexOf("id === '46112750047'")).toBeGreaterThan(0);
+    expect(source.indexOf("id === '46112750047'")).toBeLessThan(source.indexOf('else if (auditRunId)'));
+  });
+});

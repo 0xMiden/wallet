@@ -165,8 +165,9 @@ export function knownUnspentNearPreAuthorization(checkpointDigest, run, jobs, au
   return nearForwardStopped(jobs, auditedPreAck);
 }
 
-// Each nightly below stopped in preflight before any quote or send, so no independent audit run exists; the checkpoint
-// digest (empty authority, zero fees, createdAt equal to updatedAt) and the failed pre-release gate stand in for it.
+// Each nightly below stopped in preflight before any send (the 11-28 one's fresh quote failed validation before it was
+// saved), so no independent audit run exists; the checkpoint digest (no saved quote or authority, zero fees, createdAt
+// equal to updatedAt) and the failed pre-release gate stand in for it.
 // `after` is the end of the checkpoint's ten-minute live window.
 const NEAR_PREFLIGHT_STOPS = [
   {
@@ -182,6 +183,13 @@ const NEAR_PREFLIGHT_STOPS = [
     headSha: '10c538abe3a97b93ee8342c5e0f248e8508db5c1',
     event: 'workflow_dispatch',
     after: '2026-11-26T13:46:28.657Z'
+  },
+  {
+    id: 46112750047,
+    digest: '6834e187a9d7d8054ab7145dd393b5f8aa4d0bdd1c2fd2dc45b1ff931820ba72',
+    headSha: 'd1a41615254bd7a891d34fc5cb2c43cf699831e9',
+    event: 'schedule',
+    after: '2026-11-28T05:56:35.334Z'
   }
 ];
 
@@ -529,7 +537,7 @@ async function main() {
           45072272341: '45075171185',
           45092013711: '45095113595'
         }[id];
-        if (id === '45334301017' || id === '45828549283')
+        if (id === '45334301017' || id === '45828549283' || id === '46112750047')
           verified = knownUnspentNearPreflight(createHash('sha256').update(checkpoint).digest('hex'), run, jobs);
         else if (auditRunId) {
           const audit = await github(`actions/runs/${auditRunId}`);
