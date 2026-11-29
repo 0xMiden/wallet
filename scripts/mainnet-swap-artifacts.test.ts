@@ -1,5 +1,10 @@
 /** @jest-environment node */
-import { chooseSwapCheckpoint, knownUnspentScheduledSwap, swapStepAttempted } from './mainnet-swap-artifacts.mjs';
+import {
+  chooseSwapCheckpoint,
+  github,
+  knownUnspentScheduledSwap,
+  swapStepAttempted
+} from './mainnet-swap-artifacts.mjs';
 
 const baseline = 42966766471;
 const run = (id: number) => ({ id });
@@ -11,20 +16,38 @@ const steps = (name: string, conclusion: string | null = 'success') => ({
 describe('cancelled schedule reconciliation', () => {
   const digest = '0c865198fefc4e4146bb026195f60f1758ceaf63752eda34513bacf31d47d8c3';
   const source = {
-    id: 45118679621, workflow_id: 391951744, event: 'schedule', head_branch: 'main',
-    head_sha: '78290ae5ed11aa3a87dd32e47f7cb27c5e93c4bc', run_attempt: 1,
-    status: 'completed', conclusion: 'cancelled', repository: { id: 853430876 }
+    id: 45118679621,
+    workflow_id: 391951744,
+    event: 'schedule',
+    head_branch: 'main',
+    head_sha: '78290ae5ed11aa3a87dd32e47f7cb27c5e93c4bc',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'cancelled',
+    repository: { id: 853430876 }
   };
   const audit = {
-    id: 45119437266, workflow_id: 415130600, event: 'push', head_branch: 'wiktor/scheduled-45118679621-readonly',
-    head_sha: '2bdde361fcc6f341640d2574e80ba90ae6c058fe', run_attempt: 1,
-    status: 'completed', conclusion: 'success', repository: { id: 853430876 }
+    id: 45119437266,
+    workflow_id: 415130600,
+    event: 'push',
+    head_branch: 'wiktor/scheduled-45118679621-readonly',
+    head_sha: '2bdde361fcc6f341640d2574e80ba90ae6c058fe',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    repository: { id: 853430876 }
   };
-  const jobs = { jobs: [{ steps: [
-    ...steps('Upload swap SDK forward authority', 'cancelled').jobs[0].steps,
-    ...steps('Upload swap SDK forward claim authority', 'skipped').jobs[0].steps,
-    ...steps('Retain mainnet swap checkpoint').jobs[0].steps
-  ] }] };
+  const jobs = {
+    jobs: [
+      {
+        steps: [
+          ...steps('Upload swap SDK forward authority', 'cancelled').jobs[0].steps,
+          ...steps('Upload swap SDK forward claim authority', 'skipped').jobs[0].steps,
+          ...steps('Retain mainnet swap checkpoint').jobs[0].steps
+        ]
+      }
+    ]
+  };
   it('reconciles only the exact cancelled checkpoint with its successful independent custody audit', () => {
     expect(knownUnspentScheduledSwap(digest, source, jobs, audit)).toBe(true);
     expect(knownUnspentScheduledSwap('0'.repeat(64), source, jobs, audit)).toBe(false);
@@ -392,5 +415,62 @@ describe('mainnet swap recovery artifact discovery', () => {
         'forward'
       )
     ).toBe(true);
+  });
+});
+
+describe('the default history baseline', () => {
+  // The 45762536645 pin's report expires 2026-12-26; the default walk must stop before that run.
+  it('does not walk back to a legacy failure whose pinned report has expired', async () => {
+    const latest = 46112750047;
+    const jobs = (id: number) =>
+      Promise.resolve(
+        id === 45762536645 ? steps('Run native mainnet round trip', 'failure') : steps('Run native mainnet round trip')
+      );
+    const artifacts = (id: number) =>
+      Promise.resolve({
+        artifacts:
+          id === latest
+            ? [artifact(`mainnet-swap-final-${latest}`)]
+            : [{ ...artifact('wallet-e2e-v1-45762536645-1-mainnet', true), id: 15090921188 }]
+      });
+    await expect(chooseSwapCheckpoint([run(latest), run(45762536645)], artifacts, jobs)).resolves.toEqual({
+      runId: latest,
+      name: `mainnet-swap-final-${latest}`,
+      bootstrap: false
+    });
+  });
+});
+
+describe('GitHub API reads', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.GITHUB_REPOSITORY = '0xMiden/wallet';
+    process.env.GH_TOKEN = 'test';
+  });
+  afterEach(() => {
+    process.env = { ...env };
+  });
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
+  const status = (code: number) => ({ ok: false, status: code, json: () => Promise.resolve({}) });
+  const delays = [0, 0, 0];
+  it('retries transient server, rate-limit and network failures', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(status(502))
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(status(429))
+      .mockResolvedValueOnce(ok({ id: 1 }));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+  it('gives up after the bounded retries', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(status(503));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 503');
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+  it('never retries a client error', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(status(404));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 404');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
