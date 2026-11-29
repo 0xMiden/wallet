@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-// Last verified nightly before native swaps existed. Never bootstrap past an unknown funded run.
-const BASELINE_RUN = 42966766471;
-const BASELINE_SHA = '96a3228a181d050395241d00071c5863a1815ab5';
+// Verified scheduled nightly whose provider checkpoints are all final and whose legacy steps all succeeded; it
+// postdates every read-only legacy pin whose retained report expires. Never bootstrap past an unknown funded run.
+const BASELINE_RUN = 45946655415;
+const BASELINE_SHA = '28d93aefcfcd85f28737131898e02343efab9d06';
 const LEGACY_SPENDING_STEPS = [
   'Run native mainnet round trip',
   'Run USDCx bridge loops',
@@ -486,16 +487,26 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
   throw new Error('Swap checkpoint history did not reach the verified baseline; refusing to bootstrap');
 }
 
-export async function github(path, { fetchImpl = fetch } = {}) {
+// Every call is a read, so transient failures are safe to retry.
+export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000] } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
-  const response = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(30_000)
-  });
-  if (!response.ok) throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
-  return response.json();
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(30_000)
+      });
+    } catch (error) {
+      if (attempt >= delays.length) throw error;
+    }
+    if (response?.ok) return response.json();
+    if (response && ((response.status !== 429 && response.status < 500) || attempt >= delays.length))
+      throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
+    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+  }
 }
 
 function output(name, value) {
