@@ -23,6 +23,8 @@ import {
   FaucetOutcomeUnknownError,
   FaucetRateLimitedError
 } from 'lib/miden-chain/faucet-api';
+import { isExtension } from 'lib/platform';
+import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -51,6 +53,11 @@ const mockFetchFaucetFundingMarker = jest.fn();
 const mockSetFaucetFundingMarker = jest.fn();
 const mockClearFaucetFundingMarker = jest.fn();
 const mockConfirm = jest.fn();
+const unsupportedPasskey: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
+let mockPlatformUnlockState = unsupportedPasskey;
+jest.mock('app/hooks/usePlatformUnlock', () => ({
+  usePlatformUnlock: () => ({ state: mockPlatformUnlockState })
+}));
 // Backs the two marker mocks by default, so a later read sees what an earlier write
 // left behind, as storage would.
 const markerStore = new Map<string, unknown>();
@@ -259,7 +266,7 @@ jest.mock('lib/miden/activity', () => ({
 }));
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: { tag: 'zustand-provider' } }));
 jest.mock('lib/settings/helpers', () => ({ isDelegateProofEnabled: () => true }));
-jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => false }));
+jest.mock('lib/platform', () => ({ isExtension: jest.fn(() => false), isMobile: () => false }));
 
 // The banner has its own suite; here only whether Home mounts it matters.
 jest.mock('app/templates/GuardianNeedsUrlBanner', () => ({
@@ -361,6 +368,8 @@ describe('HomePrompts', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFaucetConfigured = undefined;
+    jest.mocked(isExtension).mockReturnValue(false);
+    mockPlatformUnlockState = unsupportedPasskey;
     // The hidden (declined) set is module-scoped state, so a test that declines something must
     // not leave it declined for the next one.
     mockHiddenNotes.ids = new Set<string>();
@@ -448,6 +457,83 @@ describe('HomePrompts', () => {
       'verifySeedPhrasePromptTitle'
     ]);
     expect(mockSetFaucetStatus).toHaveBeenCalledWith('accountA', WalletPromptStatus.Pending);
+  });
+
+  describe('passkey unlock prompt', () => {
+    const eligible: PlatformUnlockState = { available: true, hasPassword: true, credential: null };
+    const passkeyStorage = (status = WalletPromptStatus.Pending) =>
+      makePromptState({
+        storage: { prompts: { passkeyUnlock: status } },
+        isPromptPending: (type: string) =>
+          type === WalletPromptType.VerifySeedPhrase ||
+          (type === 'passkeyUnlock' && status === WalletPromptStatus.Pending)
+      });
+    const fundedHome = () => (
+      <HomePrompts
+        account={account}
+        balances={fundedBalance}
+        balancesLoading={false}
+        claimableNotes={[]}
+        fundingNotes={[]}
+        tokenPrices={{}}
+      />
+    );
+
+    beforeEach(() => {
+      jest.mocked(isExtension).mockReturnValue(true);
+      mockPlatformUnlockState = eligible;
+      mockUseWalletPromptStorage.mockReturnValue(passkeyStorage());
+    });
+
+    it('shows the passkey card immediately after backup and opens passkey settings', async () => {
+      mockFetchActiveBridgePrompts.mockResolvedValue([{ id: 'bridge-1', type: 'bridged-send' }]);
+      const storage = passkeyStorage();
+      mockUseWalletPromptStorage.mockReturnValue({
+        ...storage,
+        isPromptPending: (type: string) => type === WalletPromptType.Bridge || storage.isPromptPending(type)
+      });
+      render(fundedHome());
+      await screen.findByRole('button', { name: 'bridgePromptTitle' });
+
+      expect(screen.getAllByTestId('prompt-card').map(card => card.dataset.title)).toEqual([
+        'bridgePromptTitle',
+        'verifySeedPhrasePromptTitle',
+        'passkeyEnable'
+      ]);
+      expect(screen.getByText('passkeyUnlockDescription')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'passkeyEnable' }));
+      expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/settings/passkey-unlock');
+    });
+
+    it('offers passkey setup only with native support, a password and no enrolled credential', async () => {
+      const { rerender } = render(fundedHome());
+      expect(await screen.findByRole('button', { name: 'passkeyEnable' })).toBeInTheDocument();
+
+      for (const state of [
+        { ...eligible, available: false },
+        { ...eligible, hasPassword: false },
+        { ...eligible, credential: { credentialId: 'BQYHCA', prfSalt: 'A'.repeat(43), backupEligible: true } }
+      ]) {
+        mockPlatformUnlockState = state;
+        rerender(fundedHome());
+        expect(screen.queryByRole('button', { name: 'passkeyEnable' })).not.toBeInTheDocument();
+      }
+    });
+
+    it('keeps the passkey card hidden after dismissal by wallet prompt type', async () => {
+      const dismissPrompt = jest.fn((type: string) => {
+        if (type === 'passkeyUnlock') {
+          mockUseWalletPromptStorage.mockReturnValue(passkeyStorage(WalletPromptStatus.Dismissed));
+        }
+      });
+      mockUseWalletPromptStorage.mockReturnValue({ ...passkeyStorage(), dismissPrompt });
+      const { rerender } = render(fundedHome());
+
+      fireEvent.click(await screen.findByRole('button', { name: 'dismiss-passkeyEnable' }));
+      expect(dismissPrompt).toHaveBeenCalledWith('passkeyUnlock');
+      rerender(fundedHome());
+      expect(screen.queryByRole('button', { name: 'passkeyEnable' })).not.toBeInTheDocument();
+    });
   });
 
   // Mainnet has no faucet: the card would send the mainnet address to another network's faucet.
