@@ -385,12 +385,12 @@ test('a Bread plan names its steps, opens pickers below, and reopens the active 
     await expect(card.getByTestId('command-ai-plan-step-2')).toContainText('Put USDCX in Earn');
     await expect(card).not.toContainText('Previous output');
 
+    // One route opens the bridge sheet at once; several ask which one first.
     const chips = card.locator('[data-testid^="command-ai-chip-"]');
-    await expect(chips.first()).toBeVisible();
-    await captureCommand(command, info, 'command-ai-plan-steps-dark-1440x1400');
-    await chips.first().click();
     const workbench = command.getByTestId('command-workbench');
     const bridge = workbench.getByTestId('command-bridge');
+    await expect(bridge.or(chips.first())).toBeVisible();
+    if (await chips.first().isVisible()) await chips.first().click();
     await expect(bridge).toBeVisible();
 
     // With room under it, the token menu opens below its control.
@@ -408,7 +408,7 @@ test('a Bread plan names its steps, opens pickers below, and reopens the active 
     await command.keyboard.press('Escape');
     await expect(workbench).toHaveCount(0);
     await expect(card.getByTestId('command-ai-plan-step-0')).toContainText('Active');
-    await captureCommand(command, info, 'command-ai-plan-active-step-1440x1400');
+    await captureCommand(command, info, 'command-ai-plan-steps-dark-1440x1400');
     await card.getByTestId('command-ai-plan-step-0-open').click();
     await expect(bridge).toBeVisible();
     await expect(bridge.getByRole('textbox', { name: 'Amount' })).toHaveValue('50');
