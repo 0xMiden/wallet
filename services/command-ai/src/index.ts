@@ -775,8 +775,7 @@ async function handleCompile(
         name: 'bread_help_select',
         schema: SELECT_SCHEMA,
         maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
+        timeoutMs: SELECT_TIMEOUT_MS
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
