@@ -454,7 +454,10 @@
     modal(pal, opener || d.activeElement);
     q.focus();
   }
-  q.addEventListener('input', render);
+  q.addEventListener('input', function () {
+    if (q.value.length > 80) q.value = q.value.slice(0, 80);
+    render();
+  });
   q.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
