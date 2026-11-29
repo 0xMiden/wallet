@@ -191,6 +191,10 @@ export function needsSelection(op: unknown, text: string): boolean {
   return ASKED_OPS.has(op) && (QUESTION.test(text) || PROBLEM.test(text) || !NAMES_A_TARGET.test(text));
 }
 
+/** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
+export const isLedgerProblem = (op: unknown, text: string): boolean =>
+  op === 'query_ledger' && !QUESTION.test(text) && PROBLEM.test(text);
+
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
 export function selectorPick(reply: unknown, data: HelpDataset): string[] | null | undefined {
   if (typeof reply !== 'object' || reply === null) return undefined;

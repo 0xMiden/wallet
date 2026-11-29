@@ -19,6 +19,7 @@ import {
   selectorPick,
   SELECT_SCHEMA,
   actsAloneCards,
+  isLedgerProblem,
   takeBackCards
 } from './help';
 import {
@@ -783,7 +784,9 @@ async function handleCompile(
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
-      if (ids) picked = { result: { op: 'help', cards: ids } };
+      // "my balance is zero" is no request for the balance: say what to do, not what it shows.
+      const cards = ids === null && isLedgerProblem(routed.op, redactedText) ? ['cannot_diagnose'] : ids;
+      if (cards) picked = { result: { op: 'help', cards } };
     }
     if (refused && selector !== 'card') return noCommand('refused');
     let help = answerHelp(picked, redactedText, dataset);

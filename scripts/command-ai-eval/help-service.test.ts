@@ -965,6 +965,16 @@ describe('card selector', () => {
     expect(reply).toEqual({ output: send });
   });
 
+  it.each(['balance show -- only', 'updated app and my balance is zero'])(
+    'answers a balance problem the selector calls an action with the cannot-diagnose card: %s',
+    async redactedText => {
+      const query = { result: { op: 'query_ledger', query: 'balance', asset: null, direction: null, window: null } };
+      const run = setupPair(query, { kind: 'action', cards: [] });
+      const { body: reply } = await compile(run.service, { redactedText, helpContext: null });
+      expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
+    }
+  );
+
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);
