@@ -3509,7 +3509,7 @@
     {
       "id": "assistant_what",
       "pick": "what you, the assistant, are and can do",
-      "use": "what this assistant or chat is, its role, what it can do or help with: actions it prepares and questions it answers. Not: what Bread the wallet does: bread_overview. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, its role, what it can do or help with: actions it prepares, such as a send, swap or several steps at once, and questions it answers. Not: what Bread the wallet does: bread_overview. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can you be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or be trusted, where it works, language, offline, reaching a person. Not: what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, whether it can be wrong or be trusted, whether it knows everything, where it works (phone, Chrome), which languages, offline, reaching a person. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

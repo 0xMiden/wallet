@@ -6841,10 +6841,10 @@
     "q": "can i talk to a real person instead of you",
     "lang": "en",
     "helpContext": null,
-    "cards": ["assistant_limits"],
+    "cards": ["support_contact", "assistant_limits"],
     "forbidCards": [],
     "split": "regression",
-    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "must": ["this chat cannot contact support or open a ticket", "support.miden.xyz"],
     "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
   },
   {
@@ -6855,10 +6855,10 @@
     "q": "can you open a support ticket for me",
     "lang": "en",
     "helpContext": null,
-    "cards": ["assistant_limits"],
+    "cards": ["assistant_limits", "support_contact"],
     "forbidCards": [],
     "split": "regression",
-    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "must": ["this chat cannot contact support or open a ticket", "support.miden.xyz"],
     "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
   },
   {
@@ -6953,7 +6953,7 @@
     "q": "will you send money without asking me",
     "lang": "en",
     "helpContext": null,
-    "cards": ["assistant_sees"],
+    "cards": ["assistant_sees", "assistant_what"],
     "forbidCards": ["bread_overview"],
     "split": "dev",
     "must": [],
@@ -7473,7 +7473,7 @@
     "q": "do my balances get sent to the ai",
     "lang": "en",
     "helpContext": null,
-    "cards": ["assistant_privacy"],
+    "cards": ["assistant_privacy", "assistant_sees"],
     "forbidCards": ["bread_overview"],
     "split": "dev",
     "must": [
