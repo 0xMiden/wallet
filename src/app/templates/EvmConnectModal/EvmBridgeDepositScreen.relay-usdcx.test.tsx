@@ -100,7 +100,9 @@ jest.mock('lib/remote-config/values', () => ({
 }));
 jest.mock('lib/remote-config/token-labels', () => ({
   ...jest.requireActual('lib/remote-config/token-labels'),
-  evmUsdcLabel: (_snapshot: unknown, symbol: string) => symbol
+  evmUsdcLabel: (_snapshot: unknown, symbol: string) => symbol,
+  // The name of what an Epoch deposit arrives as: the symbol of its Miden faucet, with no testnet label here.
+  epochArrivingTokenName: (_snapshot: unknown, token: { midenSymbol: string }) => token.midenSymbol
 }));
 
 // Circle's source on the chain: a direct xReserve deposit, or the executor route when a case sets it.
@@ -905,6 +907,20 @@ describe('EvmBridgeDepositScreen from a relay source: Circle and Epoch on one to
     // Epoch's 0.001 USDC is less than Circle's 0.02 USDC.
     expect(screen.getByTestId('deposit-route-epoch-best')).toBeInTheDocument();
     expect(screen.queryByTestId('deposit-route-usdcx-best')).not.toBeInTheDocument();
+  });
+
+  it('names what the Epoch route delivers by its Miden faucet, not by the EVM token', async () => {
+    // The EVM token is USDC and the faucet that the solver delivers into calls itself USDCx.
+    mockEpochTokens = mockEpochTokens.map(token => ({ ...token, midenSymbol: 'USDCx' }));
+    mockCircleSource = EXECUTOR_SOURCE;
+    await renderRelay();
+    await typeAmount('1.5');
+    fireEvent.click(screen.getByTestId('deposit-route-change'));
+    fireEvent.click(screen.getByTestId('deposit-route-epoch'));
+    await settle();
+
+    const total = screen.getByTestId('deposit-receipt-total-amount');
+    expect(total.textContent?.trim().endsWith(' USDCx')).toBe(true);
   });
 });
 
