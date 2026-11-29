@@ -3,6 +3,15 @@
  * transactions (the Epoch SDK, the Agglayer helpers) gets this provider in the place of the WalletConnect provider.
  * `eth_sendTransaction` becomes a batch of one call that the submitter relays; the read methods go to the chain RPC.
  * The provider knows no bridge, and it adds no rule of its own to a relay: the submitter applies every rule.
+ *
+ * The provider also answers EIP-5792 (`wallet_getCapabilities`, `wallet_sendCalls`, `wallet_getCallsStatus`), so a
+ * flow that sends several calls for one user action (the Epoch SDK: `approve`, then the deposit) sends them as ONE
+ * relay batch: one transaction, and one fee in `deduct` mode. A relay batch is atomic: every call runs, or none.
+ *
+ * One rule protects that path. After a `wallet_sendCalls` that failed, a flow can send the same calls again one by
+ * one (the Epoch SDK does). The end of the failed batch is not always known, so a second send could run a call two
+ * times. The provider thus keeps the calls of each batch that it took, and refuses an `eth_sendTransaction` of one of
+ * them, whatever the end of the batch was.
  */
 import { createWalletClient, custom, type Address, type Chain, type Hash, type Hex, type WalletClient } from 'viem';
 
@@ -30,6 +39,14 @@ const QUANTITY = /^0x[0-9a-fA-F]+$/;
 const UINT256_LIMIT = 1n << 256n;
 /** Transaction fields that a batch call cannot carry. */
 const UNRELAYABLE_FIELDS = ['authorizationList', 'blobs', 'blobVersionedHashes', 'maxFeePerBlobGas'];
+/** The most calls, and the most batch ids, of earlier `wallet_sendCalls` requests that one provider keeps. */
+const MAX_REMEMBERED_BATCH_ENTRIES = 64;
+/** The EIP-5792 version of the answers. */
+const CALLS_VERSION = '2.0.0';
+/** The EIP-5792 status codes of a batch: not in a block yet, in a block and succeeded, in a block and reverted. */
+const CALLS_PENDING = 100;
+const CALLS_CONFIRMED = 200;
+const CALLS_REVERTED = 500;
 
 /** The arguments of an EIP-1193 request. */
 export interface RelayRequestArguments {
@@ -131,18 +148,24 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   };
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
 
-  /** The call of an `eth_sendTransaction`. Gas fields are ignored: the relayer sets the gas. */
-  function transactionCall(params: unknown): BatchCall {
-    const tx = Array.isArray(params) ? params[0] : undefined;
-    if (!isRecord(tx)) throw invalidParams('eth_sendTransaction takes one transaction object');
-    const from = tx.from;
-    if (typeof from !== 'string' || !sameHex(from, address)) {
-      throw new RelayProviderRpcError(
-        RELAY_PROVIDER_UNAUTHORIZED,
-        'relay provider: the sender is not the relay address'
-      );
-    }
-    if (tx.chainId !== undefined && chainIdOf(tx.chainId) !== chainId) throw invalidParams('the chain id is not ours');
+  const ownChain = `0x${chainId.toString(16)}`;
+  /** The calls of the batches that `wallet_sendCalls` took, as text, oldest first. See `assertNotBatched`. */
+  const batchedCalls: string[] = [];
+  /** The ids of the batches that succeeded, in lower case, oldest first. The id of a batch is its mined hash. */
+  const batchIds: string[] = [];
+
+  function remember(list: string[], entries: string[]): void {
+    list.push(...entries);
+    list.splice(0, Math.max(0, list.length - MAX_REMEMBERED_BATCH_ENTRIES));
+  }
+
+  const callText = (call: BatchCall): string => `${call.to.toLowerCase()}:${call.value}:${call.data}`;
+
+  const notRelayAddress = (): RelayProviderRpcError =>
+    new RelayProviderRpcError(RELAY_PROVIDER_UNAUTHORIZED, 'relay provider: the sender is not the relay address');
+
+  /** The batch call of a transaction object or of a call of `wallet_sendCalls`. Gas fields are ignored. */
+  function callOf(tx: Record<string, unknown>): BatchCall {
     if (UNRELAYABLE_FIELDS.some(field => tx[field] !== undefined)) {
       throw invalidParams('the transaction carries fields that a batch call cannot carry');
     }
@@ -156,6 +179,51 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
       value: tx.value === undefined ? 0n : quantity(tx.value, 'the value'),
       data: calldata(data)
     };
+  }
+
+  /** The call of an `eth_sendTransaction`. Gas fields are ignored: the relayer sets the gas. */
+  function transactionCall(params: unknown): BatchCall {
+    const tx = Array.isArray(params) ? params[0] : undefined;
+    if (!isRecord(tx)) throw invalidParams('eth_sendTransaction takes one transaction object');
+    const from = tx.from;
+    if (typeof from !== 'string' || !sameHex(from, address)) throw notRelayAddress();
+    if (tx.chainId !== undefined && chainIdOf(tx.chainId) !== chainId) throw invalidParams('the chain id is not ours');
+    return callOf(tx);
+  }
+
+  /** True when the request asks for a capability that it does not mark as optional: the provider has none. */
+  function needsCapability(capabilities: unknown): boolean {
+    if (!isRecord(capabilities)) return false;
+    return Object.values(capabilities).some(capability => !isRecord(capability) || capability.optional !== true);
+  }
+
+  /** The calls of a `wallet_sendCalls` request, for the relay address on this chain. */
+  function batchCallsOf(params: unknown): BatchCall[] {
+    const request = Array.isArray(params) ? params[0] : undefined;
+    if (!isRecord(request)) throw invalidParams('wallet_sendCalls takes one request object');
+    const { from, calls } = request;
+    if (from !== undefined && (typeof from !== 'string' || !sameHex(from, address))) throw notRelayAddress();
+    if (request.chainId !== undefined && chainIdOf(request.chainId) !== chainId) {
+      throw invalidParams('the chain id is not ours');
+    }
+    if (needsCapability(request.capabilities)) throw unsupported('wallet_sendCalls with a capability');
+    if (!Array.isArray(calls) || calls.length === 0) throw invalidParams('wallet_sendCalls needs at least one call');
+    return calls.map(call => {
+      if (!isRecord(call)) throw invalidParams('a call of the batch is not an object');
+      return callOf(call);
+    });
+  }
+
+  /**
+   * Refuses the single send of a call that an earlier `wallet_sendCalls` took. The end of that batch is not always
+   * known (a lost answer, a job that is still pending), so the same call sent again alone could run two times.
+   */
+  function assertNotBatched(call: BatchCall): void {
+    if (!batchedCalls.includes(callText(call))) return;
+    throw new RelayProviderRpcError(
+      RELAY_PROVIDER_UNAUTHORIZED,
+      'relay provider: the call was sent in a batch, and it is not sent again alone'
+    );
   }
 
   /** The submit options of one send: with `feeFor`, the reviewed fee of these calls. */
@@ -185,17 +253,69 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     return null;
   }
 
+  /**
+   * EIP-5792 `wallet_getCapabilities`: atomic batches on the provider's own chain. A request for another account is
+   * refused, and a request for other chains only gets an empty answer.
+   */
+  function capabilities(params: unknown): Record<string, unknown> {
+    const [account, chains]: unknown[] = Array.isArray(params) ? params : [];
+    if (account !== undefined && (typeof account !== 'string' || !sameHex(account, address))) throw notRelayAddress();
+    if (Array.isArray(chains) && !chains.some(chain => typeof chain === 'string' && sameHex(chain, ownChain))) {
+      return {};
+    }
+    return { [ownChain]: { atomic: { status: 'supported' } } };
+  }
+
+  /**
+   * EIP-5792 `wallet_sendCalls`: relays the calls as ONE batch, and resolves when the batch is mined, as
+   * `eth_sendTransaction` does. The id of the batch is its mined transaction hash. The calls are remembered before
+   * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`).
+   */
+  async function sendBatch(params: unknown): Promise<{ id: Hash }> {
+    const calls = batchCallsOf(params);
+    remember(batchedCalls, calls.map(callText));
+    const hash = await sendCalls(calls);
+    remember(batchIds, [hash.toLowerCase()]);
+    return { id: hash };
+  }
+
+  /** EIP-5792 `wallet_getCallsStatus` of a batch that this provider sent: its one receipt, from the chain RPC. */
+  async function callsStatus(params: unknown): Promise<Record<string, unknown>> {
+    const id: unknown = Array.isArray(params) ? params[0] : undefined;
+    if (typeof id !== 'string' || !batchIds.includes(id.toLowerCase())) {
+      throw invalidParams('the batch id is not a batch of this provider');
+    }
+    const receipt = await readRpc('eth_getTransactionReceipt', [id]);
+    const answer = { version: CALLS_VERSION, id, chainId: ownChain, atomic: true };
+    // The relay saw the batch mined. An RPC endpoint that does not have the receipt yet answers null.
+    if (!isRecord(receipt)) return { ...answer, status: CALLS_PENDING, receipts: [] };
+    return { ...answer, status: receipt.status === '0x1' ? CALLS_CONFIRMED : CALLS_REVERTED, receipts: [receipt] };
+  }
+
+  /** `eth_sendTransaction`: one call, which no earlier batch of this provider took. */
+  function sendTransaction(params: unknown): Promise<Hash> {
+    const call = transactionCall(params);
+    assertNotBatched(call);
+    return sendCalls([call]);
+  }
+
   async function handle({ method, params }: RelayRequestArguments): Promise<unknown> {
     switch (method) {
       case 'eth_accounts':
       case 'eth_requestAccounts':
         return [address];
       case 'eth_chainId':
-        return `0x${chainId.toString(16)}`;
+        return ownChain;
       case 'wallet_switchEthereumChain':
         return switchChain(params);
       case 'eth_sendTransaction':
-        return sendCalls([transactionCall(params)]);
+        return sendTransaction(params);
+      case 'wallet_getCapabilities':
+        return capabilities(params);
+      case 'wallet_sendCalls':
+        return sendBatch(params);
+      case 'wallet_getCallsStatus':
+        return callsStatus(params);
       default:
         if (RELAY_READ_METHODS.has(method)) return readRpc(method, params ?? []);
         throw unsupported(method);

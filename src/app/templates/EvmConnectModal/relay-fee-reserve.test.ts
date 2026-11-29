@@ -67,12 +67,12 @@ describe('relayGasModeOf', () => {
 });
 
 describe('relayCountOf', () => {
-  it('counts one batch on Agglayer and Circle, two Epoch sends for an ERC-20 and one for the native coin', () => {
+  it('counts one batch on each route: the Epoch approval and deposit go as one EIP-5792 batch', () => {
     expect(relayCountOf('agglayer', USDC)).toBe(1);
     expect(relayCountOf('usdcx', USDC)).toBe(1);
-    expect(relayCountOf('epoch', USDC)).toBe(2);
+    expect(relayCountOf('epoch', USDC)).toBe(1);
     expect(relayCountOf('epoch', NATIVE)).toBe(1);
-    expect(relayCountOf('epoch', undefined)).toBe(2);
+    expect(relayCountOf('epoch', undefined)).toBe(1);
   });
 });
 
@@ -146,14 +146,14 @@ describe('relayReservesOf', () => {
     expect(relayReservesOf(RELAY_FEE_RESERVE_OFF, USDC, null)).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
   });
 
-  it('keeps the reserve of one relay of the route for each relay of the route', () => {
-    expect(relayReservesOf(ready, USDC, null)).toEqual({ agglayer: 20_000n, epoch: 100_000n, usdcx: 50_000n });
+  it('keeps the reserve of one relay for each route: each route sends one batch', () => {
+    expect(relayReservesOf(ready, USDC, null)).toEqual({ agglayer: 20_000n, epoch: 50_000n, usdcx: 50_000n });
     expect(relayReservesOf(ready, NATIVE, null).epoch).toBe(50_000n);
   });
 
   it('knows no reserve of a route whose estimate is in flight', () => {
     const pending: RelayFeeReserve = { status: 'ready', perRelay: { agglayer: null, epoch: 50_000n, usdcx: 50_000n } };
-    expect(relayReservesOf(pending, USDC, null)).toEqual({ agglayer: null, epoch: 100_000n, usdcx: 50_000n });
+    expect(relayReservesOf(pending, USDC, null)).toEqual({ agglayer: null, epoch: 50_000n, usdcx: 50_000n });
   });
 
   it('knows no reserve while the price loads or when it cannot be read', () => {

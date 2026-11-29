@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+import { executeWalletBatch } from '@epoch-protocol/epoch-intents-sdk/dist/batch.js';
 import { resolveWalletBatchStrategy } from '@epoch-protocol/epoch-intents-sdk/dist/gasless/capability.js';
 import { executeWalletCallsSequential } from '@epoch-protocol/epoch-intents-sdk/dist/services/shared.js';
 import {
@@ -17,6 +18,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
 
 import { batchDigest } from 'lib/evm-relay/batch';
+import { RelayApiError } from 'lib/evm-relay/errors';
 import { createRelayProvider, createRelayWalletClient } from 'lib/evm-relay/provider';
 import { CHAIN, EXECUTOR, SALT } from 'lib/evm-relay/testing';
 import type { RelayAccount, RelaySubmission } from 'lib/evm-relay/types';
@@ -70,8 +72,15 @@ function receiptOf(hash: unknown): Record<string, unknown> {
   };
 }
 
-/** A relay wallet client on Sepolia over stub relay services, with a record of each request that viem sends. */
-function relayWalletClient(): { client: WalletClient; submissions: RelaySubmission[]; methods: string[] } {
+/**
+ * A relay wallet client on Sepolia over stub relay services, with a record of each request that viem sends. With
+ * `refuseFirstPost`, the relay refuses the first batch that it gets.
+ */
+function relayWalletClient({ refuseFirstPost = false }: { refuseFirstPost?: boolean } = {}): {
+  client: WalletClient;
+  submissions: RelaySubmission[];
+  methods: string[];
+} {
   const clock = { ms: START_MS };
   const submissions: RelaySubmission[] = [];
   const methods: string[] = [];
@@ -96,6 +105,9 @@ function relayWalletClient(): { client: WalletClient; submissions: RelaySubmissi
     fetchAccount: async () => relayAccount(),
     postRelay: async submission => {
       submissions.push(submission);
+      if (refuseFirstPost && submissions.length === 1) {
+        throw new RelayApiError('simulation_failed', 409, 'the batch fails in simulation');
+      }
       const hash: Hash = `0x${String(submissions.length).padStart(2, '0').repeat(32)}`;
       const { chainId, evmAddress, batchNonce, salt, deadline, calls } = submission;
       const id: Hex = batchDigest(
@@ -134,28 +146,71 @@ function relayWalletClient(): { client: WalletClient; submissions: RelaySubmissi
 }
 
 describe('the Epoch SDK deposit path through the relay provider', () => {
-  it('picks the sequential strategy: the relay refuses wallet_getCapabilities, so the SDK sends no wallet_sendCalls', async () => {
-    const { client, methods } = relayWalletClient();
+  const approve = {
+    to: TOKEN,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [COMPACT, 5n] }),
+    value: 0n
+  };
+  const deposit = { to: COMPACT, data: DEPOSIT_DATA, value: 0n };
+
+  it.each<[string, Hex]>([
     // The relay address delegates to Calibur, which is not an Epoch implementation.
-    const publicClient = createPublicClient({
-      chain: sepolia,
-      transport: custom({ request: async () => `0xef0100${CHAIN.calibur.address.slice(2)}` })
-    });
+    ['an address that delegates to Calibur', `0xef0100${CHAIN.calibur.address.slice(2)}`],
+    // Before its first relay the address has no code: only the capability answer says that it can batch.
+    ['an address with no delegation yet', '0x']
+  ])('picks the atomic strategy for %s: the relay reports atomic batches', async (_name, code) => {
+    const { client, methods } = relayWalletClient();
+    const publicClient = createPublicClient({ chain: sepolia, transport: custom({ request: async () => code }) });
 
     await expect(
       resolveWalletBatchStrategy({ walletClient: client, chainId: sepolia.id, user: RELAY, publicClient })
-    ).resolves.toEqual({ mode: 'sequential-tx' });
+    ).resolves.toEqual({ mode: 'atomic' });
     expect(methods).toEqual(['wallet_getCapabilities']);
   });
 
+  it('relays approve and the Compact deposit as ONE batch through the wallet batch of the SDK', async () => {
+    const { client, submissions, methods } = relayWalletClient();
+
+    const receipts = await executeWalletBatch({
+      walletClient: client,
+      chainId: sepolia.id,
+      account: RELAY,
+      calls: [approve, deposit],
+      forceAtomic: true
+    });
+
+    // One relay POST holds the two calls, in order. The SDK takes the mined hash from the one receipt of the batch.
+    expect(submissions.map(submission => submission.calls)).toEqual([[approve, deposit]]);
+    expect(receipts.map(receipt => receipt.transactionHash)).toEqual([`0x${'01'.repeat(32)}`]);
+    expect(methods.filter(method => method.startsWith('wallet_'))).toEqual([
+      'wallet_sendCalls',
+      'wallet_getCallsStatus'
+    ]);
+  });
+
+  // After a failed wallet batch, the SDK sends the same calls again one by one (`depositToCompact`). The end of a
+  // failed batch is not always known, so the relay provider refuses those sends.
+  it('refuses the single sends that the SDK makes after a failed batch, and signs nothing for them', async () => {
+    const { client, submissions } = relayWalletClient({ refuseFirstPost: true });
+    const account = client.account;
+    if (account === undefined) throw new Error('the relay wallet client has no account');
+    const batch = { walletClient: client, chainId: sepolia.id, account: RELAY, calls: [approve, deposit] };
+    await expect(executeWalletBatch({ ...batch, forceAtomic: true })).rejects.toThrow();
+
+    await expect(
+      executeWalletCallsSequential(
+        { apiBaseUrl: 'https://allocator.test', walletClient: client },
+        [approve, deposit],
+        account
+      )
+    ).rejects.toThrow(/sent in a batch/);
+    // Only the refused batch reached the relay.
+    expect(submissions).toHaveLength(1);
+  });
+
+  // The single sends of a flow that never asked for a batch: each call is its own relay.
   it('relays approve and the Compact deposit as one batch each, in order, and gives the last mined hash', async () => {
     const { client, submissions, methods } = relayWalletClient();
-    const approve = {
-      to: TOKEN,
-      data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [COMPACT, 5n] }),
-      value: 0n
-    };
-    const deposit = { to: COMPACT, data: DEPOSIT_DATA, value: 0n };
     const account = client.account;
     if (account === undefined) throw new Error('the relay wallet client has no account');
 

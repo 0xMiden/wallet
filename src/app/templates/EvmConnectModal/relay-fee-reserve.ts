@@ -28,8 +28,6 @@ import type { RelayGasMode } from 'lib/evm-relay/types';
 
 import type { RelayRoute } from './relay-deposit-record';
 
-const NATIVE_TOKEN_ADDRESS = '0x0000000000000000000000000000000000000000';
-
 /**
  * Where the reserve is: `off` in `sponsor` mode (no fee), `loading` while the wallet reads its price of the token,
  * `ready` with a value, `unavailable` when the wallet has no price of the token or no relay config for the chain.
@@ -132,18 +130,13 @@ export function relayGasModeOf(
 }
 
 /**
- * The number of relayed batches of a route. Agglayer and Circle send the approval and the deposit (or the burn) in
- * ONE batch (`sendCalls`). The Epoch SDK sends each deposit call as its own transaction: `approve`, then
- * `depositERC20AndRegister` for an ERC-20, one `depositNativeAndRegister` for the native coin (the zero address).
+ * The number of relayed batches of a route: ONE for each route. Agglayer and Circle send the approval and the deposit
+ * (or the burn) in one batch (`sendCalls`). The Epoch SDK sends `approve` and `depositERC20AndRegister` as one
+ * EIP-5792 batch, which the relay provider answers (`wallet_sendCalls`), and one `depositNativeAndRegister` for the
+ * native coin. The route and the token stay parameters: a route that needs more than one relay gets its number here.
  */
-export function relayCountOf(route: RelayRoute, tokenAddress: string | undefined): number {
-  switch (route) {
-    case 'agglayer':
-    case 'usdcx':
-      return 1;
-    case 'epoch':
-      return tokenAddress?.toLowerCase() === NATIVE_TOKEN_ADDRESS ? 1 : 2;
-  }
+export function relayCountOf(_route: RelayRoute, _tokenAddress: string | undefined): number {
+  return 1;
 }
 
 /** The reserve that a pending deposit recorded at its review: 0 for a record without one. */
@@ -166,8 +159,8 @@ export interface RelayArrivalFees {
   depositId: string;
   route: RelayRoute;
   /**
-   * The part of the typed amount that the address no longer holds, in base units of the source token: a fee that this
-   * deposit paid already (the approval relay of the Epoch route). 0 when the address holds all of the typed amount.
+   * The part of the typed amount that the address no longer holds, in base units of the source token: what an earlier
+   * try of this deposit paid already. 0 when the address holds all of the typed amount.
    */
   paidUnits: bigint;
   /** The signed fee of the one relay that is still to send. */
