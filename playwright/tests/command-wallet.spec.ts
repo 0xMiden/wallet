@@ -314,6 +314,110 @@ test('Bread says when no bridge route matches and leaves the choice to the user'
   }
 });
 
+test('a Bread plan names its steps, opens pickers below, and reopens the active step', async ({
+  extensionContext,
+  extensionId
+}, info) => {
+  test.setTimeout(250_000);
+  await importWallet(extensionContext, extensionId);
+  const command = await extensionContext.newPage();
+  await command.setViewportSize({ width: 1440, height: 1400 });
+  await command.addInitScript(() => {
+    localStorage.setItem('bread_command_ai_proxy_url', 'http://127.0.0.1:47989');
+  });
+  const step = (action: string, extra: Record<string, unknown>) => ({
+    action,
+    amount: { kind: 'previous_output' },
+    asset: 'USDCx',
+    to_asset: null,
+    from_chain: null,
+    to_chain: null,
+    recipient_ref: null,
+    provider: null,
+    note_type: null,
+    earn_op: null,
+    ...extra
+  });
+  await command.route('http://127.0.0.1:47989/v1/compile', async route => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type'
+        }
+      });
+      return;
+    }
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' },
+      json: {
+        output: {
+          result: {
+            op: 'set_plan',
+            steps: [
+              step('bridge', { amount: { kind: 'exact_ref', ref: 'AMT_1' }, asset: 'USDC', to_chain: 'miden' }),
+              step('swap', { to_asset: 'MIDEN' }),
+              step('earn', { earn_op: 'deposit' })
+            ]
+          }
+        }
+      }
+    });
+  });
+
+  try {
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/`);
+    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    const input = command.getByTestId('command-ai-input');
+    const card = command.getByTestId('command-ai-plan-card');
+    // The route catalog loads after the page; until then the bar can only say bridging is unavailable.
+    await expect(async () => {
+      await input.fill('Bridge 50 USDC to Miden, swap it for MIDEN and put it in Earn');
+      await input.press('Enter');
+      await expect(card).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+
+    // Each step names its action and assets; an amount the step before produces is never "Previous output".
+    await expect(card.getByTestId('command-ai-plan-step-0')).toContainText('Bridge 50 USDC to Miden');
+    await expect(card.getByTestId('command-ai-plan-step-1')).toContainText('Swap USDCX → MIDEN');
+    await expect(card.getByTestId('command-ai-plan-step-2')).toContainText('Put USDCX in Earn');
+    await expect(card).not.toContainText('Previous output');
+
+    const chips = card.locator('[data-testid^="command-ai-chip-"]');
+    await expect(chips.first()).toBeVisible();
+    await captureCommand(command, info, 'command-ai-plan-steps-dark-1440x1400');
+    await chips.first().click();
+    const workbench = command.getByTestId('command-workbench');
+    const bridge = workbench.getByTestId('command-bridge');
+    await expect(bridge).toBeVisible();
+
+    // With room under it, the token menu opens below its control.
+    const token = bridge.getByTestId('command-bridge-source-token');
+    await token.click();
+    const menu = command.getByTestId('command-bridge-source-token-menu');
+    await expect(menu).toBeVisible();
+    const [anchor, panel] = await Promise.all([token.boundingBox(), menu.boundingBox()]);
+    expect(panel!.y).toBeGreaterThanOrEqual(anchor!.y + anchor!.height);
+    await captureCommand(command, info, 'command-bridge-token-picker-below-1440x1400');
+    await command.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    // Closing the sheet keeps the plan; its active step opens the sheet again with the plan's values.
+    await command.keyboard.press('Escape');
+    await expect(workbench).toHaveCount(0);
+    await expect(card.getByTestId('command-ai-plan-step-0')).toContainText('Active');
+    await captureCommand(command, info, 'command-ai-plan-active-step-1440x1400');
+    await card.getByTestId('command-ai-plan-step-0-open').click();
+    await expect(bridge).toBeVisible();
+    await expect(bridge.getByRole('textbox', { name: 'Amount' })).toHaveValue('50');
+    await captureCommand(command, info, 'command-ai-plan-step-reopened-1440x1400');
+  } finally {
+    await command.close();
+  }
+});
+
 test('compact launcher opens the real Command workspace and preserves a minimized unsigned Send draft', async ({
   extensionContext,
   extensionId
