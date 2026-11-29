@@ -2360,6 +2360,7 @@
   "depositFlowRelayFeeAboveReserve": "Opłata za przekaz jest obecnie wyższa niż opłata podana w podsumowaniu, więc nic nie zostało wysłane. Twoje środki nadal znajdują się na Twoim adresie depozytowym. Spróbuj ponownie później.",
   "depositFlowRelayFeeTokenNotAccepted": "Relay nie pobiera opłaty w tym tokenie, więc nic nie zostało wysłane. Twoje środki nadal znajdują się na Twoim adresie depozytowym.",
   "depositFlowRelayGasIncluded": "Wliczone w opłatę",
+  "depositFlowRelayFee": "Opłata za przekazanie",
   "depositFlowTokenGroupInBread": "Wpłata w Bread",
   "depositFlowTokenGroupPortal": "Na portalu mostkowym",
   "depositFlowTokenGroupNotYet": "Jeszcze niedostępne",

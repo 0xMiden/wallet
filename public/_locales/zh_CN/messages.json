@@ -10884,6 +10884,10 @@
     "message": "包含在费用中",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "中继费",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "在 Bread 中存款",
     "englishSource": "Deposit in Bread"

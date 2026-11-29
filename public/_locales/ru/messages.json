@@ -10888,6 +10888,10 @@
     "message": "Включено в комиссию",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Комиссия за ретрансляцию",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Депозит в Bread",
     "englishSource": "Deposit in Bread"

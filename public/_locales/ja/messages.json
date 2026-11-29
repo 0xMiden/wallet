@@ -10884,6 +10884,10 @@
     "message": "手数料に含まれるもの",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "リレー手数料",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Breadへの入金",
     "englishSource": "Deposit in Bread"

@@ -10888,6 +10888,10 @@
     "message": "Inclus dans les frais",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Frais de relais",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Dépôt sur Bread",
     "englishSource": "Deposit in Bread"
