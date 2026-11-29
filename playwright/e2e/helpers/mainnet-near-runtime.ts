@@ -18,7 +18,7 @@ import {
   saveMainnetNearCheckpoint,
   type MainnetNearCheckpoint
 } from './mainnet-near-checkpoint';
-import { sanitizedTail } from '../../../scripts/mainnet-log-tail.mjs';
+import { sanitizedErrorCause } from '../../../scripts/mainnet-log-tail.mjs';
 import { verifyRetiredNearReturnAbsence } from './mainnet-near-return-absence';
 import { nearNativeRequestDiagnostic } from './mainnet-near-native-request-diagnostic';
 import { armRecallBlocks } from './recall';
@@ -124,17 +124,7 @@ const STAGE_FILE = 'test-results/mainnet-near-forward-stage.json';
 export function recordNearStageCause(error: unknown): void {
   let cause: string;
   try {
-    const secrets = Object.entries(process.env)
-      .filter(([key]) => key.startsWith('E2E_MAINNET_'))
-      .map(([, value]) => value ?? '');
-    let root = error;
-    for (let depth = 0; depth < 5 && root instanceof Error && root.cause !== undefined; depth++) root = root.cause;
-    const raw = root instanceof Error ? `${root.name}: ${root.message.split('\n')[0]}` : String(root).split('\n')[0];
-    cause = sanitizedTail(raw ?? '', secrets)
-      .replace(/https?:\/\/\S+/gi, '[url]')
-      .replace(/\?\S+/g, '?[query]')
-      .replace(/\s+/g, ' ')
-      .slice(0, 300);
+    cause = sanitizedErrorCause(error);
     console.error(`Native NEAR stage cause: ${cause}`);
   } catch {
     try {

@@ -50,6 +50,7 @@ import {
 } from '../../helpers/mainnet-swap-ui';
 import { exportPublicInputNote } from '../../helpers/swap';
 import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
 import { getEnvironmentConfig } from '../../config/environments';
 import {
   assertRecoveryOfferMeetsWalletMinimum,
@@ -96,7 +97,8 @@ test.afterEach(async ({}, info) => {
         runId: process.env.GITHUB_RUN_ID,
         mode: process.env.MAINNET_SWAP_MODE,
         claimStage,
-        claimLeg
+        claimLeg,
+        cause: sanitizedErrorCause(info.error)
       },
       null,
       2

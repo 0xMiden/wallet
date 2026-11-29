@@ -442,12 +442,9 @@ describe('sanitizedErrorCause', () => {
     );
   });
   it('reads a Playwright test error object', () => {
-    expect(
-      sanitizedErrorCause(
-        { message: 'The mainnet solver registry and token list did not hydrate\n\nExpected: true' },
-        {}
-      )
-    ).toBe('The mainnet solver registry and token list did not hydrate');
+    expect(sanitizedErrorCause({ message: 'Balances changed since swap authorization\n\nExpected: true' }, {})).toBe(
+      'Balances changed since swap authorization'
+    );
   });
   it('bounds the cause', () => {
     expect(sanitizedErrorCause(new Error('x '.repeat(400)), {}).length).toBeLessThanOrEqual(300);
