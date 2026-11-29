@@ -3,7 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Dexie from 'dexie';
 
-import type { ReportDeposit } from 'app/hooks/useFundTelemetry';
+import type { FundFlowTelemetry, ReportDeposit } from 'app/hooks/useFundTelemetry';
 import type { Erc20Holding } from 'lib/agglayer/token-holdings';
 import { readCompactLockState } from 'lib/epoch/bridge-in-lock-scan';
 import { cancelLockWithdrawal } from 'lib/epoch/bridge-in-recovery';
@@ -57,6 +57,41 @@ jest.mock('lib/epoch/bridge-in-recovery', () => ({
   LockedDepositError: class extends Error {},
   cancelLockWithdrawal: jest.fn().mockResolvedValue(undefined)
 }));
+
+const mockStateSetterProbe = {
+  recording: false,
+  armed: false,
+  preUnmountCalls: 0,
+  postUnmountCalls: [] as unknown[]
+};
+jest.mock('react', () => {
+  const actual = jest.requireActual<typeof import('react')>('react');
+  const wrappedSetters = new WeakMap<
+    React.Dispatch<React.SetStateAction<unknown>>,
+    React.Dispatch<React.SetStateAction<unknown>>
+  >();
+  return {
+    ...actual,
+    useState: (...args: unknown[]) => {
+      const [state, setState] = args.length > 0 ? actual.useState<unknown>(args[0]) : actual.useState<unknown>();
+      let wrapped = wrappedSetters.get(setState);
+      if (!wrapped) {
+        wrapped = value => {
+          if (mockStateSetterProbe.recording) {
+            if (mockStateSetterProbe.armed) {
+              mockStateSetterProbe.postUnmountCalls.push(value);
+            } else {
+              mockStateSetterProbe.preUnmountCalls += 1;
+            }
+          }
+          return setState(value);
+        };
+        wrappedSetters.set(setState, wrapped);
+      }
+      return [state, wrapped];
+    }
+  };
+});
 
 let mockBalanceEncodingFailure = false;
 jest.mock('viem', () => {
@@ -367,9 +402,24 @@ jest.mock('components/NetworkModeSheet', () => ({
   NetworkModeSheet: () => null
 }));
 
+const mockMobileBackHandlers = new Set<() => boolean | void>();
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: () => undefined
+  useMobileBackHandler: (handler: () => boolean | void, deps: React.DependencyList) => {
+    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    useEffect(() => {
+      mockMobileBackHandlers.add(handler);
+      return () => {
+        mockMobileBackHandlers.delete(handler);
+      };
+      // Match the production hook: re-register when the caller's declared dependencies change.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, deps);
+  }
 }));
+const pressMobileBack = () => {
+  for (const handler of [...mockMobileBackHandlers].reverse()) if (handler() === true) return true;
+  return false;
+};
 
 // The signer flavour: the wagmi one unless a case selects the native Reown one. The session-chain
 // check passes unless a case refuses the chain; the error class is the real one the screen maps.
@@ -404,9 +454,11 @@ jest.mock('lib/walletconnect/config', () => ({
 
 /** The handlers the screen last rendered into the form and the drawers: a guard is driven through them directly. */
 let mockLastOpenTokenDrawer: () => void = () => undefined;
+let mockLastAmountChange: (value: string) => void = () => undefined;
 let mockLastTokenSelect: (token: DepositToken) => void = () => undefined;
 let mockLastErc20Rows: { name: string }[] = [];
 let mockLastConnectAnother: () => void = () => undefined;
+let mockLastRouteChange: (route: string) => void = () => undefined;
 let mockFormGuardFrames: Array<{
   tokenBalance: number | null;
   isValidAmount: boolean;
@@ -445,6 +497,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       onSwitch: () => void;
     }) => {
       mockLastOpenTokenDrawer = onSelectToken;
+      mockLastAmountChange = onAmountChange;
       mockChangeDepositAmount = onAmountChange;
       return (
         <div>
@@ -525,6 +578,7 @@ jest.mock('./EvmBridgeDepositReview', () => {
       promptContract,
       epochResourceLockRequired,
       epochQuoteTransactions,
+      error,
       onConfirm
     }: {
       amount: string;
@@ -534,6 +588,7 @@ jest.mock('./EvmBridgeDepositReview', () => {
       promptContract?: string;
       epochResourceLockRequired?: boolean;
       epochQuoteTransactions?: Array<{ target: string }>;
+      error?: string | null;
       onConfirm: () => void;
     }) => {
       mockLastReviewConfirm = onConfirm;
@@ -546,6 +601,7 @@ jest.mock('./EvmBridgeDepositReview', () => {
           <span data-testid="review-contract">{promptContract}</span>
           <span data-testid="review-resource-lock">{String(epochResourceLockRequired)}</span>
           <span data-testid="review-quote-target">{epochQuoteTransactions?.[0]?.target}</span>
+          {error ? <span data-testid="review-error">{error}</span> : null}
           <button data-testid="confirm-deposit" onClick={onConfirm}>
             confirm
           </button>
@@ -573,8 +629,18 @@ jest.mock('./EvmBridgeDepositReview', () => {
 
 jest.mock('./EvmBridgeDepositStatus', () => {
   const legacy = (() => ({
-    EvmBridgeDepositStatus: ({ awaitingNextConfirmation }: { awaitingNextConfirmation?: boolean }) => (
-      <div data-testid="deposit-status" data-awaiting={String(Boolean(awaitingNextConfirmation))} />
+    EvmBridgeDepositStatus: ({
+      awaitingNextConfirmation,
+      onDone
+    }: {
+      awaitingNextConfirmation?: boolean;
+      onDone?: () => void;
+    }) => (
+      <div data-testid="deposit-status" data-awaiting={String(Boolean(awaitingNextConfirmation))}>
+        <button type="button" data-testid="status-done" onClick={onDone}>
+          done
+        </button>
+      </div>
     )
   }))();
   return {
@@ -686,23 +752,26 @@ jest.mock('screens/send-flow/Route', () => ({
     confirmDisabled?: boolean;
     onRouteChange: (route: string) => void;
     onConfirm: () => void;
-  }) => (
-    <div>
-      <span data-testid="route-notice">{notice}</span>
-      <span data-testid="selected-route">{route}</span>
-      <span data-testid="receive-route-payouts">{JSON.stringify(payouts ?? {})}</span>
-      <span data-testid="receive-fast-fee">{fastFeeUsd}</span>
-      <button data-testid="pick-receive-fast" onClick={() => onRouteChange('epoch')}>
-        fast
-      </button>
-      <button data-testid="pick-slow" onClick={() => onRouteChange('agglayer')}>
-        slow
-      </button>
-      <button data-testid="confirm-route" disabled={confirmDisabled} onClick={onConfirm}>
-        route
-      </button>
-    </div>
-  )
+  }) => {
+    mockLastRouteChange = onRouteChange;
+    return (
+      <div>
+        <span data-testid="route-notice">{notice}</span>
+        <span data-testid="selected-route">{route}</span>
+        <span data-testid="receive-route-payouts">{JSON.stringify(payouts ?? {})}</span>
+        <span data-testid="receive-fast-fee">{fastFeeUsd}</span>
+        <button data-testid="pick-receive-fast" onClick={() => onRouteChange('epoch')}>
+          fast
+        </button>
+        <button data-testid="pick-slow" onClick={() => onRouteChange('agglayer')}>
+          slow
+        </button>
+        <button data-testid="confirm-route" disabled={confirmDisabled} onClick={onConfirm}>
+          route
+        </button>
+      </div>
+    );
+  }
 }));
 
 const midenAccount = { publicKey: 'mtst1account' };
@@ -916,17 +985,49 @@ const reachSlowUsdcReview = async (expectReview = true) => {
 const connectAnother = jest.fn();
 // A real address: the USDC balance read refuses anything else, and the form holds Continue until that read lands.
 const EVM_ADDRESS = '0x00000000000000000000000000000000000000e0';
-const depositScreen = (reportDeposit?: ReportDeposit, evmAddress = EVM_ADDRESS) => (
-  <EvmBridgeDepositScreen
-    evmAddress={evmAddress}
-    midenAccount={midenAccount as never}
-    onConnectAnother={connectAnother}
-    onClose={jest.fn()}
-    reportDeposit={reportDeposit}
-  />
-);
+const NEXT_EVM_ADDRESS = '0x00000000000000000000000000000000000000e2';
+let mockReviewedEvmAddress = EVM_ADDRESS;
+let mockLiveEvmAddress: string | undefined;
 
-const renderScreen = (reportDeposit?: ReportDeposit) => render(depositScreen(reportDeposit));
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => ({
+    address: mockLiveEvmAddress ?? mockReviewedEvmAddress,
+    isNative: mockNativeReown,
+    chainId: mockAgglayerChainId
+  })
+}));
+
+beforeEach(() => {
+  mockLiveEvmAddress = undefined;
+});
+
+const depositScreen = (
+  reportDeposit?: ReportDeposit,
+  evmAddress = EVM_ADDRESS,
+  fundFlow?: FundFlowTelemetry,
+  onClose: () => void = jest.fn(),
+  retainDepositAttempt?: () => () => void
+) => {
+  mockReviewedEvmAddress = evmAddress;
+  return (
+    <EvmBridgeDepositScreen
+      evmAddress={evmAddress}
+      midenAccount={midenAccount as never}
+      onConnectAnother={connectAnother}
+      onClose={onClose}
+      reportDeposit={reportDeposit}
+      fundFlow={fundFlow}
+      retainDepositAttempt={retainDepositAttempt}
+    />
+  );
+};
+
+const renderScreen = (
+  reportDeposit?: ReportDeposit,
+  fundFlow?: FundFlowTelemetry,
+  onClose?: () => void,
+  retainDepositAttempt?: () => () => void
+) => render(depositScreen(reportDeposit, EVM_ADDRESS, fundFlow, onClose, retainDepositAttempt));
 
 type ConfigMove = (config: NonNullable<MockSnapshot['config']>) => MockSnapshot['config'];
 const CONFIG_MOVES: [string, ConfigMove, Record<string, unknown>][] = [
@@ -954,6 +1055,7 @@ const quoteMovingTheStore = (rerender: () => void) =>
 describe('EvmBridgeDepositScreen deposit reporting', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockAvailability = {};
     mockAgglayerChainId = 11155111;
     mockSnapshot = READY_SNAPSHOT;
@@ -1653,6 +1755,36 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     return { release: () => resolveRow('bridge-tx'), fail: () => rejectRow(new Error('row failed')) };
   };
 
+  it('fails the admitted Epoch row without solve when the live signer changes', async () => {
+    quoteFast();
+    renderScreen();
+    await reachFastReview();
+    const row = holdRowCreation();
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    await settle();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    mockLiveEvmAddress = NEXT_EVM_ADDRESS;
+
+    await act(async () => row.release());
+    await settle();
+
+    expect(epochState.executeEVMToMiden).not.toHaveBeenCalled();
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith('bridge-tx', 'failed', expect.any(Object));
+  });
+
+  it('does not create a bridge row when the live signer already differs', async () => {
+    quoteFast();
+    renderScreen();
+    await reachFastReview();
+    mockLiveEvmAddress = NEXT_EVM_ADDRESS;
+
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    await settle();
+
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+    expect(epochState.executeEVMToMiden).not.toHaveBeenCalled();
+  });
+
   // The store still reads 'quoted' while the row is written, so the status alone cannot tell the deposit has started.
   it.each([...CONFIG_MOVES, NO_MIDEN_USDC].map(([moved, move]) => [moved, move] as const))(
     'leaves a confirmed deposit alone while its row is written and the config moves only %s',
@@ -1677,7 +1809,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     }
   );
 
-  // Back stays open while the row is written, so a route or token change then must not reset the deposit.
+  // Outside an active confirm lock, Back returns cleanly to route and amount steps.
   const goBackTo = async (steps: number) => {
     for (let step = 0; step < steps; step++) {
       fireEvent.click(screen.getByTestId('page-back'));
@@ -1689,33 +1821,6 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     fireEvent.click(screen.getByTestId('pick-slow'));
     await settle();
   };
-  // The drawer cannot open under the lock, so the pick goes to the handler the drawer last rendered with.
-  const changeToken = async () => {
-    await goBackTo(2);
-    act(() => mockLastTokenSelect('ETH'));
-    await settle();
-  };
-
-  it.each([
-    ['route', changeRoute],
-    ['token', changeToken]
-  ] as const)('keeps a deposit whose row is being written when the %s changes', async (_change, change) => {
-    quoteFast();
-    renderScreen();
-    await reachFastReview();
-    jest.mocked(epochState.reset).mockClear();
-    const row = holdRowCreation();
-    fireEvent.click(screen.getByTestId('confirm-deposit'));
-    await settle();
-
-    await change();
-    expect(epochState.reset).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('selected-route')?.textContent ?? null).toBe(_change === 'route' ? 'epoch' : null);
-
-    row.release();
-    await settle();
-    expect(epochState.executeEVMToMiden).toHaveBeenCalledTimes(1);
-  });
 
   // The screen keeps the route when the user steps back, so the amount step names what that route delivers.
   it('names the arriving USDC on the amount step by its symbol on the Slow route, as its Review does', async () => {
@@ -1749,6 +1854,29 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     expect(screen.getByTestId('selected-route')).toHaveTextContent('agglayer');
   });
 
+  // While a row is being written, Back stays locked and last-rendered route/token handlers remain refused.
+  it.each([
+    ['route', () => act(() => mockLastRouteChange('agglayer'))],
+    ['token', () => act(() => mockLastTokenSelect('ETH'))]
+  ] as const)('keeps a deposit whose row is being written when the %s handler fires', async (_change, triggerStale) => {
+    quoteFast();
+    renderScreen();
+    await reachFastReview();
+    jest.mocked(epochState.reset).mockClear();
+    const row = holdRowCreation();
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    await settle();
+
+    expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+    triggerStale();
+    await settle();
+    expect(epochState.reset).not.toHaveBeenCalled();
+
+    row.release();
+    await settle();
+    expect(epochState.executeEVMToMiden).toHaveBeenCalledTimes(1);
+  });
+
   // The confirmed deposit carries the amount, token and wallet on screen at the tap; none of them may move under it.
   const confirmHeld = async () => {
     quoteFast();
@@ -1757,7 +1885,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     const row = holdRowCreation();
     fireEvent.click(screen.getByTestId('confirm-deposit'));
     await settle();
-    await goBackTo(2);
+    expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
     return row;
   };
 
@@ -1765,13 +1893,17 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     const row = await confirmHeld();
     const quotes = jest.mocked(epochState.quoteEVMToMiden).mock.calls.length;
 
-    fireEvent.click(screen.getByTestId('set-amount'));
+    act(() => mockLastAmountChange('1.5'));
     await settle();
 
-    expect(screen.getByTestId('form-amount')).toHaveTextContent(/^1\.5050$/);
+    expect(screen.getByTestId('review-amount')).toHaveTextContent(/^10\.66$/);
+    expect(screen.getByTestId('review-output')).toHaveTextContent(/^1\.505$/);
     expect(epochState.quoteEVMToMiden).toHaveBeenCalledTimes(quotes);
     row.release();
     await settle();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceAmount: '10.6512', outputAmount: '1.505' })
+    );
   });
 
   it('keeps the token a deposit was confirmed with while its row is written', async () => {
@@ -1781,7 +1913,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     await settle();
 
     // The default snapshot is testnet's and names the EVM USDC, so the form names it by the label.
-    expect(screen.getByTestId('form-token')).toHaveTextContent(/^Test Epoch USDC$/);
+    expect(screen.getByTestId('review-label')).toHaveTextContent(/^Test Epoch USDC$/);
     row.release();
     await settle();
   });
@@ -1789,7 +1921,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
   it('opens no wallet switch while a confirmed row is written', async () => {
     const row = await confirmHeld();
 
-    fireEvent.click(screen.getByTestId('switch-wallet'));
+    act(() => mockLastConnectAnother());
     await settle();
 
     expect(screen.queryByTestId('connect-another')).not.toBeInTheDocument();
@@ -1818,6 +1950,8 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
 
   // The lock taken at the tap holds once the row exists: the status page follows, and nothing may reset what it shows.
   const tryEveryInput = async () => {
+    act(() => mockLastAmountChange('1.5'));
+    act(() => mockLastRouteChange('agglayer'));
     act(() => mockLastOpenTokenDrawer());
     act(() => mockLastTokenSelect('ETH'));
     act(() => mockLastConnectAnother());
@@ -1830,16 +1964,20 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
 
     await tryEveryInput();
     expect(screen.queryByTestId('pick-eth')).not.toBeInTheDocument();
-    expect(screen.getByTestId('form-token')).toHaveTextContent(/^Test Epoch USDC$/);
+    expect(screen.getByTestId('review-label')).toHaveTextContent(/^Test Epoch USDC$/);
 
     row.release();
     await settle();
+    expect(await screen.findByTestId('deposit-status')).toBeInTheDocument();
     await tryEveryInput();
 
     expect(screen.queryByTestId('pick-eth')).not.toBeInTheDocument();
     expect(epochState.reset).not.toHaveBeenCalled();
     expect(connectAnother).not.toHaveBeenCalled();
     expect(epochState.executeEVMToMiden).toHaveBeenCalledTimes(1);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'epoch', sourceSymbol: 'USDC' })
+    );
   });
 
   it.each(['quoted', 'failed'] as const)(
@@ -1943,7 +2081,8 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
   it('resets the store once a confirm whose row fails settles after the config named no Miden USDC', async () => {
     const [, move] = NO_MIDEN_USDC;
     quoteFast();
-    renderScreen();
+    const releaseDeposit = jest.fn();
+    renderScreen(undefined, undefined, undefined, () => releaseDeposit);
     await reachFastReview();
     const quotes = jest.mocked(epochState.quoteEVMToMiden).mock.calls.length;
     jest.mocked(epochState.reset).mockClear();
@@ -1959,6 +2098,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
 
     expect(epochState.reset).toHaveBeenCalledTimes(1);
     expect(epochState.quoteEVMToMiden).toHaveBeenCalledTimes(quotes);
+    expect(releaseDeposit).toHaveBeenCalledTimes(1);
   });
 
   it('quotes nothing more once a confirm whose row is written settles', async () => {
@@ -2088,6 +2228,263 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     expect(epochState.quoteEVMToMiden).toBe(idleEpoch.quoteEVMToMiden);
     expect(epochState.quoteEVMToMiden()).toBeUndefined();
   });
+
+  it('wires fundFlow step transitions, blocked actions, retries, and closes through runtime routes', async () => {
+    const fundFlow: FundFlowTelemetry = {
+      reportDeposit: jest.fn(attempt => attempt()),
+      enterStep: jest.fn(),
+      transitionStep: jest.fn(),
+      recordActionWithoutProgress: jest.fn(),
+      recordRetry: jest.fn()
+    };
+    const onClose = jest.fn();
+    const releaseDeposit = jest.fn();
+    const retainDeposit = jest.fn(() => releaseDeposit);
+    quoteFast();
+    const view = renderScreen(undefined, fundFlow, onClose, retainDeposit);
+    await settle();
+
+    expect(fundFlow.enterStep).toHaveBeenCalledWith('select_amount');
+
+    // Blocked Continue on empty amount emits recordActionWithoutProgress instead of continuing.
+    fireEvent.click(screen.getByTestId('continue'));
+    expect(fundFlow.recordActionWithoutProgress).toHaveBeenCalledTimes(1);
+    expect(fundFlow.transitionStep).not.toHaveBeenCalled();
+
+    // Valid Continue advances to select_route, then Header Back and Mobile Back return cleanly.
+    fireEvent.click(screen.getByTestId('set-amount-padded'));
+    await settle();
+    fireEvent.click(screen.getByTestId('continue'));
+    await screen.findByTestId('confirm-route');
+    expect(fundFlow.transitionStep).toHaveBeenCalledWith('continue', 'select_route');
+    expect(fundFlow.enterStep).toHaveBeenCalledWith('select_route');
+
+    fireEvent.click(screen.getByTestId('page-back'));
+    await settle();
+    expect(fundFlow.transitionStep).toHaveBeenCalledWith('back', 'select_amount');
+
+    fireEvent.click(screen.getByTestId('continue'));
+    await screen.findByTestId('confirm-route');
+    act(() => {
+      pressMobileBack();
+    });
+    await settle();
+    expect(fundFlow.transitionStep).toHaveBeenLastCalledWith('back', 'select_amount');
+
+    // Advance to Review, trigger Fast retry tap, then succeed into Status and finish Done.
+    fireEvent.click(screen.getByTestId('continue'));
+    fireEvent.click(await screen.findByTestId('confirm-route'));
+    await screen.findByTestId('confirm-deposit');
+    expect(fundFlow.transitionStep).toHaveBeenCalledWith('continue', 'review');
+    expect(fundFlow.enterStep).toHaveBeenCalledWith('review');
+
+    Object.assign(epochState, { status: 'failed' });
+    view.rerender(depositScreen(undefined, EVM_ADDRESS, fundFlow, onClose, retainDeposit));
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    expect(fundFlow.recordRetry).toHaveBeenCalledTimes(1);
+
+    quoteFast();
+    view.rerender(depositScreen(undefined, EVM_ADDRESS, fundFlow, onClose, retainDeposit));
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    expect(await screen.findByTestId('deposit-status')).toBeInTheDocument();
+    expect(fundFlow.enterStep).toHaveBeenCalledWith('status');
+    expect(retainDeposit).toHaveBeenCalledTimes(1);
+    expect(releaseDeposit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('status-done'));
+    expect(fundFlow.transitionStep).toHaveBeenLastCalledWith('close');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(releaseDeposit).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    // Root Mobile Back on Amount emits close and invokes onClose.
+    const secondClose = jest.fn();
+    const rootView = renderScreen(undefined, fundFlow, secondClose);
+    await settle();
+    act(() => {
+      pressMobileBack();
+    });
+    expect(fundFlow.transitionStep).toHaveBeenLastCalledWith('close');
+    expect(secondClose).toHaveBeenCalledTimes(1);
+    rootView.unmount();
+  });
+
+  it.each([
+    ['Fast', 'epoch'],
+    ['Slow', 'agglayer']
+  ] as const)(
+    'locks %s Back during row creation, completes to Status, and closes Status via mobile Back',
+    async (_label, targetRoute) => {
+      const fundFlow: FundFlowTelemetry = {
+        reportDeposit: jest.fn(attempt => attempt()),
+        enterStep: jest.fn(),
+        transitionStep: jest.fn(),
+        recordActionWithoutProgress: jest.fn(),
+        recordRetry: jest.fn()
+      };
+      const onClose = jest.fn();
+      const releaseDeposit = jest.fn();
+      if (targetRoute === 'epoch') quoteFast();
+      renderScreen(undefined, fundFlow, onClose, () => releaseDeposit);
+      if (targetRoute === 'epoch') await reachFastReview();
+      else await reachReview();
+
+      const row = holdRowCreation();
+      fireEvent.click(screen.getByTestId('confirm-deposit'));
+      await settle();
+
+      expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+      jest.mocked(fundFlow.transitionStep).mockClear();
+      jest.mocked(fundFlow.recordActionWithoutProgress).mockClear();
+
+      let handled = false;
+      act(() => {
+        handled = pressMobileBack();
+      });
+      await settle();
+      expect(handled).toBe(true);
+      expect(fundFlow.recordActionWithoutProgress).toHaveBeenCalledTimes(1);
+      expect(fundFlow.transitionStep).not.toHaveBeenCalled();
+      expect(screen.getByTestId('confirm-deposit')).toBeInTheDocument();
+      expect(releaseDeposit).not.toHaveBeenCalled();
+
+      row.release();
+      await settle();
+
+      expect(await screen.findByTestId('deposit-status')).toBeInTheDocument();
+      expect(fundFlow.enterStep).toHaveBeenCalledWith('status');
+      expect(epochState.executeEVMToMiden).toHaveBeenCalledTimes(targetRoute === 'epoch' ? 1 : 0);
+      expect(mockMutateAsync).toHaveBeenCalledTimes(targetRoute === 'agglayer' ? 1 : 0);
+
+      act(() => {
+        pressMobileBack();
+      });
+      expect(fundFlow.transitionStep).toHaveBeenCalledWith('close');
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(releaseDeposit).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    ['Fast', 'epoch'],
+    ['Slow', 'agglayer']
+  ] as const)(
+    'locks %s Back during row creation and restores Review, quotes, and Back cleanly on failure',
+    async (_label, targetRoute) => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const fundFlow: FundFlowTelemetry = {
+          reportDeposit: jest.fn(attempt => attempt()),
+          enterStep: jest.fn(),
+          transitionStep: jest.fn(),
+          recordActionWithoutProgress: jest.fn(),
+          recordRetry: jest.fn()
+        };
+        if (targetRoute === 'epoch') quoteFast();
+        renderScreen(undefined, fundFlow);
+        if (targetRoute === 'epoch') await reachFastReview();
+        else await reachReview();
+
+        const quotesBeforeConfirm = jest.mocked(epochState.quoteEVMToMiden).mock.calls.length;
+        const row = holdRowCreation();
+        fireEvent.click(screen.getByTestId('confirm-deposit'));
+        await settle();
+
+        expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+        let handled = false;
+        act(() => {
+          handled = pressMobileBack();
+        });
+        expect(handled).toBe(true);
+        expect(fundFlow.recordActionWithoutProgress).toHaveBeenCalled();
+
+        const configMove = CONFIG_MOVES[0];
+        if (targetRoute === 'epoch' && configMove) {
+          const [, move] = configMove;
+          act(() => publishSnapshot({ ...READY_SNAPSHOT, config: move(READY_SNAPSHOT.config!) }));
+          await settle();
+        }
+        expect(epochState.quoteEVMToMiden).toHaveBeenCalledTimes(quotesBeforeConfirm);
+
+        row.fail();
+        await settle();
+
+        expect(screen.queryByTestId('deposit-status')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('review-error') !== null).toBe(targetRoute === 'agglayer');
+        expect(screen.getByTestId('page-back')).toBeInTheDocument();
+        expect(epochState.quoteEVMToMiden).toHaveBeenCalledTimes(
+          targetRoute === 'epoch' ? quotesBeforeConfirm + 1 : quotesBeforeConfirm
+        );
+
+        fireEvent.click(screen.getByTestId('page-back'));
+        await screen.findByTestId('confirm-route');
+        expect(fundFlow.transitionStep).toHaveBeenCalledWith('back', 'select_route');
+
+        jest.mocked(initiateBridgedReceiveTransaction).mockResolvedValue('bridge-tx');
+        fireEvent.click(screen.getByTestId('confirm-route'));
+        await screen.findByTestId('confirm-deposit');
+        fireEvent.click(screen.getByTestId('confirm-deposit'));
+        await settle();
+        expect(await screen.findByTestId('deposit-status')).toBeInTheDocument();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    }
+  );
+
+  it.each(['release', 'fail'] as const)(
+    'ignores %s settlement after unmount mid-row-creation without post-unmount state updates',
+    async outcome => {
+      mockStateSetterProbe.recording = true;
+      mockStateSetterProbe.armed = false;
+      mockStateSetterProbe.preUnmountCalls = 0;
+      mockStateSetterProbe.postUnmountCalls.length = 0;
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const fundFlow: FundFlowTelemetry = {
+          reportDeposit: jest.fn(attempt => attempt()),
+          enterStep: jest.fn(),
+          transitionStep: jest.fn(),
+          recordActionWithoutProgress: jest.fn(),
+          recordRetry: jest.fn()
+        };
+        quoteFast();
+        const releaseDeposit = jest.fn();
+        const view = renderScreen(undefined, fundFlow, undefined, () => releaseDeposit);
+        await reachFastReview();
+
+        const row = holdRowCreation();
+        fireEvent.click(screen.getByTestId('confirm-deposit'));
+        await settle();
+
+        jest.mocked(fundFlow.enterStep).mockClear();
+        view.unmount();
+        await settle();
+        mockStateSetterProbe.armed = true;
+
+        if (outcome === 'release') row.release();
+        else row.fail();
+        await settle();
+
+        const rowCreationErrors = errorSpy.mock.calls.filter(
+          ([msg]) => msg === '[EvmBridgeDepositScreen] bridge row creation failed'
+        );
+        expect(mockStateSetterProbe.preUnmountCalls).toBeGreaterThan(0);
+        expect(mockStateSetterProbe.postUnmountCalls).toEqual([]);
+        expect(rowCreationErrors).toHaveLength(outcome === 'fail' ? 1 : 0);
+        expect(errorSpy).toHaveBeenCalledTimes(outcome === 'fail' ? 1 : 0);
+        expect(fundFlow.enterStep).not.toHaveBeenCalledWith('status');
+        expect(releaseDeposit).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('deposit-status')).not.toBeInTheDocument();
+      } finally {
+        mockStateSetterProbe.recording = false;
+        mockStateSetterProbe.armed = false;
+        mockStateSetterProbe.preUnmountCalls = 0;
+        mockStateSetterProbe.postUnmountCalls.length = 0;
+        errorSpy.mockRestore();
+      }
+    }
+  );
 });
 
 describe('EvmBridgeDepositScreen Slow-route USDC approval', () => {
@@ -2112,6 +2509,7 @@ describe('EvmBridgeDepositScreen Slow-route USDC approval', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockAvailability = {};
     mockAgglayerChainId = 11155111;
     mockSnapshot = READY_SNAPSHOT;
@@ -2137,6 +2535,35 @@ describe('EvmBridgeDepositScreen Slow-route USDC approval', () => {
     });
     return { promise, resolve, reject };
   };
+
+  it.each([
+    ['wagmi', false],
+    ['native', true]
+  ])('fails the admitted AggLayer row without a %s signature when the live signer changes', async (_wallet, native) => {
+    mockNativeReown = native;
+    answerAllowance(DEPOSIT);
+    const row = deferred<string>();
+    jest.mocked(initiateBridgedReceiveTransaction).mockReturnValueOnce(row.promise);
+    await confirmSlowUsdcDeposit();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    mockLiveEvmAddress = NEXT_EVM_ADDRESS;
+
+    await act(async () => row.resolve('bridge-tx'));
+    await settle();
+
+    const signer = native ? NativeReown.sendTransaction : mockMutateAsync;
+    expect(signer).not.toHaveBeenCalled();
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith('bridge-tx', 'failed', expect.any(Object));
+  });
+
+  it('binds the wagmi deposit to the reviewed account', async () => {
+    answerAllowance(DEPOSIT);
+    await confirmSlowUsdcDeposit();
+
+    expect(mockMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ account: EVM_WALLET, functionName: 'bridgeAsset' })
+    );
+  });
 
   it.each([false, true])('shows the second-confirmation wait during the approval receipt (native=%s)', async native => {
     mockNativeReown = native;
@@ -2520,6 +2947,7 @@ describe('EvmBridgeDepositScreen holds a deposit to the wallet balance', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockAvailability = {};
     mockAgglayerChainId = 11155111;
     mockSnapshot = READY_SNAPSHOT;
@@ -3210,6 +3638,7 @@ describe('EvmBridgeDepositScreen native session chain', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockAvailability = {};
     mockAgglayerChainId = SEPOLIA;
     mockSnapshot = READY_SNAPSHOT;
@@ -3330,6 +3759,7 @@ describe('EvmBridgeDepositScreen native session chain', () => {
 describe('EvmBridgeDepositScreen names the network', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     answerBalance(FUNDED);
   });
 
@@ -3462,6 +3892,7 @@ const flushBridgePromises = () =>
 describe('user-visible bridge deposit producers', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockRealBridgeDisplays = true;
     mockGetChain = (_chainId: number) => ({ rpcUrl: 'https://rpc.test', name: 'Sepolia' });
     mockFormGuardFrames = [];
@@ -4890,6 +5321,7 @@ describe('EvmBridgeDepositScreen Slow-route ERC-20 deposit', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobileBackHandlers.clear();
     mockAvailability = {};
     mockAgglayerChainId = 11155111;
     mockSnapshot = READY_SNAPSHOT;
