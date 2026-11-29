@@ -160,7 +160,7 @@ export const ANSWERS_SCHEMA = {
 export const answersInput = (text: string, previousTopic: string | null, card: HelpCard): string =>
   JSON.stringify({ message: text, previousHelpTopic: previousTopic, ANSWER: card.answer });
 
-export function buildSelectPrompt(data: HelpDataset): string {
+export function buildSelectPrompt(data: HelpDataset, _performance = false): string {
   return `${SELECT_RULES}\n${data.cards.map(({ id, use }) => `${id}: ${use}`).join('\n')}`;
 }
 

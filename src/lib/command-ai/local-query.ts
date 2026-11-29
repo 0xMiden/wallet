@@ -37,7 +37,7 @@ export interface LocalQueryContext {
   readAccountTransactions?: (accountId: string) => Promise<readonly ITransaction[]>;
 }
 
-async function defaultReadAccountTransactions(accountId: string): Promise<readonly ITransaction[]> {
+export async function defaultReadAccountTransactions(accountId: string): Promise<readonly ITransaction[]> {
   return readTransactionIndexChunks(
     Repo.transactions,
     [{ indexName: 'id', range: { type: RANGE_ANY, lower: undefined, upper: undefined } }],
@@ -69,7 +69,7 @@ function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startM
   }
 }
 
-function matchAssetBalance(
+export function matchAssetBalance(
   balances: readonly TokenBalanceData[],
   assetQuery: string | null,
   map: RedactionMap
@@ -111,7 +111,7 @@ function txCounterparty(tx: ITransaction): string | undefined {
   return undefined;
 }
 
-function txTimestampMs(tx: ITransaction): number {
+export function txTimestampMs(tx: ITransaction): number {
   const sec = tx.completedAt || tx.initiatedAt || 0;
   return sec > 1e12 ? sec : sec * 1000;
 }

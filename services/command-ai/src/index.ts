@@ -281,6 +281,8 @@ Intent Rules:
 - "cancel": user aborts ("never mind", "cancel", "stop").
 - "unsupported": anything not supported (e.g., NFT mint, perp leverage, contract deployment, exporting seed phrase, general trivia). Give a concise reason and optional suggested_route.`;
 
+export const PERFORMANCE_RULES = '';
+
 // A clarification follow-up gets bare or partial patches without this, and the provider refuses them. Sent only with
 // a snapshot, so every other request stays as it was.
 const SNAPSHOT_RULES = `Always reply as {"result": <command>}, never the bare command. A patch_slots patch lists all of these keys, each unchanged one set to null: ${INTENT_SLOT_REQUIRED.join(', ')}.`;

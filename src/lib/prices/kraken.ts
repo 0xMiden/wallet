@@ -191,7 +191,8 @@ const HISTORY_CONFIGS: Record<Exclude<Timeframe, 'YTD'>, { interval: number; sec
   '1H': { interval: 1, seconds: 60 * 60 },
   '1D': { interval: 5, seconds: 24 * 60 * 60 },
   '1W': { interval: 60, seconds: 7 * 24 * 60 * 60 },
-  '1M': { interval: 240, seconds: 30 * 24 * 60 * 60 }
+  '1M': { interval: 240, seconds: 30 * 24 * 60 * 60 },
+  '1Y': { interval: 240, seconds: 30 * 24 * 60 * 60 }
 };
 
 /** The length in milliseconds of the candles `fetchKrakenKlineData` asks for at the timeframe. */

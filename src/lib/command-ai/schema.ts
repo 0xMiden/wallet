@@ -40,6 +40,20 @@ export interface PatchIntentSlots {
 export type LedgerQueryType = 'balance' | 'tx_sum' | 'tx_list';
 export type LedgerDirection = 'in' | 'out' | 'all';
 export type LedgerTimeWindow = 'today' | 'last_7d' | 'this_month' | 'prev_month' | 'all_time';
+export type PerformanceWindow =
+  | 'today'
+  | 'last_24h'
+  | 'this_week'
+  | 'last_7d'
+  | 'this_month'
+  | 'prev_month'
+  | 'last_30d'
+  | 'this_year'
+  | 'last_n'
+  | 'since_date'
+  | 'all_time';
+export type PerformanceUnit = 'day' | 'week' | 'month';
+export type PerformanceFocus = 'overall' | 'best' | 'worst';
 export type CommandHelpTopic = keyof typeof helpFacts.topics;
 export const commandHelpTopicIds = Object.keys(helpFacts.topics) as CommandHelpTopic[];
 
@@ -55,6 +69,16 @@ export type AiCompilerOutput =
       counterparty_ref: string | null;
       direction: LedgerDirection;
       window: LedgerTimeWindow;
+    }
+  | {
+      op: 'query_performance';
+      asset: string | null;
+      window: PerformanceWindow;
+      count: number | null;
+      unit: PerformanceUnit | null;
+      since_month: number | null;
+      since_day: number | null;
+      focus: PerformanceFocus;
     }
   | { op: 'cancel' }
   | { op: 'unsupported'; reason: string; suggested_route: CommandAiAction | null };

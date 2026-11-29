@@ -112,6 +112,44 @@ describe('command-ai client', () => {
 
     await expect(compileCommandPrompt(request)).rejects.toMatchObject({ code: 'unavailable' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ redactedText: 'cancel', helpContext: 'Privacy' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      redactedText: 'cancel',
+      helpContext: 'Privacy',
+      answers: ['performance']
+    });
+  });
+
+  it('tells the Worker the app can show performance answers on every first message', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          output: {
+            result: {
+              op: 'query_performance',
+              asset: null,
+              window: 'prev_month',
+              count: null,
+              unit: null,
+              since_month: null,
+              since_day: null,
+              focus: 'overall'
+            }
+          }
+        })
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const out = await compileCommandPrompt({
+      redactedText: 'how did my portfolio perform last month',
+      helpContext: null,
+      endpoint: 'http://127.0.0.1:8787'
+    });
+    expect(out.op).toBe('query_performance');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      redactedText: 'how did my portfolio perform last month',
+      helpContext: null,
+      answers: ['performance']
+    });
   });
 });

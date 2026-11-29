@@ -109,4 +109,35 @@ describe('command-ai schema', () => {
       parseAiCompilerOutput({ result: { op: 'set_plan', steps: [step1, step2, step1, step2, step1] } })
     ).toBeNull();
   });
+
+  it('parses a portfolio performance question and rejects a window or count it does not know', () => {
+    const query = {
+      op: 'query_performance',
+      asset: null,
+      window: 'last_n',
+      count: 3,
+      unit: 'month',
+      since_month: null,
+      since_day: null,
+      focus: 'best'
+    };
+    expect(parseAiCompilerOutput({ result: query })).toEqual(query);
+    expect(
+      parseAiCompilerOutput({ ...query, window: 'since_date', count: null, unit: null, since_month: 3, since_day: 3 })
+    ).toEqual({
+      ...query,
+      window: 'since_date',
+      count: null,
+      unit: null,
+      since_month: 3,
+      since_day: 3
+    });
+    expect(parseAiCompilerOutput({ ...query, window: 'last_decade' })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, count: '3' })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, unit: 'year' })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, since_month: 13 })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, since_day: 0 })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, focus: 'average' })).toBeNull();
+    expect(parseAiCompilerOutput({ ...query, asset: 7 })).toBeNull();
+  });
 });

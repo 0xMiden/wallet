@@ -320,7 +320,7 @@ export function listedFiatValue(
 
 // --- Kline (candlestick) chart data ---
 
-export type Timeframe = '1H' | '1D' | '1W' | '1M' | 'YTD';
+export type Timeframe = '1H' | '1D' | '1W' | '1M' | '1Y' | 'YTD';
 
 export interface KlinePoint {
   time: number;
@@ -337,7 +337,8 @@ const TIMEFRAME_CONFIGS: Record<Exclude<Timeframe, 'YTD'>, { interval: string; l
   '1H': { interval: '1m', limit: 60 },
   '1D': { interval: '5m', limit: 288 },
   '1W': { interval: '1h', limit: 168 },
-  '1M': { interval: '6h', limit: 120 }
+  '1M': { interval: '6h', limit: 120 },
+  '1Y': { interval: '6h', limit: 120 }
 };
 
 function getYtdConfig(): { interval: string; limit: number; startTime: number } {

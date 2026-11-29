@@ -9,6 +9,7 @@ import {
   COMMAND_AI_MAX_TEXT_CHARS,
   type Env,
   createService,
+  PERFORMANCE_RULES,
   SYSTEM_PROMPT
 } from '../src/index';
 import { type HelpDataset, buildHelpPrompt, explainReply } from '../src/help';
@@ -159,6 +160,56 @@ describe('command-ai standalone Worker', () => {
       body: { redactedText: 'what is a note?', helpContext: null, snapshot: { missingSlot: 'recipient' } }
     });
     expect(refused.status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers the performance answer only to an app that says it can show one', async () => {
+    const performance = {
+      result: {
+        op: 'query_performance',
+        asset: null,
+        window: 'prev_month',
+        count: null,
+        unit: null,
+        since_month: null,
+        since_day: null,
+        focus: 'overall'
+      }
+    };
+    const fetchMock = groqOkFetch(performance);
+    const service = createService({ fetchImpl: fetchMock });
+    const { env } = makeEnv();
+    const flagged = await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null, answers: ['performance'] }
+    });
+    expect(flagged.status).toBe(200);
+    await expect(flagged.json()).resolves.toEqual({ output: performance });
+    // "lost" and "down" describe performance here, so no card selector runs.
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how much have I lost this month', helpContext: null, answers: ['performance'] }
+    });
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null }
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const readRequest = (index: number) =>
+      JSON.parse(String((fetchMock.mock.calls[index] as [string, RequestInit])[1].body));
+    const [withFlag, , without] = [readRequest(0), readRequest(1), readRequest(2)];
+    expect(withFlag.messages[0].content).toContain(PERFORMANCE_RULES);
+    expect(JSON.stringify(withFlag.response_format)).toContain('"query_performance"');
+    expect(without.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
+    expect(JSON.stringify(without.response_format)).not.toContain('query_performance');
+
+    for (const answers of [['charts'], 'performance', ['performance', 'performance']]) {
+      const refused = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: 'how did my portfolio do', helpContext: null, answers }
+      });
+      expect(refused.status).toBe(400);
+    }
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
