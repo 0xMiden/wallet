@@ -2399,7 +2399,7 @@
     {
       "id": "guardian_waiting",
       "pick": "payment waiting on Guardian; retry time",
-      "use": "a payment held or waiting on the Guardian; \"You can retry after\" a time; the Guardian is slow every time; stuck syncing with the Guardian",
+      "use": "a payment held or waiting on the Guardian, where the message names the Guardian or says \"You can retry after\" a time; the Guardian is slow every time; stuck syncing with the Guardian. Waiting in general: pending_why",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2414,7 +2414,7 @@
     {
       "id": "lost_device",
       "pick": "lost phone or computer; new device",
-      "use": "lost my phone or computer, or got a new one: how to get my wallet back or set Bread up on it. Stolen: device_stolen",
+      "use": "lost or misplaced my phone or computer, or got a new one: how to get my wallet back or set Bread up on it. Not: stolen or taken by someone: device_stolen",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2429,7 +2429,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 recovery words are; are they enough; how to store them. Not: choosing, splitting or lengthening them",
+      "use": "what the 12 recovery words are; are they enough; how to store them. Not: choosing my own words, splitting them, a longer phrase",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2510,7 +2510,7 @@
     {
       "id": "forgot_password",
       "pick": "forgot my password or passcode",
-      "use": "forgot or mistyped my password, passcode or PIN; too many wrong tries and a wait; resetting a forgotten one. Not: changing a known password, how many tries",
+      "use": "forgot or mistyped my password, passcode or PIN, including a wait after wrong tries; will my wallet be deleted; resetting a forgotten one. Not: changing a known password, how many tries are allowed",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2579,7 +2579,7 @@
     {
       "id": "wallet_file",
       "pick": "what is the encrypted wallet file",
-      "use": "what the Encrypted Wallet File is; do I need one if I have a Guardian. Not: a forgotten file password",
+      "use": "what the Encrypted Wallet File is; making a backup of my wallet; do I need one if I have a Guardian. Not: a forgotten file password",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2609,7 +2609,7 @@
     {
       "id": "unlock_lock",
       "pick": "password, Face ID, passkey, auto-lock",
-      "use": "the ways to unlock or open the app: password, passcode, Face ID, fingerprint, passkey; auto-lock. Not: changing the password, number of tries",
+      "use": "the ways to unlock or open the app: password, passcode, Face ID, fingerprint, passkey; auto-lock. Not: a forgotten or mistyped password or PIN, or a lockout after wrong tries: forgot_password",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2647,7 +2647,7 @@
     {
       "id": "secrets_scams",
       "pick": "asked for secrets; fake support; scams",
-      "use": "someone asks for my phrase, keys or password: support, an admin, a recovery company, a link to enter or verify my seed; fake support; scams",
+      "use": "someone asks for my phrase, keys or password: support, an admin, a recovery company; a link or site to enter or verify my seed; fake support; scams. Not: whether Bread blocks scam sites",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2695,7 +2695,7 @@
     {
       "id": "device_stolen",
       "pick": "my phone or computer was stolen",
-      "use": "my phone or computer was stolen or taken; a thief has it",
+      "use": "my phone or computer was stolen, or somebody took it; a thief has it",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2748,7 +2748,7 @@
     {
       "id": "send_addresses",
       "pick": "which addresses work; exchanges",
-      "use": "which addresses I can send to: 0x, other networks, exchanges such as Binance",
+      "use": "which addresses I can send to: 0x, Bitcoin, other networks, exchanges such as Binance. Not: names such as alice.miden",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2763,7 +2763,7 @@
     {
       "id": "notes_what",
       "pick": "what is a note",
-      "use": "what a note is; private vs public note. Not: adding a message to a payment",
+      "use": "what a note is; private vs public note. Not: adding a message or memo to a payment",
       "topic": "Notes",
       "kind": "explain",
       "mode": "write",
@@ -2808,7 +2808,7 @@
     {
       "id": "accept_stuck",
       "pick": "accept fails or will not go through",
-      "use": "accepting or claiming a payment or note fails, Retry does nothing, stuck on Accepting",
+      "use": "accepting or claiming a payment or note fails, \"cant claim\", Retry does nothing, stuck on Accepting",
       "topic": "Accept",
       "kind": "problem",
       "mode": "write",
@@ -2838,7 +2838,7 @@
     {
       "id": "pending_why",
       "pick": "why is something pending or waiting",
-      "use": "why something says pending or waiting, in general",
+      "use": "why something says pending or is still waiting, in general",
       "topic": "Pending",
       "kind": "explain",
       "mode": "write",
@@ -2868,7 +2868,7 @@
     {
       "id": "send_stuck_failed",
       "pick": "my send is stuck, failed or unconfirmed",
-      "use": "my send or transaction failed, is stuck sending or says \"Not confirmed\"; did I lose money; does pressing cancel stop it",
+      "use": "my send or transaction failed, for example after switching apps, is stuck sending or says \"Not confirmed\"; did I lose money; does pressing cancel stop it",
       "topic": "Pending",
       "kind": "problem",
       "mode": "fixed",
@@ -2898,7 +2898,7 @@
     {
       "id": "cancel_take_back",
       "pick": "cancel, take back or expire a payment",
-      "use": "cancel or take back a payment already sent; money back from someone; its expiry, \"Never\"; will it come back by itself",
+      "use": "cancel or take back a payment already sent; money back from someone; its expiry or the \"Never\" option; will it come back by itself. Not: whether pressing cancel stops a send in progress: send_stuck_failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2928,7 +2928,7 @@
     {
       "id": "fees_usdcx",
       "pick": "network fees: which token, cost, refunds",
-      "use": "network fees: which token pays them, roughly how much, why USDCx. Not: discounts, who receives fees, the recipient paying, bridge fees",
+      "use": "network fees: which token pays them, how much they are, why USDCx. Not: less arriving after a withdrawal: bridge_out. Not: discounts, who receives fees, the recipient paying, exact bridge fees",
       "topic": "Fees",
       "kind": "explain",
       "mode": "write",
@@ -3017,7 +3017,7 @@
     {
       "id": "privacy_overview",
       "pick": "is Bread private or anonymous?",
-      "use": "is Bread private or anonymous; can people see how much I have. Not: tracking, IP addresses, deleting data",
+      "use": "is Bread private or anonymous; can people see how much I have. Not: whether Bread tracks me, IP addresses, deleting data",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3047,7 +3047,7 @@
     {
       "id": "who_sees_payment",
       "pick": "private vs public send; what payee sees",
-      "use": "private vs public send; what the recipient or others see of a payment. Not: police",
+      "use": "private vs public send; what the recipient or others can see of a payment's details. Not: a recipient who cannot find money I sent: send_not_arrived. Not: police",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3070,7 +3070,7 @@
     {
       "id": "validators",
       "pick": "who can see my transactions?",
-      "use": "who the validators are; can Miden, the network or validators see my transactions. Not: police, future validator numbers",
+      "use": "who the validators are and what they receive; can Miden, the network or validators see my transactions. Not: police, future validator numbers",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3085,7 +3085,7 @@
     {
       "id": "delegated_proving",
       "pick": "proving: what leaves my device?",
-      "use": "Delegate Proof Generation; does my data leave my device when proving or sending. Not: which company runs it",
+      "use": "Delegate Proof Generation; does my data leave my device when proving or sending. Not: which company runs the proving service",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3153,7 +3153,7 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
-      "use": "how to withdraw or bridge out to Ethereum or another network; less arrived; payout delayed; cancel a withdrawal. Not: a bank",
+      "use": "how to withdraw or bridge out to Ethereum or another network; received less than I sent; a withdrawal arriving late; cancelling a withdrawal. Not: a bank",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3168,7 +3168,7 @@
     {
       "id": "bridge_routes_limits",
       "pick": "which networks, coins, routes, limits",
-      "use": "which chains, coins and routes; fast vs slow; minimum or maximum amounts and limits. Not: exact fees",
+      "use": "which chains, coins and routes; Fast vs Slow; sending to Bitcoin or another network's address; minimum or maximum amounts and limits. Not: exact fees",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3198,7 +3198,7 @@
     {
       "id": "bridge_stuck",
       "pick": "bridge stuck, missing or failed",
-      "use": "a bridge transfer or deposit is stuck, has not arrived, timed out or failed",
+      "use": "a bridge transfer or a deposit from another network is stuck, has not arrived, timed out or failed; MetaMask says success but Bread shows nothing. Not: an ordinary send: send_stuck_failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3243,7 +3243,7 @@
     {
       "id": "swap_not_filled",
       "pick": "swap not filling, returning or cancel",
-      "use": "a swap not filling, stuck returning, a swap payout stuck; how to cancel a swap",
+      "use": "a swap not filling or stuck returning; \"Payout stuck\"; how to cancel a swap",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3367,7 +3367,7 @@
     {
       "id": "mainnet_testnet",
       "pick": "Mainnet vs Testnet; test tokens",
-      "use": "Mainnet vs Testnet; test tokens; testnet coins gone; testnet balance to Mainnet; am I on Testnet. Not: release dates",
+      "use": "Mainnet vs Testnet; test tokens; testnet coins gone; moving a testnet balance to Mainnet or a real wallet; am I on Testnet. Not: release dates",
       "topic": "Network",
       "kind": "explain",
       "mode": "write",
@@ -3412,7 +3412,7 @@
     {
       "id": "apps_connect",
       "pick": "connect sites or apps; safe; disconnect",
-      "use": "connecting sites, dApps or apps: is it safe, disconnecting, a site says the connection failed",
+      "use": "connecting Bread to a site, dApp or app: is it safe, disconnecting, a site says the connection failed. Not: connecting MetaMask, OKX or another outside wallet, or the connect wallet button: connect_outside_wallet",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",

@@ -644,11 +644,11 @@ describe('written answers', () => {
   it.each<[number[], number[]]>([
     [
       [0, 0, 0],
-      [15000, 6000, 4000, 3000]
+      [15000, 8000, 4000, 3000]
     ],
     [
       [0, 6500, 7500],
-      [15000, 6000, 1500, 1500]
+      [15000, 8000, 1500, 1500]
     ]
   ])('times the calls from the start of the request at %j', async (times, expected) => {
     const timers = jest.spyOn(globalThis, 'setTimeout');
@@ -826,7 +826,7 @@ describe('card selector', () => {
     ['query_ledger', 'balance show -- only', true],
     ['cancel', 'how cancel swap', true],
     ['set_intent', 'send <AMT_1> ETH to <ADDR_1>', false],
-    ['query_ledger', 'balance', false],
+    ['query_ledger', 'balance', true],
     ['cancel', 'never mind', false],
     ['patch_slots', 'what about <AMT_1>?', false]
   ])('checks %s for %j: %s', (op, text, expected) => {

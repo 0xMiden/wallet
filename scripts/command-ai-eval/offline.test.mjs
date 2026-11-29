@@ -1145,7 +1145,7 @@ function waitsOfASecondOrMore(context) {
   const waits = [];
   const realSetTimeout = globalThis.setTimeout;
   context.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
-    if (delay < 1000 || [3000, 4000, 6000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
+    if (delay < 1000 || [3000, 4000, 8000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
     waits.push(delay);
     return realSetTimeout(callback, 0, ...args);
   });
@@ -1164,7 +1164,7 @@ test('waits between requests only, so a slow bucket never costs a written answer
   const events = [];
   const realSetTimeout = globalThis.setTimeout;
   context.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
-    if (delay < 1000 || [3000, 4000, 6000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
+    if (delay < 1000 || [3000, 4000, 8000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
     events.push('wait');
     return realSetTimeout(callback, 0, ...args);
   });

@@ -34,7 +34,7 @@ export const COMMAND_AI_MAX_SNAPSHOT_BYTES = 8 * 1024;
 const COMMAND_AI_TIMEOUT_MS = 15_000;
 // The app gives up at 12 s, so writing and checking end well before, counted from the request's start.
 const WRITING_DEADLINE_MS = 9_000;
-const SELECT_TIMEOUT_MS = 6_000;
+const SELECT_TIMEOUT_MS = 8_000;
 export const WRITER = {
   name: 'bread_help_answer',
   schema: WRITER_SCHEMA,
@@ -517,6 +517,7 @@ export interface ModelCall {
   schema: object;
   maxTokens: number;
   timeoutMs: number;
+  effort?: 'low' | 'medium';
 }
 
 /** One writer or checker call, never retried. `undefined` is any technical failure. */
@@ -541,7 +542,7 @@ export async function askModel(call: ModelCall): Promise<unknown> {
           { role: 'user', content: call.user }
         ],
         temperature: 0.1,
-        reasoning_effort: 'low',
+        reasoning_effort: call.effort ?? 'low',
         include_reasoning: false,
         max_completion_tokens: call.maxTokens,
         stream: false,
@@ -761,8 +762,9 @@ async function handleCompile(
         user: userPayload,
         name: 'bread_help_select',
         schema: selectSchema(dataset),
-        maxTokens: 400,
-        timeoutMs: SELECT_TIMEOUT_MS
+        maxTokens: 1500,
+        timeoutMs: SELECT_TIMEOUT_MS,
+        effort: 'medium'
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
