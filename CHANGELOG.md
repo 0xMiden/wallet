@@ -2,6 +2,7 @@
 
 ## 1.18.3 (TBD)
 
+- [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
 - [FIX][ci] Record a sanitized one-line cause in the mainnet nightly's swap failure record, as the NEAR stage record already does, so a failed swap leg names why it stopped instead of only its stage.
 - [FIX][ci] Re-request the mainnet nightly's NEAR forward quote when a fresh one is below the floor its prepare step authorized, inside the same 600 s authority window, instead of stopping and leaving a checkpoint every later nightly refuses until it is pinned by hand; a forward that finds no quote at the floor closes its checkpoint as unspent before anything is armed or sent, so the next nightly starts fresh. The floor, loss budget and send authorization are unchanged.
 - [FIX][ci] Start the mainnet nightly's prior-checkpoint history walk at the green scheduled run 45946655415 instead of an older run, so it no longer turns every nightly red once the retained report behind an older read-only legacy failure expires on 2026-12-26, and retry its GitHub API reads on server, rate-limit and network errors.
