@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { userEvent } from '@storybook/test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { isAgglayerFaucetAllowed } from 'lib/agglayer/allowed-faucets';
 import { initiateB2AggBridge } from 'lib/agglayer/b2agg';
@@ -23,6 +24,7 @@ import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
+import { initMobileBackHandler } from 'lib/mobile/back-handler';
 import { isValidNearIntentsAddress } from 'lib/one-click/address';
 import { OneClickHttpError } from 'lib/one-click/client';
 import { OneClickDeadlineError } from 'lib/one-click/deadline';
@@ -42,15 +44,15 @@ import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { initiateUsdcxBurn, readUsdcxMinimumBurn } from 'lib/usdcx/burn';
 import { useBurnFeeReserve, type BurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
 import { UsdcxBurnError } from 'lib/usdcx/withdrawal';
-import { goBack, navigate } from 'lib/woozie';
+import { createLocationState, goBack, navigate } from 'lib/woozie';
 import { CommandDraftProvider, type CommandSendRecall, useCommandDrafts } from 'screens/command/command-drafts';
 import { CommandShell } from 'screens/command/CommandShell';
 import { isValidMidenAddress } from 'utils/miden';
 
 import { dateTimeToRecallBlocks } from './RecallCalendarDrawer';
 import { nearIntentsSendFailureId, ReviewTransaction } from './ReviewTransaction';
-import { clearSendDraft } from './send-draft';
-import { enterSendFlow, settleSendFlow } from './send-telemetry';
+import { clearSendDraft, consumeSendDraft, setSendDraft } from './send-draft';
+import { enterSendFlow, hasActiveSendSession, hasOpenSendFlow, settleSendFlow } from './send-telemetry';
 import type { NearIntentsSendQuote, NearIntentsSendQuoteParams } from './useNearIntentsSendQuote';
 
 // This verified-list fixture assigns explicit price assets to the test faucets.
@@ -79,6 +81,9 @@ let mockReviewNetwork = 'devnet';
 let mockReviewRpcUrl = 'https://rpc.review.example';
 let mockFullPage = false;
 let mockHistoryPosition = 1;
+let mockLocationPathname: string | undefined;
+let mockApplyReviewRedirect = false;
+let mockUseRealReviewRouting = false;
 let mockPublicKey: string | null = 'pubkey-1';
 let mockIsNewRecipient: boolean | undefined;
 const mockUseIsNewRecipient = jest.fn((..._args: unknown[]): boolean | undefined => undefined);
@@ -140,20 +145,42 @@ jest.mock('lib/usdcx/use-burn-minimum', () => ({
 }));
 
 const mockWalletStoreState = {
+  get currentAccount() {
+    return mockPublicKey ? { publicKey: mockPublicKey } : null;
+  },
   tokenPrices: { USDC: { price: 2 } } as Record<string, { price: number; observedAt?: number }>,
   setLastCompletedTxHash: jest.fn(),
   assessSpendingLimit: jest.fn(),
   readSpendingLimit: jest.fn()
 };
 
-type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock; step: jest.Mock };
+type TelemetryHandle = {
+  flowId?: string;
+  runId?: string;
+  complete: jest.Mock;
+  cancel: jest.Mock;
+  fail: jest.Mock;
+  step: jest.Mock;
+};
 const telemetryHandles: TelemetryHandle[] = [];
 const beginFlowMock = jest.fn((_flow: string) => {
-  const handle: TelemetryHandle = { complete: jest.fn(), cancel: jest.fn(), fail: jest.fn(), step: jest.fn() };
+  const handle: TelemetryHandle = {
+    flowId: `flow-review-${telemetryHandles.length + 1}`,
+    runId: 'run-review-12345678901',
+    complete: jest.fn(),
+    cancel: jest.fn(),
+    fail: jest.fn(),
+    step: jest.fn()
+  };
   telemetryHandles.push(handle);
   return handle;
 });
 const classifyErrorMock = jest.fn((_error: unknown) => 'rpc');
+const reportTelemetryEventMock = jest.fn();
+let mockMobileBackHandler: (() => boolean | void) | null = null;
+let mockNativeBackListener: (() => void) | undefined;
+let mockIsMobile = false;
+const mockMinimizeApp = jest.fn();
 
 // ---------------------------------------------------------------------------
 // Module mocks
@@ -482,12 +509,29 @@ jest.mock('lib/miden-chain/constants', () => ({
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn()
 }));
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: async (event: string, listener: () => void) => {
+      if (event === 'backButton') mockNativeBackListener = listener;
+      return { remove: async () => undefined };
+    },
+    minimizeApp: () => mockMinimizeApp()
+  }
+}));
+jest.mock('lib/mobile/useMobileBackHandler', () => ({
+  useMobileBackHandler: (cb: () => boolean | void, deps: unknown[], options?: { overlay: boolean }) => {
+    mockMobileBackHandler = cb;
+    jest
+      .requireActual<typeof import('lib/mobile/useMobileBackHandler')>('lib/mobile/useMobileBackHandler')
+      .useMobileBackHandler(cb, deps, options);
+  }
+}));
 jest.mock('lib/platform', () => ({
   isExtension: jest.fn(() => false),
-  isMobile: () => false,
+  isMobile: () => mockIsMobile,
   isDesktop: () => false,
   isIOS: () => false,
-  isAndroid: () => false
+  isAndroid: () => mockIsMobile
 }));
 
 jest.mock('lib/settings/helpers', () => ({
@@ -511,15 +555,40 @@ jest.mock('screens/command/CommandDock', () => ({ CommandDock: () => null }));
 jest.mock('screens/command/CommandHeader', () => ({ CommandHeader: () => null }));
 jest.mock('screens/command/CommandPalette', () => ({ CommandPalette: () => null }));
 jest.mock('screens/command/CommandPortfolio', () => ({ CommandPortfolio: () => null }));
-jest.mock('lib/woozie', () => ({
-  createLocationState: () => ({ href: `/#/send/review?${mockSearch}`, historyPosition: mockHistoryPosition }),
-  listen: () => () => undefined,
-  goBack: jest.fn(),
-  navigate: jest.fn(),
-  HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
-  Redirect: ({ to }: { to: string }) => <div data-testid="redirect">redirect:{to}</div>,
-  useLocation: () => ({ search: mockSearch })
-}));
+jest.mock('lib/woozie', () => {
+  const actual = jest.requireActual<typeof import('lib/woozie')>('lib/woozie');
+  const readFixtureLocation = () => ({ search: mockSearch });
+  function FixtureRedirect({ to }: { to: string }) {
+    jest.requireActual<typeof import('react')>('react').useEffect(() => {
+      if (mockApplyReviewRedirect) mockLocationPathname = to;
+    }, [to]);
+    return <div data-testid="redirect">redirect:{to}</div>;
+  }
+  return {
+    createLocationState: () =>
+      mockUseRealReviewRouting
+        ? actual.createLocationState()
+        : {
+            href: `/#/send/review?${mockSearch}`,
+            historyPosition: mockHistoryPosition,
+            search: mockSearch,
+            pathname: mockLocationPathname ?? '/send/review'
+          },
+    listen: (listener: Parameters<typeof actual.listen>[0]) =>
+      mockUseRealReviewRouting ? actual.listen(listener) : () => undefined,
+    goBack: jest.fn(),
+    navigate: jest.fn((...args: Parameters<typeof actual.navigate>) => {
+      if (mockUseRealReviewRouting) actual.navigate(...args);
+    }),
+    HistoryAction: actual.HistoryAction,
+    Redirect: ({ to }: { to: string }) =>
+      mockUseRealReviewRouting ? <actual.Redirect to={to} /> : <FixtureRedirect to={to} />,
+    useLocation: () => {
+      const useReviewLocation = mockUseRealReviewRouting ? actual.useLocation : readFixtureLocation;
+      return useReviewLocation();
+    }
+  };
+});
 
 jest.mock('utils/miden', () => {
   const validate = jest.fn(() => true);
@@ -595,9 +664,10 @@ jest.mock('./RecallCalendarDrawer', () => ({
   )
 }));
 
-jest.mock('./send-draft', () => ({
-  clearSendDraft: jest.fn()
-}));
+jest.mock('./send-draft', () => {
+  const actual = jest.requireActual<typeof import('./send-draft')>('./send-draft');
+  return { ...actual, clearSendDraft: jest.fn(actual.clearSendDraft) };
+});
 
 // The Miden Name lookup and the network deployment check. By default the network
 // has no deployment, so the suites above see the plain address behaviour.
@@ -616,6 +686,9 @@ jest.mock('lib/miden/name/resolver', () => ({
 jest.mock('lib/telemetry', () => ({
   beginFlow: (flow: string) => beginFlowMock(flow),
   classifyError: (error: unknown) => classifyErrorMock(error)
+}));
+jest.mock('lib/telemetry/report-flow', () => ({
+  reportTelemetryEvent: (event: unknown) => reportTelemetryEventMock(event)
 }));
 
 jest.mock('./useIsNewRecipient', () => ({
@@ -747,7 +820,11 @@ const ORIGINAL_ENV = { ...process.env };
 beforeEach(() => {
   mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
   mockBridgeAvailability = { state: 'available' };
+  mockIsMobile = false;
   jest.resetAllMocks();
+  const actualSendDraft = jest.requireActual<typeof import('./send-draft')>('./send-draft');
+  actualSendDraft.clearSendDraft();
+  jest.mocked(clearSendDraft).mockImplementation(actualSendDraft.clearSendDraft);
   jest.mocked(useFeatureAvailability).mockImplementation(() => mockBridgeAvailability);
   mockBurnMinimum = 5_000_000n;
   jest.mocked(initiateUsdcxBurn).mockResolvedValue('burn-tx');
@@ -781,6 +858,9 @@ beforeEach(() => {
   mockReviewRpcUrl = 'https://rpc.review.example';
   mockFullPage = false;
   mockHistoryPosition = 1;
+  mockLocationPathname = undefined;
+  mockApplyReviewRedirect = false;
+  mockUseRealReviewRouting = false;
   mockPublicKey = 'pubkey-1';
   mockIsNewRecipient = undefined;
   mockUseIsNewRecipient.mockImplementation(() => mockIsNewRecipient);
@@ -1025,6 +1105,72 @@ describe('Command Send review controller', () => {
       expect(confirmMock).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('aborts pending Command epoch admission when bridgeEpochSend returns without txId after Back and unmount', async () => {
+    mockDetectedChain = 'ethereum';
+    mockFullPage = true;
+    const amount = '5';
+    const to = '0x1111111111111111111111111111111111111111';
+    const reviewId = 'epoch-no-tx';
+    mockSearch = `amount=${amount}&to=${to}&tokenId=tok1&network=sepolia&route=epoch&commandReviewId=${reviewId}`;
+    mockBalanceData = [VALID_TOKEN];
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    const queued = deferred<{ txId?: string }>();
+    bridgeEpochSendMock.mockReturnValueOnce(queued.promise as any);
+    const scope = { accountId: 'pubkey-1', network: 'devnet', rpcUrl: 'rpc' };
+    function Session({ reviewOpen }: { reviewOpen: boolean }) {
+      const drafts = useCommandDrafts();
+      const [prepared, setPrepared] = useState(false);
+      return (
+        <>
+          <button
+            onClick={() => {
+              drafts.writeDraft('send', {
+                amount,
+                recipientAddress: to,
+                tokenId: 'tok1',
+                bridgeNetwork: 'sepolia',
+                bridgeRoute: 'epoch',
+                reviewId
+              });
+              setPrepared(true);
+            }}
+          >
+            Prepare payment
+          </button>
+          {prepared && reviewOpen && <ReviewTransaction />}
+        </>
+      );
+    }
+    const shell = (reviewOpen: boolean) => (
+      <CommandShell scope={scope} route={{ kind: 'flow', action: 'send' }}>
+        <Session reviewOpen={reviewOpen} />
+      </CommandShell>
+    );
+    const view = render(shell(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare payment' }));
+    await waitFor(() => expect(screen.getByTestId('send-review-submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(bridgeEpochSendMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    view.rerender(shell(false));
+    view.rerender(shell(true));
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+    await act(async () => {
+      queued.resolve({});
+      await queued.promise;
+    });
+    await flush();
+    await waitFor(() => expect(screen.getByTestId('send-review-submit')).toBeEnabled());
+    expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
+  });
 
   function ReviewSession({ recall }: { recall?: CommandSendRecall }) {
     const drafts = useCommandDrafts();
@@ -3327,7 +3473,14 @@ describe('ReviewTransaction — send telemetry', () => {
   beforeEach(() => {
     // The outer beforeEach resets every mock, implementations included.
     beginFlowMock.mockImplementation((_flow: string) => {
-      const handle: TelemetryHandle = { complete: jest.fn(), cancel: jest.fn(), fail: jest.fn(), step: jest.fn() };
+      const handle: TelemetryHandle = {
+        flowId: `flow-review-${telemetryHandles.length + 1}`,
+        runId: 'run-review-12345678901',
+        complete: jest.fn(),
+        cancel: jest.fn(),
+        fail: jest.fn(),
+        step: jest.fn()
+      };
       telemetryHandles.push(handle);
       return handle;
     });
@@ -3336,6 +3489,8 @@ describe('ReviewTransaction — send telemetry', () => {
     settleSendFlow(flow => flow.cancel());
     beginFlowMock.mockClear();
     classifyErrorMock.mockClear();
+    reportTelemetryEventMock.mockClear();
+    mockMobileBackHandler = null;
     telemetryHandles.length = 0;
   });
 
@@ -3524,6 +3679,917 @@ describe('ReviewTransaction — send telemetry', () => {
     expect(handleAt(0).complete).not.toHaveBeenCalled();
     expect(handleAt(0).fail).not.toHaveBeenCalled();
     expect(handleAt(0).cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the open flow alive on back button click and emits review back instead of cancelling', async () => {
+    enterSendFlow();
+    setValidRoute();
+    const { unmount } = render(<ReviewTransaction />);
+    await flush();
+
+    goBackMock.mockImplementationOnce(() => {
+      mockLocationPathname = '/send';
+    });
+    fireEvent.click(screen.getByTestId('back-btn'));
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    unmount();
+    expect(handleAt(0).cancel).not.toHaveBeenCalled();
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-review-1',
+        step: 'review',
+        stepAction: 'back',
+        complete: true
+      })
+    );
+  });
+
+  it('handles mobile hardware back on review by emitting back and keeping the flow open', async () => {
+    enterSendFlow();
+    setValidRoute();
+    const { unmount } = render(<ReviewTransaction />);
+    await flush();
+
+    goBackMock.mockImplementationOnce(() => {
+      mockLocationPathname = '/send';
+    });
+    expect(mockMobileBackHandler?.()).toBe(true);
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    unmount();
+    expect(handleAt(0).cancel).not.toHaveBeenCalled();
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        step: 'review',
+        stepAction: 'back',
+        complete: true
+      })
+    );
+  });
+
+  it.each(['same-chain', 'Epoch', 'AggLayer', 'USDCx'] as const)(
+    'native back during %s admission still owns the returned row id',
+    async route => {
+      mockIsMobile = true;
+      await initMobileBackHandler();
+      expect(mockNativeBackListener).toEqual(expect.any(Function));
+
+      const row = deferred<string>();
+      let producer = initiateMock;
+      setValidRoute();
+      if (route !== 'same-chain') {
+        mockDetectedChain = 'ethereum';
+        if (route === 'Epoch') {
+          mockEpochQuote = {
+            ...reviewedEpochBinding,
+            amount: '4.8',
+            decimals: 6,
+            loading: false,
+            error: null,
+            symbol: 'USDC'
+          };
+          mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+          producer = bridgeEpochSendMock;
+        } else if (route === 'AggLayer') {
+          mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=agglayer';
+          producer = initiateB2AggBridgeMock;
+        } else {
+          mockNativeMetadata = { symbol: 'USDCX', decimals: 6 };
+          mockBalanceData = [
+            { ...VALID_TOKEN, tokenId: USDCX_FAUCET_ID_BECH32, metadata: { symbol: 'USDCX', decimals: 6 } }
+          ];
+          mockSearch = `amount=5.000001&to=0x1111111111111111111111111111111111111111&tokenId=${USDCX_FAUCET_ID_BECH32}&network=arc-testnet&route=usdcx`;
+          producer = initiateUsdcxBurn as jest.Mock;
+        }
+      }
+      producer.mockReturnValueOnce(route === 'Epoch' ? row.promise.then(txId => ({ txId })) : row.promise);
+
+      enterSendFlow();
+      render(<ReviewTransaction />);
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await waitFor(() => expect(producer).toHaveBeenCalledTimes(1));
+
+      goBackMock.mockImplementationOnce(() => {
+        mockLocationPathname = '/send';
+      });
+      act(() => mockNativeBackListener?.());
+      expect(mockMinimizeApp).not.toHaveBeenCalled();
+
+      await act(async () => row.resolve('tx-admitted'));
+      await flush();
+
+      expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-admitted', 'replacestate');
+      expect(goBackMock).not.toHaveBeenCalled();
+      expect(producer).toHaveBeenCalledTimes(1);
+      expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    ['Back', 'back-btn'],
+    ['Close', 'close-btn']
+  ])('header %s during same-chain admission does not abandon the pending row', async (_action, testId) => {
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    enterSendFlow();
+    setValidRoute();
+    render(<ReviewTransaction />);
+    await flush();
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(initiateMock).toHaveBeenCalledTimes(1));
+
+    const departure = screen.queryByTestId(testId);
+    if (departure) fireEvent.click(departure);
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+    await act(async () => row.resolve('tx-admitted'));
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-admitted', 'replacestate');
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalledWith('/');
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+  });
+
+  const setCompactReview = (entry: string) => {
+    setValidRoute();
+    mockSearch += `&reviewEntry=${entry}`;
+  };
+
+  it('a same-chain row that resolves while review is unmounted opens on the same review entry', async () => {
+    setCompactReview('resolve-before-review-remount');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    await act(async () => row.resolve('row-before-remount'));
+    expect(navigateMock).not.toHaveBeenCalled();
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/row-before-remount', 'replacestate');
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a same-chain row that resolves after the same review entry remounts opens that row', async () => {
+    setCompactReview('resolve-after-review-remount');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    render(<ReviewTransaction />);
+    await act(async () => row.resolve('row-after-remount'));
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/row-after-remount', 'replacestate');
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('remounting the same review entry while same-chain admission is pending does not start a second row', async () => {
+    setCompactReview('pending-review-remount');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    render(<ReviewTransaction />);
+    await clickSubmit();
+    const producers = initiateMock.mock.calls.length;
+    await act(async () => row.resolve('row-pending-remount'));
+
+    expect(producers).toBe(1);
+  });
+
+  it('an Epoch row that resolves while review is unmounted opens on the same review entry', async () => {
+    mockDetectedChain = 'ethereum';
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch&reviewEntry=epoch-remount';
+    mockBalanceData = [VALID_TOKEN];
+    const row = deferred<{ txId: string }>();
+    bridgeEpochSendMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    expect(bridgeEpochSendMock).toHaveBeenCalledTimes(1);
+    review.unmount();
+
+    await act(async () => row.resolve({ txId: 'epoch-before-remount' }));
+    expect(navigateMock).not.toHaveBeenCalled();
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/epoch-before-remount', 'replacestate');
+  });
+
+  it('a row that resolves while the account is null opens after the original account returns', async () => {
+    setCompactReview('locked-account-remount');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    mockPublicKey = null;
+    await act(async () => row.resolve('row-while-locked'));
+    expect(navigateMock).not.toHaveBeenCalled();
+    mockPublicKey = 'pubkey-1';
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/row-while-locked', 'replacestate');
+  });
+
+  it('admission stamps the one-shot draft with its review entry', async () => {
+    setCompactReview('admission-draft-entry');
+    setSendDraft({ amount: '5', recipientAddress: '0xrecipient', tokenId: 'tok1' });
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    render(<ReviewTransaction />);
+    await clickSubmit();
+    const draft = consumeSendDraft();
+    await act(async () => row.resolve('row-draft-entry'));
+
+    expect(draft).toEqual(expect.objectContaining({ reviewEntry: 'admission-draft-entry' }));
+  });
+
+  it.each([
+    ['a pending', false],
+    ['an admitted', true]
+  ])('recovers %s row even when the reviewed balance has changed', async (status, admitted) => {
+    setCompactReview(`review-with-changed-balance-${status.replace(' ', '-')}`);
+    const row = deferred<string>();
+    const transactionId = `row-with-changed-balance-${status.replace(' ', '-')}`;
+    initiateMock.mockReturnValueOnce(row.promise);
+    const view = render(<ReviewTransaction />);
+    await clickSubmit();
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    if (admitted) await act(async () => row.resolve(transactionId));
+    mockBalanceData = [{ ...VALID_TOKEN, balance: 0, balanceBaseUnits: '0' }];
+    mockApplyReviewRedirect = true;
+    render(<ReviewTransaction />);
+    if (!admitted) await act(async () => row.resolve(transactionId));
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith(`/generating-transaction/${transactionId}`, 'replacestate');
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+  });
+
+  const realWoozie = jest.requireActual<typeof import('lib/woozie')>('lib/woozie');
+
+  function ReviewRoute() {
+    const { pathname } = realWoozie.useLocation();
+    return pathname === '/send/review' ? <ReviewTransaction /> : null;
+  }
+
+  function RealReviewRouter() {
+    return (
+      <realWoozie.LocationProvider>
+        <ReviewRoute />
+      </realWoozie.LocationProvider>
+    );
+  }
+
+  function enterRealReviewRoute(entry: string) {
+    setCompactReview(entry);
+    mockUseRealReviewRouting = true;
+    navigateMock.mockImplementation(realWoozie.navigate);
+    realWoozie.navigate(`/send/review?${mockSearch}`, realWoozie.HistoryAction.Replace);
+  }
+
+  it.each(['mounted', 'pending remount', 'admitted remount'] as const)(
+    'stays on progress after compact Send handoff through Woozie (%s)',
+    async mode => {
+      enterRealReviewRoute(`review-with-real-router-${mode.replace(' ', '-')}`);
+      const row = deferred<string>();
+      const transactionId = 'settled-real-router-row';
+      initiateMock.mockReturnValueOnce(row.promise);
+      const view = render(<RealReviewRouter />);
+      await clickSubmit();
+      if (mode !== 'mounted') view.unmount();
+      if (mode === 'admitted remount') await act(async () => row.resolve(transactionId));
+      mockBalanceData = [{ ...VALID_TOKEN, balance: 0, balanceBaseUnits: '0' }];
+
+      const paths: string[] = [];
+      const unlisten = realWoozie.listen(() => paths.push(realWoozie.createLocationState().pathname));
+      try {
+        if (mode === 'mounted') view.rerender(<RealReviewRouter />);
+        else render(<RealReviewRouter />);
+        if (mode !== 'admitted remount') await act(async () => row.resolve(transactionId));
+        await flush();
+
+        const progressPath = `/generating-transaction/${transactionId}`;
+        expect(realWoozie.createLocationState().pathname).toBe(progressPath);
+        expect(paths).toEqual([progressPath]);
+        expect(initiateMock).toHaveBeenCalledTimes(1);
+      } finally {
+        unlisten();
+      }
+    }
+  );
+
+  it('redirects a fresh compact Send with insufficient balance through Woozie', async () => {
+    enterRealReviewRoute('fresh-invalid-balance-real-router');
+    mockBalanceData = [{ ...VALID_TOKEN, balance: 0, balanceBaseUnits: '0' }];
+    render(<RealReviewRouter />);
+    await flush();
+
+    expect(realWoozie.createLocationState().pathname).toBe('/send');
+    expect(initiateMock).not.toHaveBeenCalled();
+  });
+
+  it('a different review entry can submit while another entry is pending', async () => {
+    setCompactReview('first-independent-entry');
+    const first = deferred<string>();
+    initiateMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce('row-independent');
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    setCompactReview('second-independent-entry');
+    render(<ReviewTransaction />);
+    await clickSubmit();
+    await act(async () => first.resolve('row-original-entry'));
+
+    expect(initiateMock).toHaveBeenCalledTimes(2);
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/row-independent', 'replacestate');
+    expect(navigateMock).not.toHaveBeenCalledWith('/generating-transaction/row-original-entry', 'replacestate');
+  });
+
+  it("a different account does not take a pending review entry's row", async () => {
+    setCompactReview('entry-scoped-to-account');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    mockPublicKey = 'pubkey-2';
+    render(<ReviewTransaction />);
+    await act(async () => row.resolve('row-for-first-account'));
+
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+  });
+
+  it('keeps a new review telemetry generation separate from a previously parked admission', async () => {
+    const firstRow = deferred<string>();
+    const secondRow = deferred<string>();
+    initiateMock.mockReturnValueOnce(firstRow.promise).mockReturnValueOnce(secondRow.promise);
+    setCompactReview('telemetry-original-review');
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    setCompactReview('telemetry-new-review');
+    render(<ReviewTransaction />);
+    await clickSubmit();
+    expect(initiateMock).toHaveBeenCalledTimes(2);
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+
+    await act(async () => firstRow.resolve('previous-admitted-row'));
+    expect(handleAt(1).complete).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+    await act(async () => secondRow.resolve('new-admitted-row'));
+    expect(handleAt(1).complete).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/new-admitted-row', 'replacestate');
+  });
+
+  it('a failed admission releases the review entry so the same review can submit again', async () => {
+    setCompactReview('failed-review-entry');
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise).mockResolvedValueOnce('row-after-recovery');
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    review.unmount();
+
+    await act(async () => row.reject(new Error('mock admission declined')));
+    render(<ReviewTransaction />);
+    await clickSubmit();
+
+    expect(initiateMock).toHaveBeenCalledTimes(2);
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/row-after-recovery', 'replacestate');
+  });
+
+  it('covering the review during same-chain admission does not arm a second confirm', async () => {
+    const row = deferred<string>();
+    initiateMock.mockReturnValueOnce(row.promise);
+    enterSendFlow();
+    setValidRoute();
+    const review = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <ReviewTransaction />
+      </PageActiveContext.Provider>
+    );
+    const view = render(review(true));
+    await flush();
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(initiateMock).toHaveBeenCalledTimes(1));
+
+    view.rerender(review(false));
+    view.rerender(review(true));
+    const wasDisabled = screen.getByTestId('send-review-submit').hasAttribute('disabled');
+    if (!wasDisabled) {
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await flush();
+    }
+    await act(async () => row.resolve('tx-admitted'));
+    await flush();
+
+    expect(initiateMock).toHaveBeenCalledTimes(1);
+    expect(wasDisabled).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-admitted', 'replacestate');
+  });
+
+  it('does not misclassify a submit following a pre-submit assessSpendingLimit error as a retry', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      enterSendFlow();
+      setValidRoute();
+      mockWalletStoreState.assessSpendingLimit
+        .mockRejectedValueOnce(new Error('limit read failed'))
+        .mockResolvedValueOnce(undefined as any);
+      render(<ReviewTransaction />);
+      await flush();
+
+      await clickSubmit();
+      await clickSubmit();
+
+      expect(initiateMock).toHaveBeenCalledTimes(1);
+      expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+      expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'step',
+          flow: 'send',
+          step: 'review',
+          stepAction: 'submit'
+        })
+      );
+      expect(reportTelemetryEventMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          stepAction: 'retry'
+        })
+      );
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('carries passive post-failure review dwell into retry and closes failed flowId with no post-ended events', async () => {
+    let clock = 2_000;
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => clock);
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      enterSendFlow();
+      setValidRoute();
+      initiateMock.mockRejectedValueOnce(new Error('rpc down')).mockResolvedValueOnce('tx-ok');
+      const firstView = render(<ReviewTransaction />);
+      await flush();
+
+      let stepCountAtFail = -1;
+      handleAt(0).fail.mockImplementationOnce(() => {
+        stepCountAtFail = reportTelemetryEventMock.mock.calls.length;
+      });
+      await clickSubmit();
+      expect(stepCountAtFail).toBeGreaterThanOrEqual(2);
+      const stepEventsAfterFail = () =>
+        reportTelemetryEventMock.mock.calls.map(([event]) => event).filter(event => event?.flowId === 'flow-review-1');
+      const countBeforeRetry = stepEventsAfterFail().length;
+
+      clock += 350;
+      await clickSubmit();
+
+      expect(handleAt(0).fail).toHaveBeenCalledWith('rpc');
+      expect(handleAt(1).complete).toHaveBeenCalledTimes(1);
+      expect(stepEventsAfterFail()).toHaveLength(countBeforeRetry);
+      expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'step',
+          flow: 'send',
+          flowId: 'flow-review-2',
+          step: 'review',
+          stepAction: 'retry',
+          visibleMs: 350,
+          complete: true
+        })
+      );
+      firstView.unmount();
+
+      // Failed submit followed by navigation unmount emits no post-ended review leave and clears active session.
+      reportTelemetryEventMock.mockClear();
+      initiateMock.mockRejectedValueOnce(new Error('rpc down again'));
+      enterSendFlow();
+      const secondView = render(<ReviewTransaction />);
+      await flush();
+      await clickSubmit();
+      clock += 180;
+      secondView.unmount();
+
+      expect(handleAt(2).fail).toHaveBeenCalledWith('rpc');
+      expect(handleAt(2).cancel).not.toHaveBeenCalled();
+      expect(hasActiveSendSession()).toBe(false);
+      expect(reportTelemetryEventMock.mock.calls.map(([event]) => event)).toEqual([
+        expect.objectContaining({
+          phase: 'step',
+          flow: 'send',
+          flowId: 'flow-review-3',
+          step: 'review',
+          stepAction: 'submit',
+          complete: true
+        }),
+        expect.objectContaining({
+          phase: 'step',
+          flow: 'send',
+          flowId: 'flow-review-3',
+          step: 'submitting',
+          stepAction: 'leave',
+          complete: true
+        })
+      ]);
+    } finally {
+      consoleSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('keeps the open flow alive and emits review back on history popstate unmount to /send', async () => {
+    enterSendFlow();
+    setValidRoute();
+    const { unmount } = render(<ReviewTransaction />);
+    await flush();
+
+    mockLocationPathname = '/send';
+    unmount();
+
+    expect(createLocationState().pathname).toBe('/send');
+    expect(handleAt(0).cancel).not.toHaveBeenCalled();
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-review-1',
+        step: 'review',
+        stepAction: 'back',
+        complete: true
+      })
+    );
+  });
+
+  it('restores review step when bridgeEpochSend resolves without txId', async () => {
+    mockDetectedChain = 'ethereum';
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+    mockBalanceData = [VALID_TOKEN];
+    bridgeEpochSendMock.mockResolvedValueOnce({} as any);
+    enterSendFlow();
+    render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    fireEvent.click(screen.getByTestId('close-btn'));
+
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'submitting', stepAction: 'back', complete: true })
+    );
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'review', stepAction: 'close', complete: true })
+    );
+  });
+
+  it('holds Epoch review until an empty producer result allows another submit', async () => {
+    mockDetectedChain = 'ethereum';
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+    mockBalanceData = [VALID_TOKEN];
+    const attempt1 = deferred<{ txId?: string }>();
+    const attempt2 = deferred<{ txId?: string }>();
+    bridgeEpochSendMock.mockReturnValueOnce(attempt1.promise as any).mockReturnValueOnce(attempt2.promise as any);
+    enterSendFlow();
+    render(<ReviewTransaction />);
+    await flush();
+
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(bridgeEpochSendMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('back-btn'));
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+
+    await act(async () => attempt1.resolve({}));
+    await flush();
+
+    expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'submitting', stepAction: 'back' })
+    );
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(bridgeEpochSendMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+
+    await act(async () => {
+      attempt2.resolve({ txId: 'epoch-tx-2' });
+      await attempt2.promise;
+    });
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/epoch-tx-2', 'replacestate');
+    expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        step: 'submitting',
+        stepAction: 'continue',
+        complete: true
+      })
+    );
+  });
+
+  it('cancels open flows and clears post-failure dwell when Back from direct review returns to a non-/send route', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      setValidRoute();
+      mockHistoryPosition = 2;
+      enterSendFlow();
+
+      const firstView = render(<ReviewTransaction />);
+      await flush();
+
+      goBackMock.mockImplementationOnce(() => {
+        mockLocationPathname = '/';
+      });
+      fireEvent.click(screen.getByTestId('back-btn'));
+      firstView.unmount();
+
+      expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+      expect(hasOpenSendFlow()).toBe(false);
+      expect(hasActiveSendSession()).toBe(false);
+      expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'step',
+          flow: 'send',
+          flowId: 'flow-review-1',
+          step: 'review',
+          stepAction: 'leave'
+        })
+      );
+      expect(reportTelemetryEventMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ flowId: 'flow-review-1', stepAction: 'back' })
+      );
+
+      // Failed direct submit followed by Back to '/' clears postFailureDwell without cancelling or emitting post-ended steps.
+      reportTelemetryEventMock.mockClear();
+      initiateMock.mockRejectedValueOnce(new Error('rpc down'));
+      const secondView = render(<ReviewTransaction />);
+      await flush();
+      await clickSubmit();
+      expect(handleAt(1).fail).toHaveBeenCalledWith('rpc');
+      expect(hasActiveSendSession()).toBe(true);
+      const eventsBeforeBack = reportTelemetryEventMock.mock.calls.length;
+
+      goBackMock.mockImplementationOnce(() => {
+        mockLocationPathname = '/';
+      });
+      fireEvent.click(screen.getByTestId('back-btn'));
+      secondView.unmount();
+
+      expect(hasActiveSendSession()).toBe(false);
+      expect(handleAt(1).cancel).not.toHaveBeenCalled();
+      expect(reportTelemetryEventMock.mock.calls.length).toBe(eventsBeforeBack);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('routes cold-opened compact review Back via /send fallback without wedging close controls', async () => {
+    setValidRoute();
+    mockHistoryPosition = 0;
+    const { unmount } = render(<ReviewTransaction />);
+    await flush();
+
+    fireEvent.click(screen.getByTestId('back-btn'));
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith('/send', 'replacestate');
+    expect(goBackMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('close-btn'));
+    expect(navigateMock).toHaveBeenCalledWith('/');
+    unmount();
+  });
+
+  it('keeps review step intact when Epoch quote becomes incomplete before post-challenge submit', async () => {
+    mockDetectedChain = 'ethereum';
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+    mockBalanceData = [VALID_TOKEN];
+    mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+    enterSendFlow();
+    const { rerender } = render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    mockEpochQuote = {
+      amount: '4.8',
+      loading: false,
+      error: null,
+      symbol: 'USDC',
+      address: undefined,
+      decimals: undefined,
+      validity: undefined
+    };
+    rerender(<ReviewTransaction />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' })));
+    await flush();
+    fireEvent.click(screen.getByTestId('close-btn'));
+
+    expect(bridgeEpochSendMock).not.toHaveBeenCalled();
+    expect(reportTelemetryEventMock).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'submitting' }));
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'review', stepAction: 'close', complete: true })
+    );
+  });
+
+  it('restores review step when an in-flight post-challenge bridge submit is superseded by account change', async () => {
+    mockDetectedChain = 'ethereum';
+    mockEpochQuote = {
+      ...reviewedEpochBinding,
+      amount: '4.8',
+      decimals: 6,
+      loading: false,
+      error: null,
+      symbol: 'USDC'
+    };
+    mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+    mockBalanceData = [VALID_TOKEN];
+    mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+    const pendingBridge = deferred<{ txId?: string }>();
+    bridgeEpochSendMock.mockReturnValueOnce(pendingBridge.promise as any);
+    enterSendFlow();
+    const { rerender } = render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' })));
+    await flush();
+
+    mockPublicKey = 'pubkey-2';
+    rerender(<ReviewTransaction />);
+    await flush();
+
+    pendingBridge.resolve({});
+    await flush();
+    fireEvent.click(screen.getByTestId('close-btn'));
+
+    const submittingBackCalls = reportTelemetryEventMock.mock.calls.filter(
+      ([event]) => event?.step === 'submitting' && event?.stepAction === 'back' && event?.complete === true
+    );
+    expect(submittingBackCalls).toHaveLength(1);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'review', stepAction: 'close', complete: true })
+    );
+  });
+
+  it('ignores stale same-chain txId completion after account change without completing telemetry or navigating', async () => {
+    enterSendFlow();
+    setValidRoute();
+    const pendingSend = deferred<string>();
+    initiateMock.mockReturnValueOnce(pendingSend.promise);
+    const { rerender } = render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    mockPublicKey = 'pubkey-2';
+    rerender(<ReviewTransaction />);
+    await flush();
+
+    await act(async () => {
+      pendingSend.resolve('stale-tx-1');
+    });
+    await flush();
+
+    expect(handleAt(0).complete).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('close-btn'));
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'review', stepAction: 'close', complete: true })
+    );
+  });
+
+  it('ignores stale same-chain and Epoch rejections after account change without failing flow or marking retry', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      enterSendFlow();
+      setValidRoute();
+      const pendingSend = deferred<string>();
+      initiateMock.mockReturnValueOnce(pendingSend.promise).mockResolvedValueOnce('fresh-tx-2');
+      const { rerender, unmount } = render(<ReviewTransaction />);
+      await flush();
+
+      await clickSubmit();
+      mockPublicKey = 'pubkey-2';
+      rerender(<ReviewTransaction />);
+      await flush();
+
+      await act(async () => {
+        pendingSend.reject(new Error('stale rpc boom'));
+      });
+      await flush();
+
+      expect(handleAt(0).fail).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
+
+      reportTelemetryEventMock.mockClear();
+      await clickSubmit();
+      expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+      expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({ step: 'review', stepAction: 'submit', complete: true })
+      );
+      expect(reportTelemetryEventMock).not.toHaveBeenCalledWith(expect.objectContaining({ stepAction: 'retry' }));
+      unmount();
+
+      // Stale Epoch rejection after unmount + fresh enterSendFlow never tears down the new session.
+      const pendingBridge = deferred<{ txId?: string }>();
+      mockDetectedChain = 'ethereum';
+      mockEpochQuote = {
+        ...reviewedEpochBinding,
+        amount: '4.8',
+        decimals: 6,
+        loading: false,
+        error: null,
+        symbol: 'USDC'
+      };
+      mockSearch = 'amount=5&to=0xrecipient&tokenId=tok1&network=sepolia&route=epoch';
+      bridgeEpochSendMock.mockReturnValueOnce(pendingBridge.promise as any);
+      mockPublicKey = 'pubkey-1';
+      enterSendFlow();
+      const firstView = render(<ReviewTransaction />);
+      await flush();
+      await clickSubmit();
+      firstView.unmount();
+
+      settleSendFlow(flow => flow.cancel());
+      reportTelemetryEventMock.mockClear();
+      enterSendFlow();
+      mockDetectedChain = 'miden';
+      setValidRoute();
+      const freshView = render(<ReviewTransaction />);
+      await flush();
+
+      await act(async () => {
+        pendingBridge.reject(new Error('stale bridge fail'));
+      });
+      await flush();
+
+      expect(handleAt(2).fail).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('close-btn'));
+      expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({ flowId: 'flow-review-3', step: 'review', stepAction: 'close', complete: true })
+      );
+      freshView.unmount();
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 });
 
@@ -4247,7 +5313,6 @@ describe('ReviewTransaction — NEAR Intents', () => {
     const arg = jest.mocked(startNearIntentsSend).mock.calls[0]?.[0];
     expect(arg?.signal).toBeInstanceOf(AbortSignal);
     expect(arg?.signal?.aborted).toBe(false);
-    expect(arg?.isCurrent?.()).toBe(true);
     unmount();
     expect(arg?.signal?.aborted).toBe(true);
     expect(arg?.isCurrent?.()).toBe(false);
@@ -4311,6 +5376,75 @@ describe('ReviewTransaction — NEAR Intents', () => {
     settleSendFlow(flow => flow.cancel());
   });
 
+  it('owns a NEAR row returned after native back without starting another quote', async () => {
+    mockIsMobile = true;
+    await initMobileBackHandler();
+    expect(mockNativeBackListener).toEqual(expect.any(Function));
+    setNearIntentsRoute();
+    const row = deferred<string>();
+    const start = jest.mocked(startNearIntentsSend);
+    start.mockReturnValueOnce(row.promise);
+    render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    expect(start).toHaveBeenCalledTimes(1);
+    goBackMock.mockImplementationOnce(() => {
+      mockLocationPathname = '/send';
+    });
+    act(() => mockNativeBackListener?.());
+    expect(start.mock.calls[0]?.[0].signal?.aborted).toBe(true);
+    expect(mockMinimizeApp).not.toHaveBeenCalled();
+
+    await act(async () => row.resolve('tx-admitted'));
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-admitted', 'replacestate');
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('a NEAR row that resolves after its admission guard opens on the same review entry', async () => {
+    setNearIntentsRoute();
+    mockSearch += '&reviewEntry=near-entry-remount';
+    const row = deferred<string>();
+    const start = jest.mocked(startNearIntentsSend);
+    start.mockReturnValueOnce(row.promise);
+    const review = render(<ReviewTransaction />);
+    await clickSubmit();
+    expect(start.mock.calls[0]?.[0].isCurrent?.()).toBe(true);
+    review.unmount();
+
+    await act(async () => row.resolve('near-row-before-remount'));
+    expect(navigateMock).not.toHaveBeenCalled();
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/near-row-before-remount', 'replacestate');
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps NEAR review active after the deposit passes its pre-queue guard', async () => {
+    mockIsMobile = true;
+    await initMobileBackHandler();
+    setNearIntentsRoute();
+    const row = deferred<string>();
+    const start = jest.mocked(startNearIntentsSend);
+    start.mockReturnValueOnce(row.promise);
+    render(<ReviewTransaction />);
+    await flush();
+
+    await clickSubmit();
+    const input = start.mock.calls[0]?.[0];
+    expect(input?.isCurrent?.()).toBe(true);
+    act(() => mockNativeBackListener?.());
+
+    expect(input?.signal?.aborted).toBe(false);
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+    await act(async () => row.resolve('tx-admitted'));
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-admitted', 'replacestate');
+  });
+
   it('gives the button its label back when the deposit address request fails', async () => {
     setNearIntentsRoute();
     jest.mocked(startNearIntentsSend).mockRejectedValue(new Error('1Click request failed (502)'));
@@ -4368,5 +5502,65 @@ describe('ReviewTransaction — NEAR Intents', () => {
   it('maps every failure to a registered user-visible error id', () => {
     expect(nearIntentsSendFailureId(new Error('x'))).toBe('oneClickSubmitFailed');
     expect(nearIntentsSendFailureId(new OneClickHttpError(500))).toBe('oneClickSubmitFailed');
+  });
+
+  it('finishes Command near-intents admission across Back and unmount so returning to Review opens the admitted row', async () => {
+    mockFullPage = true;
+    const reviewId = 'near-handoff';
+    setNearIntentsRoute();
+    mockSearch = `amount=5&to=${RECIPIENT}&tokenId=tok1&network=solana&route=near-intents&commandReviewId=${reviewId}`;
+    const queued = deferred<string>();
+    jest.mocked(startNearIntentsSend).mockReturnValueOnce(queued.promise);
+    const scope = { accountId: 'pubkey-1', network: 'devnet', rpcUrl: 'rpc' };
+    function NearSession({ reviewOpen }: { reviewOpen: boolean }) {
+      const drafts = useCommandDrafts();
+      const [prepared, setPrepared] = useState(false);
+      return (
+        <>
+          <button
+            onClick={() => {
+              drafts.writeDraft('send', {
+                amount: '5',
+                recipientAddress: RECIPIENT,
+                tokenId: 'tok1',
+                bridgeNetwork: 'solana',
+                bridgeRoute: 'near-intents',
+                reviewId
+              });
+              setPrepared(true);
+            }}
+          >
+            Prepare near payment
+          </button>
+          {prepared && reviewOpen && <ReviewTransaction />}
+        </>
+      );
+    }
+    const shell = (reviewOpen: boolean) => (
+      <CommandShell scope={scope} route={{ kind: 'flow', action: 'send' }}>
+        <NearSession reviewOpen={reviewOpen} />
+      </CommandShell>
+    );
+    const view = render(shell(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare near payment' }));
+    await waitFor(() => expect(screen.getByTestId('send-review-submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() => expect(startNearIntentsSend).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    view.rerender(shell(false));
+    view.rerender(shell(true));
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+
+    await act(async () => {
+      queued.resolve('near-admitted-tx');
+      await queued.promise;
+    });
+    await flush();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('redirect')).toHaveTextContent('/generating-transaction-full/near-admitted-tx')
+    );
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });
