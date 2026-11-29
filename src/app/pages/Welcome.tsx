@@ -663,8 +663,8 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
   );
 
   const finishRegistration = useCallback(
-    async (destination: ReturnType<typeof postOnboardingRoute>) => {
-      const from = window.location.hash;
+    async (destination: ReturnType<typeof postOnboardingRoute>, from: string) => {
+      if (window.location.hash !== from) return;
       const canUsePassword =
         destination === '/finish-side-panel' &&
         password &&
@@ -710,6 +710,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
     attemptInFlightRef.current = true;
     setOnboardingRegistrationActive(true);
     setIsLoading(true);
+    const from = window.location.hash;
     // A Ready broadcast can land while register() finishes; the mark keeps Home off screen until the handoff.
     const finishMark = markOnboardingFinishing();
     (async () => {
@@ -721,7 +722,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
         // transition and shows the "Open wallet" button. We do NOT
         // waitForReadyState here; a Ready broadcast that lands first is held
         // off screen by the finishing mark.
-        await finishRegistration('/finish-side-panel');
+        await finishRegistration('/finish-side-panel', from);
       } catch (error) {
         // A Guardian recovery goes back to its recovery method, which shows the failure, and its resubmit registers
         // here again. A create or a public or private recovery stays on this screen and shows the failure, and its
@@ -1013,6 +1014,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
         attemptInFlightRef.current = true;
         setOnboardingRegistrationActive(true);
         setIsLoading(true);
+        const from = window.location.hash;
         // Held until this handler has navigated on: the Ready push below would otherwise show Home first. It lives
         // outside this component because the app subtree remounts when the wallet turns Ready.
         const finishMark = markOnboardingFinishing();
@@ -1038,7 +1040,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
           settleOnboardingFlow(handle => handle.complete());
           // A tapped import or retry hands off to the side panel just like the
           // auto-register effect does, instead of always entering in-tab (#428).
-          await finishRegistration(postOnboardingRoute());
+          await finishRegistration(postOnboardingRoute(), from);
         } catch (error) {
           console.error('[Welcome] Confirmation flow failed:', error);
           setIsLoading(false);

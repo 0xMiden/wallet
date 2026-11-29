@@ -168,7 +168,9 @@ const OpenSidePanel: FC = () => {
               {t('passkeyUnlockEnabled')}
             </Notice>
           )}
-          {error && <ErrorLine errorId={error === 'passkeyCanceled' ? null : 'passkeySetupFailed'}>{t(error)}</ErrorLine>}
+          {error && (
+            <ErrorLine errorId={error === 'passkeyCanceled' ? null : 'passkeySetupFailed'}>{t(error)}</ErrorLine>
+          )}
         </SubPageLayout>
       )}
     </div>
