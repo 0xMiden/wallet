@@ -358,7 +358,8 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     } catch {}
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
     if (requested === model) {
-      seen.promptTokens = promptTokens;
+      // The router and the card selector share the model; the bar is on the larger prompt.
+      seen.promptTokens = Math.max(seen.promptTokens ?? 0, promptTokens);
       stats.maxPromptTokens = Math.max(stats.maxPromptTokens, promptTokens);
     }
     const limits = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith('x-ratelimit-')));
@@ -529,6 +530,7 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           op: schemaMod.parseAiCompilerOutput(reply.output)?.op ?? 'invalid',
           served: reply.trace?.served ?? null,
           unknownIds: reply.trace?.unknownIds ?? [],
+          selector: reply.trace?.selector ?? null,
           promptTokens: reply.promptTokens
         });
       } catch (error) {
@@ -1289,9 +1291,10 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
   const question = 'what is a guardian';
   const failures = [];
 
+  // A plain cancel gets the help prompt but no card selector call, so the probe is one router request.
   const routerCall = async () => {
     try {
-      await service.compile({ redactedText: question, helpContext: null });
+      await service.compile({ redactedText: 'cancel', helpContext: null });
     } catch (error) {
       failures.push(`the router call failed: ${error?.message}`);
     }

@@ -2294,6 +2294,7 @@
     {
       "id": "guardian_what",
       "pick": "what is a Guardian; a person I pick?",
+      "use": "what a Guardian is or means; is it a person, friend or contact I picked; I never added anyone",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2308,6 +2309,7 @@
     {
       "id": "guardian_why",
       "pick": "why does my account need a Guardian?",
+      "use": "why my account needs a Guardian; why a company has my data if Bread is private; do I need it",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2322,6 +2324,7 @@
     {
       "id": "guardian_see",
       "pick": "what can the Guardian company see?",
+      "use": "what the Guardian or its company (a gateway) can see: my balance, payments, account data",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "checked",
@@ -2336,6 +2339,7 @@
     {
       "id": "guardian_funds",
       "pick": "can Guardian take, freeze or block money",
+      "use": "can the Guardian or its company steal, move, freeze, pause or block my money; does a company control my money",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2350,6 +2354,7 @@
     {
       "id": "guardian_who_cost",
       "pick": "who runs Guardians; which is mine; cost",
+      "use": "who runs Guardians; is it the Miden team; which Guardian I have; what it costs. Not: running my own, audits, insurance, how long it keeps data",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2364,6 +2369,7 @@
     {
       "id": "guardian_switch",
       "pick": "how to change or switch my Guardian",
+      "use": "how or where to change, rotate or move to another Guardian, and what that needs. Not: removing the Guardian entirely",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2378,6 +2384,7 @@
     {
       "id": "guardian_down",
       "pick": "Guardian down, unreachable or refusing",
+      "use": "my Guardian is down, unreachable, not working, refuses, or shuts down for good; what happens then",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2392,6 +2399,7 @@
     {
       "id": "guardian_waiting",
       "pick": "payment waiting on Guardian; retry time",
+      "use": "a payment held or waiting on the Guardian; \"You can retry after\" a time; the Guardian is slow every time; stuck syncing with the Guardian",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2406,6 +2414,7 @@
     {
       "id": "lost_device",
       "pick": "lost phone or computer; new device",
+      "use": "lost my phone or computer, or got a new one: how to get my wallet back or set Bread up on it. Stolen: device_stolen",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2420,6 +2429,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
+      "use": "what the 12 recovery words are; are they enough; how to store them. Not: choosing, splitting or lengthening them",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2434,6 +2444,7 @@
     {
       "id": "keys_explained",
       "pick": "everyday key vs recovery key",
+      "use": "everyday key vs recovery key; what each is for; how many keys I have and why",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2448,6 +2459,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
+      "use": "I lost or cannot find my written recovery words, while a device still works. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2483,6 +2495,7 @@
     {
       "id": "lost_phrase_and_device",
       "pick": "lost both the 12 words and the device",
+      "use": "lost both my recovery words and my only device; no device and no phrase. Not: when an account is deleted",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2497,6 +2510,7 @@
     {
       "id": "forgot_password",
       "pick": "forgot my password or passcode",
+      "use": "forgot or mistyped my password, passcode or PIN; too many wrong tries and a wait; resetting a forgotten one. Not: changing a known password, how many tries",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2520,6 +2534,7 @@
     {
       "id": "reset_reinstall",
       "pick": "should I reset, reinstall or clear data",
+      "use": "should I reset, reinstall, delete and re-add the extension, or clear app data, to fix a problem. Not: storage space",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2534,6 +2549,7 @@
     {
       "id": "no_guardian_found",
       "pick": "restore finds no Guardian or backup",
+      "use": "a restore says no Guardian or \"No Guardian accounts found\"",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "write",
@@ -2548,6 +2564,7 @@
     {
       "id": "restore_missing",
       "pick": "restored but empty or history missing",
+      "use": "after a restore: balance zero, old history gone, or still loading; restore taking long. Not: exact minutes",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "write",
@@ -2562,6 +2579,7 @@
     {
       "id": "wallet_file",
       "pick": "what is the encrypted wallet file",
+      "use": "what the Encrypted Wallet File is; do I need one if I have a Guardian. Not: a forgotten file password",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2576,6 +2594,7 @@
     {
       "id": "multi_device",
       "pick": "use two devices; remove a device",
+      "use": "one account on two devices; setting up a second computer or phone; a device says removed after restoring elsewhere",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2590,6 +2609,7 @@
     {
       "id": "unlock_lock",
       "pick": "password, Face ID, passkey, auto-lock",
+      "use": "the ways to unlock or open the app: password, passcode, Face ID, fingerprint, passkey; auto-lock. Not: changing the password, number of tries",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2612,6 +2632,7 @@
     {
       "id": "stay_safe",
       "pick": "general tips to stay safe",
+      "use": "general tips to keep my money safe; safety habits before or while using Bread",
       "topic": "Safety",
       "kind": "explain",
       "mode": "checked",
@@ -2626,6 +2647,7 @@
     {
       "id": "secrets_scams",
       "pick": "asked for secrets; fake support; scams",
+      "use": "someone asks for my phrase, keys or password: support, an admin, a recovery company, a link to enter or verify my seed; fake support; scams",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2640,6 +2662,7 @@
     {
       "id": "phrase_exposed",
       "pick": "someone saw or has my recovery phrase",
+      "use": "someone already saw or has my recovery phrase; I typed it on a site; I was hacked and money is gone",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2672,6 +2695,7 @@
     {
       "id": "device_stolen",
       "pick": "my phone or computer was stolen",
+      "use": "my phone or computer was stolen or taken; a thief has it",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2686,6 +2710,7 @@
     {
       "id": "unexpected_tokens",
       "pick": "surprise token, airdrop or odd offer",
+      "use": "a surprise token, airdrop, reclaim or offer I did not expect appeared; should I claim it. Not: how to get free tokens",
       "topic": "Safety",
       "kind": "problem",
       "mode": "checked",
@@ -2708,6 +2733,7 @@
     {
       "id": "send_receive",
       "pick": "how to send or receive money, QR",
+      "use": "how to send, receive or get paid; my address or QR code. Not: names like alice.miden, payment links, messages, contacts",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2722,6 +2748,7 @@
     {
       "id": "send_addresses",
       "pick": "which addresses work; exchanges",
+      "use": "which addresses I can send to: 0x, other networks, exchanges such as Binance",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2736,6 +2763,7 @@
     {
       "id": "notes_what",
       "pick": "what is a note",
+      "use": "what a note is; private vs public note. Not: adding a message to a payment",
       "topic": "Notes",
       "kind": "explain",
       "mode": "write",
@@ -2750,6 +2778,7 @@
     {
       "id": "accept_why",
       "pick": "why must I accept a payment",
+      "use": "why I must accept or approve money sent to me; the extra step before incoming money counts",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -2764,6 +2793,7 @@
     {
       "id": "accept_auto",
       "pick": "auto-accept; turn it off",
+      "use": "auto-accept: why a payment was accepted by itself; do I need to tap accept; turning it off",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -2778,6 +2808,7 @@
     {
       "id": "accept_stuck",
       "pick": "accept fails or will not go through",
+      "use": "accepting or claiming a payment or note fails, Retry does nothing, stuck on Accepting",
       "topic": "Accept",
       "kind": "problem",
       "mode": "write",
@@ -2792,6 +2823,7 @@
     {
       "id": "decline",
       "pick": "what Decline does; refuse a payment",
+      "use": "what Decline does; I declined by mistake; does declining send money back",
       "topic": "Decline",
       "kind": "explain",
       "mode": "write",
@@ -2806,6 +2838,7 @@
     {
       "id": "pending_why",
       "pick": "why is something pending or waiting",
+      "use": "why something says pending or waiting, in general",
       "topic": "Pending",
       "kind": "explain",
       "mode": "write",
@@ -2820,6 +2853,7 @@
     {
       "id": "send_not_arrived",
       "pick": "sent it, recipient does not see it",
+      "use": "I sent money but the recipient does not see it or has nothing; should I send again",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2834,6 +2868,7 @@
     {
       "id": "send_stuck_failed",
       "pick": "my send is stuck, failed or unconfirmed",
+      "use": "my send or transaction failed, is stuck sending or says \"Not confirmed\"; did I lose money; does pressing cancel stop it",
       "topic": "Pending",
       "kind": "problem",
       "mode": "fixed",
@@ -2848,6 +2883,7 @@
     {
       "id": "delivery_warning",
       "pick": "delivery unconfirmed or not notified",
+      "use": "\"Recipient not notified\", \"Delivery unconfirmed\" or a delivery warning on a payment",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2862,6 +2898,7 @@
     {
       "id": "cancel_take_back",
       "pick": "cancel, take back or expire a payment",
+      "use": "cancel or take back a payment already sent; money back from someone; its expiry, \"Never\"; will it come back by itself",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2876,6 +2913,7 @@
     {
       "id": "wrong_address",
       "pick": "I sent money to the wrong address",
+      "use": "I sent money to the wrong address; reverse it",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -2890,6 +2928,7 @@
     {
       "id": "fees_usdcx",
       "pick": "network fees: which token, cost, refunds",
+      "use": "network fees: which token pays them, roughly how much, why USDCx. Not: discounts, who receives fees, the recipient paying, bridge fees",
       "topic": "Fees",
       "kind": "explain",
       "mode": "write",
@@ -2904,6 +2943,7 @@
     {
       "id": "no_usdcx",
       "pick": "no USDCx to pay fee: can't send/accept",
+      "use": "I cannot send or accept because I have no or too little USDCx for the fee",
       "topic": "Fees",
       "kind": "problem",
       "mode": "write",
@@ -2925,6 +2965,7 @@
     {
       "id": "usdcx",
       "pick": "what is USDCx; vs USDC; freeze, value",
+      "use": "what USDCx is; is it USDC; can it be frozen; its value",
       "topic": "Fees",
       "kind": "explain",
       "mode": "write",
@@ -2952,6 +2993,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
+      "use": "my balance is zero, low or shows \"--\", or money or a token disappeared, for example after an update; where is my money",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -2975,6 +3017,7 @@
     {
       "id": "privacy_overview",
       "pick": "is Bread private or anonymous?",
+      "use": "is Bread private or anonymous; can people see how much I have. Not: tracking, IP addresses, deleting data",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -2989,6 +3032,7 @@
     {
       "id": "privacy_check",
       "pick": "how to check what is private",
+      "use": "how to check a send is private before I confirm; what a block explorer shows",
       "topic": "Verify",
       "kind": "explain",
       "mode": "checked",
@@ -3003,6 +3047,7 @@
     {
       "id": "who_sees_payment",
       "pick": "private vs public send; what payee sees",
+      "use": "private vs public send; what the recipient or others see of a payment. Not: police",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3025,6 +3070,7 @@
     {
       "id": "validators",
       "pick": "who can see my transactions?",
+      "use": "who the validators are; can Miden, the network or validators see my transactions. Not: police, future validator numbers",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3039,6 +3085,7 @@
     {
       "id": "delegated_proving",
       "pick": "proving: what leaves my device?",
+      "use": "Delegate Proof Generation; does my data leave my device when proving or sending. Not: which company runs it",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3053,6 +3100,7 @@
     {
       "id": "swap_bridge_privacy",
       "pick": "are swaps and bridges private?",
+      "use": "are swaps or bridges private; does a bridge know who I am",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3075,6 +3123,7 @@
     {
       "id": "bridge_what",
       "pick": "what is a bridge; moving across chains",
+      "use": "what bridging is; who holds my money while it crosses. Not: insurance",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3089,6 +3138,7 @@
     {
       "id": "bridge_in",
       "pick": "bring money in from another network",
+      "use": "how to bring or deposit money from Ethereum or another network into Bread, including from MetaMask",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3103,6 +3153,7 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
+      "use": "how to withdraw or bridge out to Ethereum or another network; less arrived; payout delayed; cancel a withdrawal. Not: a bank",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3117,6 +3168,7 @@
     {
       "id": "bridge_routes_limits",
       "pick": "which networks, coins, routes, limits",
+      "use": "which chains, coins and routes; fast vs slow; minimum or maximum amounts and limits. Not: exact fees",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3131,6 +3183,7 @@
     {
       "id": "connect_outside_wallet",
       "pick": "MetaMask to bridge; connect button dead",
+      "use": "connecting MetaMask, OKX or another outside wallet to bridge; is that safe; the connect button does nothing. Sites and dApps: apps_connect",
       "topic": "Bridge",
       "kind": "problem",
       "mode": "write",
@@ -3145,6 +3198,7 @@
     {
       "id": "bridge_stuck",
       "pick": "bridge stuck, missing or failed",
+      "use": "a bridge transfer or deposit is stuck, has not arrived, timed out or failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3159,6 +3213,7 @@
     {
       "id": "bridge_deposit_locked",
       "pick": "\"Deposit locked\" bridge deposit",
+      "use": "\"Deposit locked\" on a bridge deposit",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3173,6 +3228,7 @@
     {
       "id": "swap_how",
       "pick": "how to swap tokens; slippage",
+      "use": "how swapping works; slippage; is a swap safe. Not: limit orders, price charts",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3187,6 +3243,7 @@
     {
       "id": "swap_not_filled",
       "pick": "swap not filling, returning or cancel",
+      "use": "a swap not filling, stuck returning, a swap payout stuck; how to cancel a swap",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3201,6 +3258,7 @@
     {
       "id": "earn_what",
       "pick": "what is Earn; is it risky or insured",
+      "use": "what Earn is; is it safe, risky or insured; does it pay a return. Not: the exact rate, which market, compounding",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3215,6 +3273,7 @@
     {
       "id": "earn_problem",
       "pick": "Earn deposit or withdrawal problem",
+      "use": "an Earn deposit or withdrawal failed, is blocked or cannot be made",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3229,6 +3288,7 @@
     {
       "id": "miden_what",
       "pick": "what Miden is; how it differs",
+      "use": "what Miden is and how it works; is it Ethereum. Not: speed figures, quantum",
       "topic": "Miden",
       "kind": "explain",
       "mode": "write",
@@ -3243,6 +3303,7 @@
     {
       "id": "miden_proofs",
       "pick": "zero-knowledge proofs; why sends wait",
+      "use": "zero-knowledge proofs; why a send waits while it makes a proof",
       "topic": "Miden",
       "kind": "explain",
       "mode": "write",
@@ -3261,6 +3322,7 @@
     {
       "id": "accounts_addresses",
       "pick": "account, account ID, address meaning",
+      "use": "account, account ID, address; mm1 and mtst1; how to tell which network an address is on",
       "topic": "Miden",
       "kind": "explain",
       "mode": "write",
@@ -3275,6 +3337,7 @@
     {
       "id": "public_private_accounts",
       "pick": "public vs private account type",
+      "use": "public vs private account; can it be switched later",
       "topic": "Miden",
       "kind": "explain",
       "mode": "write",
@@ -3289,6 +3352,7 @@
     {
       "id": "finality_blocking",
       "pick": "undo a payment? can I be blocked?",
+      "use": "can a payment be undone after it goes through; can anyone block me from my money",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3303,6 +3367,7 @@
     {
       "id": "mainnet_testnet",
       "pick": "Mainnet vs Testnet; test tokens",
+      "use": "Mainnet vs Testnet; test tokens; testnet coins gone; testnet balance to Mainnet; am I on Testnet. Not: release dates",
       "topic": "Network",
       "kind": "explain",
       "mode": "write",
@@ -3317,6 +3382,7 @@
     {
       "id": "bread_overview",
       "pick": "what is Bread; what can I do; custody",
+      "use": "what Bread is and what I can do with it; self-custody: does a company control my money",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3331,6 +3397,7 @@
     {
       "id": "assistant_sees",
       "pick": "what the assistant receives and can do",
+      "use": "what this chat or assistant receives about me; can it look into my account",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3345,6 +3412,7 @@
     {
       "id": "apps_connect",
       "pick": "connect sites or apps; safe; disconnect",
+      "use": "connecting sites, dApps or apps: is it safe, disconnecting, a site says the connection failed",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3359,6 +3427,7 @@
     {
       "id": "platforms",
       "pick": "which phones, browsers or computers work",
+      "use": "which phones, browsers or computers Bread runs on. Not: hardware wallets",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3373,6 +3442,7 @@
     {
       "id": "invite_code",
       "pick": "invite or access code; code not working",
+      "use": "an access or invite code to make a wallet: where to find it, entering it, it not working. Not: waitlist length",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3387,6 +3457,7 @@
     {
       "id": "support_contact",
       "pick": "reach a person; what can support do",
+      "use": "contacting support or a real person; what to include; what support can do. Not: opening hours",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3401,6 +3472,7 @@
     {
       "id": "not_covered",
       "pick": "no card answers the question",
+      "use": "no card answers the message",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "fixed",
@@ -3415,6 +3487,7 @@
     {
       "id": "cannot_diagnose",
       "pick": "unmatched error or money problem",
+      "use": "an error text or money problem no card answers",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "fixed",

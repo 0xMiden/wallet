@@ -42,6 +42,14 @@ const VALID_OUTPUT = {
   }
 };
 
+// The card selector's call answers "keep the router reply", so a test scripts the router alone.
+const keepRouter =
+  (fetchImpl: typeof fetch): typeof fetch =>
+  async (url, init) =>
+    String(init?.body).includes('"bread_help_select"')
+      ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }] })
+      : fetchImpl(url, init);
+
 function groqOkFetch(output: object = VALID_OUTPUT) {
   return jest.fn<typeof fetch>(async () =>
     Response.json({
@@ -113,7 +121,7 @@ describe('command-ai standalone Worker', () => {
   it('routes opted-in help questions to checked cards without sending a draft or changing the legacy schema', async () => {
     const output = { result: { op: 'help', cards: ['privacy_overview'] } };
     const fetchMock = groqOkFetch(output);
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
@@ -157,7 +165,7 @@ describe('command-ai standalone Worker', () => {
   it('accepts a successful first-turn null help request without a draft', async () => {
     const output = { result: { op: 'help', cards: ['miden_what'] } };
     const fetchMock = groqOkFetch(output);
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
@@ -179,7 +187,7 @@ describe('command-ai standalone Worker', () => {
 
   it('rejects an unknown help topic before calling the provider', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
@@ -211,7 +219,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('enforces exact CORS origins, preflight, and rejects invalid ALLOWED_ORIGINS configs', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
     const { env } = makeEnv();
 
     const preflight = await send(service, env, '/v1/compile', {
@@ -250,7 +258,7 @@ describe('command-ai standalone Worker', () => {
 
   it('compiles redacted text with and without a clarification snapshot', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env, keys } = makeEnv();
 
     const first = await send(service, env, '/v1/compile', {
@@ -282,7 +290,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('returns 503 when GROQ_API_KEY or COMMAND_AI_RATE_LIMIT is missing', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
 
     const noKey = await send(service, makeEnv({ groqApiKey: null }).env, '/v1/compile', {
       method: 'POST',
@@ -299,7 +307,7 @@ describe('command-ai standalone Worker', () => {
 
   it('enforces the command-ai rate limit with Retry-After 60', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv({ limitRemaining: 0 });
 
     const res = await send(service, env, '/v1/compile', {
@@ -313,7 +321,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('rejects invalid bodies, extra keys, bad snapshots, oversized payloads, and wrong methods', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
     const { env } = makeEnv({ limitRemaining: 50 });
 
     for (const badBody of [

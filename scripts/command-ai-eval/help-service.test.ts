@@ -9,7 +9,13 @@ import path from 'node:path';
 import helpFacts from '../../src/lib/command-ai/help-facts.json';
 import { redactPrompt } from '../../src/lib/command-ai/redactor';
 import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
-import { type HelpDataset, buildHelpPrompt, explainReply } from '../../services/command-ai/src/help';
+import {
+  type HelpDataset,
+  buildHelpPrompt,
+  buildSelectPrompt,
+  explainReply,
+  needsSelection
+} from '../../services/command-ai/src/help';
 import { CHECKER_RULES, CHECKER_SCHEMA, WRITER_SCHEMA, writerInput } from '../../services/command-ai/src/help-write';
 import helpCards from '../../services/command-ai/src/help-cards.json';
 import {
@@ -45,12 +51,20 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+// The card selector's call answers "keep the router reply", so a test scripts the router alone.
+const keepRouter =
+  (fetchImpl: typeof fetch): typeof fetch =>
+  async (url, init) =>
+    String(init?.body).includes('"bread_help_select"')
+      ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }] })
+      : fetchImpl(url, init);
+
 const reply = (output: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(output) } }] });
 
 function setup(output: unknown) {
   const fetchMock = jest.fn<typeof fetch>(async () => reply(output));
   const traces: HelpTrace[] = [];
-  const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
+  const service = createService({ fetchImpl: keepRouter(fetchMock), onTrace: trace => traces.push(trace) });
   return { fetchMock, traces, service };
 }
 
@@ -106,7 +120,7 @@ describe('command safety', () => {
       const response = await compile(service, { redactedText: SECRET, helpContext: null });
       expect(response).toEqual({ status: 200, body: { output } });
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(traces).toEqual([{ path: 'command', picked: [], unknownIds: [], served: null }]);
+      expect(traces).toEqual([expect.objectContaining({ path: 'command', picked: [], unknownIds: [], served: null })]);
     }
   );
 });
@@ -193,7 +207,10 @@ describe('a first request the provider cannot shape', () => {
     ['a null body', refusal(400, 'null')],
     ['another status', refusal(500)]
   ])('still fails on %s', async (_name, fetchImpl) => {
-    const response = await compile(createService({ fetchImpl }), { redactedText: 'public', helpContext: null });
+    const response = await compile(createService({ fetchImpl: keepRouter(fetchImpl) }), {
+      redactedText: 'public',
+      helpContext: null
+    });
     expect(response.status).toBe(502);
   });
 });
@@ -208,7 +225,9 @@ describe('help replies', () => {
     const result = { op: 'help', cards: ['guardian_what', 'guardian_why'] };
     const { response, traces } = await ask(wrapped ? { result } : result);
     expect(response.body).toEqual({ output: explainReply(card('guardian_what')) });
-    expect(traces).toEqual([{ path: 'card', picked: result.cards, unknownIds: [], served: 'guardian_what' }]);
+    expect(traces).toEqual([
+      { path: 'card', picked: result.cards, unknownIds: [], served: 'guardian_what', selector: 'action' }
+    ]);
   });
 
   it('serves a fixed card ranked second', async () => {
@@ -311,7 +330,10 @@ describe('help replies', () => {
 
   it('uses the dataset it is given', async () => {
     const dataset = { ...data, cards: data.cards.map(c => ({ ...c, answer: `swapped ${c.id}` })) };
-    const service = createService({ fetchImpl: async () => reply({ op: 'help', cards: ['usdcx'] }), dataset });
+    const service = createService({
+      fetchImpl: keepRouter(async () => reply({ op: 'help', cards: ['usdcx'] })),
+      dataset
+    });
     const response = await compile(service, { redactedText: SECRET, helpContext: null });
     expect(response.body.output).toMatchObject({ answer: 'swapped usdcx' });
   });
@@ -327,7 +349,10 @@ describe('help replies', () => {
       }
     ]
   ])('keeps status %i for a failed router call', async (status, fetchImpl) => {
-    const response = await compile(createService({ fetchImpl }), { redactedText: SECRET, helpContext: null });
+    const response = await compile(createService({ fetchImpl: keepRouter(fetchImpl) }), {
+      redactedText: SECRET,
+      helpContext: null
+    });
     expect(response.status).toBe(status);
   });
 });
@@ -453,7 +478,7 @@ describe('written answers', () => {
     });
     const traces: HelpTrace[] = [];
     const service = createService({
-      fetchImpl: fetchMock,
+      fetchImpl: keepRouter(fetchMock),
       dataset,
       onTrace: trace => traces.push(trace),
       ...(now ? { now } : {})
@@ -505,6 +530,7 @@ describe('written answers', () => {
     expect(trace).toEqual({
       path: 'written',
       picked: ['guardian_what'],
+      selector: 'action',
       unknownIds: [],
       served: 'guardian_what',
       writing: { cards: ['guardian_what'], given: ['guardian_what'], outcome: 'written' }
@@ -618,11 +644,11 @@ describe('written answers', () => {
   it.each<[number[], number[]]>([
     [
       [0, 0, 0],
-      [15000, 4000, 3000]
+      [15000, 6000, 4000, 3000]
     ],
     [
       [0, 6500, 7500],
-      [15000, 1500, 1500]
+      [15000, 6000, 1500, 1500]
     ]
   ])('times the calls from the start of the request at %j', async (times, expected) => {
     const timers = jest.spyOn(globalThis, 'setTimeout');
@@ -647,7 +673,7 @@ describe('written answers', () => {
     const fetchImpl = jest.fn<typeof fetch>(async () =>
       completion({ result: { op: 'help', cards: ['guardian_what'] } })
     );
-    const service = createService({ fetchImpl, dataset: on });
+    const service = createService({ fetchImpl: keepRouter(fetchImpl), dataset: on });
     await compile(service, { redactedText: shippedTitles.Recovery[0]!, helpContext: 'Recovery' });
     expect(fetchImpl).toHaveBeenCalledTimes(0);
     await compile(service, { redactedText: '<AMT_1>', helpContext: null });
@@ -710,5 +736,105 @@ describe('take-back questions', () => {
       const { body } = await compile(service, { redactedText: 'cancel my last payment', ...extra });
       expect(body.output).toEqual({ result: { op: 'cancel' } });
     }
+  });
+});
+
+describe('card selector', () => {
+  const selectorReply = (output: unknown) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }] });
+
+  function setupPair(routed: unknown, selected: Response | unknown) {
+    const fetchMock = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(reply(routed))
+      .mockResolvedValueOnce(selected instanceof Response ? selected : selectorReply(selected));
+    const traces: HelpTrace[] = [];
+    const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
+    return { fetchMock, traces, service };
+  }
+  const body = (fetchMock: ReturnType<typeof setupPair>['fetchMock'], call: number) =>
+    JSON.parse(String((fetchMock.mock.calls[call]?.[1] as RequestInit).body));
+
+  it('replaces the router pick with the selector card', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_down'] } },
+      { kind: 'card', cards: ['guardian_waiting'] }
+    );
+    const { body: reply } = await compile(run.service, {
+      redactedText: 'why guardian take so long',
+      helpContext: 'Pending'
+    });
+    expect(reply).toEqual({ output: explainReply(card('guardian_waiting')) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'guardian_waiting', selector: 'card' });
+    const select = body(run.fetchMock, 1);
+    expect(select.messages[0].content).toBe(buildSelectPrompt(data));
+    expect(select.messages[1].content).toBe(
+      JSON.stringify({ utterance: 'why guardian take so long', previousHelpTopic: 'Pending' })
+    );
+    expect(select.response_format.json_schema.name).toBe('bread_help_select');
+    expect(select.response_format.json_schema.schema.properties.cards.items.enum).toContain('not_covered');
+  });
+
+  it('answers a refused question it has no card for with not_covered', async () => {
+    const run = setupPair(
+      { result: { op: 'unsupported', reason: 'trivia', suggested_route: null } },
+      { kind: 'card', cards: ['not_covered'] }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'tell me a joke', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+  });
+
+  it('keeps the router command when the selector says it is an action', async () => {
+    const query = { result: { op: 'query_ledger', query: 'balance', asset: null, direction: null, window: null } };
+    const run = setupPair(query, { kind: 'action', cards: [] });
+    const { body: reply } = await compile(run.service, { redactedText: 'what is my balance?', helpContext: null });
+    expect(reply).toEqual({ output: query });
+    expect(run.traces[0]).toMatchObject({ path: 'command', selector: 'action' });
+  });
+
+  it.each([
+    ['an HTTP error', new Response('{}', { status: 500 })],
+    ['an unknown id', { kind: 'card', cards: ['made_up_card'] }],
+    ['a card reply with no card', { kind: 'card', cards: [] }]
+  ])('keeps the router pick after %s', async (_, selected) => {
+    const run = setupPair({ result: { op: 'help', cards: ['usdcx'] } }, selected);
+    const { body: reply } = await compile(run.service, { redactedText: 'what is usdcx', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('usdcx')) });
+    expect(run.traces[0]).toMatchObject({ served: 'usdcx', selector: 'failed' });
+  });
+
+  it('makes one call for a plain command, a typed reply, a take-back, or a request without help', async () => {
+    const send = { result: { op: 'set_intent', action: 'send', recipient_ref: 'ADDR_1' } };
+    for (const [redactedText, routed, extra] of [
+      ['send <AMT_1> ETH to <ADDR_1>', send, { helpContext: null }],
+      ['public', { result: { op: 'help', cards: ['who_sees_payment'] } }, { helpContext: null }],
+      ['cancel my last payment', { result: { op: 'cancel' } }, { helpContext: null }],
+      ['what is my balance?', { result: { op: 'unsupported', reason: '', suggested_route: null } }, {}]
+    ] as const) {
+      const run = setupPair(routed, { kind: 'card', cards: ['not_covered'] });
+      await compile(run.service, { redactedText, ...extra });
+      expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.each([
+    ['help', 'anything', true],
+    ['unsupported', 'write me a poem', true],
+    ['set_intent', 'how withdraw to ethereum', true],
+    ['set_intent', 'cant withdraw from earn', true],
+    ['query_ledger', 'updated app and my balance is zero', true],
+    ['query_ledger', 'balance show -- only', true],
+    ['cancel', 'how cancel swap', true],
+    ['set_intent', 'send <AMT_1> ETH to <ADDR_1>', false],
+    ['query_ledger', 'balance', false],
+    ['cancel', 'never mind', false],
+    ['patch_slots', 'what about <AMT_1>?', false]
+  ])('checks %s for %j: %s', (op, text, expected) => {
+    expect(needsSelection(op, text)).toBe(expected);
+  });
+
+  it('keeps the selector prompt within the prompt budget', () => {
+    // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
+    expect(buildSelectPrompt(data).length).toBeLessThan(12_000);
   });
 });

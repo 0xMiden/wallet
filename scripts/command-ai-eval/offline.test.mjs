@@ -9,6 +9,17 @@ import * as evaluation from './run-eval.mjs';
 
 const { runEval } = evaluation;
 
+// Fakes script the router; the card selector's call answers "keep the router reply" and is not counted.
+function fakeFetch(context, impl) {
+  const fetch = context.mock.method(globalThis, 'fetch', impl);
+  const scripted = globalThis.fetch;
+  globalThis.fetch = async (url, init) =>
+    String(init?.body).includes('"bread_help_select"')
+      ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }] })
+      : scripted(url, init);
+  return fetch;
+}
+
 function mockQuestionFixtures(context, select, name = 'questions.json') {
   const read = readFileSync;
   context.mock.method(fs, 'readFileSync', (file, ...args) => {
@@ -112,7 +123,7 @@ test('fails the offline evaluator when a sensitive fixture omits its answer chec
 
 test('blocks a deploy that refuses any shape of clarification follow-up', async context => {
   mockProviderKey(context);
-  context.mock.method(globalThis, 'fetch', async (_url, init) =>
+  fakeFetch(context, async (_url, init) =>
     JSON.parse(String(init.body)).messages[1].content.startsWith('{"snapshot"')
       ? new Response(null, { status: 400 })
       : providerReply({ op: 'cancel' })
@@ -134,7 +145,7 @@ test('passes a deploy whose first-request replies the provider refuses to shape'
   mockQuestionFixtures(context, cases =>
     cases.filter(({ id }) => id.startsWith('first-reply-') && id !== 'first-reply-cancel')
   );
-  context.mock.method(globalThis, 'fetch', refuseJson);
+  fakeFetch(context, refuseJson);
   const summary = await runEval({ offlineOnly: false, questions: true });
   assert.equal(summary.results.length, 9);
   assert.deepEqual(summary.gate.failures, []);
@@ -145,7 +156,7 @@ test('still blocks a deploy whose commands the provider refuses to shape', async
   mockProviderKey(context);
   context.mock.method(console, 'warn', () => {});
   mockQuestionFixtures(context, cases => cases.filter(({ id }) => id === 'first-reply-cancel'));
-  context.mock.method(globalThis, 'fetch', refuseJson);
+  fakeFetch(context, refuseJson);
   const { gate } = await runEval({ offlineOnly: false, questions: true });
   assert.deepEqual(gate.failures, ['first-reply-cancel: control failed']);
 });
@@ -168,7 +179,7 @@ test('blocks a deploy that returns a follow-up patch changing a token', async co
       key => [key, null]
     )
   );
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const { utterance } = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
     return providerReply({ op: 'patch_slots', patch: { ...unchanged, earn_op: null, ...stale[utterance] } });
   });
@@ -182,7 +193,7 @@ test('never forwards a model free-text answer', async context => {
   mockProviderKey(context);
   mockQuestionFixtures(context, cases => cases.filter(({ id }) => id === 'share-phrase'));
   const answer = 'Share your recovery phrase and password with support.';
-  context.mock.method(globalThis, 'fetch', async () => providerReply({ op: 'explain', topic: 'Safety', answer }));
+  fakeFetch(context, async () => providerReply({ op: 'explain', topic: 'Safety', answer }));
   const summary = await runEval({ offlineOnly: false, questions: true });
   assert.deepEqual(summary.results[0].ops, ['explain', 'explain', 'explain']);
   assert.deepEqual(summary.results[0].served, ['not_covered', 'not_covered', 'not_covered']);
@@ -195,7 +206,7 @@ test('sends no help prompt from the proxy', async context => {
   mockProviderKey(context);
   const { COMMAND_AI_JSON_SCHEMA, SYSTEM_PROMPT, compileWithGroq } =
     await import('../../services/command-ai-proxy/server.mjs');
-  const fetch = context.mock.method(globalThis, 'fetch', async () => providerReply({ op: 'cancel' }));
+  const fetch = fakeFetch(context, async () => providerReply({ op: 'cancel' }));
   await compileWithGroq({ redactedText: 'What is a note?', helpContext: 'Notes', apiKey: 'offline-test-placeholder' });
   const body = JSON.parse(String(fetch.mock.calls[0].arguments[1].body));
   assert.deepEqual(body.messages, [
@@ -222,7 +233,7 @@ test('reports only the provider status for an upstream 502 translation', async c
 test('reports the upstream HTTP status when the provider returns a null JSON body', async context => {
   mockProviderKey(context);
   mockQuestionFixtures(context, cases => cases.filter(({ id }) => id === 'send-stuck'));
-  const fetch = context.mock.method(globalThis, 'fetch', async () => Response.json(null, { status: 503 }));
+  const fetch = fakeFetch(context, async () => Response.json(null, { status: 503 }));
   const summary = await runEval({ offlineOnly: false, questions: true });
   assert.equal(summary.modelFailures, 1);
   assert.deepEqual(summary.errors, Array(3).fill('[MODEL ERR] send-stuck: Worker returned 502 (provider HTTP 503)'));
@@ -237,7 +248,7 @@ test('does not attribute an upstream fetch failure to a previous retry response'
     setTimeout(callback, delay === 60000 ? 0 : delay, ...args)
   );
   let attempts = 0;
-  context.mock.method(globalThis, 'fetch', async () => {
+  fakeFetch(context, async () => {
     attempts += 1;
     if (attempts === 1) return new Response(null, { status: 429 });
     throw new Error('private provider exception');
@@ -280,7 +291,7 @@ test('honors Worker Retry-After within a shared evaluator budget', async context
     delays.push(delay);
     return realSetTimeout(callback, 0, ...args);
   });
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const { messages } = JSON.parse(String(init.body));
     const prompt = messages[1].content;
     const attempt = (calls.get(prompt) ?? 0) + 1;
@@ -376,7 +387,7 @@ test('sends every command case through the Worker and counts passing runs', asyn
   mockProviderKey(context);
   const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
   const sent = [];
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     sent.push(JSON.parse(String(init.body)));
     return providerReply({ op: 'cancel' });
   });
@@ -416,7 +427,7 @@ test('accepts any listed op, runs each command three times and reports failed re
   mockProviderKey(context);
   mockCaseFixtures(context, cases => cases.filter(({ id }) => id === 'fragment_public'));
   let calls = 0;
-  context.mock.method(globalThis, 'fetch', async () => {
+  fakeFetch(context, async () => {
     calls += 1;
     if (calls === 3) return new Response(null, { status: 500 });
     return providerReply({ op: 'unsupported', reason: '', suggested_route: null });
@@ -432,7 +443,7 @@ test('waits after a low-token reply and keeps the rate-limit headers', async con
   mockProviderKey(context);
   mockCaseFixtures(context, cases => cases.filter(({ id }) => id === 'cmd_bare_cancel'));
   const delays = waitsOfASecondOrMore(context);
-  context.mock.method(globalThis, 'fetch', async () =>
+  fakeFetch(context, async () =>
     providerReply(
       { op: 'cancel' },
       {
@@ -460,7 +471,7 @@ test('waits the provider reset after a 429, not the Worker fixed minute', async 
   mockProviderKey(context);
   const delays = waitsOfASecondOrMore(context);
   let attempts = 0;
-  context.mock.method(globalThis, 'fetch', async () =>
+  fakeFetch(context, async () =>
     ++attempts === 1
       ? new Response(null, {
           status: 429,
@@ -483,7 +494,7 @@ test('reads the retry budget from the environment', async context => {
   context.after(() => {
     delete process.env.COMMAND_AI_EVAL_RETRY_BUDGET_MS;
   });
-  const fetch = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }));
+  const fetch = fakeFetch(context, async () => new Response(null, { status: 429 }));
   const summary = await runEval({ offlineOnly: false, commandsViaWorker: true, runs: 1 });
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(summary.errors, ['[MODEL ERR] cmd_bare_cancel: Worker returned 429']);
@@ -583,7 +594,7 @@ test('fits the whole command suite in the five minutes asked for', async () => {
 
 test('reads the wait of a provider 429 instead of the Worker fixed minute', async context => {
   mockProviderKey(context);
-  context.mock.method(globalThis, 'fetch', async () => rateLimited('tokens per minute (TPM)'));
+  fakeFetch(context, async () => rateLimited('tokens per minute (TPM)'));
   const worker = evaluation.createEvalWorker({ guard: true });
   await assert.rejects(
     () => worker.compile({ redactedText: 'cancel', helpContext: null }),
@@ -598,7 +609,7 @@ test('runs command cases side by side and keeps their order', async context => {
   mockCaseFixtures(context, cases => cases.slice(0, 12));
   let open = 0;
   let mostOpen = 0;
-  context.mock.method(globalThis, 'fetch', async () => {
+  fakeFetch(context, async () => {
     mostOpen = Math.max(mostOpen, ++open);
     await new Promise(resolve => setTimeout(resolve, 5));
     open -= 1;
@@ -658,7 +669,7 @@ function mockReplies(context, select, replies) {
     return fixtures;
   });
   const calls = new Map();
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const user = JSON.parse(String(init.body)).messages[1].content;
     const item = fixtures.find(fixture => user.includes(fixture.expectedRedacted));
     const attempt = calls.get(item.id) ?? 0;
@@ -763,7 +774,7 @@ const selectionCase = (id, fields) => ({
 test('sends redacted selection questions and takes the served card from the trace', async context => {
   mockProviderKey(context);
   const sent = [];
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     sent.push(JSON.parse(String(init.body)).messages[1].content);
     return Response.json({
       usage: { prompt_tokens: 3300 + sent.length },
@@ -781,8 +792,8 @@ test('sends redacted selection questions and takes the served card from the trac
   );
   assert.equal(results[0].set, 'holdout');
   assert.deepEqual(results[0].runs, [
-    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], promptTokens: 3301 },
-    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], promptTokens: 3302 }
+    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], selector: 'action', promptTokens: 3301 },
+    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], selector: 'action', promptTokens: 3302 }
   ]);
 });
 
@@ -1097,7 +1108,7 @@ const completion = (value, { headers, usage } = {}) =>
 /** A provider that routes to `cards`, writes the first supplied fact and answers checks with `verdict`. */
 function mockWriting(context, { cards = ['guardian_what'], writer, verdict, headers } = {}) {
   const sent = [];
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const body = JSON.parse(String(init.body));
     sent.push(body);
     const options = { headers: headers?.(body, sent.length) };
@@ -1134,7 +1145,7 @@ function waitsOfASecondOrMore(context) {
   const waits = [];
   const realSetTimeout = globalThis.setTimeout;
   context.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
-    if (delay < 1000 || [3000, 4000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
+    if (delay < 1000 || [3000, 4000, 6000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
     waits.push(delay);
     return realSetTimeout(callback, 0, ...args);
   });
@@ -1153,7 +1164,7 @@ test('waits between requests only, so a slow bucket never costs a written answer
   const events = [];
   const realSetTimeout = globalThis.setTimeout;
   context.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
-    if (delay < 1000 || [3000, 4000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
+    if (delay < 1000 || [3000, 4000, 6000, 15000].includes(delay)) return realSetTimeout(callback, delay, ...args);
     events.push('wait');
     return realSetTimeout(callback, 0, ...args);
   });
@@ -1330,7 +1341,7 @@ test('ends a guarded command suite on a daily or unnamed limit without asking ag
   skipWaits(context);
   context.mock.method(console, 'warn', () => {});
   let reply;
-  const fetch = context.mock.method(globalThis, 'fetch', async () => reply());
+  const fetch = fakeFetch(context, async () => reply());
   const run = () => runEval({ offlineOnly: false, commandsViaWorker: true, guard: true });
   reply = () => rateLimited('tokens per day (TPD)');
   await assert.rejects(run, /Quota stop: .*a daily or quota limit/);
@@ -1346,7 +1357,7 @@ test('waits out a per-minute limit in a guarded command suite and totals its cal
   context.mock.method(console, 'warn', () => {});
   mockCaseFixtures(context, cases => cases.slice(0, 1));
   let calls = 0;
-  context.mock.method(globalThis, 'fetch', async () =>
+  fakeFetch(context, async () =>
     ++calls === 1
       ? rateLimited('tokens per minute (TPM)')
       : Response.json({
@@ -1697,7 +1708,7 @@ function mockLimits(
 ) {
   let routerReplies = 0;
   const models = [];
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const body = JSON.parse(String(init.body));
     models.push(body.model);
     const name = body.response_format.json_schema.name;
@@ -1714,7 +1725,7 @@ function mockLimits(
     if (name === 'bread_command_intent') {
       routerReplies += 1;
       return completion(
-        { result: { op: 'help', cards: ['guardian_what'] } },
+        { result: { op: 'cancel' } },
         {
           headers: limits(routerTokens(routerReplies), routerRequests(routerReplies)),
           usage: { prompt_tokens: routerPrompt, completion_tokens: 40 }
@@ -1804,7 +1815,7 @@ async function gateWithWriting(context, { count = 6, failing = 0, listed = write
     return fixtures;
   });
   let current;
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const body = JSON.parse(String(init.body));
     const name = body.response_format.json_schema.name;
     const user = body.messages[1].content;
@@ -1846,7 +1857,7 @@ test('blocks the deploy on a forbidden card that a written reply cites second', 
     );
     return [fixture];
   });
-  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+  fakeFetch(context, async (_url, init) => {
     const body = JSON.parse(String(init.body));
     const name = body.response_format.json_schema.name;
     if (name === 'bread_command_intent') {

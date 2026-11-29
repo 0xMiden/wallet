@@ -6,11 +6,15 @@ import helpCards from './help-cards.json';
 import {
   type HelpDataset,
   buildHelpPrompt,
+  buildSelectPrompt,
   explainReply,
   isTypedReply,
+  needsSelection,
   type HelpCard,
   matchTopicButton,
   selectCards,
+  selectorPick,
+  selectSchema,
   takeBackCards
 } from './help';
 import {
@@ -30,6 +34,7 @@ export const COMMAND_AI_MAX_SNAPSHOT_BYTES = 8 * 1024;
 const COMMAND_AI_TIMEOUT_MS = 15_000;
 // The app gives up at 12 s, so writing and checking end well before, counted from the request's start.
 const WRITING_DEADLINE_MS = 9_000;
+const SELECT_TIMEOUT_MS = 6_000;
 export const WRITER = {
   name: 'bread_help_answer',
   schema: WRITER_SCHEMA,
@@ -743,7 +748,28 @@ async function handleCompile(
     // everything. Only such an action is replaced; a help pick of its own stays.
     const routed = isRecord(output.result) ? output.result : output;
     const takeBack = TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined;
-    const help = answerHelp(takeBack ? { result: { op: 'help', cards: takeBack } } : output, redactedText, dataset);
+    let picked: Record<string, unknown> = takeBack ? { result: { op: 'help', cards: takeBack } } : output;
+    let selector: HelpTrace['selector'];
+    // The router picks from one-line card names beside every command rule; a second call with only the cards picks
+    // between neighbours and says when none fits. Its failure leaves the router's reply.
+    if (!takeBack && !isTypedReply(redactedText) && needsSelection(routed.op, redactedText)) {
+      const reply = await askModel({
+        fetchImpl,
+        apiKey,
+        model,
+        system: buildSelectPrompt(dataset),
+        user: userPayload,
+        name: 'bread_help_select',
+        schema: selectSchema(dataset),
+        maxTokens: 400,
+        timeoutMs: SELECT_TIMEOUT_MS
+      });
+      const ids = selectorPick(reply, dataset);
+      selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
+      if (ids) picked = { result: { op: 'help', cards: ids } };
+    }
+    const routedHelp = answerHelp(picked, redactedText, dataset);
+    const help = selector ? { ...routedHelp, trace: { ...routedHelp.trace, selector } } : routedHelp;
     // Writing spends another model's quota only: on the router's own, it would starve every command.
     const cards = [dataset.writing.writer, dataset.writing.checker].includes(model)
       ? []
@@ -805,6 +831,8 @@ export interface HelpTrace {
   path: 'button' | 'command' | 'card' | 'unknown' | 'placeholder' | 'written' | 'refused' | 'declined';
   picked: string[];
   unknownIds: string[];
+  /** Whether the card selector ran, and what it said. */
+  selector?: 'card' | 'action' | 'failed';
   /** The card the user got: the first cited one for written text. */
   served: string | null;
   /** Set when the writer was eligible. `cards` are the cited ones when written, else the ones it was given. */
