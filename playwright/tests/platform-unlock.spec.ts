@@ -177,7 +177,7 @@ async function snapshot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { path: file, contentType: 'image/png' });
 }
 
-async function setup(context: BrowserContext, id: string) {
+async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 'settings' = 'settings') {
   await simulateEligibleOs(context);
   const onboarding = await context.newPage();
   try {
@@ -185,10 +185,12 @@ async function setup(context: BrowserContext, id: string) {
   } catch {
     throw new Error('Disposable Guardian acceptance wallet did not finish setup');
   }
-  const page = await context.newPage();
-  await page.setViewportSize({ width: 360, height: 800 });
-  // Drive the real side-panel entry document in a test tab, not native Chrome sidebar chrome.
-  await page.goto(`chrome-extension://${id}/sidepanel.html#/settings/passkey-unlock`);
+  const page = entry === 'onboarding' ? onboarding : await context.newPage();
+  if (entry === 'settings') {
+    await page.setViewportSize({ width: 360, height: 800 });
+    // Drive the real side-panel entry document in a test tab, not native Chrome sidebar chrome.
+    await page.goto(`chrome-extension://${id}/sidepanel.html#/settings/passkey-unlock`);
+  }
   const evidence = async () => {
     const data: unknown = Reflect.get(navigator, 'userAgentData');
     const getValues: unknown = data && typeof data === 'object' ? Reflect.get(data, 'getHighEntropyValues') : null;
@@ -198,7 +200,7 @@ async function setup(context: BrowserContext, id: string) {
       brands: data && typeof data === 'object' ? Reflect.get(data, 'brands') : null,
       values,
       extensionRuntime: Boolean(chrome.runtime.id),
-      scheme: location.protocol,
+      scheme: globalThis.location.protocol,
       protectionApi: typeof Reflect.get(chrome.storage.local, 'setAccessLevel'),
       originalUaDataStable: Reflect.get(globalThis, '__platformOriginalUaDataStable'),
       passwordPresent: typeof stored.vault_key_password === 'string' && stored.vault_key_password.length > 0
@@ -223,6 +225,12 @@ async function setup(context: BrowserContext, id: string) {
   const diagnosticPath = test.info().outputPath('platform-boundaries.json');
   await writeFile(diagnosticPath, diagnostic);
   await test.info().attach('platform-boundaries', { contentType: 'application/json', path: diagnosticPath });
+  if (entry === 'onboarding') {
+    await page
+      .getByTestId('finish-side-panel')
+      .getByRole('button', { name: 'Enable passkey unlock', exact: true })
+      .click({ timeout: 30_000 });
+  }
   await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible({ timeout: 30_000 });
   return page;
 }
@@ -263,12 +271,12 @@ async function storedRecord(page: Page) {
   });
 }
 
-test('real Chrome virtual PRF enrolls, unlocks after reload and preserves password fallback', async ({
+test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload and preserves password fallback', async ({
   extensionContext,
   extensionId
 }, info) => {
   test.setTimeout(360_000);
-  const page = await setup(extensionContext, extensionId);
+  const page = await setup(extensionContext, extensionId, 'onboarding');
   const observations = prfObservations.get(extensionContext);
   if (!observations) throw new Error('Private PRF observer unavailable');
   const messages: string[] = [];
@@ -293,6 +301,12 @@ test('real Chrome virtual PRF enrolls, unlocks after reload and preserves passwo
   expect(
     await page.evaluate(async () => (await chrome.storage.local.get('vault_key_password')).vault_key_password)
   ).toEqual(passwordBefore);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(
+    page.getByTestId('finish-side-panel').getByRole('button', { name: 'Open wallet', exact: true })
+  ).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/settings/passkey-unlock`);
   for (const shell of ['popup.html', 'fullpage.html']) {
     const outside = await extensionContext.newPage();
     await outside.setViewportSize({ width: shell === 'popup.html' ? 360 : 640, height: 640 });
