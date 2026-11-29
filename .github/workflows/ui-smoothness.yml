@@ -73,6 +73,7 @@ jobs:
         timeout-minutes: 25
         env:
           BENCH_BROWSER: chrome
+          BENCH_TRACE_DIR: ${{ runner.temp }}/traces
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
@@ -108,6 +109,15 @@ jobs:
 
           node "$RUNNER_TEMP/harness/ui-smoothness-artifact.mjs" \
             "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" "$RUNNER_TEMP/results.json"
+
+      - name: Upload tap traces
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-smoothness-tap-traces
+          path: ${{ runner.temp }}/traces/
+          retention-days: 3
+          if-no-files-found: warn
 
       - name: Upload the report
         if: always()
