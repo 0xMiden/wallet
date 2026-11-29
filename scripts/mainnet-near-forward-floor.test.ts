@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { runMainnetNearForward } from '../playwright/e2e/helpers/mainnet-near-runtime';
+import { writeFileSync } from 'node:fs';
+import { runMainnetNearForward, runMainnetNearStage } from '../playwright/e2e/helpers/mainnet-near-runtime';
 import type { MainnetNearCheckpoint } from '../playwright/e2e/helpers/mainnet-near-checkpoint';
 import { nativeNearNoFeeFixture } from './helpers/mainnet-near-fixture';
 
@@ -7,6 +8,7 @@ const mockSaved: MainnetNearCheckpoint[] = [];
 const mockRequest = jest.fn();
 const mockBinding = jest.fn();
 const mockDelay = jest.fn();
+const mockLoaded = jest.fn();
 const reachedReview = new Error('reached Send review');
 jest.mock('@playwright/test', () => ({ expect }));
 jest.mock('../playwright/e2e/fixtures/two-wallets', () => ({}));
@@ -19,10 +21,16 @@ jest.mock('../playwright/e2e/helpers/mainnet-near-checkpoint', () => {
   const actual = jest.requireActual('../playwright/e2e/helpers/mainnet-near-checkpoint');
   return {
     ...actual,
+    loadMainnetNearCheckpoint: () => mockLoaded(),
     saveMainnetNearCheckpoint: (_path: string, state: MainnetNearCheckpoint) =>
       mockSaved.push(structuredClone(actual.parseMainnetNearCheckpoint(state)))
   };
 });
+jest.mock('viem/accounts', () => ({
+  ...jest.requireActual('viem/accounts'),
+  privateKeyToAddress: () => `0x${'1'.repeat(40)}`
+}));
+jest.mock('../playwright/e2e/helpers/mainnet-loop-wallet', () => ({ restoreMainnetLoopGuardian: async () => {} }));
 jest.mock('../playwright/e2e/helpers/mainnet-one-click-config', () => ({
   loadMainnetOneClickSetup: async () => ({
     config: { serviceUrl: 'https://1click.chaindefuser.com' },
@@ -123,7 +131,10 @@ describe('native NEAR forward quote floor', () => {
   it('closes the untouched authority as unspent when no quote reaches the floor inside its window', async () => {
     const state = checkpoint();
     mockRequest.mockImplementation(async () => quote('999999'));
-    await expect(forward(state)).rejects.toThrow(/below the prepared floor/);
+    await expect(forward(state)).rejects.toMatchObject({
+      name: 'MainnetNearForwardUnspent',
+      message: expect.stringMatching(/below the prepared floor/)
+    });
     // Every request starts by pricedAt + 300 s, leaving the rest of the 600 s authority for review, arm and the ACK.
     for (const [ms] of mockDelay.mock.calls) expect(ms).toBeGreaterThan(0);
     expect(Date.now()).toBeLessThanOrEqual(Date.parse(state.pricedAt) + 300_000);
@@ -132,6 +143,51 @@ describe('native NEAR forward quote floor', () => {
     expect(mockSaved[0].phase).toBe('unspent');
     expect(mockSaved[0].forwardQuote).toBeUndefined();
     expect(mockSaved[0].forwardMinimum).toBe('1000000');
+    // The workflow reads this marker to report the leg as skipped instead of failed.
+    expect(writeFileSync).toHaveBeenCalledWith('gate.unspent.ready', expect.stringContaining(state.sourceRunId));
+  });
+
+  describe('forward stage verdict', () => {
+    const skipSignal = new Error('test skipped');
+    const stage = (state: MainnetNearCheckpoint, info: { skip: jest.Mock }) => {
+      mockLoaded.mockReturnValue(state);
+      Object.assign(process.env, {
+        E2E_NETWORK: 'mainnet',
+        GITHUB_RUN_ATTEMPT: '1',
+        MAINNET_LOOP_RECOVERY_CLEARED: 'true',
+        E2E_MAINNET_GUARDIAN_KEY_PAIR: 'guardian',
+        E2E_MAINNET_EVM_KEY: 'a'.repeat(64)
+      });
+      return runMainnetNearStage(
+        { getAccountAddress: async () => state.account, extensionId: 'a'.repeat(32), page: {} } as never,
+        'forward',
+        { ...info, annotations: [] } as never
+      );
+    };
+
+    it('skips the leg when no quote reached the floor and the authority closed unspent', async () => {
+      const state = checkpoint();
+      mockRequest.mockImplementation(async () => quote('999999'));
+      const info = {
+        skip: jest.fn(() => {
+          throw skipSignal;
+        })
+      };
+      await expect(stage(state, info)).rejects.toBe(skipSignal);
+      expect(info.skip).toHaveBeenCalledWith(true, expect.stringMatching(/no quote reached the prepared minimum/));
+      expect(mockSaved.at(-1)?.phase).toBe('unspent');
+    });
+
+    it('keeps every other forward failure red', async () => {
+      const state = checkpoint();
+      mockRequest.mockResolvedValue(quote('1000000'));
+      mockBinding.mockImplementation(() => {
+        throw new Error('binding differs');
+      });
+      const info = { skip: jest.fn() };
+      await expect(stage(state, info)).rejects.toThrow('Native NEAR stage blocked');
+      expect(info.skip).not.toHaveBeenCalled();
+    });
   });
 
   it('never re-requests after any other quote rejection', async () => {
