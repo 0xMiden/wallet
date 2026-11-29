@@ -9,7 +9,11 @@ import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer';
 import { readCompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayRevertedError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
-import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
+import {
+  type PendingRelayApproval,
+  type PendingRelayDeposit,
+  setPendingRelayDepositApproval
+} from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
@@ -304,10 +308,13 @@ const mockRelaySendCalls = jest.fn<Promise<string>, [BatchCall[], RelaySendHooks
 const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, hooks: RelaySendHooks = {}) => ({
   sendCalls: (calls: BatchCall[]) => mockRelaySendCalls(calls, hooks)
 }));
+// The follow of a relay job that an earlier screen stored (`submitter.resume`).
+const mockRelayResume = jest.fn<Promise<unknown>, [RelayJobRef]>();
 jest.mock('lib/evm-relay/source', () => ({
   relayServesChain: (chainId: number) => chainId === 11155111,
   buildRelayProvider: (source: RelaySource, chainId: number, hooks?: RelaySendHooks) =>
     mockBuildRelayProvider(source, chainId, hooks),
+  buildRelaySubmitter: () => ({ resume: (job: RelayJobRef) => mockRelayResume(job) }),
   findRelaySource: () => null,
   relaySourceOf: () => null
 }));
@@ -396,6 +403,17 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
   removePendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
     mockPending = mockPending.filter(entry => entry.id !== id);
   }),
+  // As the real writer: it changes only an entry that is in the list.
+  setPendingRelayDepositApproval: jest.fn(
+    async (_account: string, id: string, approval: PendingRelayApproval | null) => {
+      mockPending = mockPending.map(entry => {
+        if (entry.id !== id) return entry;
+        const cleared: PendingRelayDeposit = { ...entry };
+        delete cleared.approval;
+        return approval === null ? cleared : { ...cleared, approval };
+      });
+    }
+  ),
   readPendingRelayDeposits: async () => mockPending
 }));
 jest.mock('./relay-deposit-record', () => ({
@@ -1275,6 +1293,47 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       const relayFeeFor: RelaySendFee = mockEpochState.executeEVMToMiden.mock.calls[0]?.[1]?.relayFeeFor;
       expect((await relayFeeFor(depositQuoteCalls)).amount).toBe(DEPOSIT_FEE);
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
+    });
+
+    it('stores the approval relay on the pending deposit before its POST', async () => {
+      const events: string[] = [];
+      jest.mocked(setPendingRelayDepositApproval).mockImplementationOnce(async () => {
+        events.push('stored');
+      });
+      relayAnswers(async () => MINED, events);
+      await reviewEpoch();
+      const id = mockPending[0]?.id;
+      await arrive();
+
+      expect(setPendingRelayDepositApproval).toHaveBeenCalledWith('mtst1account', id, {
+        feeBaseUnits: APPROVAL_FEE.toString(),
+        job: JOB
+      });
+      expect(events).toEqual(['stored', 'post']);
+    });
+
+    it('follows the stored approval relay of a deposit that is opened again, and takes its fee out of the deposit', async () => {
+      // The screen sent the approval relay and closed before the deposit started. The address also holds other funds,
+      // so its balance does not show the approval fee.
+      await reviewEpoch();
+      const stored = mockPending[0];
+      mockPending = stored ? [{ ...stored, approval: { feeBaseUnits: APPROVAL_FEE.toString(), job: JOB } }] : [];
+      cleanup();
+      mockQuoteRelayFee.mockReset();
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(DEPOSIT_FEE, USDC));
+      mockRelayResume.mockResolvedValue({ id: JOB.id, hash: MINED });
+      jest.mocked(readEvmErc20Allowance).mockResolvedValue(USDC_DEPOSIT);
+      await renderRelay(stored?.id);
+      await arrive();
+
+      // The stored relay is followed, and no second approval goes out.
+      expect(mockRelayResume).toHaveBeenCalledWith(JOB);
+      expect(mockRelaySendCalls).not.toHaveBeenCalled();
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+      // 1.505 less the stored approval fee and the deposit fee (0.0007): 1.5043 sent, as for a screen that stayed open.
+      expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5043', amount: 1_502_800n })
+      );
     });
 
     it('sends no approval when the allowance covers the typed amount', async () => {

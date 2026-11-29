@@ -59,9 +59,7 @@ export type DepositAddressStatus =
   | { kind: 'starting' };
 
 export interface DepositAddressViewProps {
-  /**
-   * Both layouts draw the mock-up's `viewAddressH`. `extension` sets the popup's tighter top space and details rows.
-   */
+  /** Both layouts draw the mock-up's `viewAddressH`, with the same spaces. */
   layout: DepositLayout;
   /** The deposit address, in full. */
   address: string;
@@ -168,7 +166,7 @@ export const DepositAddressView: React.FC<DepositAddressViewProps> = ({
           onClick={copyAmount}
           disabled={locked}
           aria-label={t('depositFlowCopyAmount')}
-          className={cn(s.AMT8, amountFontClass(amountText))}
+          className={cn(s.AMT8, amountFontClass(amountText), s.AMT8_LEADING)}
           data-testid="deposit-address-amount"
         >
           {amountText}
@@ -256,7 +254,8 @@ export const DepositAddressView: React.FC<DepositAddressViewProps> = ({
             </div>
           </>
         )}
-        <DepositFactCard layout={layout} className={s.H8_DCARD} data-testid="deposit-address-facts">
+        {/* `.h8 .dcard` is not the popup's `.dcard.f`: its rows keep the 12px of `.dcard div` in the two layouts. */}
+        <DepositFactCard className={s.H8_DCARD} data-testid="deposit-address-facts">
           <DepositFactRow label={t('depositFlowBridgeFee')}>
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
           </DepositFactRow>
@@ -389,11 +388,13 @@ const StatusNotice: React.FC<{
           data-testid="deposit-address-partial"
           action={
             offersArrived ? (
+              // The notice is on `fill`, so a `fill` button has no visible edge there: the outlined, compact button.
               <Button
-                variant={ButtonVariant.Secondary}
+                variant={ButtonVariant.Ghost}
+                size="sm"
                 title={t('depositFlowPartialAction', { amount: arrived })}
                 onClick={onDepositReceived}
-                className="mt-3 w-full max-w-none"
+                className="mt-3 h-auto min-h-9 w-full py-2"
                 data-testid="deposit-address-partial-action"
               />
             ) : undefined
