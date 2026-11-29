@@ -569,10 +569,11 @@ export async function runMainnetNearForward(
     return { quote: candidate, requestDeadline: candidateDeadline };
   };
   // A fresh quote often sits a unit below the one prepare saw, so it is re-requested against the unchanged floor
-  // while the 600 s authority still leaves room for review, arm and the 240 s acknowledgement wait.
-  const lastRequest = Date.parse(state.pricedAt) + 360_000;
+  // while the 600 s authority still leaves about 300 s for review, arm, build and the acknowledgement wait.
+  const lastRequest = Date.parse(state.pricedAt) + 300_000;
   let { quote, requestDeadline } = await requestForwardQuote();
   while (BigInt(quote.quote.minAmountOut) < BigInt(state.forwardMinimum)) {
+    if (signal.aborted) throw new Error('Native NEAR forward aborted while waiting for a quote at its floor');
     if (Date.now() + 20_000 > lastRequest) {
       // Nothing was saved, armed or sent, so the next run starts fresh instead of waiting on a hand-written pin.
       state.phase = 'unspent';

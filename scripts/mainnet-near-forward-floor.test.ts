@@ -124,9 +124,9 @@ describe('native NEAR forward quote floor', () => {
     const state = checkpoint();
     mockRequest.mockImplementation(async () => quote('999999'));
     await expect(forward(state)).rejects.toThrow(/below the prepared floor/);
-    // Every request starts early enough to leave the review, arm and 240 s acknowledgement inside 600 s.
+    // Every request starts by pricedAt + 300 s, leaving the rest of the 600 s authority for review, arm and the ACK.
     for (const [ms] of mockDelay.mock.calls) expect(ms).toBeGreaterThan(0);
-    expect(Date.now()).toBeLessThanOrEqual(Date.parse(state.pricedAt) + 360_000);
+    expect(Date.now()).toBeLessThanOrEqual(Date.parse(state.pricedAt) + 300_000);
     expect(mockRequest.mock.calls.length).toBeGreaterThan(2);
     expect(mockSaved).toHaveLength(1);
     expect(mockSaved[0].phase).toBe('unspent');
