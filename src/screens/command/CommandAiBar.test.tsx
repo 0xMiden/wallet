@@ -634,6 +634,37 @@ describe('CommandAiBar', () => {
       expect(screen.queryByTestId('command-ai-error')).not.toBeInTheDocument();
     });
 
+    it('reopens the active step prefilled from its row and its chip, and only the active step (#2439)', async () => {
+      const { op: _op, ...bridge } = bridgeIntent;
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'set_plan',
+        steps: [bridge, { ...bridge, amount: { kind: 'previous_output' } }]
+      });
+      const view = renderBar({ kind: 'flow', action: 'bridge' });
+      submit('bridge 500 usdc to miden twice');
+      await screen.findByTestId('command-ai-plan-card');
+      fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
+      expect(navigate).toHaveBeenLastCalledWith('/bridge/deposit');
+      const prefilled = view.readDraft()('bridge');
+      expect(prefilled).toMatchObject({ amount: '500' });
+
+      // The user closed the sheet; the active step opens it again with the plan's values.
+      jest.mocked(navigate).mockClear();
+      within(screen.getByTestId('command-ai-plan-card')).getByTestId('command-ai-plan-step-0-open').click();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toEqual(prefilled);
+
+      jest.mocked(navigate).mockClear();
+      fireEvent.click(within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-0'));
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+
+      // An upcoming step is not a control.
+      expect(screen.queryByTestId('command-ai-plan-step-1-open')).toBeNull();
+      expect(
+        within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-1').tagName
+      ).not.toBe('BUTTON');
+    });
+
     it('keeps the active plan visible when a ledger query fails', async () => {
       const { op: _op, ...bridge } = bridgeIntent;
       const query: AiCompilerOutput = {

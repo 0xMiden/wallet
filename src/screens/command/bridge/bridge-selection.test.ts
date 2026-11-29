@@ -1,10 +1,12 @@
 import type { BridgeProvider, FlowMode } from 'lib/bridge/core/models';
+import type { TransferQuote } from 'lib/bridge/core/quote';
 import type { BridgeRoute } from 'lib/bridge/core/routes';
 
 import {
   externalSide,
   networkChoices,
   pairRoutes,
+  routeCardFacts,
   routeForNetwork,
   tokenChoices,
   type BridgeSide
@@ -141,5 +143,27 @@ describe('bridge selection rules', () => {
       expect(externalSide(routes[0]!)).toBe(mode === 'receive' ? 'source' : 'destination');
       expect(networkChoices(routes)).toEqual(['eth', 'base']);
     }
+  });
+});
+
+describe('route card facts (#2439)', () => {
+  const epoch = make('epoch', 'receive', 'ethereum', 'ETH', 'ETH');
+  const agglayer = make('agglayer', 'receive', 'ethereum', 'ETH', 'ETH');
+  const quote = (route: BridgeRoute, amount: string, received: string): TransferQuote => ({
+    kind: 'epoch',
+    received,
+    validity: { kind: 'provider' },
+    request: { amount, midenAccount: 'm', evmAddress: '0x1', routeId: route.id, recovery: route.recovery }
+  });
+
+  it('gives AggLayer its measured time and no bridge fee, whichever route is chosen', () => {
+    expect(routeCardFacts(agglayer, epoch, null)).toEqual({ typicalMinutes: [15, 20], fee: 'none' });
+  });
+
+  it('gives Epoch the fee of its live quote and no time it has no measurement for', () => {
+    expect(routeCardFacts(epoch, epoch, quote(epoch, '1', '0.9985'))).toEqual({ fee: '0.0015' });
+    // Not quoted yet, or another route's quote: the cost is unknown and nothing is shown.
+    expect(routeCardFacts(epoch, epoch, null)).toEqual({});
+    expect(routeCardFacts(epoch, agglayer, quote(agglayer, '1', '1'))).toEqual({});
   });
 });

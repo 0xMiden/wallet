@@ -854,6 +854,10 @@ it('a route row appears only when two providers serve the pair', () => {
   ).toEqual(['command-bridge-route-epoch', 'command-bridge-route-agglayer']);
   expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveAttribute('aria-checked', 'true');
   expect(screen.queryByTestId('command-bridge-via')).toBeNull();
+  // #2439: each card says how long its route takes and what it costs, where the wallet knows.
+  expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveTextContent('commandBridgeRouteTypicalTime');
+  expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveTextContent('commandBridgeRouteNoFee');
+  expect(screen.getByTestId('command-bridge-route-epoch')).not.toHaveTextContent('commandBridgeRouteTypicalTime');
   fireEvent.click(screen.getByTestId('command-bridge-route-epoch'));
   expect(screen.getByTestId('command-bridge-route-epoch')).toHaveAttribute('aria-checked', 'true');
   expect(screen.getByText('commandBridgeEpochReceiveUnavailable')).toBeVisible();
