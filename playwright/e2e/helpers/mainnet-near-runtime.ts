@@ -121,6 +121,11 @@ const STAGE_FILE = 'test-results/mainnet-near-forward-stage.json';
 
 // Keeps the discarded cause of a blocked stage in the public stage file and the process log; the caller still throws its own generic error.
 // A generic wrapper carries the real error as its cause, so the deepest one is recorded: the stage can be recorded twice.
+/** The forward requote window ended below the prepared minimum and the authority closed unspent before any send. */
+export class MainnetNearForwardUnspent extends Error {
+  override name = 'MainnetNearForwardUnspent';
+}
+
 export function recordNearStageCause(error: unknown): void {
   let cause: string;
   try {
@@ -323,6 +328,8 @@ export async function runMainnetNearStage(
       observe({ outcome: 'bridge_completion_asserted' });
     } catch (error) {
       recordNearStageCause(error);
+      if (error instanceof MainnetNearForwardUnspent)
+        info?.skip(true, 'NEAR leg skipped: no quote reached the prepared minimum, nothing was sent');
       throw new Error(
         'Native NEAR stage blocked; retain original public authority and never retry uncertain submissions'
       );
@@ -573,7 +580,10 @@ export async function runMainnetNearForward(
       // Nothing was saved, armed or sent, so the next run starts fresh instead of waiting on a hand-written pin.
       state.phase = 'unspent';
       await persist();
-      throw new Error('Native NEAR forward quote stayed below the prepared floor; nothing was sent');
+      writeFileSync(`${gatePath}.unspent.ready`, `${JSON.stringify({ sourceRunId: state.sourceRunId })}\n`);
+      throw new MainnetNearForwardUnspent(
+        'Native NEAR forward quote stayed below the prepared floor; nothing was sent'
+      );
     }
     await delay(20_000);
     ({ quote, requestDeadline, depositAddress, refundFee } = await requestForwardQuote());
