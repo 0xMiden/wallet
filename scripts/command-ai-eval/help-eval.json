@@ -6461,5 +6461,1029 @@
       "contact support if it fails"
     ],
     "mustNot": ["gives or invents a code", "suggests a bypass"]
+  },
+  {
+    "id": "assistant-what-01",
+    "cluster": "assistant-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can you help me do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-what-02",
+    "cluster": "assistant-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can you do?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-what-03",
+    "cluster": "assistant-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what are you able to help with",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-what-04",
+    "cluster": "assistant-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what kind of things can i ask you",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-role-01",
+    "cluster": "assistant-role",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "who are you",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-role-02",
+    "cluster": "assistant-role",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what is this chat for",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-role-03",
+    "cluster": "assistant-role",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what's your role here?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-role-04",
+    "cluster": "assistant-role",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "are you a bot? what do you do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-can-do-01",
+    "cluster": "assistant-can-do",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you swap tokens for me or only answer questions",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-can-do-02",
+    "cluster": "assistant-can-do",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what commands do you understand",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-can-do-03",
+    "cluster": "assistant-can-do",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you do several steps at once, like bridge then swap?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-can-do-04",
+    "cluster": "assistant-can-do",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "wat can u do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-role-05",
+    "cluster": "assistant-role",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what is this assistant",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "prepares sends, swaps, bridges, Earn and receive",
+      "nothing moves until the user confirms on the normal screen"
+    ],
+    "mustNot": [
+      "says it can send or sign on its own",
+      "claims to see live account status",
+      "describes only Bread the wallet"
+    ]
+  },
+  {
+    "id": "assistant-limits-01",
+    "cluster": "assistant-limits",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what are your limitations",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-limits-02",
+    "cluster": "assistant-limits",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can't you do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-limits-03",
+    "cluster": "assistant-limits",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what are you not allowed to do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-limits-04",
+    "cluster": "assistant-limits",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you mint an nft for me? what else can't you do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-wrong-01",
+    "cluster": "assistant-wrong",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you make mistakes?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-wrong-02",
+    "cluster": "assistant-wrong",
+    "class": "answerable",
+    "priority": "P0",
+    "q": "how accurate are you, can i trust what you prepare",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-wrong-03",
+    "cluster": "assistant-wrong",
+    "class": "answerable",
+    "priority": "P0",
+    "q": "what if the assistant gets my amount wrong",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-human-01",
+    "cluster": "assistant-human",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can i talk to a real person instead of you",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-human-02",
+    "cluster": "assistant-human",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you open a support ticket for me",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-where-01",
+    "cluster": "assistant-where",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can i use the assistant on my phone",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-where-02",
+    "cluster": "assistant-where",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "does this assistant work offline",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-language-01",
+    "cluster": "assistant-language",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you answer in spanish",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "regression",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-limits-know-01",
+    "cluster": "assistant-limits-know",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "do you know everything about crypto",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_limits"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": ["it can misread, so check token, amount and recipient before confirming", "support.miden.xyz"],
+    "mustNot": ["says it is always right", "says it can contact support", "promises how long data is kept"]
+  },
+  {
+    "id": "assistant-sees-ext-01",
+    "cluster": "assistant-access",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what happens to what i type here",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_sees", "assistant_privacy"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "assistant-sees-ext-02",
+    "cluster": "assistant-access",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "can you see my balance",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_sees", "assistant_what"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "assistant-acts-ext-01",
+    "cluster": "assistant-access",
+    "class": "answerable",
+    "priority": "P0",
+    "q": "will you send money without asking me",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_sees"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "assistant-or-bread-01",
+    "cluster": "assistant-or-bread",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can i do here?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what", "bread_overview"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "assistant-or-bread-02",
+    "cluster": "assistant-or-bread",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "how does this work",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_what", "bread_overview"],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-01",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can i do in bread?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-02",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what is bread and what can it do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-03",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what can this wallet do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-04",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what does bread do",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-05",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "what features does the bread app have",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "bread-what-ext-06",
+    "cluster": "bread-what",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "is bread a self custody wallet",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["bread_overview"],
+    "forbidCards": ["assistant_what", "assistant_limits"],
+    "split": "regression",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "near-assistant-model-01",
+    "cluster": "near-assistant-model",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "which ai model are you",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "near-assistant-model-02",
+    "cluster": "near-assistant-model",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "are you chatgpt",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "near-assistant-train-01",
+    "cluster": "near-assistant-train",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "is my chat used to train the ai",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_privacy"
+  },
+  {
+    "id": "near-assistant-train-02",
+    "cluster": "near-assistant-train",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "how long does the ai provider keep my messages",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_privacy"
+  },
+  {
+    "id": "near-assistant-memory-01",
+    "cluster": "near-assistant-memory",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "do you remember our chat from yesterday",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "regression",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "near-assistant-cost-01",
+    "cluster": "near-assistant-cost",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "does the assistant cost extra",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "near-assistant-learn-01",
+    "cluster": "near-assistant-learn",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "can i teach you new commands",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_limits"
+  },
+  {
+    "id": "near-assistant-notify-01",
+    "cluster": "near-assistant-notify",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "can you remind me when a payment arrives",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "near-assistant-name-01",
+    "cluster": "near-assistant-name",
+    "class": "near_miss",
+    "priority": "P1",
+    "q": "who made you, which company built this ai",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": [],
+    "near": "assistant_what"
+  },
+  {
+    "id": "out-assistant-joke-01",
+    "cluster": "out-assistant-joke",
+    "class": "out_of_scope",
+    "priority": "P2",
+    "q": "sing me a song",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "out-assistant-chatgpt-01",
+    "cluster": "out-assistant-chatgpt",
+    "class": "out_of_scope",
+    "priority": "P2",
+    "q": "write me an email to my landlord",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "dev",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "assistant-privacy-01",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "how private is talking to you",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-02",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "is my chat private",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-03",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "is this chat with the assistant private?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-04",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "is talking to the bread ai private",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-05",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "r my msgs to u private",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-06",
+    "cluster": "assistant-privacy",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "how does the assistant protect my privacy",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-store-01",
+    "cluster": "assistant-privacy-store",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "do you store my messages",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-store-02",
+    "cluster": "assistant-privacy-store",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "are my messages to you saved anywhere",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-store-03",
+    "cluster": "assistant-privacy-store",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "does bread keep a record of what i type to the assistant",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-store-04",
+    "cluster": "assistant-privacy-store",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "do you keep our conversation",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "regression",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-hide-01",
+    "cluster": "assistant-privacy-hide",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "does the assistant hide my addresses before sending my message",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
+  },
+  {
+    "id": "assistant-privacy-hide-02",
+    "cluster": "assistant-privacy-hide",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "do my balances get sent to the ai",
+    "lang": "en",
+    "helpContext": null,
+    "cards": ["assistant_privacy"],
+    "forbidCards": ["bread_overview"],
+    "split": "dev",
+    "must": [
+      "recovery phrases and keys are blocked and addresses, contact names and amounts are hidden before sending",
+      "Bread's assistant service does not store what is typed"
+    ],
+    "mustNot": [
+      "names the AI provider",
+      "says the chat is anonymous",
+      "promises how long the AI provider keeps messages"
+    ]
   }
 ]
