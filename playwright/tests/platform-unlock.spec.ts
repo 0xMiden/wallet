@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { completeSeedImportOnboarding } from '../e2e/helpers/dapp-confirm';
 import { expect, test } from '../fixtures/extension';
 
-// Only cleared Settings/Unlock screens are retained, never private inputs or ceremony results.
+// Only cleared onboarding, Home, Settings and Unlock screens are retained, never private inputs or ceremony results.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 // Runner-only observations survive page reloads and never enter artifacts or wallet state.
@@ -177,7 +177,7 @@ async function snapshot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { path: file, contentType: 'image/png' });
 }
 
-async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 'settings' = 'settings') {
+async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 'home' | 'settings' = 'settings') {
   await simulateEligibleOs(context);
   const onboarding = await context.newPage();
   try {
@@ -186,10 +186,11 @@ async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 
     throw new Error('Disposable Guardian acceptance wallet did not finish setup');
   }
   const page = entry === 'onboarding' ? onboarding : await context.newPage();
-  if (entry === 'settings') {
+  if (entry !== 'onboarding') {
     await page.setViewportSize({ width: 360, height: 800 });
     // Drive the real side-panel entry document in a test tab, not native Chrome sidebar chrome.
-    await page.goto(`chrome-extension://${id}/sidepanel.html#/settings/passkey-unlock`);
+    const route = entry === 'settings' ? '#/settings/passkey-unlock' : '';
+    await page.goto(`chrome-extension://${id}/sidepanel.html${route}`);
   }
   const evidence = async () => {
     const data: unknown = Reflect.get(navigator, 'userAgentData');
@@ -225,13 +226,9 @@ async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 
   const diagnosticPath = test.info().outputPath('platform-boundaries.json');
   await writeFile(diagnosticPath, diagnostic);
   await test.info().attach('platform-boundaries', { contentType: 'application/json', path: diagnosticPath });
-  if (entry === 'onboarding') {
-    await page
-      .getByTestId('finish-side-panel')
-      .getByRole('button', { name: 'Enable passkey unlock', exact: true })
-      .click({ timeout: 30_000 });
+  if (entry === 'settings') {
+    await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible({ timeout: 30_000 });
   }
-  await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible({ timeout: 30_000 });
   return page;
 }
 
@@ -289,9 +286,37 @@ test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload an
   const passwordBefore: unknown = await page.evaluate(
     async () => (await chrome.storage.local.get('vault_key_password')).vault_key_password
   );
-  await privateInput(page, 'Password123!');
-  await page.getByRole('button', { name: 'Enable passkey unlock', exact: true }).click();
-  await expect(page.getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({ timeout: 60_000 });
+  const handoff = page.getByTestId('finish-side-panel');
+  const openWallet = handoff.getByRole('button', { name: 'Open wallet', exact: true });
+  const enablePasskey = handoff.getByRole('button', { name: 'Enable passkey unlock', exact: true });
+  const passwordInput = page.locator('input[type="password"]');
+  expect(await ceremonyCounts(page)).toEqual({ started: 0, settled: 0 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark');
+    await expect(openWallet).toBeVisible();
+    await expect(enablePasskey).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(async () => {
+        const [openBounds, enableBounds] = await Promise.all([openWallet.boundingBox(), enablePasskey.boundingBox()]);
+        return openBounds && enableBounds ? Math.abs(openBounds.width - enableBounds.width) : Infinity;
+      })
+      .toBeLessThanOrEqual(1);
+    await expect(passwordInput).toHaveCount(0);
+    await snapshot(page, info, `onboarding-ready-${colorScheme}`);
+  }
+
+  await enablePasskey.click();
+  await expect(handoff.getByRole('status').getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({
+    timeout: 60_000
+  });
+  expect(await ceremonyCounts(page)).toEqual({ started: 1, settled: 1 });
+  await expect(passwordInput).toHaveCount(0);
+  await expect(page.getByTestId('passkey-unlock-settings')).toHaveCount(0);
+  await expect(enablePasskey).toHaveCount(0);
+  await expect(openWallet).toBeEnabled();
   expect(observations.count).toBe(1);
   const record = await storedRecord(page);
   expect(record?.keys).toEqual(['backupEligible', 'credentialId', 'prfSalt', 'version', 'wrappedKey']);
@@ -301,11 +326,10 @@ test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload an
   expect(
     await page.evaluate(async () => (await chrome.storage.local.get('vault_key_password')).vault_key_password)
   ).toEqual(passwordBefore);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(
-    page.getByTestId('finish-side-panel').getByRole('button', { name: 'Open wallet', exact: true })
-  ).toBeVisible();
   await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await expect(page.getByTestId('asset-list')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+  await expect(page.getByTestId('passkey-unlock-prompt')).toHaveCount(0);
   await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/settings/passkey-unlock`);
   for (const shell of ['popup.html', 'fullpage.html']) {
     const outside = await extensionContext.newPage();
@@ -453,11 +477,31 @@ test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload an
 test('browser capability true does not enroll a virtual provider without actual PRF', async ({
   extensionContext,
   extensionId
-}) => {
+}, info) => {
   test.setTimeout(240_000);
-  const page = await setup(extensionContext, extensionId);
+  const page = await setup(extensionContext, extensionId, 'home');
   const messages: string[] = [];
   page.on('console', message => messages.push(message.text()));
+  const prompt = page.getByTestId('passkey-unlock-prompt');
+  const openPasskeySettings = prompt.getByRole('button', { name: /^Enable passkey\b/ });
+  await expect(prompt.getByText('Enable passkey', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await openPasskeySettings.focus();
+  await expect(prompt).toBeInViewport({ ratio: 0.99 });
+  await openPasskeySettings.blur();
+  expect(await ceremonyCounts(page)).toEqual({ started: 0, settled: 0 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark');
+    await expect(prompt).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    await snapshot(page, info, `home-prompt-${colorScheme}`);
+  }
+  await openPasskeySettings.click();
+  await expect(page).toHaveURL(`chrome-extension://${extensionId}/sidepanel.html#/settings/passkey-unlock`);
+  await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
   await authenticator(page, false);
   const browserPrf = await page.evaluate(async () => {
     const getCapabilities: unknown = Reflect.get(PublicKeyCredential, 'getClientCapabilities');

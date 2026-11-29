@@ -112,7 +112,7 @@ describe('OpenSidePanel', () => {
     mockNavigate.mockReset();
     mockCreate.mockReset();
     mockPlatformUnlock.mockReset();
-    mockRefresh.mockReset();
+    mockRefresh.mockReset().mockResolvedValue(undefined);
 
     testI18n = i18n.createInstance();
     await testI18n.use(initReactI18next).init({
@@ -170,6 +170,34 @@ describe('OpenSidePanel', () => {
 
     expect(buttonWithTitle(en.openWallet)).toBeDefined();
     expect(buttonWithTitle(en.passkeyEnable)).toBeUndefined();
+  });
+
+  it('abandons enrollment if the onboarding password expires during the native prompt', async () => {
+    mockPasskeyAvailable = true;
+    mockStagedPassword = 'fixture onboarding password';
+    const enrollmentId = 'A'.repeat(43);
+    mockPlatformUnlock
+      .mockResolvedValueOnce({ action: 'begin', enrollmentId })
+      .mockResolvedValueOnce({ action: 'track' })
+      .mockResolvedValueOnce({ action: 'abandon' });
+    let approve = () => {};
+    const nativePrompt = new Promise<void>(resolve => {
+      approve = resolve;
+    });
+    mockCreate.mockImplementation(async onCreated => {
+      await nativePrompt;
+      await onCreated('BQYHCA', 'B'.repeat(43), true);
+      return { credentialId: 'BQYHCA', prfSecret: 'C'.repeat(43) };
+    });
+
+    await render();
+    await act(async () => buttonWithTitle(en.passkeyEnable)?.click());
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    mockStagedPassword = undefined;
+    await act(async () => approve());
+
+    expect(mockPlatformUnlock.mock.calls.map(([request]) => request.action)).toEqual(['begin', 'track', 'abandon']);
+    expect(testContainer!.textContent).toContain(en.passkeyOnboardingSetupFailed);
   });
 
   afterEach(async () => {

@@ -20,6 +20,7 @@ import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { getTestNetworkNameKey, hasDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isDesktop, isMobile } from 'lib/platform';
+import { getPlatformUnlockSupport } from 'lib/platform-auth/capabilities';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { hasMainnetLaunched } from 'lib/remote-config/values';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
@@ -661,6 +662,25 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
     [onboardingType, walletFilePayload, walletType, keyPairPayload, settleOnboardingFlow, t]
   );
 
+  const finishRegistration = useCallback(
+    async (destination: ReturnType<typeof postOnboardingRoute>) => {
+      const from = window.location.hash;
+      const canUsePassword =
+        destination === '/finish-side-panel' &&
+        password &&
+        password !== '__HARDWARE_ONLY__' &&
+        (await getPlatformUnlockSupport().catch(() => false));
+      if (window.location.hash !== from) return;
+      const to = postCreationRoute(destination);
+      if (canUsePassword && password) {
+        navigateOnFromOnboarding(to, password);
+      } else {
+        navigateOnFromOnboarding(to);
+      }
+    },
+    [password]
+  );
+
   // Side panel handoff: register the wallet as soon as the confirmation screen
   // is reached (the screen shows a spinner), so it is Ready by the time the
   // user clicks "Open wallet". A create and a recovery-phrase import take this
@@ -701,7 +721,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
         // transition and shows the "Open wallet" button. We do NOT
         // waitForReadyState here; a Ready broadcast that lands first is held
         // off screen by the finishing mark.
-        navigateOnFromOnboarding(postCreationRoute('/finish-side-panel'));
+        await finishRegistration('/finish-side-panel');
       } catch (error) {
         // A Guardian recovery goes back to its recovery method, which shows the failure, and its resubmit registers
         // here again. A create or a public or private recovery stays on this screen and shows the failure, and its
@@ -720,7 +740,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
         setIsLoading(false);
       }
     })();
-  }, [autoRegisterDue, confirmPhase, register, settleOnboardingFlow, routeRegistrationFailure]);
+  }, [autoRegisterDue, confirmPhase, finishRegistration, register, settleOnboardingFlow, routeRegistrationFailure]);
 
   const onAction = async (action: OnboardingAction) => {
     // A running confirmation attempt holds onboarding where it is (see attemptInFlightRef).
@@ -1018,7 +1038,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
           settleOnboardingFlow(handle => handle.complete());
           // A tapped import or retry hands off to the side panel just like the
           // auto-register effect does, instead of always entering in-tab (#428).
-          navigateOnFromOnboarding(postCreationRoute(postOnboardingRoute()));
+          await finishRegistration(postOnboardingRoute());
         } catch (error) {
           console.error('[Welcome] Confirmation flow failed:', error);
           setIsLoading(false);

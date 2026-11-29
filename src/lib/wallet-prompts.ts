@@ -49,6 +49,7 @@ export enum WalletPromptType {
   Faucet = 'faucet',
   PendingNotes = 'pendingNotes',
   VerifySeedPhrase = 'verifySeedPhrase',
+  PasskeyUnlock = 'passkeyUnlock',
   // Non-dismissible, live-progress card shown while the post-seed-recovery
   // pending-note scan runs. Driven purely by the progress record the SW
   // orchestrator writes (lib/guardian-note-recovery-progress), NOT by the

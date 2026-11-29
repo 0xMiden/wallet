@@ -55,6 +55,8 @@ const mockClearFaucetFundingMarker = jest.fn();
 const mockConfirm = jest.fn();
 const unsupportedPasskey: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
 let mockPlatformUnlockState = unsupportedPasskey;
+let mockSidePanel = true;
+jest.mock('app/env', () => ({ useAppEnv: () => ({ sidePanel: mockSidePanel }) }));
 jest.mock('app/hooks/usePlatformUnlock', () => ({
   usePlatformUnlock: () => ({ state: mockPlatformUnlockState })
 }));
@@ -370,6 +372,7 @@ describe('HomePrompts', () => {
     mockFaucetConfigured = undefined;
     jest.mocked(isExtension).mockReturnValue(false);
     mockPlatformUnlockState = unsupportedPasskey;
+    mockSidePanel = true;
     // The hidden (declined) set is module-scoped state, so a test that declines something must
     // not leave it declined for the next one.
     mockHiddenNotes.ids = new Set<string>();
@@ -464,7 +467,7 @@ describe('HomePrompts', () => {
     const passkeyStorage = (status = WalletPromptStatus.Pending) =>
       makePromptState({
         storage: { prompts: { passkeyUnlock: status } },
-        isPromptPending: (type: string) =>
+        isPromptPending: (type: WalletPromptType) =>
           type === WalletPromptType.VerifySeedPhrase ||
           (type === 'passkeyUnlock' && status === WalletPromptStatus.Pending)
       });
@@ -490,7 +493,7 @@ describe('HomePrompts', () => {
       const storage = passkeyStorage();
       mockUseWalletPromptStorage.mockReturnValue({
         ...storage,
-        isPromptPending: (type: string) => type === WalletPromptType.Bridge || storage.isPromptPending(type)
+        isPromptPending: (type: WalletPromptType) => type === WalletPromptType.Bridge || storage.isPromptPending(type)
       });
       render(fundedHome());
       await screen.findByRole('button', { name: 'bridgePromptTitle' });
@@ -498,16 +501,16 @@ describe('HomePrompts', () => {
       expect(screen.getAllByTestId('prompt-card').map(card => card.dataset.title)).toEqual([
         'bridgePromptTitle',
         'verifySeedPhrasePromptTitle',
-        'passkeyEnable'
+        'passkeyPromptTitle'
       ]);
       expect(screen.getByText('passkeyUnlockDescription')).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'passkeyEnable' }));
+      fireEvent.click(screen.getByRole('button', { name: 'passkeyPromptTitle' }));
       expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/settings/passkey-unlock');
     });
 
     it('offers passkey setup only with native support, a password and no enrolled credential', async () => {
       const { rerender } = render(fundedHome());
-      expect(await screen.findByRole('button', { name: 'passkeyEnable' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'passkeyPromptTitle' })).toBeInTheDocument();
 
       for (const state of [
         { ...eligible, available: false },
@@ -516,8 +519,13 @@ describe('HomePrompts', () => {
       ]) {
         mockPlatformUnlockState = state;
         rerender(fundedHome());
-        expect(screen.queryByRole('button', { name: 'passkeyEnable' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
       }
+
+      mockPlatformUnlockState = eligible;
+      mockSidePanel = false;
+      rerender(fundedHome());
+      expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
     });
 
     it('keeps the passkey card hidden after dismissal by wallet prompt type', async () => {
@@ -529,10 +537,10 @@ describe('HomePrompts', () => {
       mockUseWalletPromptStorage.mockReturnValue({ ...passkeyStorage(), dismissPrompt });
       const { rerender } = render(fundedHome());
 
-      fireEvent.click(await screen.findByRole('button', { name: 'dismiss-passkeyEnable' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'dismiss-passkeyPromptTitle' }));
       expect(dismissPrompt).toHaveBeenCalledWith('passkeyUnlock');
       rerender(fundedHome());
-      expect(screen.queryByRole('button', { name: 'passkeyEnable' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
     });
   });
 
