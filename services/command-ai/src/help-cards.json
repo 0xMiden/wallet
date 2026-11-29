@@ -2273,6 +2273,103 @@
         "wallet@6d0acae70:src/screens/command/CommandAiBar.tsx"
       ]
     },
+    "app.as.acts": {
+      "text": "It can prepare a send, swap, bridge, Earn deposit or withdrawal, or show your receive address.",
+      "src": [
+        "wallet@6515ab61d:services/command-ai/src/index.ts",
+        "wallet@6515ab61d:src/lib/command-ai/orchestrator.ts",
+        "wallet@6515ab61d:public/_locales/en/en.json"
+      ]
+    },
+    "app.as.plan": {
+      "text": "It can chain 2 to 4 steps, like bridging in and then swapping.",
+      "src": [
+        "wallet@6515ab61d:services/command-ai/src/index.ts",
+        "wallet@6515ab61d:src/lib/command-ai/schema.ts",
+        "wallet@6515ab61d:public/_locales/en/en.json"
+      ]
+    },
+    "app.as.ledger": {
+      "text": "It can answer questions about your balance, totals and past payments.",
+      "src": ["wallet@6515ab61d:services/command-ai/src/index.ts", "wallet@6515ab61d:src/lib/command-ai/local-query.ts"]
+    },
+    "app.as.help": {
+      "text": "It answers questions about Bread and Miden using Bread's own help answers.",
+      "src": [
+        "wallet@6515ab61d:services/command-ai/src/help-cards.json",
+        "wallet@6515ab61d:services/command-ai/src/help.ts"
+      ]
+    },
+    "app.as.nomove": {
+      "text": "It never sends or signs by itself: it fills in Bread's normal screen, and nothing moves until you confirm there.",
+      "src": [
+        "wallet@6515ab61d:src/screens/command/CommandAiBar.tsx",
+        "wallet@6515ab61d:src/screens/send-flow/ReviewTransaction.tsx",
+        "wallet@6515ab61d:src/screens/command/bridge/CommandBridge.tsx",
+        "wallet@6515ab61d:src/screens/command/command-ai-plan.tsx"
+      ]
+    },
+    "app.as.wrong": {
+      "text": "It can misread a request, so check the token, amount and recipient on Bread's screen before you confirm.",
+      "src": [
+        "wallet@6515ab61d:src/lib/command-ai/orchestrator.ts",
+        "wallet@6515ab61d:src/screens/send-flow/ReviewTransaction.tsx"
+      ]
+    },
+    "app.as.only": {
+      "text": "The Bread assistant only does Bread tasks; a request like minting an NFT is not supported.",
+      "src": ["wallet@6515ab61d:services/command-ai/src/index.ts", "wallet@6515ab61d:public/_locales/en/en.json"]
+    },
+    "app.as.unknown": {
+      "text": "When no help answer fits, it says it does not know.",
+      "src": [
+        "wallet@6515ab61d:services/command-ai/src/help-cards.json",
+        "wallet@6515ab61d:services/command-ai/src/index.ts"
+      ]
+    },
+    "app.as.english": {
+      "text": "Help answers are in English only.",
+      "src": ["owner:wallet#2359", "wallet@6515ab61d:services/command-ai/README.md"]
+    },
+    "app.as.where": {
+      "text": "It is only in the Chrome extension, in the full-page view, and needs an internet connection.",
+      "src": [
+        "wallet@6515ab61d:src/app/PageRouter.tsx",
+        "wallet@6515ab61d:src/lib/command-ai/client.ts",
+        "wallet@6515ab61d:public/_locales/en/en.json"
+      ]
+    },
+    "app.as.minimum": {
+      "text": "Bread keeps what you share with the assistant to a minimum.",
+      "src": ["wallet@6515ab61d:src/lib/command-ai/client.ts", "wallet@6515ab61d:src/screens/command/CommandAiBar.tsx"]
+    },
+    "app.as.blocks": {
+      "text": "Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders.",
+      "src": [
+        "wallet@6515ab61d:src/lib/command-ai/help.ts",
+        "wallet@6515ab61d:src/lib/command-ai/redactor.ts",
+        "wallet@6515ab61d:src/screens/command/CommandAiBar.tsx"
+      ]
+    },
+    "app.as.notsent": {
+      "text": "Your balances and history are never sent to the assistant: those answers are worked out locally.",
+      "src": ["wallet@6515ab61d:src/lib/command-ai/client.ts", "wallet@6515ab61d:src/lib/command-ai/local-query.ts"]
+    },
+    "app.as.nostore": {
+      "text": "Bread's assistant service does not store what you type.",
+      "src": [
+        "wallet@6515ab61d:services/command-ai/src/index.ts",
+        "wallet@6515ab61d:services/command-ai/wrangler.jsonc"
+      ]
+    },
+    "app.as.provider": {
+      "text": "Your message, with those placeholders, goes to an AI provider only to understand your request.",
+      "src": ["wallet@6515ab61d:services/command-ai/src/index.ts", "wallet@6515ab61d:src/lib/command-ai/client.ts"]
+    },
+    "app.as.avoid": {
+      "text": "Avoid typing personal details you would not want to share.",
+      "src": ["wallet@6515ab61d:src/lib/command-ai/redactor.ts"]
+    },
     "app.sup.can": {
       "text": "Support can help you look into a problem, such as tracing a swap or bridge transfer, but cannot promise a fix.",
       "src": ["wallet@6d0acae70:docs/tos/index.md", "https://support.miden.xyz/"]
@@ -3381,8 +3478,8 @@
     },
     {
       "id": "bread_overview",
-      "pick": "what is Bread; what can I do; custody",
-      "use": "what Bread is and does; self-custody",
+      "pick": "what is Bread; what Bread does; custody",
+      "use": "what Bread the wallet app is and does; self-custody. Not: what this assistant or chat can do: assistant_what",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3396,8 +3493,8 @@
     },
     {
       "id": "assistant_sees",
-      "pick": "what the assistant receives and can do",
-      "use": "what this assistant receives; can it see my account; can it send or act for me without asking",
+      "pick": "what the assistant receives or sees",
+      "use": "what this assistant receives; can it see my account; can it send or act for me without asking. Not: how private my chat is or if it is stored: assistant_privacy",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3408,6 +3505,59 @@
       "required": ["app.as.miss", "s.nochat"],
       "forbid": [],
       "answer": "The Bread assistant answers questions and prepares actions, like a send, for you to review. In help answers, the assistant cannot see your account or check a payment. Balance and history answers are worked out on your device. Your messages go to Bread's AI service and the AI provider behind it. Some context can go too, like the last help topic or an unfinished action. Bread first tries to hide addresses, contact names, amounts and some token names. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
+    },
+    {
+      "id": "assistant_what",
+      "pick": "what you, the assistant, are and can do",
+      "use": "what this assistant or chat is, its role, what it can do or help with: actions it prepares and questions it answers. Not: what Bread the wallet does: bread_overview. Not: what it receives: assistant_sees",
+      "topic": "Assistant",
+      "kind": "explain",
+      "mode": "checked",
+      "urgent": false,
+      "lead": [],
+      "facts": ["app.as.does", "app.as.acts", "app.as.plan", "app.as.ledger", "app.as.local", "app.as.help"],
+      "limit": ["app.as.nomove"],
+      "required": ["app.as.nomove"],
+      "forbid": [],
+      "answer": "The Bread assistant answers questions and prepares actions, like a send, for you to review. It can prepare a send, swap, bridge, Earn deposit or withdrawal, or show your receive address. It can chain 2 to 4 steps, like bridging in and then swapping. It can answer questions about your balance, totals and past payments. Balance and history answers are worked out on your device. It answers questions about Bread and Miden using Bread's own help answers. It never sends or signs by itself: it fills in Bread's normal screen, and nothing moves until you confirm there."
+    },
+    {
+      "id": "assistant_limits",
+      "pick": "assistant limits; can you be wrong",
+      "use": "what this assistant cannot do or know, whether it can be wrong or be trusted, where it works, language, offline, reaching a person. Not: what it receives: assistant_sees",
+      "topic": "Assistant",
+      "kind": "explain",
+      "mode": "checked",
+      "urgent": false,
+      "lead": [],
+      "facts": [
+        "app.as.only",
+        "app.as.nostatus",
+        "app.as.unknown",
+        "app.as.english",
+        "app.as.where",
+        "app.sup.nochat",
+        "s.contact"
+      ],
+      "limit": ["app.as.wrong"],
+      "required": ["app.as.wrong"],
+      "forbid": [],
+      "answer": "The Bread assistant only does Bread tasks; a request like minting an NFT is not supported. In help answers, the assistant cannot see your account or check a payment. When no help answer fits, it says it does not know. Help answers are in English only. It is only in the Chrome extension, in the full-page view, and needs an internet connection. It can misread a request, so check the token, amount and recipient on Bread's screen before you confirm. This chat cannot contact support for you or open a ticket. For help, contact Bread support at support.miden.xyz."
+    },
+    {
+      "id": "assistant_privacy",
+      "pick": "how private my chat with you is",
+      "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: what it receives, can see or does alone: assistant_sees",
+      "topic": "Assistant",
+      "kind": "explain",
+      "mode": "checked",
+      "urgent": false,
+      "lead": [],
+      "facts": ["app.as.minimum", "app.as.blocks", "app.as.notsent", "app.as.nostore", "app.as.provider"],
+      "limit": ["app.as.avoid"],
+      "required": ["app.as.avoid"],
+      "forbid": [],
+      "answer": "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
     },
     {
       "id": "apps_connect",
