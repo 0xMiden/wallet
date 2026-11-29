@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.18.3 (TBD)
+## 1.18.3 (2026-11-29)
 
 - [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
 - [FIX][ci] Record a sanitized one-line cause in the mainnet nightly's swap failure record, as the NEAR stage record already does, so a failed swap leg names why it stopped instead of only its stage.
