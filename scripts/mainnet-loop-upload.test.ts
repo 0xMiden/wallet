@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { isRecord } from '../src/lib/update/guards';
 import { snapshotMainnetLoopAuthorization, releaseMainnetLoopUpload } from './mainnet-loop-upload.mjs';
-import { logTailReport, sanitizedTail } from './mainnet-log-tail.mjs';
+import { logTailReport, sanitizedErrorCause, sanitizedTail } from './mainnet-log-tail.mjs';
 
 let directory: string;
 beforeEach(() => {
@@ -208,12 +208,7 @@ describe('sanitizedTail redaction', () => {
       { E2E_MAINNET_GUARDIAN_KEY_PAIR: keyPair }
     ],
     ['a comma-joined mnemonic', `x ${words.replace(/ /g, ',')}`, 'absorb', { E2E_MAINNET_MNEMONIC: words }],
-    [
-      'a JSON array mnemonic',
-      `x ${JSON.stringify(words.split(' '))}`,
-      'absorb',
-      { E2E_MAINNET_MNEMONIC: words }
-    ],
+    ['a JSON array mnemonic', `x ${JSON.stringify(words.split(' '))}`, 'absorb', { E2E_MAINNET_MNEMONIC: words }],
     ['an uppercased mnemonic', `x ${words.toUpperCase()}`, 'ABSORB', { E2E_MAINNET_MNEMONIC: words }],
     [
       'a mnemonic split by log prefixes',
@@ -435,3 +430,26 @@ it.each(['expired', 'wrong id', 'wrong run', 'wrong head', 'wrong name', 'empty 
     expect(existsSync(input.gate)).toBe(false);
   }
 );
+
+describe('sanitizedErrorCause', () => {
+  it('keeps the first line of the deepest cause with secrets, URLs and queries removed', () => {
+    const root = new Error(
+      'Timed out at https://api.example.com/v1?key=abc while seed=verysecretvalue\nCall log: more'
+    );
+    const wrapper = new Error('generic', { cause: root });
+    expect(sanitizedErrorCause(wrapper, { E2E_MAINNET_EVM_KEY: 'verysecretvalue' })).toBe(
+      'Error: Timed out at [url] while seed=[redacted]'
+    );
+  });
+  it('reads a Playwright test error object', () => {
+    expect(
+      sanitizedErrorCause(
+        { message: 'The mainnet solver registry and token list did not hydrate\n\nExpected: true' },
+        {}
+      )
+    ).toBe('The mainnet solver registry and token list did not hydrate');
+  });
+  it('bounds the cause', () => {
+    expect(sanitizedErrorCause(new Error('x '.repeat(400)), {}).length).toBeLessThanOrEqual(300);
+  });
+});
