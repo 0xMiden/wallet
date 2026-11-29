@@ -10892,6 +10892,10 @@
     "message": "Incluído na taxa",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Taxa de retransmissão",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Depósito no Bread",
     "englishSource": "Deposit in Bread"

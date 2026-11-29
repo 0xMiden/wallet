@@ -2364,6 +2364,7 @@
   "depositFlowRelayFeeAboveReserve": "中继费目前已超过您审核中的费用，因此未发送任何资金。您的资金仍存放在您的存款地址中。请稍后再试。",
   "depositFlowRelayFeeTokenNotAccepted": "中继方不会以该代币收取手续费，因此并未发送任何代币。您的资金仍存放在您的存款地址中。",
   "depositFlowRelayGasIncluded": "包含在费用中",
+  "depositFlowRelayFee": "中继费",
   "depositFlowTokenGroupInBread": "在 Bread 中存款",
   "depositFlowTokenGroupPortal": "在桥接门户上",
   "depositFlowTokenGroupNotYet": "暂不可用",
