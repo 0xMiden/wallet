@@ -305,13 +305,15 @@
     chapters.forEach(function (s) {
       var k = $('.kicker', s).textContent,
         t = s.getAttribute('data-title');
-      var add = function (text, w, anchor) {
-        index.push({ id: anchor || s.id, kicker: k, title: t, text: text, w: w, tok: tokens(text) });
+      var add = function (text, w, anchor, title) {
+        index.push({ id: anchor || s.id, kicker: k, title: title || t, text: text, w: w, tok: tokens(text) });
       };
       add(t, 10);
       add(s.getAttribute('data-keywords'), 6);
       $$('h3', s).forEach(function (h) {
-        add(h.textContent, 4, h.id || (h.closest('[id]') || s).id);
+        var id = h.id || (h.closest('[id]') || s).id;
+        // A result that opens a subsection is named after it, not after the chapter again.
+        add(h.textContent, 4, id, id === s.id ? '' : h.textContent);
       });
       add($('.lede p:last-child', s).textContent, 2);
       $$('.body p, .body li', s).forEach(function (p) {
@@ -344,10 +346,16 @@
   }
   function search(str) {
     if (!index) build();
-    var qt = [];
+    var qt = [],
+      exact = {};
     tokens(str).forEach(function (t) {
       qt.push(t);
-      if (SYN[t]) qt = qt.concat(tokens(SYN[t]));
+      // Synonym words match whole words only, so "back" does not pull in "backup".
+      if (SYN[t])
+        tokens(SYN[t]).forEach(function (s) {
+          if (qt.indexOf(s) < 0) qt.push(s);
+          exact[s] = 1;
+        });
     });
     if (/who sees|who can see/.test(str.toLowerCase())) qt.push('privacy');
     var score = {};
@@ -356,7 +364,7 @@
       qt.forEach(function (t) {
         if (
           e.tok.some(function (w) {
-            return w.indexOf(t) === 0 || (t.length >= 4 && near(w, t));
+            return exact[t] ? w === t : w.indexOf(t) === 0 || (t.length >= 4 && near(w, t));
           })
         )
           hit++;
@@ -413,7 +421,8 @@
         );
       })
       .join('');
-    q.setAttribute('aria-activedescendant', results.length ? 'kb-r0' : '');
+    if (results.length) q.setAttribute('aria-activedescendant', 'kb-r0');
+    else q.removeAttribute('aria-activedescendant');
   }
   function choose(i) {
     var r = results[i];
@@ -448,6 +457,10 @@
     } else if (e.key === 'Enter') {
       e.preventDefault();
       choose(sel);
+    } else if (e.key === 'Escape') {
+      // A search input eats the first Escape to clear itself; close in one press.
+      e.preventDefault();
+      pal.close();
     }
   });
   list.addEventListener('click', function (e) {
@@ -744,6 +757,7 @@
         g = $('[data-key="guardian"]', keys).getAttribute('aria-pressed') === 'true',
         dn = down.getAttribute('aria-pressed') === 'true';
       keys.classList.toggle('down', dn);
+      $('[data-key="guardian"]', keys).disabled = dn;
       keys.classList.toggle('open', own && g && !dn);
       pay.textContent = dn
         ? 'Guardian is down: payments stop, even accepting money sent to you. Switching needs the list below.'
