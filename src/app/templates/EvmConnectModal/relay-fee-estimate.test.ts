@@ -1,6 +1,12 @@
+import {
+  buildCompactDepositCallsFromAllowance,
+  createLockTag,
+  getAllocatorId
+} from '@epoch-protocol/epoch-intents-sdk';
 import { type Address, decodeFunctionData, getAddress, type Hex } from 'viem';
 
 import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer/constant';
+import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { ERC20_APPROVE_ABI, type UsdcxSourceChain, XRESERVE_ABI } from 'lib/usdcx/constant';
 import type { DepositToRemoteArgs } from 'lib/usdcx/deposit';
@@ -9,7 +15,11 @@ import {
   agglayerBridgeArgs,
   agglayerBridgeCalls,
   type AgglayerBridgeInput,
+  COMPACT_DEPOSIT_ABI,
+  compactLockTagOf,
   erc20ApproveCall,
+  ESTIMATE_CLAIM_HASH,
+  ESTIMATE_TYPEHASH,
   RELAY_ESTIMATE_UNITS,
   relayEstimateCallsOf,
   type RelayEstimateCallsInput,
@@ -76,8 +86,45 @@ const input = (overrides: Partial<RelayEstimateCallsInput> = {}): RelayEstimateC
   midenAccountId: 'mtst1account',
   agglayer: AGGLAYER,
   usdcxSource: undefined,
+  epochLock: undefined,
   ...overrides
 });
+
+const COMPACT: Address = '0x00000000000000000000000000000000000000e1';
+const EPOCH_LOCK: CompactLockConfig = {
+  chainId: 11155111,
+  compact: COMPACT,
+  allocator: '0x00000000000000000000000000000000000000e2',
+  resetPeriod: 3,
+  scope: 0
+};
+
+/** The calls of the Epoch SDK for the same deposit, with no allowance: the approval and the deposit. */
+function sdkDepositCalls(token: Address, tokenType: 'native' | 'erc20') {
+  const lockTag = createLockTag(
+    BigInt(EPOCH_LOCK.resetPeriod),
+    BigInt(EPOCH_LOCK.scope),
+    getAllocatorId(EPOCH_LOCK.allocator)
+  );
+  return buildCompactDepositCallsFromAllowance({
+    chainId: EPOCH_LOCK.chainId,
+    compactData: {
+      arbiter: COMPACT,
+      sponsor: COMPACT,
+      nonce: 0n,
+      expires: 0n,
+      id: 0n,
+      lockTag,
+      token,
+      amount: RELAY_ESTIMATE_UNITS
+    },
+    claimHash: ESTIMATE_CLAIM_HASH,
+    typehash: ESTIMATE_TYPEHASH,
+    tokenType,
+    allowance: 0n,
+    compactAddress: COMPACT
+  }).map(call => ({ to: call.to.toLowerCase(), value: call.value, data: call.data }));
+}
 
 describe('the deposit calls', () => {
   it('encodes an approval', () => {
@@ -144,7 +191,7 @@ describe('relayEstimateCallsOf', () => {
     expect(relayEstimateCallsOf(input({ gasMode: 'sponsor' }))).toEqual({});
   });
 
-  it('builds the Agglayer calls with one base unit, and gives Epoch no estimate', () => {
+  it('builds the Agglayer calls with one base unit, and gives Epoch no estimate without its lock settings', () => {
     const calls = relayEstimateCallsOf(input());
 
     expect(Object.keys(calls)).toEqual(['agglayer']);
@@ -181,5 +228,39 @@ describe('relayEstimateCallsOf', () => {
     expect(relayEstimateCallsOf(input({ agglayer: undefined }))).toEqual({});
     expect(relayEstimateCallsOf(input({ token: undefined }))).toEqual({});
     expect(relayEstimateCallsOf(input({ routes: ['usdcx'], usdcxSource: undefined }))).toEqual({});
+    expect(relayEstimateCallsOf(input({ routes: ['epoch'], epochLock: undefined }))).toEqual({});
+  });
+
+  it('builds the Epoch approval and deposit of one base unit, as the Epoch SDK builds them', () => {
+    const calls = relayEstimateCallsOf(input({ routes: ['epoch'], epochLock: EPOCH_LOCK }));
+
+    expect(calls.epoch).toEqual(sdkDepositCalls(TOKEN, 'erc20'));
+    const [approve, deposit] = calls.epoch ?? [];
+    expect(approve).toEqual(erc20ApproveCall(TOKEN, { spender: COMPACT, value: RELAY_ESTIMATE_UNITS }));
+    expect(deposit).toMatchObject({ to: COMPACT, value: 0n });
+    expect(decodeFunctionData({ abi: COMPACT_DEPOSIT_ABI, data: deposit?.data ?? '0x' })).toEqual({
+      functionName: 'depositERC20AndRegister',
+      args: [
+        getAddress(TOKEN),
+        compactLockTagOf(EPOCH_LOCK),
+        RELAY_ESTIMATE_UNITS,
+        ESTIMATE_CLAIM_HASH,
+        ESTIMATE_TYPEHASH
+      ]
+    });
+  });
+
+  it('builds one Epoch deposit with a value of one for the native coin, as the Epoch SDK builds it', () => {
+    const calls = relayEstimateCallsOf(input({ routes: ['epoch'], token: NATIVE, epochLock: EPOCH_LOCK }));
+
+    expect(calls.epoch).toEqual(sdkDepositCalls(NATIVE, 'native'));
+    expect(calls.epoch).toHaveLength(1);
+    expect(calls.epoch?.[0]).toMatchObject({ to: COMPACT, value: RELAY_ESTIMATE_UNITS });
+  });
+
+  it('gives Epoch no estimate when its lock settings do not give the calls', () => {
+    const broken: CompactLockConfig = { ...EPOCH_LOCK, compact: '0x1234' };
+
+    expect(relayEstimateCallsOf(input({ routes: ['epoch'], epochLock: broken }))).toEqual({});
   });
 });

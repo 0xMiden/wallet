@@ -212,6 +212,10 @@ const mockEpochState: MockEpochState = {
   poll: jest.fn(),
   reset: jest.fn()
 };
+// The relay fee estimate of the Epoch route is not in this suite: no lock settings, so no read of the allocator.
+jest.mock('./useEpochLockConfig', () => ({
+  useEpochLockConfig: () => ({ config: undefined, pendingRoutes: [] })
+}));
 jest.mock('lib/epoch', () => ({
   MIDEN_DESTINATION_CHAIN_ID: 1,
   evmToMidenMinTokenOut:

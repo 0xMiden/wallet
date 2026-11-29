@@ -45,6 +45,10 @@ afterEach(() => restoreTrackingLookup());
 jest.mock('./EpochWithdrawalGate', () => ({
   EpochWithdrawalGate: ({ children }: { children: React.ReactNode }) => children
 }));
+// The relay fee estimate of the Epoch route is not in this suite: no lock settings, so no read of the allocator.
+jest.mock('./useEpochLockConfig', () => ({
+  useEpochLockConfig: () => ({ config: undefined, pendingRoutes: [] })
+}));
 
 // The suite's document unless a case sets another before it renders, or publishes one mid-flow.
 let mockBridgeSnapshot: BridgeConfigSnapshot | undefined;

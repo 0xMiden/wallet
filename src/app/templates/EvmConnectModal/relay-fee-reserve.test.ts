@@ -1,12 +1,17 @@
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayRefusedError } from 'lib/evm-relay/errors';
-import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
+import type { RelayReviewedFee } from 'lib/evm-relay/guards';
+import { type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
 import { FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE } from 'lib/evm-relay/testing';
 
 import {
+  arrivalFeesFor,
+  arrivalFeeUnits,
   estimatedReservePerRelay,
   feeReserveFieldOf,
+  PREPARED_FEE_MIN_SECONDS,
+  type RelayArrivalFees,
   RELAY_ESTIMATE_MARGIN,
   RELAY_FEE_RESERVE_OFF,
   type RelayEstimateState,
@@ -19,13 +24,15 @@ import {
   relayBridgeUnitsOrNull,
   relayCountOf,
   relayFeeHooks,
+  type RelayFeeRefusal,
   RelayFeeRefusedError,
   relayFeeRefusalOf,
   type RelayFeeReserve,
   type RelayFeeTexts,
   relayGasModeOf,
   relayReservesOf,
-  relayReserveUnavailableOf
+  relayReserveUnavailableOf,
+  type ReservedDeposit
 } from './relay-fee-reserve';
 
 const SOURCE: RelaySource = { accountPublicKey: 'mtst1account', address: RELAY_ADDRESS };
@@ -44,6 +51,11 @@ const checkedQuote = (fee: bigint): RelayCheckedQuote => ({
   ...QUOTE_PROOF,
   tokenValue: USDC_VALUE
 });
+
+// The signed fee of the one relay that is still to send, as the exact fees of a deposit give it.
+const PREPARED: RelayReviewedFee = { token: USDC, amount: 30_000n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+const DEPOSIT: ReservedDeposit = { id: 'deposit-1', feeReserveBaseUnits: '100000' };
+const ARRIVAL: RelayArrivalFees = { depositId: 'deposit-1', route: 'epoch', paidUnits: 20_000n, fee: PREPARED };
 
 describe('relayGasModeOf', () => {
   it('prefers the arrival read, then the flow, then sponsor, and is sponsor for an external wallet', () => {
@@ -102,6 +114,30 @@ describe('relayFeeReserveOf: the reserve of one relay of each route', () => {
   });
 });
 
+describe('arrivalFeesFor', () => {
+  it('gives nothing with no deposit or no arrival', () => {
+    expect(arrivalFeesFor(null, ARRIVAL)).toBeUndefined();
+    expect(arrivalFeesFor(DEPOSIT, null)).toBeUndefined();
+    expect(arrivalFeesFor(DEPOSIT, undefined)).toBeUndefined();
+  });
+
+  it('gives nothing for a deposit with no id or with another id', () => {
+    expect(arrivalFeesFor({ feeReserveBaseUnits: '100000' }, ARRIVAL)).toBeUndefined();
+    expect(arrivalFeesFor({ ...DEPOSIT, id: 'deposit-2' }, ARRIVAL)).toBeUndefined();
+  });
+
+  it('gives the arrival itself for the deposit that it is for', () => {
+    expect(arrivalFeesFor(DEPOSIT, ARRIVAL)).toBe(ARRIVAL);
+  });
+});
+
+describe('arrivalFeeUnits', () => {
+  it('is the fee paid already and the fee to pay', () => {
+    expect(arrivalFeeUnits(ARRIVAL)).toBe(50_000n);
+    expect(arrivalFeeUnits({ paidUnits: 0n, fee: PREPARED })).toBe(30_000n);
+  });
+});
+
 describe('relayReservesOf', () => {
   const ready: RelayFeeReserve = { status: 'ready', perRelay: { agglayer: 20_000n, epoch: 50_000n, usdcx: 50_000n } };
   const unknownPerRelay = { agglayer: 0n, epoch: 0n, usdcx: 0n };
@@ -134,6 +170,36 @@ describe('relayReservesOf', () => {
     });
     expect(relayReservesOf(ready, USDC, {}).agglayer).toBe(0n);
     expect(recordedFeeReserveOf({})).toBe(0n);
+  });
+
+  it('uses the exact fees of the arrival for its route, and the recorded reserve for the other routes', () => {
+    expect(relayReservesOf(ready, USDC, DEPOSIT, ARRIVAL)).toEqual({
+      agglayer: 100_000n,
+      epoch: 50_000n,
+      usdcx: 100_000n
+    });
+    expect(relayReservesOf(ready, USDC, DEPOSIT, { ...ARRIVAL, route: 'agglayer', paidUnits: 0n })).toEqual({
+      agglayer: 30_000n,
+      epoch: 100_000n,
+      usdcx: 100_000n
+    });
+  });
+
+  it('keeps the recorded reserve when the arrival is for another deposit', () => {
+    const recorded = { agglayer: 100_000n, epoch: 100_000n, usdcx: 100_000n };
+    expect(relayReservesOf(ready, USDC, DEPOSIT, { ...ARRIVAL, depositId: 'deposit-2' })).toEqual(recorded);
+    expect(relayReservesOf(ready, USDC, { feeReserveBaseUnits: '100000' }, ARRIVAL)).toEqual(recorded);
+  });
+
+  it('does not read the arrival with no pending deposit', () => {
+    expect(relayReservesOf(ready, USDC, null, ARRIVAL)).toEqual(relayReservesOf(ready, USDC, null));
+    expect(relayReservesOf(RELAY_FEE_RESERVE_OFF, USDC, null, ARRIVAL)).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
+  });
+
+  it('gives the same reserves with no arrival as the three-argument form', () => {
+    expect(relayReservesOf(ready, USDC, DEPOSIT)).toEqual({ agglayer: 100_000n, epoch: 100_000n, usdcx: 100_000n });
+    expect(relayReservesOf(ready, USDC, DEPOSIT, null)).toEqual(relayReservesOf(ready, USDC, DEPOSIT));
+    expect(relayReservesOf(ready, USDC, null, null)).toEqual(relayReservesOf(ready, USDC, null));
   });
 
   it('reads the reserve as unavailable on the amount step only', () => {
@@ -259,5 +325,117 @@ describe('relayFeeHooks', () => {
 
     await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'token-not-accepted' });
     expect(quote).not.toHaveBeenCalled();
+  });
+
+  it('takes the reserve path when the prepared fee is undefined', async () => {
+    const { feeFor } = hooks(jest.fn().mockResolvedValue(checkedQuote(50_001n)), { prepared: undefined });
+
+    await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'above-reserve' });
+  });
+
+  describe('with a prepared fee', () => {
+    // `validUntil` is in seconds and `now` is in milliseconds. At this time the quote is valid for exactly
+    // `PREPARED_FEE_MIN_SECONDS` more.
+    const BOUNDARY_MS = (QUOTE_PROOF.validUntil - PREPARED_FEE_MIN_SECONDS) * 1000;
+    const prepared = (quote: jest.Mock, nowMs: number, overrides: Partial<Parameters<typeof relayFeeHooks>[0]> = {}) =>
+      hooks(quote, { prepared: PREPARED, now: () => nowMs, ...overrides });
+
+    it('pays the prepared fee itself while its quote is valid for more than the minimum, with no quote', async () => {
+      const quote = jest.fn();
+      const { feeFor } = prepared(quote, BOUNDARY_MS - 1);
+
+      await expect(feeFor?.([CALL])).resolves.toBe(PREPARED);
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, bigint]>([
+      ['equal to', 30_000n],
+      ['below', 20_000n]
+    ])('asks for a new quote at the minimum, and takes a fee %s the prepared fee', async (_name, fee) => {
+      const quote = jest.fn().mockResolvedValue(checkedQuote(fee));
+      const { feeFor } = prepared(quote, BOUNDARY_MS);
+
+      const paid = await feeFor?.([CALL]);
+      expect(paid).toEqual(relayQuoteFee(checkedQuote(fee)));
+      expect(paid).not.toBe(PREPARED);
+      expect(quote).toHaveBeenCalledTimes(1);
+      expect(quote).toHaveBeenCalledWith(SOURCE, 8453, [CALL], { address: USDC, decimals: 6 });
+    });
+
+    it('asks for a new quote when the prepared quote is past its time', async () => {
+      const quote = jest.fn().mockResolvedValue(checkedQuote(30_000n));
+      const { feeFor } = prepared(quote, QUOTE_PROOF.validUntil * 1000 + 1);
+
+      await expect(feeFor?.([CALL])).resolves.toEqual(relayQuoteFee(checkedQuote(30_000n)));
+      expect(quote).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a new fee above the prepared fee before anything is signed', async () => {
+      const { feeFor } = prepared(jest.fn().mockResolvedValue(checkedQuote(30_001n)), BOUNDARY_MS);
+
+      const refusal = feeFor?.([CALL]);
+      await expect(refusal).rejects.toBeInstanceOf(RelayFeeRefusedError);
+      await expect(refusal).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
+    });
+
+    it('refuses a second send after the prepared fee', async () => {
+      const quote = jest.fn();
+      const { feeFor } = prepared(quote, BOUNDARY_MS - 1);
+
+      await expect(feeFor?.([CALL])).resolves.toBe(PREPARED);
+      await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it('refuses a second send after a new quote', async () => {
+      const quote = jest.fn().mockResolvedValue(checkedQuote(20_000n));
+      const { feeFor } = prepared(quote, BOUNDARY_MS);
+
+      await feeFor?.([CALL]);
+      await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
+      expect(quote).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, Error, RelayFeeRefusal, string]>([
+      ['fee-not-accepted', new RelayRefusedError('fee-not-accepted'), 'above-reserve', 'above the review'],
+      ['fee-price-unavailable', new RelayRefusedError('fee-price-unavailable'), 'price-unavailable', 'no price'],
+      ['no-fee', new RelayRefusedError('no-fee'), 'token-not-accepted', 'not this token'],
+      [
+        'fee_token_not_accepted',
+        new RelayApiError('fee_token_not_accepted', 400, 'no'),
+        'token-not-accepted',
+        'not this token'
+      ]
+    ])('gives a relay refusal %s of the new quote its fee refusal', async (_name, cause, refusal, message) => {
+      const { feeFor } = prepared(jest.fn().mockRejectedValue(cause), BOUNDARY_MS);
+
+      await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal, message, cause });
+    });
+
+    it('passes every other error of the new quote as it is', async () => {
+      const error = new RelayApiError('simulation_failed', 409, 'the calls revert');
+      const { feeFor } = prepared(jest.fn().mockRejectedValue(error), BOUNDARY_MS);
+
+      await expect(feeFor?.([CALL])).rejects.toBe(error);
+    });
+
+    it('gives no hook in sponsor mode', () => {
+      expect(prepared(jest.fn(), BOUNDARY_MS - 1, { gasMode: 'sponsor' })).toEqual({});
+      expect(hooks(jest.fn(), { gasMode: 'sponsor', prepared: undefined })).toEqual({});
+    });
+
+    it.each<[string, string | undefined]>([
+      ['no address', undefined],
+      ['text that is not an address', 'usdc']
+    ])('does not use the prepared fee for a fee token with %s', async (_name, address) => {
+      const quote = jest.fn();
+      const { feeFor } = prepared(quote, BOUNDARY_MS - 1, { feeToken: { address, decimals: 6 } });
+
+      await expect(feeFor?.([CALL])).rejects.toMatchObject({
+        refusal: 'token-not-accepted',
+        message: 'not this token'
+      });
+      expect(quote).not.toHaveBeenCalled();
+    });
   });
 });
