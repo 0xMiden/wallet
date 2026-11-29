@@ -150,4 +150,21 @@ describe('command-ai client', () => {
       answers: ['performance']
     });
   });
+
+  it('asks a Worker from before performance answers again without the flag', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+      })
+      .mockResolvedValueOnce({ status: 200, ok: true, text: async () => '{"output":{"op":"cancel"}}' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const request = { redactedText: 'cancel', helpContext: null, endpoint: 'http://127.0.0.1:8787' } as const;
+
+    await expect(compileCommandPrompt(request)).resolves.toEqual({ op: 'cancel' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ redactedText: 'cancel', helpContext: null });
+  });
 });
