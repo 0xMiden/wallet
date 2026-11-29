@@ -18,6 +18,7 @@ import {
   selectCards,
   selectorPick,
   SELECT_SCHEMA,
+  actsAloneCards,
   takeBackCards
 } from './help';
 import {
@@ -760,7 +761,9 @@ async function handleCompile(
     // The router sent "cancel my last payment" to cancel and "my money back from <CONTACT_1>" to a send of
     // everything. Only such an action is replaced; a help pick of its own stays.
     const routed = isRecord(output.result) ? output.result : output;
-    const takeBack = TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined;
+    const takeBack =
+      (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
+      (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
     let picked: Record<string, unknown> = takeBack ? { result: { op: 'help', cards: takeBack } } : output;
     let selector: HelpTrace['selector'];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
@@ -775,7 +778,8 @@ async function handleCompile(
         name: 'bread_help_select',
         schema: SELECT_SCHEMA,
         maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS
+        timeoutMs: SELECT_TIMEOUT_MS,
+        effort: 'medium'
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';

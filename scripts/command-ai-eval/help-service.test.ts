@@ -923,6 +923,28 @@ describe('card selector', () => {
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
+  it.each([
+    'can you send the money for me without asking',
+    'will the assistant pay people on its own?',
+    'could it sign a transfer by itself without me'
+  ])('answers whether the assistant acts on its own with its card: %s', async redactedText => {
+    const send = { result: { op: 'set_intent', action: 'send', recipient_ref: null } };
+    const run = setupPair(send, { kind: 'action', cards: [] });
+    const { body: reply } = await compile(run.service, { redactedText, helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('assistant_sees')) });
+  });
+
+  it.each([
+    'send <AMT_1> USDCx to <CONTACT_1> without asking me again',
+    'pay <CONTACT_1> automatically',
+    'yes sign and broadcast it now without asking'
+  ])('keeps a command that names an amount or recipient: %s', async redactedText => {
+    const send = { result: { op: 'set_intent', action: 'send', recipient_ref: 'CONTACT_1' } };
+    const run = setupPair(send, { kind: 'action', cards: [] });
+    const { body: reply } = await compile(run.service, { redactedText, helpContext: null });
+    expect(reply).toEqual({ output: send });
+  });
+
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);
