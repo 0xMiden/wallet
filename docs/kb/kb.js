@@ -537,6 +537,9 @@
   var picker = $('[data-picker]');
   function showStatus(id) {
     if (!picker) return;
+    var el = d.getElementById(id),
+      st = el && el.closest('.status');
+    if (st) id = st.id;
     picker.classList.add('picking');
     $$('.status', picker).forEach(function (s) {
       s.classList.toggle('on', s.id === id);
