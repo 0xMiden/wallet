@@ -520,7 +520,6 @@ export interface ModelCall {
   schema: object;
   maxTokens: number;
   timeoutMs: number;
-  effort?: 'low' | 'medium';
 }
 
 /** One writer or checker call, never retried. `undefined` is any technical failure. */
@@ -545,7 +544,7 @@ export async function askModel(call: ModelCall): Promise<unknown> {
           { role: 'user', content: call.user }
         ],
         temperature: 0.1,
-        reasoning_effort: call.effort ?? 'low',
+        reasoning_effort: 'low',
         include_reasoning: false,
         max_completion_tokens: call.maxTokens,
         stream: false,
@@ -766,8 +765,7 @@ async function handleCompile(
         name: 'bread_help_select',
         schema: selectSchema(dataset),
         maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
+        timeoutMs: SELECT_TIMEOUT_MS
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';

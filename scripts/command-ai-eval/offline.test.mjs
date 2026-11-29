@@ -798,7 +798,11 @@ test('sends redacted selection questions and takes the served card from the trac
       unknownIds: ['made_up_card'],
       selector: 'action',
       checked: null,
-      promptTokens: 3301
+      promptTokens: 3301,
+      calls: [
+        { name: 'bread_command_intent', promptTokens: 3301 },
+        { name: 'bread_help_select', promptTokens: 0 }
+      ]
     },
     {
       op: 'explain',
@@ -806,7 +810,11 @@ test('sends redacted selection questions and takes the served card from the trac
       unknownIds: ['made_up_card'],
       selector: 'action',
       checked: null,
-      promptTokens: 3302
+      promptTokens: 3302,
+      calls: [
+        { name: 'bread_command_intent', promptTokens: 3302 },
+        { name: 'bread_help_select', promptTokens: 0 }
+      ]
     }
   ]);
 });

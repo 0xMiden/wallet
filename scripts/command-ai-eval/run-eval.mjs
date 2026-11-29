@@ -357,6 +357,10 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       data = JSON.parse(body);
     } catch {}
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
+    (seen.calls ??= []).push({
+      name: JSON.parse(String(init.body)).response_format?.json_schema?.name ?? null,
+      promptTokens
+    });
     if (requested === model) {
       // The router and the card selector share the model; the bar is on the larger prompt.
       seen.promptTokens = Math.max(seen.promptTokens ?? 0, promptTokens);
@@ -468,6 +472,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
             ...(await response.json()),
             trace: seen.trace,
             promptTokens: seen.promptTokens ?? 0,
+            calls: seen.calls ?? [],
             waitedMs,
             rejectedShape: seen.rejectedShape
           };
@@ -532,7 +537,8 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           unknownIds: reply.trace?.unknownIds ?? [],
           selector: reply.trace?.selector ?? null,
           checked: reply.trace?.checked ?? null,
-          promptTokens: reply.promptTokens
+          promptTokens: reply.promptTokens,
+          calls: reply.calls
         });
       } catch (error) {
         if (error?.quotaStop) throw error;
