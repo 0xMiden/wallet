@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { runMainnetNearForward } from '../playwright/e2e/helpers/mainnet-near-runtime';
 import type { MainnetNearCheckpoint } from '../playwright/e2e/helpers/mainnet-near-checkpoint';
 import { nativeNearNoFeeFixture } from './helpers/mainnet-near-fixture';
 
@@ -66,7 +67,6 @@ jest.mock('../playwright/e2e/helpers/mainnet-miden-request', () => ({}));
 jest.mock('../playwright/e2e/helpers/mainnet-miden-indexer', () => ({}));
 jest.mock('../playwright/e2e/helpers/swap', () => ({}));
 jest.mock('../playwright/e2e/ios/helpers/wc-counterparty', () => ({}));
-import { runMainnetNearForward } from '../playwright/e2e/helpers/mainnet-near-runtime';
 
 const start = Date.parse('2026-11-28T05:47:35.000Z');
 const quote = (minAmountOut: string) => ({

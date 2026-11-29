@@ -529,42 +529,59 @@ export async function runMainnetNearForward(
   const blocker = await plantQueueBlocker(wallet.page);
   // Receive cannot start from Miden, so the wet quote is requested here with the fetcher that carries the
   // extension origin, and the principal is then paid to its deposit address by the normal Send flow.
-  const quote = await requestOneClickQuote(
-    setup.config,
-    {
-      originAsset: native,
-      destinationAsset: evm,
-      amount: state.principal,
-      refundTo: state.account,
-      recipient: state.evm.account,
-      deadline: new Date(Date.now() + 300_000).toISOString(),
-      slippageTolerance: 100
-    },
-    false,
-    createMainnetOneClickOriginFetcher(state.serviceUrl, wallet.extensionId)
-  );
-  const requestDeadline = quote.quoteRequest.deadline;
-  if (
-    !requestDeadline ||
-    !quote.quote.depositAddress ||
-    quote.quote.depositMemo !== undefined ||
-    quote.quote.refundFee === undefined
-  )
-    throw new Error('Native NEAR requires an exact simple deposit with original expiry and bounded refund');
-  assertOneClickQuoteBinding(
-    {
-      originAsset: native,
-      destinationAsset: evm,
-      amount: state.principal,
-      refundTo: state.account,
-      recipient: state.evm.account,
-      deadline: requestDeadline,
-      slippageTolerance: 100
-    },
-    quote,
-    false,
-    setup.config
-  );
+  const requestForwardQuote = async () => {
+    const candidate = await requestOneClickQuote(
+      setup.config,
+      {
+        originAsset: native,
+        destinationAsset: evm,
+        amount: state.principal,
+        refundTo: state.account,
+        recipient: state.evm.account,
+        deadline: new Date(Date.now() + 300_000).toISOString(),
+        slippageTolerance: 100
+      },
+      false,
+      createMainnetOneClickOriginFetcher(state.serviceUrl, wallet.extensionId)
+    );
+    const candidateDeadline = candidate.quoteRequest.deadline;
+    if (
+      !candidateDeadline ||
+      !candidate.quote.depositAddress ||
+      candidate.quote.depositMemo !== undefined ||
+      candidate.quote.refundFee === undefined
+    )
+      throw new Error('Native NEAR requires an exact simple deposit with original expiry and bounded refund');
+    assertOneClickQuoteBinding(
+      {
+        originAsset: native,
+        destinationAsset: evm,
+        amount: state.principal,
+        refundTo: state.account,
+        recipient: state.evm.account,
+        deadline: candidateDeadline,
+        slippageTolerance: 100
+      },
+      candidate,
+      false,
+      setup.config
+    );
+    return { quote: candidate, requestDeadline: candidateDeadline };
+  };
+  // A fresh quote often sits a unit below the one prepare saw, so it is re-requested against the unchanged floor
+  // while the 600 s authority still leaves room for review, arm and the 240 s acknowledgement wait.
+  const lastRequest = Date.parse(state.pricedAt) + 360_000;
+  let { quote, requestDeadline } = await requestForwardQuote();
+  while (BigInt(quote.quote.minAmountOut) < BigInt(state.forwardMinimum)) {
+    if (Date.now() + 20_000 > lastRequest) {
+      // Nothing was saved, armed or sent, so the next run starts fresh instead of waiting on a hand-written pin.
+      state.phase = 'unspent';
+      await persist();
+      throw new Error('Native NEAR forward quote stayed below the prepared floor; nothing was sent');
+    }
+    await delay(20_000);
+    ({ quote, requestDeadline } = await requestForwardQuote());
+  }
   const deadline = assertOneClickFundingDeadline(requestDeadline, quote.quote.deadline);
   if (usesMainnetNearSignedEconomics(setup.config)) {
     const nativePrice = BigInt(state.native.usdMicros);
