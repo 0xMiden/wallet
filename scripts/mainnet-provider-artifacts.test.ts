@@ -7,9 +7,10 @@ import {
   swapStepAttempted,
   knownUnspentEpochPreAuthorization,
   knownUnspentNearPreAuthorization,
-  knownUnspentNearPreflight
+  knownUnspentNearPreflight,
+  github,
+  provenUnspentNearPreSend
 } from './mainnet-swap-artifacts.mjs';
-import * as swapArtifacts from './mainnet-swap-artifacts.mjs';
 
 const baseline = 42966766471;
 const runs = [{ id: baseline + 2 }, { id: baseline + 1 }, { id: baseline }];
@@ -946,7 +947,7 @@ describe('NEAR stop before anything was sent', () => {
     now: number,
     listArtifacts: () => Promise<Listing>
   ) => Promise<boolean>;
-  const decide = Reflect.get(swapArtifacts, 'provenUnspentNearPreSend') as Decide;
+  const decide = provenUnspentNearPreSend as Decide;
   const id = 46200000000;
   const now = Date.parse('2026-12-01T06:30:00Z');
   type State = ReturnType<typeof nativeNearNoFeeFixture> & Record<string, unknown>;
@@ -1251,9 +1252,7 @@ describe('GitHub server time', () => {
     headers: new Headers(date ? { date } : {}),
     json: () => Promise.resolve({ id: 1 })
   });
-  type Read = (path: string, options: object) => Promise<unknown>;
-  const read = (fetchImpl: jest.Mock) =>
-    (Reflect.get(swapArtifacts, 'github') as Read)('actions/runs/1', { fetchImpl, withDate: true });
+  const read = (fetchImpl: jest.Mock) => github('actions/runs/1', { fetchImpl, withDate: true });
   it('returns the body with the Date header of the response', async () => {
     await expect(read(jest.fn().mockResolvedValue(respond('Tue, 01 Dec 2026 06:30:00 GMT')))).resolves.toEqual({
       body: { id: 1 },

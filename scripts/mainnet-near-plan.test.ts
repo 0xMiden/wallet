@@ -1,12 +1,12 @@
 /** @jest-environment node */
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from '../src/lib/one-click/types';
 import {
+  preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
   type MainnetNearPlanningFacts
 } from '../playwright/e2e/helpers/mainnet-near-plan';
 import { usesMainnetNearSignedEconomics } from '../playwright/e2e/helpers/mainnet-near-plan';
-import * as nearPlan from '../playwright/e2e/helpers/mainnet-near-plan';
 import { nativeNearFixture } from './helpers/mainnet-near-fixture';
 import type { MainnetEvmHolding } from '../playwright/e2e/helpers/mainnet-one-click-evm';
 jest.mock('@miden-sdk/miden-sdk', () => ({
@@ -268,8 +268,7 @@ it('does not authorize negative balance or fee facts', () => {
 });
 
 describe('EVM nonce read at prepare', () => {
-  const preparedNonce = (count: (blockTag: 'latest' | 'pending') => Promise<number>) =>
-    Reflect.apply(Reflect.get(nearPlan, 'preparedMainnetNearNonce') as typeof count, undefined, [count]);
+  const preparedNonce = preparedMainnetNearNonce;
   it('records the latest nonce when nothing is pending', async () => {
     const count = jest.fn(async () => 112);
     await expect(preparedNonce(count)).resolves.toBe(112);
