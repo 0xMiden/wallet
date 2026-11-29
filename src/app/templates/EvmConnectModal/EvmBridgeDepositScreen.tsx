@@ -52,10 +52,11 @@ import {
   type PendingRelayDeposit,
   readPendingRelayDeposits,
   removePendingRelayDeposit,
-  savePendingRelayDeposit
+  savePendingRelayDeposit,
+  setPendingRelayDepositApproval
 } from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee } from 'lib/evm-relay/provider';
-import { buildRelayProvider, type RelaySource } from 'lib/evm-relay/source';
+import { buildRelayProvider, buildRelaySubmitter, type RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import { type DepositArrival, useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
@@ -439,10 +440,20 @@ function startUnderWay(
 }
 
 /**
- * The reads and the relay of the pricing of a pending deposit (`priceRelayArrival`), for the relay address `source`
- * and the source token. The relay sends through the relay provider with the reviewed fee, and waits for the batch.
+ * The reads, the relay and the record writes of the pricing of the pending deposit `deposit` (`priceRelayArrival`),
+ * for the relay address `source` and the source token.
+ * - The relay sends through the relay provider with the reviewed fee, and waits for the batch. It sends nothing after
+ *   the screen closed (`open` is false): the pricing of a closed screen must not pay a fee.
+ * - A stored approval relay is followed through the relay submitter.
+ * - The approval relay is stored on the record of the deposit, which keeps it after the screen closes.
  */
-function relayArrivalEffects(source: RelaySource, chainId: number, token: string | undefined): RelayArrivalEffects {
+function relayArrivalEffects(
+  source: RelaySource,
+  chainId: number,
+  token: string | undefined,
+  deposit: Pick<PendingRelayDeposit, 'accountPublicKey' | 'id'>,
+  open: () => boolean
+): RelayArrivalEffects {
   const sourceToken = (): `0x${string}` => {
     if (token === undefined || !isAddress(token)) throw walletRaised(new Error('The deposit has no source token.'));
     return token;
@@ -455,9 +466,14 @@ function relayArrivalEffects(source: RelaySource, chainId: number, token: string
         : readErc20Balance(source.address, address, chainId);
     },
     readAllowance: spender => readEvmErc20Allowance(sourceToken(), source.address, spender, chainId),
-    relay: async (calls, fee) => {
-      await buildRelayProvider(source, chainId, { fee }).sendCalls(calls);
-    }
+    relay: async (calls, fee, onJob) => {
+      if (!open()) throw walletRaised(new Error('The deposit screen closed before the approval was sent.'));
+      await buildRelayProvider(source, chainId, { fee, onJob }).sendCalls(calls);
+    },
+    resumeApproval: async job => {
+      await buildRelaySubmitter(source, chainId).resume(job);
+    },
+    saveApproval: approval => setPendingRelayDepositApproval(deposit.accountPublicKey, deposit.id, approval)
   };
 }
 
@@ -3653,9 +3669,20 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     [handleConfirm, onExit, t]
   );
 
+  // False after the screen closed. The pricing of a pending deposit continues after that, and must then send nothing.
+  const screenOpen = useRef(true);
+  useEffect(() => {
+    screenOpen.current = true;
+    return () => {
+      screenOpen.current = false;
+    };
+  }, []);
+
   // The exact relay fees of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
-  // The Epoch route can send its approval here, as its own relay, before the row exists. A failure shows on the
-  // address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
+  // The Epoch route can send its approval here, as its own relay, before the row exists. That relay is stored on the
+  // record of the deposit, so a screen that opens the deposit again follows it and sends no second approval. A
+  // failure shows on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start
+  // continues from `idle`.
   const priceArrival = useCallback(
     async (deposit: PendingRelayDeposit, source: RelaySource) => {
       try {
@@ -3670,7 +3697,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           epochLock: epochLock.config,
           knownCompact: COMPACT_ADDRESS[sourceChainId],
           texts: relayFeeTexts,
-          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
+          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress, deposit, () => screenOpen.current)
         });
         setArrivalPricing({ depositId: deposit.id, fees });
       } catch (err) {

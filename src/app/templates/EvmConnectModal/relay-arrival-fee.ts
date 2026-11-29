@@ -19,6 +19,12 @@
  *   the balance and gets the quote of the deposit call alone. For the native coin it reads no allowance.
  * - Circle (`usdcx`): no exact fees. The deposit keeps the reserve of the review.
  *
+ * The approval relay pays its fee before the deposit starts, and the screen that sent it can close in that time. So
+ * the relay is stored on the pending deposit record (`PendingRelayApproval`) before its POST. A later pricing of the
+ * same deposit follows the stored relay to its end and takes its fee as paid. It sends no second approval. A stored
+ * relay that did not execute (reverted, expired, never submitted) is removed from the record, and the pricing then
+ * continues as for a new deposit.
+ *
  * Every fee of the deposit must fit in the reserve of the review. A fee above it is a `RelayFeeRefusedError`
  * (`above-reserve`): the user then never receives less than the review showed.
  *
@@ -31,12 +37,19 @@ import type { Address } from 'viem';
 import { midenAddrToEvmAddr } from 'lib/agglayer';
 import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
+import {
+  RelayExpiredError,
+  RelayNotSubmittedError,
+  RelayRevertedError,
+  RelayStillPendingError,
+  RelayUnknownOutcomeError
+} from 'lib/evm-relay/errors';
 import type { RelayReviewedFee } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
-import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
+import type { PendingRelayApproval, PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
 import { quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
-import type { RelayGasMode } from 'lib/evm-relay/types';
+import type { RelayGasMode, RelayJobRef } from 'lib/evm-relay/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 
 import type { RelayRoute } from './relay-deposit-record';
@@ -58,14 +71,25 @@ export interface RelayArrivalEffects {
   readBalance(): Promise<bigint>;
   /** The allowance that the relay address gives to `spender` for the source token. Not called for the native coin. */
   readAllowance(spender: Address): Promise<bigint>;
-  /** Relays the calls as ONE batch that pays this reviewed fee. It resolves when the batch is mined. */
-  relay(calls: BatchCall[], fee: RelayReviewedFee): Promise<void>;
+  /**
+   * Relays the calls as ONE batch that pays this reviewed fee. It calls `onJob` with the relay job after the batch is
+   * signed and before the POST, and resolves when the batch is mined. It rejects with the relay error of a batch that
+   * was not sent or did not succeed.
+   */
+  relay(calls: BatchCall[], fee: RelayReviewedFee, onJob: (job: RelayJobRef) => Promise<void>): Promise<void>;
+  /**
+   * Follows a relay job that an earlier pricing stored, to its end. It resolves when the job succeeded, and rejects
+   * with the relay error of a job that did not.
+   */
+  resumeApproval(job: RelayJobRef): Promise<void>;
+  /** Stores the approval relay on the pending deposit record, or removes it (null). */
+  saveApproval(approval: PendingRelayApproval | null): Promise<void>;
   /** Tests replace the quote. */
   quote?: typeof quoteRelayFee;
 }
 
 export interface RelayArrivalFeeInput {
-  deposit: Pick<PendingRelayDeposit, 'id' | 'amountBaseUnits' | 'feeReserveBaseUnits'>;
+  deposit: Pick<PendingRelayDeposit, 'id' | 'amountBaseUnits' | 'feeReserveBaseUnits' | 'approval'>;
   route: RelayRoute;
   source: RelaySource;
   chainId: number;
@@ -188,9 +212,54 @@ async function priceAgglayer(
   return exactFeesOf(context, calls, 0n);
 }
 
+/** True for the error of a relay job that did not execute: the batch reverted, expired, or was never submitted. */
+function notExecuted(err: unknown): boolean {
+  return err instanceof RelayRevertedError || err instanceof RelayExpiredError || err instanceof RelayNotSubmittedError;
+}
+
+/** True for the error of a relay job whose end is not known yet: it can still execute. */
+function outcomeOpen(err: unknown): boolean {
+  return err instanceof RelayUnknownOutcomeError || err instanceof RelayStillPendingError;
+}
+
+/**
+ * The fee of the approval relay that an earlier pricing of this deposit stored, when that relay executed. 0 when the
+ * record has none, and when the stored relay did not execute: it is then removed from the record. A relay whose end
+ * is not known rejects with its relay error, and the record keeps it for the next pricing.
+ */
+async function storedApprovalFee(context: ArrivalContext): Promise<bigint> {
+  const { deposit, effects } = context.input;
+  const { approval } = deposit;
+  if (approval === undefined) return 0n;
+  try {
+    await effects.resumeApproval(approval.job);
+  } catch (err) {
+    if (!notExecuted(err)) throw err;
+    await effects.saveApproval(null);
+    return 0n;
+  }
+  return BigInt(approval.feeBaseUnits);
+}
+
+/**
+ * Relays the approval calls with the fee of `quote`, and stores the relay on the record before its POST. When the
+ * relay fails and its end is known, the stored relay is removed: its fee was not paid.
+ */
+async function relayApproval(context: ArrivalContext, calls: BatchCall[], quote: RelayCheckedQuote): Promise<void> {
+  const { effects } = context.input;
+  const fee = relayQuoteFee(quote);
+  try {
+    await effects.relay(calls, fee, job => effects.saveApproval({ feeBaseUnits: fee.amount.toString(), job }));
+  } catch (err) {
+    if (!outcomeOpen(err)) await effects.saveApproval(null);
+    throw err;
+  }
+}
+
 /**
  * Epoch: the approval of The Compact, when it is necessary, goes as its own relay before the deposit. Its fee must
- * fit in the reserve of one relay. The quote of the deposit is then for the deposit call alone.
+ * fit in the reserve of one relay. The quote of the deposit is then for the deposit call alone. An approval relay that
+ * an earlier pricing stored is followed in the place of a new one.
  */
 async function priceEpoch(
   context: ArrivalContext,
@@ -205,21 +274,19 @@ async function priceEpoch(
   }
   const depositCall = builtOrNull(() => compactDepositCalls(lock, address, provisional).at(-1));
   if (depositCall === null || depositCall === undefined) return null;
-  let paidByRelay = 0n;
-  if (!native) {
-    const allowance = await input.effects.readAllowance(lock.compact);
-    if (allowance < typed) {
-      const approval = erc20ApproveCall(address, { spender: lock.compact, value: typed });
-      // Some tokens refuse a change of an allowance that is not 0: set it to 0 first.
-      const approvalCalls =
-        allowance > 0n ? [erc20ApproveCall(address, { spender: lock.compact, value: 0n }), approval] : [approval];
-      const quote = await checkedQuoteOf(context, approvalCalls);
-      if (quote.fee * BigInt(relayCountOf(input.route, address)) > reserve) throw aboveReserve(input.texts);
-      await input.effects.relay(approvalCalls, relayQuoteFee(quote));
-      paidByRelay = quote.fee;
-    }
-  }
-  return exactFeesOf(context, [depositCall], paidByRelay);
+  if (native) return exactFeesOf(context, [depositCall], 0n);
+  const storedFee = await storedApprovalFee(context);
+  if (storedFee > 0n) return exactFeesOf(context, [depositCall], storedFee);
+  const allowance = await input.effects.readAllowance(lock.compact);
+  if (allowance >= typed) return exactFeesOf(context, [depositCall], 0n);
+  const approval = erc20ApproveCall(address, { spender: lock.compact, value: typed });
+  // Some tokens refuse a change of an allowance that is not 0: set it to 0 first.
+  const approvalCalls =
+    allowance > 0n ? [erc20ApproveCall(address, { spender: lock.compact, value: 0n }), approval] : [approval];
+  const quote = await checkedQuoteOf(context, approvalCalls);
+  if (quote.fee * BigInt(relayCountOf(input.route, address)) > reserve) throw aboveReserve(input.texts);
+  await relayApproval(context, approvalCalls, quote);
+  return exactFeesOf(context, [depositCall], quote.fee);
 }
 
 /**
