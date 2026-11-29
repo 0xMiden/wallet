@@ -3,6 +3,7 @@
 ## 1.18.4 (TBD)
 
 - [FIX][ci] Close a mainnet nightly NEAR leg that stopped before anything was sent (a crash, timeout, cancel, runner loss, preflight refusal or abort while requoting) as unspent on the next nightly, instead of refusing it until a hand-written pin lands: prepare now records the EVM nonce, and recovery closes the leg only when the stopped run is a first attempt on main with no forward-authorized or later NEAR artifact, its fresh-loop steps never passed the forward gate, the checkpoint holds no send authority or transaction field, the 600 s authority plus a 10 minute margin has passed on GitHub's clock (an hour after the job for unfinished steps), and the live nonce, every balance and any saved quote's provider status show nothing moved; anything missing, unreadable or different stays red as before, existing pins keep their own checks, and caps, budget, signing and recovery-return rules are unchanged.
+- [FIX][ci] Count a mainnet nightly NEAR leg as skipped instead of failed when its forward requote window ends with no quote at the prepared minimum and closes the authority as unspent before anything is sent, with the reason in the run notice and step summary, so the run stays green if everything else passed; every other NEAR failure, including any doubt about whether funds moved, still fails the run, and the minimum, caps, budget and signing rules are unchanged.
 
 ## 1.18.3 (2026-11-29)
 
