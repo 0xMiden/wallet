@@ -59,11 +59,17 @@ function readDrawn(el: HTMLElement): Drawn {
 
 // Never `visible`: the Home tab hides its whole pane through an ancestor, and a pane forced visible
 // would show through every other tab. Shown means inheriting.
-const show = (el: HTMLElement) => el.style.removeProperty('visibility');
+function show(el: HTMLElement) {
+  el.style.removeProperty('visibility');
+  el.style.removeProperty('content-visibility');
+}
 
+// `visibility` is inherited, so flipping it alone restyles the whole page mid-switch (a dropped frame
+// on a throttled CPU). `content-visibility: hidden` skips the page's styles until it is shown again.
 function hide(el: HTMLElement) {
   cancelSpring(el);
   el.style.visibility = 'hidden';
+  el.style.setProperty('content-visibility', 'hidden');
   for (const property of ['opacity', 'transform', 'pointer-events']) el.style.removeProperty(property);
 }
 
@@ -95,6 +101,7 @@ const Pane = memo(function Pane({ id, active, inert, node }: PaneProps) {
 const HomePanes: FC = () => {
   const { pathname } = useLocation();
   const rootRef = useRef<HTMLDivElement>(null);
+  const shieldRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
   const swapEnabled = isSwapEnabled();
   const pages = useMemo(() => buildPages(swapEnabled), [swapEnabled]);
@@ -138,14 +145,16 @@ const HomePanes: FC = () => {
   useLayoutEffect(() => {
     if (onHome) lastHomeIdxRef.current = activeIdx;
     const root = rootRef.current;
-    if (!root) return;
-    const panes = Array.from(root.children) as HTMLElement[];
+    const shield = shieldRef.current;
+    if (!root || !shield) return;
+    const panes = Array.from(root.querySelectorAll<HTMLElement>(':scope > [data-home-page]'));
     const placed = targetRef.current;
     if (placed && placed.pages === pages && placed.index === activeIdx) return;
     targetRef.current = { index: activeIdx, pages };
 
     const place = (target: number) => {
       runningRef.current = null;
+      shield.hidden = true;
       panes.forEach((el, i) => {
         hide(el);
         if (i === target) show(el);
@@ -221,7 +230,8 @@ const HomePanes: FC = () => {
     if (!el) return;
     show(el);
     // UIKit's rule during a transition: no tap lands on a page that is not there yet or still moving.
-    el.style.pointerEvents = 'none';
+    // A shield over the panes, not `pointer-events` on the page, which is inherited and restyles it.
+    shield.hidden = false;
     let keyframes: Keyframe[];
     let duration: number;
     if (lead === target) {
@@ -246,7 +256,7 @@ const HomePanes: FC = () => {
     const done = () => {
       if (runningRef.current !== sw) return;
       runningRef.current = null;
-      el.style.removeProperty('pointer-events');
+      shield.hidden = true;
     };
     const enter = playKeyframes(el, keyframes, duration, { opacity: null, transform: null });
     if (enter) {
@@ -261,7 +271,7 @@ const HomePanes: FC = () => {
     const root = rootRef.current;
     return () => {
       runningRef.current = null;
-      if (root) for (const el of Array.from(root.children)) cancelSpring(el);
+      if (root) for (const el of Array.from(root.querySelectorAll(':scope > [data-home-page]'))) cancelSpring(el);
       const hold = holdRef.current;
       holdRef.current = null;
       if (hold) {
@@ -282,6 +292,7 @@ const HomePanes: FC = () => {
           node={page.node}
         />
       ))}
+      <div ref={shieldRef} data-home-panes-shield className="absolute inset-0" hidden />
     </div>
   );
 };

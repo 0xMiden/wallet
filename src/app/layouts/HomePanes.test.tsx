@@ -164,6 +164,11 @@ const shown = () =>
   panes()
     .filter(el => el.style.visibility !== 'hidden')
     .map(el => el.getAttribute('data-home-page'));
+const contentHidden = () =>
+  panes()
+    .filter(el => el.style.getPropertyValue('content-visibility') === 'hidden')
+    .map(el => el.getAttribute('data-home-page'));
+const shield = () => document.querySelector<HTMLElement>('[data-home-panes-shield]')!;
 const notInert = () =>
   panes()
     .filter(el => !el.hasAttribute('inert'))
@@ -296,7 +301,9 @@ describe('HomePanes', () => {
     it('shows only the route pane at rest, and never forces a pane visible', () => {
       mount();
       expect(shown()).toEqual(['overview']);
+      expect(contentHidden()).toEqual(IDS.slice(1));
       expect(notInert()).toEqual(['overview']);
+      expect(shield().hidden).toBe(true);
       expectNoVisibleOverride();
     });
 
@@ -305,17 +312,21 @@ describe('HomePanes', () => {
       route(rerender, '/send');
       expect(pane('overview')).toHaveAttribute('inert');
       expect(notInert()).toEqual(['send']);
-      expect(pane('send').style.pointerEvents).toBe('none');
+      // Input is held off by the shield, not by an inherited property that restyles the whole pane.
+      expect(shield().hidden).toBe(false);
+      expect(pane('send').style.pointerEvents).toBe('');
       expect(shown()).toEqual(['overview', 'send']);
+      expect(contentHidden()).not.toContain('send');
       expectNoVisibleOverride();
 
       finish(lastOn('overview'));
       expect(pane('overview').style.visibility).toBe('hidden');
+      expect(contentHidden()).toContain('overview');
       expect(pane('overview').style.opacity).toBe('');
       expect(pane('overview').style.transform).toBe('');
 
       finish(lastOn('send'));
-      expect(pane('send').style.pointerEvents).toBe('');
+      expect(shield().hidden).toBe(true);
       expect(pane('send').style.opacity).toBe('');
       expect(shown()).toEqual(['send']);
       expectNoVisibleOverride();
@@ -431,6 +442,7 @@ describe('HomePanes', () => {
           expect(el.style.transform).toBe('');
           expect(el.style.pointerEvents).toBe('');
         }
+        expect(shield().hidden).toBe(true);
       } finally {
         Object.defineProperty(Element.prototype, 'animate', descriptor);
       }
