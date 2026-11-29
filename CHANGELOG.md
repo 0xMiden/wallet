@@ -2,6 +2,7 @@
 
 ## 1.18.3 (TBD)
 
+- [FIX][ci] Re-request the mainnet nightly's NEAR forward quote when a fresh one is below the floor its prepare step authorized, inside the same 600 s authority window, instead of stopping and leaving a checkpoint every later nightly refuses until it is pinned by hand; a forward that finds no quote at the floor closes its checkpoint as unspent before anything is armed or sent, so the next nightly starts fresh. The floor, loss budget and send authorization are unchanged.
 - [FIX][ios] Ask for Face ID, Touch ID or the passcode once when setting up a biometric wallet, instead of on two screens (#2417).
 - [FIX][ci] Recognize the mainnet nightly NEAR checkpoint of the scheduled 2026-11-28 run 46112750047, whose fresh 1Click quote failed checkpoint validation before it was saved and before any Send review, as unspent so recovery clears it instead of refusing it as an unresolved principal and failing every later nightly; digest-bound to that exact checkpoint, run and source, with the live Arbitrum nonce, balances and Miden inventory still verified at recovery, and nothing is quoted, signed or sent.
 - [FEAT][all] Record what each token cost when a mainnet payment completes on this device, and show its unrealized profit and loss on the token page, or say it is not known when the recorded payments do not explain the balance.
