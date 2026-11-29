@@ -743,11 +743,12 @@ describe('card selector', () => {
   const selectorReply = (output: unknown) =>
     Response.json({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }] });
 
-  function setupPair(routed: unknown, selected: Response | unknown) {
+  function setupPair(routed: unknown, selected: Response | unknown, checked: Response | unknown = { answers: true }) {
     const fetchMock = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(reply(routed))
-      .mockResolvedValueOnce(selected instanceof Response ? selected : selectorReply(selected));
+      .mockResolvedValueOnce(selected instanceof Response ? selected : selectorReply(selected))
+      .mockResolvedValueOnce(checked instanceof Response ? checked : selectorReply(checked));
     const traces: HelpTrace[] = [];
     const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
     return { fetchMock, traces, service };
@@ -831,6 +832,61 @@ describe('card selector', () => {
     ['patch_slots', 'what about <AMT_1>?', false]
   ])('checks %s for %j: %s', (op, text, expected) => {
     expect(needsSelection(op, text)).toBe(expected);
+  });
+
+  it('checks the exact answer text and says it does not know when it misses the question', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['notes_what'] } },
+      { kind: 'card', cards: ['notes_what'] },
+      { answers: false }
+    );
+    const { body: reply } = await compile(run.service, {
+      redactedText: 'can i add a message to a payment',
+      helpContext: null
+    });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', checked: 'refused' });
+    const check = body(run.fetchMock, 2);
+    expect(check.response_format.json_schema.name).toBe('bread_help_answers');
+    expect(JSON.parse(check.messages[1].content)).toEqual({
+      message: 'can i add a message to a payment',
+      previousHelpTopic: null,
+      ANSWER: card('notes_what').answer
+    });
+  });
+
+  it('says it cannot diagnose when a problem card misses the question', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['accept_stuck'] } },
+      { kind: 'card', cards: ['accept_stuck'] },
+      { answers: false }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'error 0x17 on accept', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
+  });
+
+  it.each([
+    ['passes', { answers: true }, 'answers'],
+    ['fails', new Response('{}', { status: 500 }), 'failed']
+  ])('serves the card when the check %s', async (_, checked, outcome) => {
+    const run = setupPair({ result: { op: 'help', cards: ['usdcx'] } }, { kind: 'card', cards: ['usdcx'] }, checked);
+    const { body: reply } = await compile(run.service, { redactedText: 'what is usdcx', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('usdcx')) });
+    expect(run.traces[0]).toMatchObject({ served: 'usdcx', checked: outcome });
+  });
+
+  it('never checks an urgent card', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['phrase_exposed'] } },
+      { kind: 'card', cards: ['phrase_exposed'] },
+      { answers: false }
+    );
+    const { body: reply } = await compile(run.service, {
+      redactedText: 'somone has my sead phrase',
+      helpContext: null
+    });
+    expect(reply).toEqual({ output: explainReply(card('phrase_exposed')) });
+    expect(run.fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {

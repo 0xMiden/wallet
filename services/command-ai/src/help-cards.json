@@ -2838,7 +2838,7 @@
     {
       "id": "pending_why",
       "pick": "why is something pending or waiting",
-      "use": "why something says pending or is still waiting, in general",
+      "use": "why something says pending or is still waiting, in general. Not: \"Not confirmed\": send_stuck_failed",
       "topic": "Pending",
       "kind": "explain",
       "mode": "write",
@@ -2993,7 +2993,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "my balance is zero, low or shows \"--\", or money or a token disappeared, for example after an update; where is my money",
+      "use": "my balance is zero, low or shows \"--\", or money or a token disappeared, for example after an update; where is my money. Not: hacked or someone has my phrase: phrase_exposed",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3412,7 +3412,7 @@
     {
       "id": "apps_connect",
       "pick": "connect sites or apps; safe; disconnect",
-      "use": "connecting Bread to a site, dApp or app: is it safe, disconnecting, a site says the connection failed. Not: connecting MetaMask, OKX or another outside wallet, or the connect wallet button: connect_outside_wallet",
+      "use": "connecting Bread to a site, dApp or app: is it safe, disconnecting, a site says the connection failed. Not: connecting MetaMask, OKX or another outside wallet, or a connect wallet button that does nothing: connect_outside_wallet",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",

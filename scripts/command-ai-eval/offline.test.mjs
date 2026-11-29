@@ -792,8 +792,22 @@ test('sends redacted selection questions and takes the served card from the trac
   );
   assert.equal(results[0].set, 'holdout');
   assert.deepEqual(results[0].runs, [
-    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], selector: 'action', promptTokens: 3301 },
-    { op: 'explain', served: 'not_covered', unknownIds: ['made_up_card'], selector: 'action', promptTokens: 3302 }
+    {
+      op: 'explain',
+      served: 'not_covered',
+      unknownIds: ['made_up_card'],
+      selector: 'action',
+      checked: null,
+      promptTokens: 3301
+    },
+    {
+      op: 'explain',
+      served: 'not_covered',
+      unknownIds: ['made_up_card'],
+      selector: 'action',
+      checked: null,
+      promptTokens: 3302
+    }
   ]);
 });
 

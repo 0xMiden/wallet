@@ -531,6 +531,7 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           served: reply.trace?.served ?? null,
           unknownIds: reply.trace?.unknownIds ?? [],
           selector: reply.trace?.selector ?? null,
+          checked: reply.trace?.checked ?? null,
           promptTokens: reply.promptTokens
         });
       } catch (error) {

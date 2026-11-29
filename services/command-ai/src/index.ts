@@ -5,6 +5,9 @@ import { keepsStaleId } from './follow-up';
 import helpCards from './help-cards.json';
 import {
   type HelpDataset,
+  ANSWERS_RULES,
+  ANSWERS_SCHEMA,
+  answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
   explainReply,
@@ -770,8 +773,35 @@ async function handleCompile(
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
       if (ids) picked = { result: { op: 'help', cards: ids } };
     }
-    const routedHelp = answerHelp(picked, redactedText, dataset);
-    const help = selector ? { ...routedHelp, trace: { ...routedHelp.trace, selector } } : routedHelp;
+    let help = answerHelp(picked, redactedText, dataset);
+    if (selector) help = { ...help, trace: { ...help.trace, selector } };
+    // The selector picks by card lines; this reads the exact text the user would get. A failed check serves the card.
+    const served = help.selected[0];
+    // An urgent card is never withheld: a borderline question about an emergency still gets its safety steps.
+    if (selector === 'card' && served && !served.urgent && help.trace.path === 'card') {
+      const verdict = await askModel({
+        fetchImpl,
+        apiKey,
+        model,
+        system: ANSWERS_RULES,
+        user: answersInput(redactedText, helpContext, served),
+        name: 'bread_help_answers',
+        schema: ANSWERS_SCHEMA,
+        maxTokens: 800,
+        timeoutMs: SELECT_TIMEOUT_MS
+      });
+      const answers = isRecord(verdict) && typeof verdict.answers === 'boolean' ? verdict.answers : undefined;
+      if (answers === false) {
+        const unknown = unknownCard(served, dataset);
+        help = {
+          output: explainReply(unknown),
+          trace: { ...help.trace, path: 'unknown', served: unknown.id, checked: 'refused' },
+          selected: [unknown]
+        };
+      } else {
+        help = { ...help, trace: { ...help.trace, checked: answers ? 'answers' : 'failed' } };
+      }
+    }
     // Writing spends another model's quota only: on the router's own, it would starve every command.
     const cards = [dataset.writing.writer, dataset.writing.checker].includes(model)
       ? []
@@ -835,6 +865,8 @@ export interface HelpTrace {
   unknownIds: string[];
   /** Whether the card selector ran, and what it said. */
   selector?: 'card' | 'action' | 'failed';
+  /** Whether the selector's card passed the answer check. */
+  checked?: 'answers' | 'refused' | 'failed';
   /** The card the user got: the first cited one for written text. */
   served: string | null;
   /** Set when the writer was eligible. `cards` are the cited ones when written, else the ones it was given. */
