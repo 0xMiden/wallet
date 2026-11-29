@@ -10479,6 +10479,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Portföy performansı",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$'ın performansı",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$'dan $end$'e",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Fiyatlardaki değişiklikler",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Kaydedilen değerdeki değişiklik",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Başlangıçtaki değer",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Son değer",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Eklenen para",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Gönderilen para",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Ödenen ücretler",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Yüksek",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Düşük",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Token bazında",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "fiyat $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Hiçbir para eklenmedi veya gönderilmedi; dolayısıyla tüm değişiklik fiyatlar tarafından gerçekleşti.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Henüz karşılaştırılacak bir şey yok.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Söz konusu dönemdeki portföy değeri",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$'dan $end$'e",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "USD fiyatı yok, hariç tutuldu: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Eksik fiyat geçmişi: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "Bu cihazdaki geçmiş $date$ tarihinde başlar",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Bazı önceki faaliyetler eksik olduğundan rakamlar doğru olmayabilir.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "Fiyat geçmişi yalnızca son bir yılı kapsar.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Fiyat geçmişi yüklenmediğinden, bu işlemde eklenen veya gönderilen parayı da içeren kayıtlı değerler kullanılır.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Bu tokenların USD fiyatı yoktur, bu nedenle bunun yerine tutarlar gösterilir.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Açık form",
     "englishSource": "Open form"
