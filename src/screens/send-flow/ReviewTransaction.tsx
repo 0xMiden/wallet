@@ -310,10 +310,17 @@ export const ReviewTransaction: React.FC = () => {
   const submissionAttemptRef = useRef(0);
   // The producer owns a pending insert even if its review becomes hidden.
   const rowAdmissionRef = useRef<RowAdmission>();
+  // A compact handoff that has navigated to progress keeps this review from bouncing back to
+  // `/send` on the admission-deletion render that lands before the location commit.
+  const compactHandoffRef = useRef<string>();
   const currentRowAdmission = useCallback(() => {
     const admission = rowAdmissionRef.current;
     return admission?.isScopeCurrent() ? admission : undefined;
   }, []);
+  const compactHandoffHeld = useCallback(
+    () => typeof compactKey === 'string' && compactHandoffRef.current === compactKey,
+    [compactKey]
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -830,13 +837,13 @@ export const ReviewTransaction: React.FC = () => {
   const handleBack = useCallback(() => {
     if (departedRef.current) return;
     const admission = currentRowAdmission();
-    if (!command && (admission?.abortable === false || getCompactAdmission())) return;
+    if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
     if (admission) admission.departure = 'back';
     submissionAttemptRef.current += 1;
     submissionAbort.current?.abort();
     submissionAbort.current = undefined;
     backToComposer();
-  }, [backToComposer, command, currentRowAdmission, getCompactAdmission]);
+  }, [backToComposer, command, currentRowAdmission, getCompactAdmission, compactHandoffHeld]);
   useMobileBackHandler(() => {
     if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
     handleBack();
@@ -897,6 +904,7 @@ export const ReviewTransaction: React.FC = () => {
       getCompactAdmission() !== compactAdmission
     )
       return;
+    compactHandoffRef.current = compactKey;
     clearSendDraft(reviewEntry);
     writeCompactSendAdmission(compactKey);
     navigate(
@@ -1484,6 +1492,7 @@ export const ReviewTransaction: React.FC = () => {
       submittingRef.current ||
       currentRowAdmission() ||
       getCompactAdmission() ||
+      compactHandoffHeld() ||
       bridgeBlocked ||
       tokenHeld ||
       epochQuoteUnavailable ||
@@ -1560,6 +1569,7 @@ export const ReviewTransaction: React.FC = () => {
     command,
     currentRowAdmission,
     getCompactAdmission,
+    compactHandoffHeld,
     sendAdmission,
     amountBaseUnits,
     assessSpendingLimit,
@@ -1688,6 +1698,7 @@ export const ReviewTransaction: React.FC = () => {
     // A parked admission already owns its row handoff, even if the token balance changed during lock.
     if (
       !compactAdmission &&
+      !compactHandoffHeld() &&
       (paramsInvalid ||
         bridgeParamsInvalid ||
         tokenInvalid ||
@@ -1786,6 +1797,7 @@ export const ReviewTransaction: React.FC = () => {
       epochQuoteUnavailable ||
       isSubmitting ||
       compactAdmission !== undefined ||
+      compactHandoffHeld() ||
       (command && sendAdmission?.status === 'pending') ||
       scaleIsUnknown ||
       amountExceedsPrecision ||
@@ -1811,7 +1823,7 @@ export const ReviewTransaction: React.FC = () => {
           onClose={() => {
             if (departedRef.current) return;
             const admission = currentRowAdmission();
-            if (!command && (admission?.abortable === false || getCompactAdmission())) return;
+            if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
             departedRef.current = true;
             submissionAttemptRef.current += 1;
             submissionAbort.current?.abort();
