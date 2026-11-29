@@ -503,7 +503,7 @@ describe('HomePrompts', () => {
         'verifySeedPhrasePromptTitle',
         'passkeyPromptTitle'
       ]);
-      expect(screen.getByText('passkeyUnlockDescription')).toBeInTheDocument();
+      expect(screen.getByText('passkeyPromptBody')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'passkeyPromptTitle' }));
       expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/settings/passkey-unlock');
     });

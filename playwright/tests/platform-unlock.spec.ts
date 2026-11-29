@@ -311,10 +311,22 @@ test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload an
     await snapshot(page, info, `onboarding-ready-${colorScheme}`);
   }
 
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
   await enablePasskey.click();
-  await expect(handoff.getByRole('status').getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({
-    timeout: 60_000
-  });
+  try {
+    await expect(handoff.getByRole('status').getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({
+      timeout: 60_000
+    });
+  } catch (error) {
+    const alert = handoff.getByRole('alert').first();
+    const progress = {
+      ceremonies: await ceremonyCounts(page).catch(() => null),
+      setupError: await alert.isVisible().catch(() => false),
+      prfReturned: observations.count > 0
+    };
+    throw new Error(`Onboarding passkey progress: ${JSON.stringify(progress)}`, { cause: error });
+  }
   expect(await ceremonyCounts(page)).toEqual({ started: 1, settled: 1 });
   await expect(passwordInput).toHaveCount(0);
   await expect(page.getByTestId('passkey-unlock-settings')).toHaveCount(0);
@@ -488,6 +500,7 @@ test('browser capability true does not enroll a virtual provider without actual 
   const prompt = page.getByTestId('passkey-unlock-prompt');
   const openPasskeySettings = prompt.getByRole('button', { name: /^Enable passkey\b/ });
   await expect(prompt.getByText('Enable passkey', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(prompt.getByText('Unlock your wallet with your device sign-in.', { exact: true })).toBeVisible();
   await openPasskeySettings.focus();
   await expect(prompt).toBeInViewport({ ratio: 0.99 });
   await openPasskeySettings.blur();

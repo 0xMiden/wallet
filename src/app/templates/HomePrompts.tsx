@@ -133,7 +133,7 @@ const WALLET_PROMPT_DEFINITIONS: Record<WalletPromptType, WalletPromptDefinition
   },
   [WalletPromptType.PasskeyUnlock]: {
     titleKey: 'passkeyPromptTitle',
-    bodyKey: 'passkeyUnlockDescription',
+    bodyKey: 'passkeyPromptBody',
     route: '/settings/passkey-unlock',
     icon: IconName.Fingerprint,
     dismissible: true
