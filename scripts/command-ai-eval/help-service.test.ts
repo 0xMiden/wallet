@@ -890,6 +890,39 @@ describe('card selector', () => {
     expect(run.fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('asks the selector about a help question the router could not shape', async () => {
+    const refusal = new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
+    const run = setupPair(refusal, { kind: 'card', cards: ['accept_stuck'] });
+    run.fetchMock.mockReset();
+    run.fetchMock
+      .mockResolvedValueOnce(refusal)
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: ['accept_stuck'] }))
+      .mockResolvedValueOnce(selectorReply({ answers: true }));
+    const { body: reply } = await compile(run.service, {
+      redactedText: 'i tapped accept <AMT_1> times and nothing happens',
+      helpContext: null
+    });
+    expect(reply).toEqual({ output: explainReply(card('accept_stuck')) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'accept_stuck', selector: 'card' });
+  });
+
+  it.each([
+    ['the selector says it is an action', 'Nonce has already been used', 2],
+    ['the message is a typed reply', 'public', 1]
+  ])('still says it has no command when %s', async (_, redactedText, calls) => {
+    const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
+    const fetchMock = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(refusal())
+      .mockResolvedValueOnce(selectorReply({ kind: 'action', cards: [] }));
+    const traces: HelpTrace[] = [];
+    const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
+    const { body: reply } = await compile(service, { redactedText, helpContext: null });
+    expect(reply).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
+    expect(traces).toEqual([{ path: 'refused', picked: [], unknownIds: [], served: null }]);
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);

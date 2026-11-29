@@ -725,25 +725,34 @@ async function handleCompile(
         'Retry-After': RATE_LIMIT_RETRY_S
       });
     }
+    // The app sends a typed clarification reply without its snapshot first, and sends the snapshot only after a
+    // reply. A short one like "public" can be impossible to shape, so that request says it found no command. A help
+    // question the router could not shape asks the card selector first.
+    let refused = false;
     if (!res.ok) {
-      // The app sends a typed clarification reply without its snapshot first, and sends the snapshot only after a
-      // reply. A short one like "public" can be impossible to shape, so that request says it found no command.
-      if (!snapshot && (await isUnshapedReply(res))) return noCommand('refused');
-      throw compilationFailed();
+      if (!snapshot && (await isUnshapedReply(res))) {
+        if (helpContext === undefined || isTypedReply(redactedText)) return noCommand('refused');
+        refused = true;
+      } else {
+        throw compilationFailed();
+      }
     }
 
-    const data: unknown = await res.json();
-    const content =
-      isRecord(data) && Array.isArray(data.choices) && isRecord(data.choices[0]) && isRecord(data.choices[0].message)
-        ? data.choices[0].message.content
-        : undefined;
-    if (typeof content !== 'string') {
-      throw compilationFailed();
-    }
-
-    const output: unknown = JSON.parse(content);
-    if (!isRecord(output)) {
-      throw compilationFailed();
+    let output: Record<string, unknown> = { result: NO_COMMAND };
+    if (!refused) {
+      const data: unknown = await res.json();
+      const content =
+        isRecord(data) && Array.isArray(data.choices) && isRecord(data.choices[0]) && isRecord(data.choices[0].message)
+          ? data.choices[0].message.content
+          : undefined;
+      if (typeof content !== 'string') {
+        throw compilationFailed();
+      }
+      const parsed: unknown = JSON.parse(content);
+      if (!isRecord(parsed)) {
+        throw compilationFailed();
+      }
+      output = parsed;
     }
     if (snapshot && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
     if (helpContext === undefined) return compiled(output, model);
@@ -773,6 +782,7 @@ async function handleCompile(
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
       if (ids) picked = { result: { op: 'help', cards: ids } };
     }
+    if (refused && selector !== 'card') return noCommand('refused');
     let help = answerHelp(picked, redactedText, dataset);
     if (selector) help = { ...help, trace: { ...help.trace, selector } };
     // The selector picks by card lines; this reads the exact text the user would get. A failed check serves the card.
@@ -787,8 +797,9 @@ async function handleCompile(
         user: answersInput(redactedText, helpContext, served),
         name: 'bread_help_answers',
         schema: ANSWERS_SCHEMA,
-        maxTokens: 800,
-        timeoutMs: SELECT_TIMEOUT_MS
+        maxTokens: 1500,
+        timeoutMs: SELECT_TIMEOUT_MS,
+        effort: 'medium'
       });
       const answers = isRecord(verdict) && typeof verdict.answers === 'boolean' ? verdict.answers : undefined;
       if (answers === false) {

@@ -2868,7 +2868,7 @@
     {
       "id": "send_stuck_failed",
       "pick": "my send is stuck, failed or unconfirmed",
-      "use": "my send or transaction failed, for example after switching apps, is stuck sending or says \"Not confirmed\"; did I lose money; does pressing cancel stop it",
+      "use": "whether pressing cancel on a send in progress stops it for sure; my send or transaction failed, for example after switching apps, is stuck sending or says \"Not confirmed\"; did I lose money",
       "topic": "Pending",
       "kind": "problem",
       "mode": "fixed",
@@ -2993,7 +2993,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "my balance is zero, low or shows \"--\", or money or a token disappeared, for example after an update; where is my money. Not: hacked or someone has my phrase: phrase_exposed",
+      "use": "my balance is zero, low or shows \"--\", or money or a token disappeared, for example after an update; where is my money. Not: hacked or someone has my phrase: phrase_exposed. Not: testnet coins: mainnet_testnet",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3153,7 +3153,7 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
-      "use": "how to withdraw or bridge out to Ethereum or another network; received less than I sent; a withdrawal arriving late; cancelling a withdrawal. Not: a bank",
+      "use": "how to withdraw or bridge out to Ethereum or another network; received less than I sent; a withdrawal or payout arriving late or delayed; cancelling a withdrawal. Not: a bank",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3243,7 +3243,7 @@
     {
       "id": "swap_not_filled",
       "pick": "swap not filling, returning or cancel",
-      "use": "a swap not filling or stuck returning; \"Payout stuck\"; how to cancel a swap",
+      "use": "a swap not filling or stuck returning; a swap's \"Payout stuck\" status; how to cancel a swap",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
