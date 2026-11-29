@@ -132,6 +132,14 @@
     "message": "Не удалось включить разблокировку с помощью пароля-ключа. Проверьте пароль своего кошелька и воспользуйтесь услугами провайдера, поддерживающего эту функцию.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Не удалось включить разблокировку с помощью пароля. Вы можете настроить эту функцию позже в «Настройках».",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Включить пароль",
+    "englishSource": "Enable passkey"
+  },
   "passkeyRemoveFailed": {
     "message": "Не удалось снять блокировку с помощью пароля. Попробуйте ещё раз. Пароль вашего кошелька по-прежнему действует.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

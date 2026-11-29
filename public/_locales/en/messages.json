@@ -132,6 +132,14 @@
     "message": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Could not enable passkey unlock. You can set it up later in Settings.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Enable passkey",
+    "englishSource": "Enable passkey"
+  },
   "passkeyRemoveFailed": {
     "message": "Could not remove passkey unlock. Please try again. Your wallet password still works.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."

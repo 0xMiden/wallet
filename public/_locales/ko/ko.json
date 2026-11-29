@@ -31,6 +31,8 @@
   "passkeySidePanelFailed": "사이드 패널을 열 수 없습니다. 지갑 도구 모음에서 열어 다시 시도해 주세요.",
   "passkeyCanceled": "패스키 요청이 취소되었거나 사용할 수 없습니다. 지갑 비밀번호는 여전히 사용할 수 있습니다.",
   "passkeySetupFailed": "패스키 잠금 해제를 활성화할 수 없습니다. 지갑 비밀번호를 확인하고 이 기능을 지원하는 제공업체를 사용하십시오.",
+  "passkeyOnboardingSetupFailed": "패스키 잠금 해제를 활성화할 수 없습니다. 나중에 설정에서 설정할 수 있습니다.",
+  "passkeyPromptTitle": "패스키 활성화",
   "passkeyRemoveFailed": "패스키 잠금 해제를 제거할 수 없습니다. 다시 시도해 주십시오. 지갑 비밀번호는 여전히 유효합니다.",
   "passkeyUnlockFailed": "이 패스키로는 잠금을 해제할 수 없습니다. 지갑 비밀번호를 사용하고 패스키 설정을 확인하십시오.",
   "seedBackupRequiredTitle": "시드 문구를 백업하세요",

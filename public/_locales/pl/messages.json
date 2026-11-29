@@ -132,6 +132,14 @@
     "message": "Nie udało się włączyć odblokowania za pomocą klucza dostępu. Sprawdź hasło do portfela i skorzystaj z usług dostawcy obsługującego tę funkcję.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Nie udało się włączyć odblokowywania za pomocą klucza dostępu. Możesz to skonfigurować później w Ustawieniach.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Włącz hasło dostępu",
+    "englishSource": "Enable passkey"
+  },
   "passkeyRemoveFailed": {
     "message": "Nie udało się usunąć odblokowania za pomocą klucza dostępu. Spróbuj ponownie. Hasło do portfela nadal działa.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
