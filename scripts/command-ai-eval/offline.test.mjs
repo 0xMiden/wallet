@@ -800,8 +800,8 @@ test('sends redacted selection questions and takes the served card from the trac
       checked: null,
       promptTokens: 3301,
       calls: [
-        { name: 'bread_command_intent', promptTokens: 3301 },
-        { name: 'bread_help_select', promptTokens: 0 }
+        { name: 'bread_command_intent', promptTokens: 3301, completionTokens: 0 },
+        { name: 'bread_help_select', promptTokens: 0, completionTokens: 0 }
       ]
     },
     {
@@ -812,8 +812,8 @@ test('sends redacted selection questions and takes the served card from the trac
       checked: null,
       promptTokens: 3302,
       calls: [
-        { name: 'bread_command_intent', promptTokens: 3302 },
-        { name: 'bread_help_select', promptTokens: 0 }
+        { name: 'bread_command_intent', promptTokens: 3302, completionTokens: 0 },
+        { name: 'bread_help_select', promptTokens: 0, completionTokens: 0 }
       ]
     }
   ]);
