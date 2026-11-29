@@ -6388,6 +6388,68 @@
     "message": "Información sobre el token",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "Ganancias y pérdidas",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "No realizado",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "Coste",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "Coste medio",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ por $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "Desde el $date$, a partir de los pagos registrados en este dispositivo",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "Desconocido",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "Parte de este saldo llegó antes de que este dispositivo comenzara a registrar los costes, o no se registró aquí. Las pérdidas y ganancias aparecen una vez que esa parte se ha gastado.",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "Este token no tiene precio actual.",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "No se realiza un seguimiento de los tokens de cesta.",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "Composición",
     "englishSource": "Composition"
@@ -8662,6 +8724,10 @@
   "bridgeRouteFee": {
     "message": "Comisión de puente",
     "englishSource": "Bridge fee"
+  },
+  "bridgeRankBestPrice": {
+    "message": "Mejor precio",
+    "englishSource": "Best Price"
   },
   "bridgeRankBestValue": {
     "message": "Mejor valor",
@@ -11129,5 +11195,53 @@
   "backToUnlock": {
     "message": "Volver al inicio de sesión",
     "englishSource": "Back to sign in"
+  },
+  "authReasonUnlock": {
+    "message": "Desbloquea tu monedero",
+    "englishSource": "Unlock your wallet"
+  },
+  "authReasonViewRecoveryPhrase": {
+    "message": "Consulta tu frase de recuperación",
+    "englishSource": "View your recovery phrase"
+  },
+  "authReasonRevealPrivateKey": {
+    "message": "Revela tu clave privada",
+    "englishSource": "Reveal your private key"
+  },
+  "authReasonRevealEverydayKey": {
+    "message": "Revela tu clave de uso diario",
+    "englishSource": "Reveal your everyday key"
+  },
+  "authReasonExportAccountFile": {
+    "message": "Exporta el archivo de tu cuenta",
+    "englishSource": "Export your account file"
+  },
+  "authReasonExportWalletFile": {
+    "message": "Exporta el archivo de tu monedero",
+    "englishSource": "Export your wallet file"
+  },
+  "authReasonChangeSpendingLimit": {
+    "message": "Cambia tu límite de gasto",
+    "englishSource": "Change your spending limit"
+  },
+  "authReasonOverLimitTransaction": {
+    "message": "Aprobar una transacción que supere tu límite",
+    "englishSource": "Approve a transaction over your limit"
+  },
+  "authReasonRemoveDevice": {
+    "message": "Retirar un dispositivo",
+    "englishSource": "Remove a device"
+  },
+  "authReasonSwitchGuardian": {
+    "message": "Cambia tu Guardian",
+    "englishSource": "Switch your Guardian"
+  },
+  "authReasonSetUp": {
+    "message": "Configurar la seguridad del monedero",
+    "englishSource": "Set up wallet security"
+  },
+  "encryptedWalletFileDescriptionExportAuth": {
+    "message": "Se te pedirá que te autentifiques cuando se cree el archivo.",
+    "englishSource": "You will be asked to authenticate when the file is created."
   }
 }
