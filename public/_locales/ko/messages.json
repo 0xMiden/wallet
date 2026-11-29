@@ -10714,10 +10714,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge 개인정보 처리방침",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "실행 계획",
     "englishSource": "Action plan"

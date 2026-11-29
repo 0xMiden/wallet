@@ -1,26 +1,25 @@
 import { validateMnemonic } from '@miden/hd-key';
-import { PRIVACY_POLICY_URL, SUPPORT_URL } from 'app/constants';
+
+import { KB_URL } from 'app/constants';
 import { parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 
 import type { CommandHelpTopic } from './schema';
 
-const protocol = 'https://0xmiden.github.io/protocol/';
-
 export const COMMAND_HELP_TOPICS = {
-  Miden: { source: protocol },
-  Privacy: { source: PRIVACY_POLICY_URL, next: 'Verify' },
-  Verify: { source: PRIVACY_POLICY_URL },
-  Bridge: { source: `${PRIVACY_POLICY_URL}#swaps-and-bridges`, next: 'Pending' },
-  Notes: { source: `${protocol}note.html`, next: 'Accept' },
-  Accept: { source: SUPPORT_URL },
-  Pending: { source: SUPPORT_URL },
-  Decline: { source: SUPPORT_URL },
-  Fees: { source: SUPPORT_URL },
-  Recovery: { source: SUPPORT_URL },
-  Network: { source: SUPPORT_URL },
-  Assistant: { source: PRIVACY_POLICY_URL },
-  Safety: { source: SUPPORT_URL },
-  Wallet: { source: SUPPORT_URL }
+  Miden: { source: `${KB_URL}#how-miden-works` },
+  Privacy: { source: `${KB_URL}#privacy`, next: 'Verify' },
+  Verify: { source: `${KB_URL}#check-what-is-private` },
+  Bridge: { source: `${KB_URL}#bridges`, next: 'Pending' },
+  Notes: { source: `${KB_URL}#notes`, next: 'Accept' },
+  Accept: { source: `${KB_URL}#accepting-payments` },
+  Pending: { source: `${KB_URL}#pending-and-stuck` },
+  Decline: { source: `${KB_URL}#declining` },
+  Fees: { source: `${KB_URL}#fees-and-usdcx` },
+  Recovery: { source: `${KB_URL}#recovery-and-backup` },
+  Network: { source: `${KB_URL}#mainnet-and-testnet` },
+  Assistant: { source: `${KB_URL}#bread-assistant` },
+  Safety: { source: `${KB_URL}#staying-safe` },
+  Wallet: { source: `${KB_URL}#using-bread` }
 } as const satisfies Record<CommandHelpTopic, { source: string; next?: CommandHelpTopic }>;
 
 export function containsCommandSecret(input: string): boolean {
