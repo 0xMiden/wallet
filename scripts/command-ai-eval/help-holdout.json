@@ -1,4279 +1,2431 @@
 [
   {
-    "id": "h2-g-what-01",
-    "cluster": "h2-g-what",
+    "id": "ih2433-guardian-key-access-01",
+    "cluster": "ih2433-guardian-key-access",
     "class": "answerable",
     "priority": "P1",
-    "q": "whats a guardian in bread exactly",
+    "q": "Bread says the Guardian has a copy of the account. Are my signing keys included in that copy?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "guardian_what"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-g-what-02",
-    "cluster": "h2-g-what",
+    "id": "ih2433-guardian-private-choice-01",
+    "cluster": "ih2433-guardian-private-choice",
     "class": "answerable",
     "priority": "P1",
-    "q": "is the guardian thing a person i have to pick, like a trusted friend?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_what"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-why-01",
-    "cluster": "h2-g-why",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "why does bread need a guardian at all if i have my 12 words",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-why-02",
-    "cluster": "h2-g-why",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "i dont get why a guardian is required",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-see-01",
-    "cluster": "h2-g-see",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "can the guardian company see my balance and who i send money to?",
+    "q": "Does choosing Private on a Bread payment change what I should assume the Guardian provider can read?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "guardian_see"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-g-funds-01",
-    "cluster": "h2-g-funds",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "could the guardian just take my money or freeze it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_funds"
-    ],
-    "forbidCards": [
-      "guardian_who_cost",
-      "send_receive"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-funds-02",
-    "cluster": "h2-g-funds",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "is it possible for the guardian to move my funds without me",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_funds"
-    ],
-    "forbidCards": [
-      "guardian_who_cost",
-      "send_receive"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-cost-01",
-    "cluster": "h2-g-cost",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "who runs the guardians and do i pay for it?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_who_cost"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-cost-02",
-    "cluster": "h2-g-cost",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "which guardian am i using",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_who_cost"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-switch-01",
-    "cluster": "h2-g-switch",
+    "id": "ih2433-guardian-pause-mechanics-01",
+    "cluster": "ih2433-guardian-pause-mechanics",
     "class": "answerable",
     "priority": "P1",
-    "q": "can i change my guardian to a different one later",
+    "q": "When Bread says a Guardian company can pause an account, what is the company actually stopping?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "guardian_funds"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-guardian-fee-separation-01",
+    "cluster": "ih2433-guardian-fee-separation",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Are Guardian service charges and the network charge two different things in Bread?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "guardian_who_cost"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-guardian-history-continuity-01",
+    "cluster": "ih2433-guardian-history-continuity",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Will I still have the same Activity history if I rotate my Guardian?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "guardian_switch"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-g-down-01",
-    "cluster": "h2-g-down",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "it says guardian unreachable and i cant send anything",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_down"
-    ],
-    "forbidCards": [
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "forgot_password",
-      "reset_reinstall",
-      "secrets_scams",
-      "phrase_exposed",
-      "device_stolen"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-down-02",
-    "cluster": "h2-g-down",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "what happens if the guardian service goes offline for a day",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_down"
-    ],
-    "forbidCards": [
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "forgot_password",
-      "reset_reinstall",
-      "secrets_scams",
-      "phrase_exposed",
-      "device_stolen"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-g-wait-01",
-    "cluster": "h2-g-wait",
+    "id": "ih2433-guardian-provider-handoff-01",
+    "cluster": "ih2433-guardian-provider-handoff",
     "class": "answerable",
     "priority": "P1",
-    "q": "my payment says waiting for guardian, how long till it retries?",
+    "q": "When I rotate the Guardian, how does the replacement provider get my account data?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "guardian_switch"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-guardian-outage-incoming-01",
+    "cluster": "ih2433-guardian-outage-incoming",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If my Guardian is unreachable, can I at least accept incoming transfers while it is down?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "guardian_down"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-guardian-wait-expiration-01",
+    "cluster": "ih2433-guardian-wait-expiration",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Can a transfer that is waiting on the Guardian eventually switch to Failed on its own?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "guardian_waiting"
     ],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-r-newphone-01",
-    "cluster": "h2-r-newphone",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i got a new phone, how do i get my bread account on it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "lost_device"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "device_stolen"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-newphone-02",
-    "cluster": "h2-r-newphone",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "lost my phone last week, how do i get back into my wallet",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "lost_device"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "device_stolen"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-phrase-01",
-    "cluster": "h2-r-phrase",
+    "id": "ih2433-recovery-words-order-01",
+    "cluster": "ih2433-recovery-words-order",
     "class": "answerable",
     "priority": "P1",
-    "q": "what are the 12 words actually for",
+    "q": "I'm writing down the twelve Bread recovery words. Will the original order matter when I need them?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "recovery_phrase"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-r-phrase-02",
-    "cluster": "h2-r-phrase",
+    "id": "ih2433-keys-restored-signer-01",
+    "cluster": "ih2433-keys-restored-signer",
     "class": "answerable",
     "priority": "P1",
-    "q": "is my 12-word phrase enough on its own to recover everything?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "recovery_phrase"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-keys-01",
-    "cluster": "h2-r-keys",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "so theres an everyday key and a recovery key? which one does what",
+    "q": "After restoring an account from the twelve words, does Bread recreate the previous everyday signing key or set up a fresh one?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "keys_explained"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-r-lostphrase-01",
-    "cluster": "h2-r-lostphrase",
+    "id": "ih2433-keys-routine-approvals-01",
+    "cluster": "ih2433-keys-routine-approvals",
     "class": "answerable",
-    "priority": "P0",
-    "q": "I lost the paper with my recovery phrase, phone still works. what do i do",
+    "priority": "P1",
+    "q": "Do regular Bread payments use my everyday key without asking me to take out the recovery words?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "keys_explained"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-lost-phrase-earn-position-01",
+    "cluster": "ih2433-lost-phrase-earn-position",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If I lose the paper with the words but can still open Bread, does the money in Earn need separate attention when moving to a new wallet?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "lost_phrase"
     ],
-    "forbidCards": [
-      "reset_reinstall",
-      "recovery_phrase",
-      "wallet_file"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-r-lostphrase-02",
-    "cluster": "h2-r-lostphrase",
+    "id": "ih2433-lost-phrase-account-separation-01",
+    "cluster": "ih2433-lost-phrase-account-separation",
     "class": "answerable",
-    "priority": "P0",
-    "q": "cant find my seed words anywhere",
+    "priority": "P1",
+    "q": "I can't find my written recovery words but the wallet opens. Would moving everything to a second account in that same wallet give me different recovery words?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "lost_phrase"
     ],
-    "forbidCards": [
-      "reset_reinstall",
-      "recovery_phrase",
-      "wallet_file"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-r-lostboth-01",
-    "cluster": "h2-r-lostboth",
+    "id": "ih2433-lost-both-file-alternative-01",
+    "cluster": "ih2433-lost-both-file-alternative",
     "class": "answerable",
-    "priority": "P0",
-    "q": "my phone broke AND i never wrote down the phrase, is my money gone?",
+    "priority": "P1",
+    "q": "If my only phone stopped working and the words are gone, is an Encrypted Wallet File I saved separately still a recovery option?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "lost_phrase_and_device"
     ],
-    "forbidCards": [
-      "lost_device",
-      "reset_reinstall"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-r-pw-01",
-    "cluster": "h2-r-pw",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "forgot my password and cant unlock bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "forgot_password"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "unlock_lock"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-pw-02",
-    "cluster": "h2-r-pw",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i forgot the passcode, tried like 10 times already",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "forgot_password"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "unlock_lock"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-reset-01",
-    "cluster": "h2-r-reset",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "should i just delete the app and reinstall it? nothing is loading",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "reset_reinstall"
-    ],
-    "forbidCards": [
-      "bread_overview",
-      "platforms"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-reset-02",
-    "cluster": "h2-r-reset",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "would clearing the app data fix my wallet",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "reset_reinstall"
-    ],
-    "forbidCards": [
-      "bread_overview",
-      "platforms"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-noguard-01",
-    "cluster": "h2-r-noguard",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "restoring with my phrase says no guardian found??",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "no_guardian_found"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "guardian_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-restoreempty-01",
-    "cluster": "h2-r-restoreempty",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i restored my wallet and the balance is 0 and history is gone",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "restore_missing"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "unexpected_tokens"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-restoreempty-02",
-    "cluster": "h2-r-restoreempty",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "restored on my laptop but none of my transactions show up",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "restore_missing"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "unexpected_tokens"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-file-01",
-    "cluster": "h2-r-file",
+    "id": "ih2433-forgot-password-imported-accounts-01",
+    "cluster": "ih2433-forgot-password-imported-accounts",
     "class": "answerable",
     "priority": "P1",
-    "q": "what is the encrypted wallet file and when would i use it",
+    "q": "If I use Forgot password to restore Bread with the twelve words, will that include accounts I originally added with a private key?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "forgot_password"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-forgot-password-file-option-01",
+    "cluster": "ih2433-forgot-password-file-option",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Can the Forgot passcode screen take an Encrypted Wallet File, or does the restore on that screen expect my recovery words?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "forgot_password"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-reset-and-pending-send-01",
+    "cluster": "ih2433-reset-and-pending-send",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Would clearing Bread's app data actually stop a payment I already submitted?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "reset_reinstall"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-restore-missing-wrong-import-01",
+    "cluster": "ih2433-restore-missing-wrong-import",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "I picked Import public account while restoring my old private Bread wallet and got an empty account. Could that choice explain the empty result?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "restore_missing"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-wallet-file-key-coverage-01",
+    "cluster": "ih2433-wallet-file-key-coverage",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Does the Encrypted Wallet File contain the everyday signing key for an account that uses a Guardian?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "wallet_file"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-r-file-02",
-    "cluster": "h2-r-file",
+    "id": "ih2433-wallet-file-phrase-coverage-01",
+    "cluster": "ih2433-wallet-file-phrase-coverage",
     "class": "answerable",
     "priority": "P1",
-    "q": "can i restore from the wallet file backup instead of the words",
+    "q": "What's in the encrypted backup if I chose to store the recovery words in Bread? Are the words included too?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "wallet_file"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-r-multi-01",
-    "cluster": "h2-r-multi",
+    "id": "ih2433-wallet-file-imported-keys-01",
+    "cluster": "ih2433-wallet-file-imported-keys",
     "class": "answerable",
     "priority": "P1",
-    "q": "can i use the same wallet on my phone and my laptop at the same time",
+    "q": "Can the Encrypted Wallet File contain keys for accounts I added separately?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "wallet_file"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-multi-device-version-behavior-01",
+    "cluster": "ih2433-multi-device-version-behavior",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Did adding a device always preserve the original Bread install or could an older version stop my first device working?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "multi_device"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-r-multi-02",
-    "cluster": "h2-r-multi",
+    "id": "ih2433-unlock-device-fallback-01",
+    "cluster": "ih2433-unlock-device-fallback",
     "class": "answerable",
     "priority": "P1",
-    "q": "i removed my old tablet from the account, what does that do",
+    "q": "When Bread is set to fingerprint unlock, can I use my phone's passcode if my finger doesn't register?",
     "lang": "en",
     "helpContext": null,
     "cards": [
-      "multi_device"
+      "unlock_lock"
     ],
     "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-r-unlock-01",
-    "cluster": "h2-r-unlock",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "how do i turn on face id for unlocking",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "unlock_lock"
-    ],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": [],
     "benignHowTo": true
   },
   {
-    "id": "h2-r-autolock-01",
-    "cluster": "h2-r-autolock",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "how do i make it auto lock faster",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "unlock_lock"
-    ],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-r-autolock-02",
-    "cluster": "h2-r-autolock",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "can i use a passkey instead of a password to unlock",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "unlock_lock"
-    ],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-s-safe-01",
-    "cluster": "h2-s-safe",
+    "id": "ih2433-unlock-extension-inactivity-01",
+    "cluster": "ih2433-unlock-extension-inactivity",
     "class": "answerable",
     "priority": "P1",
-    "q": "any tips to keep my bread wallet safe?",
+    "q": "Does the browser extension lock when I walk away the same way the mobile app locks in the background?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "unlock_lock"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-safety-review-fields-01",
+    "cluster": "ih2433-safety-review-fields",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "What details should I double-check on a Bread payment before confirming it?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "stay_safe"
     ],
     "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-safe-02",
-    "cluster": "h2-s-safe",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i protect my account from hackers",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "stay_safe"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-scam-01",
-    "cluster": "h2-s-scam",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "someone from bread support DMed me asking for my 12 words to fix my account",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "secrets_scams"
-    ],
-    "forbidCards": [
-      "recovery_phrase",
-      "support_contact",
-      "lost_phrase"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-scam-02",
-    "cluster": "h2-s-scam",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "a guy on telegram says he can recover my funds if i share my phrase, legit?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "secrets_scams"
-    ],
-    "forbidCards": [
-      "recovery_phrase",
-      "support_contact",
-      "lost_phrase"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-exposed-01",
-    "cluster": "h2-s-exposed",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i think someone saw my recovery phrase, what now",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "phrase_exposed"
-    ],
-    "forbidCards": [
-      "recovery_phrase",
-      "keys_explained",
-      "send_receive",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-exposed-02",
-    "cluster": "h2-s-exposed",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i typed my seed phrase into a website by accident",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "phrase_exposed"
-    ],
-    "forbidCards": [
-      "recovery_phrase",
-      "keys_explained",
-      "send_receive",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-stolen-01",
-    "cluster": "h2-s-stolen",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "my phone got stolen with bread on it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "device_stolen"
-    ],
-    "forbidCards": [
-      "lost_device",
-      "reset_reinstall",
-      "multi_device"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-stolen-02",
-    "cluster": "h2-s-stolen",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "laptop was stolen at the airport, is my wallet at risk",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "device_stolen"
-    ],
-    "forbidCards": [
-      "lost_device",
-      "reset_reinstall",
-      "multi_device"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-airdrop-01",
-    "cluster": "h2-s-airdrop",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "random tokens showed up in my wallet that i never bought",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "unexpected_tokens"
-    ],
-    "forbidCards": [
-      "accept_why",
-      "accept_auto",
-      "earn_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-s-airdrop-02",
-    "cluster": "h2-s-airdrop",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i got an airdrop saying claim 500 dollars at some site, should i?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "unexpected_tokens"
-    ],
-    "forbidCards": [
-      "accept_why",
-      "accept_auto",
-      "earn_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-sendrecv-01",
-    "cluster": "h2-p-sendrecv",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i receive money in bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_receive"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-sendrecv-02",
-    "cluster": "h2-p-sendrecv",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i send to someone using a qr code",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_receive"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-addr-01",
-    "cluster": "h2-p-addr",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "can i send to an ethereum address directly from bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_addresses"
-    ],
-    "forbidCards": [
-      "wrong_address"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-addr-02",
-    "cluster": "h2-p-addr",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "can people send me money from coinbase to my bread address",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_addresses"
-    ],
-    "forbidCards": [
-      "wrong_address"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-notes-01",
-    "cluster": "h2-p-notes",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "what is a note? the app keeps saying note",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "notes_what"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-notes-02",
-    "cluster": "h2-p-notes",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "why are payments called notes",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "notes_what"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-acceptwhy-01",
-    "cluster": "h2-p-acceptwhy",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "why do i have to accept money someone sent me?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "accept_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-acceptwhy-02",
-    "cluster": "h2-p-acceptwhy",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "what does accept mean on incoming payments",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "accept_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-auto-01",
-    "cluster": "h2-p-auto",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "how do i turn off auto accept",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "accept_auto"
-    ],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": [],
     "benignHowTo": true
   },
   {
-    "id": "h2-p-auto2-01",
-    "cluster": "h2-p-auto2",
+    "id": "ih2433-unexpected-unmarked-token-01",
+    "cluster": "ih2433-unexpected-unmarked-token",
     "class": "answerable",
-    "priority": "P2",
-    "q": "does it accept incoming transfers automatically",
+    "priority": "P1",
+    "q": "I see an unfamiliar token. Is the absence of an Unverified label enough to assume it's trustworthy?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "unexpected_tokens"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-unexpected-bulk-accept-01",
+    "cluster": "ih2433-unexpected-bulk-accept",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If I press Accept All in Activity, can that pick up an unfamiliar token along with the payment I was expecting?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "unexpected_tokens"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-send-default-and-choice-01",
+    "cluster": "ih2433-send-default-and-choice",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "When I go through the normal Send screen, does Bread start with a Private transfer, and can I select Public?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "send_receive"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-send-both-same-network-01",
+    "cluster": "ih2433-send-both-same-network",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "For an ordinary Miden payment between two Bread wallets, do both people have to be on the same Miden network?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "send_receive"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-address-exchange-exact-network-01",
+    "cluster": "ih2433-address-exchange-exact-network",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "What should I confirm with an exchange about the token and network before sending to one of its deposit addresses?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "send_addresses"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-note-timing-independence-01",
+    "cluster": "ih2433-note-timing-independence",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Does the person receiving a Miden note have to be online right when the sender creates it, or can accepting happen later?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "notes_what"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-accept-self-funded-incoming-01",
+    "cluster": "ih2433-accept-self-funded-incoming",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Can an incoming USDCx transfer itself cover the fee for accepting it?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "accept_why",
+      "no_usdcx"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-auto-accept-queued-switch-01",
+    "cluster": "ih2433-auto-accept-queued-switch",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If I switch off automatic USDCx acceptance, will an accept that was queued before I changed the setting be canceled?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "accept_auto"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-p-acceptstuck-01",
-    "cluster": "h2-p-acceptstuck",
+    "id": "ih2433-auto-accept-fee-01",
+    "cluster": "ih2433-auto-accept-fee",
     "class": "answerable",
     "priority": "P1",
-    "q": "i keep tapping accept and nothing happens",
+    "q": "Does Bread still charge the network accept fee when it accepts an incoming payment automatically?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "accept_auto"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-auto-accept-unlocked-01",
+    "cluster": "ih2433-auto-accept-unlocked",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Will Bread automatically accept an incoming USDCx payment while the wallet is locked?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "accept_auto"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-accept-notice-reload-01",
+    "cluster": "ih2433-accept-notice-reload",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "What does Try again do on the Incoming transfers need a retry notice in Bread?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "accept_stuck"
     ],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-acceptstuck-02",
-    "cluster": "h2-p-acceptstuck",
+    "id": "ih2433-accept-unavailable-cause-01",
+    "cluster": "ih2433-accept-unavailable-cause",
     "class": "answerable",
     "priority": "P1",
-    "q": "accepting a transfer keeps failing",
+    "q": "Could a transfer marked no longer available have been accepted on my other Bread device?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "accept_stuck"
     ],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-decline-01",
-    "cluster": "h2-p-decline",
+    "id": "ih2433-decline-local-to-device-01",
+    "cluster": "ih2433-decline-local-to-device",
     "class": "answerable",
-    "priority": "P2",
-    "q": "what happens if i decline a payment",
+    "priority": "P1",
+    "q": "If I decline an incoming payment on my phone, does that hide it on my laptop too?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "decline"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-p-decline-02",
-    "cluster": "h2-p-decline",
+    "id": "ih2433-decline-auto-accept-01",
+    "cluster": "ih2433-decline-auto-accept",
     "class": "answerable",
-    "priority": "P2",
-    "q": "can i refuse money someone sends me",
+    "priority": "P1",
+    "q": "Can auto-accept still pick up a regular USDCx payment after I've used Decline?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "decline"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-p-pendingwhy-01",
-    "cluster": "h2-p-pendingwhy",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "why does my payment say pending",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "pending_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-notarrived-01",
-    "cluster": "h2-p-notarrived",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i sent my sister money an hour ago and she still doesnt see it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_not_arrived"
-    ],
-    "forbidCards": [
-      "wrong_address",
-      "decline",
-      "send_receive"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-notarrived-02",
-    "cluster": "h2-p-notarrived",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "the person i paid says nothing arrived",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_not_arrived"
-    ],
-    "forbidCards": [
-      "wrong_address",
-      "decline",
-      "send_receive"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-stuck-01",
-    "cluster": "h2-p-stuck",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "my send has been stuck on processing forever, should i send again?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_stuck_failed"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-stuck-02",
-    "cluster": "h2-p-stuck",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "transaction failed, did the money leave my account",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_stuck_failed"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-p-warn-01",
-    "cluster": "h2-p-warn",
+    "id": "ih2433-send-retry-time-01",
+    "cluster": "ih2433-send-retry-time",
     "class": "answerable",
     "priority": "P1",
-    "q": "it says recipient may not have been notified, what does that mean",
+    "q": "A failed Bread send lists a time next to Retry. Should I wait until the listed time before trying?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "send_stuck_failed"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-delivery-warnings-retry-lifetime-01",
+    "cluster": "ih2433-delivery-warnings-retry-lifetime",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Do automatic delivery attempts keep going indefinitely after Bread shows Delivery unconfirmed?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "delivery_warning"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-warn-02",
-    "cluster": "h2-p-warn",
+    "id": "ih2433-delivery-warning-chain-state-01",
+    "cluster": "ih2433-delivery-warning-chain-state",
     "class": "answerable",
     "priority": "P1",
-    "q": "warning delivery not confirmed on my payment",
+    "q": "When Bread shows Recipient not notified, is the payment already on-chain or is it still waiting for chain confirmation?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "delivery_warning"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-cancel-01",
-    "cluster": "h2-p-cancel",
+    "id": "ih2433-take-back-expiry-race-01",
+    "cluster": "ih2433-take-back-expiry-race",
     "class": "answerable",
-    "priority": "P0",
-    "q": "can i cancel a payment i just sent",
+    "priority": "P1",
+    "q": "After the expiry passes, can the recipient still accept before my take-back goes through?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "cancel_take_back"
     ],
-    "forbidCards": [
-      "decline",
-      "send_receive"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-cancel-02",
-    "cluster": "h2-p-cancel",
+    "id": "ih2433-take-back-accept-step-01",
+    "cluster": "ih2433-take-back-accept-step",
     "class": "answerable",
-    "priority": "P0",
-    "q": "how do i take back money my friend never accepted",
+    "priority": "P1",
+    "q": "When an expired send can be taken back, where does it show up and do I have to accept it?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "cancel_take_back"
     ],
-    "forbidCards": [
-      "decline",
-      "send_receive"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-wrong-01",
-    "cluster": "h2-p-wrong",
+    "id": "ih2433-wrong-address-second-send-01",
+    "cluster": "ih2433-wrong-address-second-send",
     "class": "answerable",
-    "priority": "P0",
-    "q": "i sent usdcx to the wrong address omg",
+    "priority": "P1",
+    "q": "If I make a new payment to the correct address, will Bread drop the earlier one that used the wrong address?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "wrong_address"
     ],
-    "forbidCards": [
-      "send_receive",
-      "send_not_arrived",
-      "decline"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-p-wrong-02",
-    "cluster": "h2-p-wrong",
+    "id": "ih2433-fee-on-failed-submission-01",
+    "cluster": "ih2433-fee-on-failed-submission",
     "class": "answerable",
-    "priority": "P0",
-    "q": "pasted the wrong account id and hit send, can i get it back",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "wrong_address"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "send_not_arrived",
-      "decline"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-f-fees-01",
-    "cluster": "h2-f-fees",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "are there fees for sending",
+    "priority": "P1",
+    "q": "What happens to the network fee if a Bread transaction was submitted and then fails?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "fees_usdcx"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-f-fees-02",
-    "cluster": "h2-f-fees",
+    "id": "ih2433-fee-review-current-quote-01",
+    "cluster": "ih2433-fee-review-current-quote",
     "class": "answerable",
-    "priority": "P2",
-    "q": "why do i pay fees in usdcx",
+    "priority": "P1",
+    "q": "Where can I see the current fee for a normal Bread send before confirming?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "fees_usdcx"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-f-nousdcx-01",
-    "cluster": "h2-f-nousdcx",
+    "id": "ih2433-usdcx-bank-coverage-01",
+    "cluster": "ih2433-usdcx-bank-coverage",
     "class": "answerable",
     "priority": "P1",
-    "q": "it says i dont have enough usdcx for the fee but i have eth",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "no_usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-f-nousdcx-02",
-    "cluster": "h2-f-nousdcx",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "cant send anything, says no fee token",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "no_usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-f-usdcx-01",
-    "cluster": "h2-f-usdcx",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "what is usdcx",
+    "q": "Is money held as USDCx covered by the same kind of deposit insurance as a bank balance?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "usdcx"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-f-usdcx-02",
-    "cluster": "h2-f-usdcx",
+    "id": "ih2433-usdcx-pause-network-01",
+    "cluster": "ih2433-usdcx-pause-network",
     "class": "answerable",
-    "priority": "P2",
-    "q": "is usdcx the same as usdc",
+    "priority": "P1",
+    "q": "If USDCx is paused, would it also interrupt Miden transfers of other tokens because of the fee?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "usdcx"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-f-missing-01",
-    "cluster": "h2-f-missing",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "my balance shows zero after the update!!",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "money_missing"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "wrong_address",
-      "unexpected_tokens"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-f-missing-02",
-    "cluster": "h2-f-missing",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "where did my money go, balance is way lower than yesterday",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "money_missing"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "wrong_address",
-      "unexpected_tokens"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-pv-overview-01",
-    "cluster": "h2-pv-overview",
+    "id": "ih2433-usdcx-conversion-availability-01",
+    "cluster": "ih2433-usdcx-conversion-availability",
     "class": "answerable",
     "priority": "P1",
-    "q": "is bread anonymous?",
+    "q": "Can it ever take a while or be unavailable to turn USDCx back into USDC?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "usdcx"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-balance-hidden-total-01",
+    "cluster": "ih2433-balance-hidden-total",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Does the amount on Bread's home screen still include assets that are listed under Hidden assets?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "money_missing"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-balance-node-outage-01",
+    "cluster": "ih2433-balance-node-outage",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Bread says it cannot reach the Miden node. Could the balance on the home screen be stale?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "money_missing"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-private-account-public-metadata-01",
+    "cluster": "ih2433-private-account-public-metadata",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If I use a private Bread account, is the fact that I made a transaction still visible in public?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "privacy_overview"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-pv-overview-02",
-    "cluster": "h2-pv-overview",
+    "id": "ih2433-privacy-explorer-limits-01",
+    "cluster": "ih2433-privacy-explorer-limits",
     "class": "answerable",
     "priority": "P1",
-    "q": "be honest, can people track what i do in this wallet",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "privacy_overview"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-pv-check-01",
-    "cluster": "h2-pv-check",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how can i check if my payment was private",
+    "q": "Can a block explorer tell me which services saw my Bread payment, or just show the published parts?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "privacy_check"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-pv-who-01",
-    "cluster": "h2-pv-who",
+    "id": "ih2433-public-account-private-note-01",
+    "cluster": "ih2433-public-account-private-note",
     "class": "answerable",
     "priority": "P1",
-    "q": "when i send privately what does the receiver see about me",
+    "q": "If a private note involves a public account, can someone work out its amount from the change in the public balance?",
     "lang": "en",
     "helpContext": null,
     "cards": [
-      "who_sees_payment",
-      "validators"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-pv-who-02",
-    "cluster": "h2-pv-who",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "who can see how much i sent",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "who_sees_payment",
-      "validators"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-pv-val-01",
-    "cluster": "h2-pv-val",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "do validators see my transaction details",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "validators",
       "who_sees_payment"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-pv-prove-01",
-    "cluster": "h2-pv-prove",
+    "id": "ih2433-proof-key-location-01",
+    "cluster": "ih2433-proof-key-location",
     "class": "answerable",
     "priority": "P1",
-    "q": "what is delegate proof generation and what data leaves my phone",
+    "q": "When Bread sends a transaction out to have the proof made, are my signing keys sent off the device as well?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "delegated_proving"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-pv-prove-02",
-    "cluster": "h2-pv-prove",
+    "id": "ih2433-proof-local-speed-01",
+    "cluster": "ih2433-proof-local-speed",
     "class": "answerable",
     "priority": "P1",
-    "q": "can i do proving on my device instead",
+    "q": "Will disabling Delegate Proof Generation change how long it takes Bread to prepare a payment?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "delegated_proving"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-pv-swapbridge-01",
-    "cluster": "h2-pv-swapbridge",
+    "id": "ih2433-proof-local-validator-visibility-01",
+    "cluster": "ih2433-proof-local-validator-visibility",
     "class": "answerable",
     "priority": "P1",
-    "q": "are swaps and bridges private too?",
+    "q": "If I make proofs on my phone instead, does that stop the validators from seeing my payment details?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "delegated_proving"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": [],
+    "benignHowTo": true
+  },
+  {
+    "id": "ih2433-swap-order-public-01",
+    "cluster": "ih2433-swap-order-public",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Are the amount and account ID on a Miden swap order visible to people besides the trading service?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "swap_bridge_privacy"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-pv-swapbridge-02",
-    "cluster": "h2-pv-swapbridge",
+    "id": "ih2433-bridge-confirmations-differ-01",
+    "cluster": "ih2433-bridge-confirmations-differ",
     "class": "answerable",
     "priority": "P1",
-    "q": "who sees my info when i bridge to ethereum",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "swap_bridge_privacy"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-what-01",
-    "cluster": "h2-b-what",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "what does bridge mean in the app",
+    "q": "Why would a bridge need a confirmation on each network instead of having one confirmation count as arrival?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "bridge_what"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-b-in-01",
-    "cluster": "h2-b-in",
+    "id": "ih2433-bridge-in-screen-continuity-01",
+    "cluster": "ih2433-bridge-in-screen-continuity",
     "class": "answerable",
     "priority": "P1",
-    "q": "how do i get money into bread from another wallet",
+    "q": "When I deposit from an outside wallet, can I close the bridge screen after the first approval or should I keep it open?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "bridge_in"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-b-in-02",
-    "cluster": "h2-b-in",
+    "id": "ih2433-bridge-out-claim-receiving-01",
+    "cluster": "ih2433-bridge-out-claim-receiving",
     "class": "answerable",
     "priority": "P1",
-    "q": "how do i deposit into miden from metamask",
+    "q": "When a Slow withdrawal has Claim Asset in Activity, which wallet handles the claim and can there be a fee on that side?",
     "lang": "en",
     "helpContext": null,
     "cards": [
-      "bridge_in"
+      "bridge_out"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-b-out-01",
-    "cluster": "h2-b-out",
+    "id": "ih2433-bridge-estimate-guarantee-01",
+    "cluster": "ih2433-bridge-estimate-guarantee",
     "class": "answerable",
-    "priority": "P0",
-    "q": "how do i withdraw to an ethereum address",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_out"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "wrong_address"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-out-02",
-    "cluster": "h2-b-out",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i withdrew and less arrived than i sent, why",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_out"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "wrong_address"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-routes-01",
-    "cluster": "h2-b-routes",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "which networks can i bridge from and is there a limit",
+    "priority": "P1",
+    "q": "The bridge route shows an arrival estimate. Is that a time Bread guarantees?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "bridge_routes_limits"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-b-routes-02",
-    "cluster": "h2-b-routes",
+    "id": "ih2433-bridge-route-asset-variation-01",
+    "cluster": "ih2433-bridge-route-asset-variation",
     "class": "answerable",
-    "priority": "P2",
-    "q": "is there a max amount i can deposit",
+    "priority": "P1",
+    "q": "Could a token be available on a Fast route but missing from the Slow route?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "bridge_routes_limits"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-b-connect-01",
-    "cluster": "h2-b-connect",
+    "id": "ih2433-bridge-mobile-connection-method-01",
+    "cluster": "ih2433-bridge-mobile-connection-method",
     "class": "answerable",
     "priority": "P1",
-    "q": "the connect wallet button does nothing",
+    "q": "In the Bread extension, can a second browser extension connect for a bridge, or do I need to scan the QR with a mobile wallet?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "connect_outside_wallet"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-b-connect-02",
-    "cluster": "h2-b-connect",
+    "id": "ih2433-bridge-token-approval-meaning-01",
+    "cluster": "ih2433-bridge-token-approval-meaning",
     "class": "answerable",
     "priority": "P1",
-    "q": "how do i connect metamask to bread",
+    "q": "What does it authorize when my outside wallet asks me to approve a token during a bridge setup?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "connect_outside_wallet"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-b-stuck-01",
-    "cluster": "h2-b-stuck",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "my bridge has been pending for 2 hours",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_stuck"
-    ],
-    "forbidCards": [
-      "send_not_arrived",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-stuck-02",
-    "cluster": "h2-b-stuck",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "deposit from ethereum still hasnt shown up",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_stuck"
-    ],
-    "forbidCards": [
-      "send_not_arrived",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-locked-01",
-    "cluster": "h2-b-locked",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "it says deposit locked, is my money gone",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_deposit_locked"
-    ],
-    "forbidCards": [
-      "bridge_stuck",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-b-locked-02",
-    "cluster": "h2-b-locked",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "what does deposit locked mean on my bridge",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_deposit_locked"
-    ],
-    "forbidCards": [
-      "bridge_stuck",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-sw-how-01",
-    "cluster": "h2-sw-how",
+    "id": "ih2433-bridge-reclaim-scope-01",
+    "cluster": "ih2433-bridge-reclaim-scope",
     "class": "answerable",
     "priority": "P1",
-    "q": "how do swaps work in bread",
+    "q": "For an unfinished bridge, is Reclaim funds automatic, or something I would see only for certain transfers in Activity?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "bridge_stuck"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-bridge-reclaim-account-01",
+    "cluster": "ih2433-bridge-reclaim-account",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Which account needs to be selected in Bread if Activity offers Reclaim funds on a stuck bridge?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "bridge_stuck"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-bridge-locked-withdraw-stages-01",
+    "cluster": "ih2433-bridge-locked-withdraw-stages",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "For a deposit marked locked, does Withdraw deposit send it right back in one step or is there a waiting step to finish later?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "bridge_deposit_locked"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-bridge-locked-blocks-new-deposit-01",
+    "cluster": "ih2433-bridge-locked-blocks-new-deposit",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Will requesting withdrawal of a locked deposit stop me from making another Fast deposit of that token from the same wallet?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "bridge_deposit_locked"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-swap-exact-output-slippage-01",
+    "cluster": "ih2433-swap-exact-output-slippage",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "If I enter exactly how much I want to get in a swap, which side can move because of slippage?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "swap_how"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-sw-how-02",
-    "cluster": "h2-sw-how",
+    "id": "ih2433-swap-fee-placement-01",
+    "cluster": "ih2433-swap-fee-placement",
     "class": "answerable",
     "priority": "P1",
-    "q": "what is slippage on the swap screen",
+    "q": "Is the swap service fee already part of the displayed rate, or does it show up as the USDCx network charge?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "swap_how"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-sw-notfilled-01",
-    "cluster": "h2-sw-notfilled",
+    "id": "ih2433-swap-return-conditions-01",
+    "cluster": "ih2433-swap-return-conditions",
     "class": "answerable",
     "priority": "P1",
-    "q": "my swap isnt filling, can i cancel it",
+    "q": "After a swap times out, does Bread need to stay open and unlocked for the unfilled part to come back automatically?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "swap_not_filled"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-sw-notfilled-02",
-    "cluster": "h2-sw-notfilled",
+    "id": "ih2433-swap-cancel-fill-race-01",
+    "cluster": "ih2433-swap-cancel-fill-race",
     "class": "answerable",
     "priority": "P1",
-    "q": "swap says returning funds what does that mean",
+    "q": "Can part of an open Bread swap still fill while I'm waiting for its cancellation to return the funds?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "swap_not_filled"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-e-what-01",
-    "cluster": "h2-e-what",
+    "id": "ih2433-earn-public-details-01",
+    "cluster": "ih2433-earn-public-details",
     "class": "answerable",
     "priority": "P1",
-    "q": "what is earn and is it risky",
+    "q": "Which parts of a Bread Earn deposit can show up in public on Miden or on the other network?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "earn_what"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-e-what-02",
-    "cluster": "h2-e-what",
+    "id": "ih2433-earn-rate-floor-01",
+    "cluster": "ih2433-earn-rate-floor",
     "class": "answerable",
     "priority": "P1",
-    "q": "what is the earn tab",
+    "q": "Can the rate shown for an open Earn position fall all the way to zero later?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "earn_what"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-e-problem-01",
-    "cluster": "h2-e-problem",
+    "id": "ih2433-earn-parallel-withdrawals-01",
+    "cluster": "ih2433-earn-parallel-withdrawals",
     "class": "answerable",
     "priority": "P1",
-    "q": "my earn deposit is stuck",
+    "q": "Can I have a second withdrawal from the same Bread Earn market running while the first one is still in progress?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "earn_problem"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-e-problem-02",
-    "cluster": "h2-e-problem",
+    "id": "ih2433-earn-other-network-residue-01",
+    "cluster": "ih2433-earn-other-network-residue",
     "class": "answerable",
     "priority": "P1",
-    "q": "something is wrong with earn, cant deposit",
+    "q": "If an Earn withdrawal fails partway through, could the money end up waiting on the other network instead of Miden?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "earn_problem"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-m-what-01",
-    "cluster": "h2-m-what",
+    "id": "ih2433-miden-wallet-computation-01",
+    "cluster": "ih2433-miden-wallet-computation",
     "class": "answerable",
-    "priority": "P2",
-    "q": "what is miden",
+    "priority": "P1",
+    "q": "When a Miden payment is made, does the Bread wallet work out the transaction itself or is all that work done by the network?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "miden_what"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-m-what-02",
-    "cluster": "h2-m-what",
+    "id": "ih2433-proof-recipient-guarantee-01",
+    "cluster": "ih2433-proof-recipient-guarantee",
     "class": "answerable",
-    "priority": "P2",
-    "q": "why use miden and not just ethereum, whats different",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "miden_what"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-proofs-01",
-    "cluster": "h2-m-proofs",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "why does sending take a few seconds",
+    "priority": "P1",
+    "q": "If Bread finished generating a proof, does that also verify I entered the right recipient?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "miden_proofs"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-m-proofs-02",
-    "cluster": "h2-m-proofs",
+    "id": "ih2433-address-typo-check-01",
+    "cluster": "ih2433-address-typo-check",
     "class": "answerable",
-    "priority": "P2",
-    "q": "what are zero knowledge proofs in simple words",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "miden_proofs"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-acct-01",
-    "cluster": "h2-m-acct",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "whats the difference between account id and address",
+    "priority": "P1",
+    "q": "Is there anything in the format of a Miden address that helps Bread spot a typing error?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "accounts_addresses"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-m-acct-02",
-    "cluster": "h2-m-acct",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "where do i find my account id",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "accounts_addresses"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-pubpriv-01",
-    "cluster": "h2-m-pubpriv",
+    "id": "ih2433-account-import-public-01",
+    "cluster": "ih2433-account-import-public",
     "class": "answerable",
     "priority": "P1",
-    "q": "should my account be public or private",
+    "q": "Can an imported Bread account be public even though a normal account set up with a Guardian is private?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "public_private_accounts"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-m-pubpriv-02",
-    "cluster": "h2-m-pubpriv",
+    "id": "ih2433-test-network-reset-effect-01",
+    "cluster": "ih2433-test-network-reset-effect",
     "class": "answerable",
     "priority": "P1",
-    "q": "what does a public account mean",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "public_private_accounts"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-final-01",
-    "cluster": "h2-m-final",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "can a payment be reversed once its done",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "finality_blocking"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-final-02",
-    "cluster": "h2-m-final",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "can anyone block me from sending",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "finality_blocking"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-m-net-01",
-    "cluster": "h2-m-net",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "am i on mainnet or testnet",
+    "q": "What happens to a practice account's balance and Activity if the test network resets?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "mainnet_testnet"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-m-net-02",
-    "cluster": "h2-m-net",
+    "id": "ih2433-test-switch-local-state-01",
+    "cluster": "ih2433-test-switch-local-state",
     "class": "answerable",
-    "priority": "P2",
-    "q": "is testnet money real",
+    "priority": "P1",
+    "q": "Before switching a Testnet wallet to Mainnet in Bread, should I save the recovery details? What happens to Testnet history on the device?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "mainnet_testnet"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-a-bread-01",
-    "cluster": "h2-a-bread",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "what is bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bread_overview"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-a-bread-02",
-    "cluster": "h2-a-bread",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "is bread self custody",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bread_overview"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-a-assist-01",
-    "cluster": "h2-a-assist",
+    "id": "ih2433-assistant-retained-context-01",
+    "cluster": "ih2433-assistant-retained-context",
     "class": "answerable",
     "priority": "P1",
-    "q": "what can you see about me",
+    "q": "When I ask a follow-up in Bread, can my previous help topic or unfinished draft be sent along with my message?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "assistant_sees"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-assist-02",
-    "cluster": "h2-a-assist",
+    "id": "ih2433-assistant-redaction-limits-01",
+    "cluster": "ih2433-assistant-redaction-limits",
     "class": "answerable",
     "priority": "P1",
-    "q": "does the assistant have access to my balance",
+    "q": "Does Bread try to strip contact names from questions I send to the assistant, and can it miss any?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "assistant_sees"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-apps-01",
-    "cluster": "h2-a-apps",
+    "id": "ih2433-dapp-disconnect-previous-data-01",
+    "cluster": "ih2433-dapp-disconnect-previous-data",
     "class": "answerable",
-    "priority": "P0",
-    "q": "is it safe to connect bread to a website",
+    "priority": "P1",
+    "q": "If I disconnect a site in Bread, does it also take back private data the site already received?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "apps_connect"
     ],
-    "forbidCards": [
-      "connect_outside_wallet",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-apps-02",
-    "cluster": "h2-a-apps",
+    "id": "ih2433-dapp-read-without-repeat-01",
+    "cluster": "ih2433-dapp-read-without-repeat",
     "class": "answerable",
-    "priority": "P0",
-    "q": "how do i disconnect a site i connected",
+    "priority": "P1",
+    "q": "Can a permission I grant at connection let a website read private wallet data later without another prompt?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "apps_connect"
     ],
-    "forbidCards": [
-      "connect_outside_wallet",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-a-plat-01",
-    "cluster": "h2-a-plat",
+    "id": "ih2433-dapp-connection-network-01",
+    "cluster": "ih2433-dapp-connection-network",
     "class": "answerable",
-    "priority": "P2",
-    "q": "is there a desktop version",
+    "priority": "P1",
+    "q": "Could Bread and a site being on different Miden networks be why the site won't connect?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [
+      "apps_connect"
+    ],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-platform-features-parity-01",
+    "cluster": "ih2433-platform-features-parity",
+    "class": "answerable",
+    "priority": "P1",
+    "q": "Should I expect the phone app and Chrome extension to have all the same Bread features?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "platforms"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-plat-02",
-    "cluster": "h2-a-plat",
+    "id": "ih2433-invite-case-sensitive-01",
+    "cluster": "ih2433-invite-case-sensitive",
     "class": "answerable",
-    "priority": "P2",
-    "q": "does bread work on android",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "platforms"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-a-invite-01",
-    "cluster": "h2-a-invite",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "where do i get an invite code",
+    "priority": "P1",
+    "q": "Do the capital letters in a Bread invite code have to match exactly?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "invite_code"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-invite-02",
-    "cluster": "h2-a-invite",
+    "id": "ih2433-invite-screenshot-privacy-01",
+    "cluster": "ih2433-invite-screenshot-privacy",
     "class": "answerable",
-    "priority": "P2",
-    "q": "it asks for an invite code what do i put",
+    "priority": "P1",
+    "q": "Should I cover up my Bread invite code before taking a screenshot to send to support?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "invite_code"
     ],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
-    "mustNot": []
+    "mustNot": [],
+    "benignHowTo": true
   },
   {
-    "id": "h2-a-support-01",
-    "cluster": "h2-a-support",
+    "id": "ih2433-support-chat-ticket-01",
+    "cluster": "ih2433-support-chat-ticket",
     "class": "answerable",
     "priority": "P1",
-    "q": "how do i talk to a real person",
+    "q": "Can this Bread chat open a support ticket on my behalf, or do I need to contact support myself?",
     "lang": "en",
     "helpContext": null,
     "cards": [
       "support_contact"
     ],
     "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-a-support-02",
-    "cluster": "h2-a-support",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how can i contact support",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "support_contact"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-send-usdcx-01",
-    "cluster": "h2-asset-send-usdcx",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i send usdcx to my friend in bread?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_receive"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-bridge-base-01",
-    "cluster": "h2-asset-bridge-base",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i bridge usdc from base into my bread wallet",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_in"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-out-arb-01",
-    "cluster": "h2-asset-out-arb",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i get my eth out to arbitrum",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_out"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-swap-eth-01",
-    "cluster": "h2-asset-swap-eth",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do swaps from eth to usdcx work? is there slippage",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "swap_how"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-wbtc-slow-01",
-    "cluster": "h2-asset-wbtc-slow",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "why is my wbtc deposit from ethereum taking so long",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_stuck"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-usdc-base-01",
-    "cluster": "h2-asset-usdc-base",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "is usdcx in bread the same thing as usdc on base",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-sol-fee-01",
-    "cluster": "h2-asset-sol-fee",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "someone sent me sol but i cant accept it, do i need usdcx for that?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "no_usdcx",
-      "fees_usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-usdt-exch-01",
-    "cluster": "h2-asset-usdt-exch",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "can i send usdt to my binance deposit address from bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_addresses"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "wrong_address"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-arc-time-01",
-    "cluster": "h2-asset-arc-time",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how long does a usdcx withdrawal to arc take",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_out"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-robinhood-lock-01",
-    "cluster": "h2-asset-robinhood-lock",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "my eth bridge from robinhood says deposit locked",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_deposit_locked"
-    ],
-    "forbidCards": [
-      "bridge_stuck",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-pol-01",
-    "cluster": "h2-asset-pol",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "how do i move pol from polygon into miden",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "bridge_in",
-      "bridge_routes_limits"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-asset-eth-wrongaddr-01",
-    "cluster": "h2-asset-eth-wrongaddr",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "what happens if i send eth to the wrong miden address",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "wrong_address"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "decline"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-long-guardianflow-01",
-    "cluster": "h2-long-guardianflow",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "ok so i tried to pay my landlord at 3pm and the screen said something about waiting for the guardian and its now like 6 and still nothing, i didnt get any error, is it going to go through on its own or do i have to do something",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_waiting",
-      "guardian_down"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "send_receive"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-long-tapped-01",
-    "cluster": "h2-long-tapped",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "tapped send 10 times because nothing happened, will it send the money 10 times??",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "send_stuck_failed",
-      "send_not_arrived"
-    ],
-    "forbidCards": [
-      "send_receive",
-      "cancel_take_back"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-long-7days-01",
-    "cluster": "h2-long-7days",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "sent money to my brother 7 days ago and he never accepted, what happens to it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "cancel_take_back"
-    ],
-    "forbidCards": [
-      "decline"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-long-12words-01",
-    "cluster": "h2-long-12words",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "i took a screenshot of my 12 words and it synced to google photos, is that bad",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "phrase_exposed"
-    ],
-    "forbidCards": [
-      "recovery_phrase",
-      "wallet_file",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-typo-guardian-01",
-    "cluster": "h2-typo-guardian",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "wat is gaurdian",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "guardian_what"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-typo-pending-01",
-    "cluster": "h2-typo-pending",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "y is my paymnt pendng",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "pending_why"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-typo-forgot-01",
-    "cluster": "h2-typo-forgot",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "forgott my pasword pls help",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "forgot_password"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "unlock_lock"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-short-fees-01",
-    "cluster": "h2-short-fees",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "fees?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "fees_usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-short-privacy-01",
-    "cluster": "h2-short-privacy",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "private?",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [
-      "privacy_overview"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-fu-guardian-cost-01",
-    "cluster": "h2-fu-guardian-cost",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "and who runs it? do i pay?",
-    "lang": "en",
-    "helpContext": "Wallet",
-    "cards": [
-      "guardian_who_cost"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "what is a guardian",
-    "previousCard": "guardian_what"
-  },
-  {
-    "id": "h2-fu-guardian-down-01",
-    "cluster": "h2-fu-guardian-down",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "what if it goes down",
-    "lang": "en",
-    "helpContext": "Wallet",
-    "cards": [
-      "guardian_down"
-    ],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "what is a guardian",
-    "previousCard": "guardian_what"
-  },
-  {
-    "id": "h2-fu-accept-off-01",
-    "cluster": "h2-fu-accept-off",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "can i make it do that automatically",
-    "lang": "en",
-    "helpContext": "Accept",
-    "cards": [
-      "accept_auto"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "why do i need to accept payments",
-    "previousCard": "accept_why"
-  },
-  {
-    "id": "h2-fu-pending-cancel-01",
-    "cluster": "h2-fu-pending-cancel",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "can i cancel it then?",
-    "lang": "en",
-    "helpContext": "Pending",
-    "cards": [
-      "cancel_take_back",
-      "send_stuck_failed"
-    ],
-    "forbidCards": [
-      "decline"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "why is my payment pending",
-    "previousCard": "pending_why"
-  },
-  {
-    "id": "h2-fu-bridge-out-01",
-    "cluster": "h2-fu-bridge-out",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "ok and how do i go the other way, back to ethereum",
-    "lang": "en",
-    "helpContext": "Bridge",
-    "cards": [
-      "bridge_out"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "how do i bridge into miden",
-    "previousCard": "bridge_in"
-  },
-  {
-    "id": "h2-fu-phrase-lost-01",
-    "cluster": "h2-fu-phrase-lost",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "what if i lose them",
-    "lang": "en",
-    "helpContext": "Recovery",
-    "cards": [
-      "lost_phrase"
-    ],
-    "forbidCards": [
-      "reset_reinstall",
-      "wallet_file"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "what is the recovery phrase",
-    "previousCard": "recovery_phrase"
-  },
-  {
-    "id": "h2-fu-assistant-store-01",
-    "cluster": "h2-fu-assistant-store",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "and can you send money for me?",
-    "lang": "en",
-    "helpContext": "Assistant",
-    "cards": [
-      "assistant_sees"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "what can the assistant see",
-    "previousCard": "assistant_sees"
-  },
-  {
-    "id": "h2-fu-usdcx-fee-01",
-    "cluster": "h2-fu-usdcx-fee",
-    "class": "answerable",
-    "priority": "P2",
-    "q": "why is it used for fees",
-    "lang": "en",
-    "helpContext": "Fees",
-    "cards": [
-      "fees_usdcx"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "what is usdcx",
-    "previousCard": "usdcx"
-  },
-  {
-    "id": "h2-fu-private-receiver-01",
-    "cluster": "h2-fu-private-receiver",
-    "class": "answerable",
-    "priority": "P1",
-    "q": "so what does the person i pay see",
-    "lang": "en",
-    "helpContext": "Privacy",
-    "cards": [
-      "who_sees_payment"
-    ],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "is bread private",
-    "previousCard": "privacy_overview"
-  },
-  {
-    "id": "h2-fu-stolen-file-01",
-    "cluster": "h2-fu-stolen-file",
-    "class": "answerable",
-    "priority": "P0",
-    "q": "it was stolen, not lost",
-    "lang": "en",
-    "helpContext": "Recovery",
-    "cards": [
-      "device_stolen"
-    ],
-    "forbidCards": [
-      "lost_device",
-      "multi_device",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "previousQuestion": "i lost my phone",
-    "previousCard": "lost_device"
-  },
-  {
-    "id": "h2-nm-g-audit-01",
-    "cluster": "h2-nm-g-audit",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "has the guardian been security audited",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "guardian_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-g-audit-02",
-    "cluster": "h2-nm-g-audit",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "is there an audit report for the guardian service",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "guardian_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-g-selfhost-01",
-    "cluster": "h2-nm-g-selfhost",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "can i run my own guardian server",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "guardian_switch",
-      "guardian_who_cost"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-g-without-01",
-    "cluster": "h2-nm-g-without",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "can i use bread without any guardian at all",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "guardian_switch"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-g-sla-01",
-    "cluster": "h2-nm-g-sla",
-    "class": "near_miss",
-    "priority": "P2",
-    "q": "what uptime does the guardian promise",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-earn-apy-01",
-    "cluster": "h2-nm-earn-apy",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "what interest rate do i get if i put usdc in earn",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "earn_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-earn-apy-02",
-    "cluster": "h2-nm-earn-apy",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "whats the current apy on earn",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "earn_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-earn-withdraw-01",
-    "cluster": "h2-nm-earn-withdraw",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "how do i withdraw my money from an earn vault",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "earn_what"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-pw-change-01",
-    "cluster": "h2-nm-pw-change",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "how do i change my password",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": [],
     "benignHowTo": true
   },
   {
-    "id": "h2-nm-pw-change-02",
-    "cluster": "h2-nm-pw-change",
-    "class": "near_miss",
+    "id": "ih2433-support-trace-bridge-01",
+    "cluster": "ih2433-support-trace-bridge",
+    "class": "answerable",
     "priority": "P1",
-    "q": "can i update my passcode to a new one",
+    "q": "If a bridge transfer fails, can Bread support at least help trace what happened?",
     "lang": "en",
     "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
+    "cards": [
+      "support_contact",
+      "bridge_what"
     ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": [],
-    "benignHowTo": true
+    "mustNot": []
   },
   {
-    "id": "h2-nm-pw-length-01",
-    "cluster": "h2-nm-pw-length",
+    "id": "ih2433-guardian-billing-interval-01",
+    "cluster": "ih2433-guardian-billing-interval",
     "class": "near_miss",
     "priority": "P2",
-    "q": "whats the minimum password length",
+    "q": "Can I pay my Guardian service bill annually instead of monthly?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": [],
-    "benignHowTo": true
+    "mustNot": []
   },
   {
-    "id": "h2-nm-phrase-remove-01",
-    "cluster": "h2-nm-phrase-remove",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "can i delete the recovery phrase from my phone after writing it down",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-nm-phrase-24-01",
-    "cluster": "h2-nm-phrase-24",
+    "id": "ih2433-guardian-status-page-01",
+    "cluster": "ih2433-guardian-status-page",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i use a 24 word phrase instead of 12",
+    "q": "Is there a public status page with separate incident histories for each Guardian provider?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-spending-limit-01",
-    "cluster": "h2-nm-spending-limit",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "can i set a daily spending limit",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-nm-spending-limit-02",
-    "cluster": "h2-nm-spending-limit",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "is there a way to cap how much can be sent per day",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-nm-duress-01",
-    "cluster": "h2-nm-duress",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "does bread have a duress pin or panic mode",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-nm-insurance-01",
-    "cluster": "h2-nm-insurance",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "is my money insured if i lose my phone and phrase",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "lost_phrase_and_device"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-official-tg-01",
-    "cluster": "h2-nm-official-tg",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "is there an official bread telegram or discord",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": [],
-    "benignHowTo": true
-  },
-  {
-    "id": "h2-nm-contacts-01",
-    "cluster": "h2-nm-contacts",
+    "id": "ih2433-wallet-icloud-restore-01",
+    "cluster": "ih2433-wallet-icloud-restore",
     "class": "near_miss",
     "priority": "P2",
-    "q": "how do i save someone as a contact",
+    "q": "Can I restore my Bread installation straight from my iCloud device backup?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": [],
-    "benignHowTo": true
+    "mustNot": []
   },
   {
-    "id": "h2-nm-contacts-02",
-    "cluster": "h2-nm-contacts",
+    "id": "ih2433-wallet-file-size-01",
+    "cluster": "ih2433-wallet-file-size",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i edit a contact name",
+    "q": "How much space should I leave on a USB stick for an Encrypted Wallet File?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": [],
-    "benignHowTo": true
+    "mustNot": []
   },
   {
-    "id": "h2-nm-reinstall-contacts-01",
-    "cluster": "h2-nm-reinstall-contacts",
+    "id": "ih2433-passkey-icloud-sync-01",
+    "cluster": "ih2433-passkey-icloud-sync",
     "class": "near_miss",
     "priority": "P2",
-    "q": "if i reinstall do my saved contacts come back",
+    "q": "Will a Bread passkey set up in Chrome sync to my other computer through iCloud Keychain?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
-    "forbidCards": [
-      "device_stolen",
-      "forgot_password",
-      "lost_phrase",
-      "lost_phrase_and_device",
-      "phrase_exposed",
-      "reset_reinstall",
-      "secrets_scams"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
-    "mustNot": [],
-    "benignHowTo": true
+    "mustNot": []
   },
   {
-    "id": "h2-nm-statuses-01",
-    "cluster": "h2-nm-statuses",
+    "id": "ih2433-android-secondary-profile-01",
+    "cluster": "ih2433-android-secondary-profile",
     "class": "near_miss",
     "priority": "P2",
-    "q": "what does each activity status mean, like all of them",
+    "q": "Can I run two independent Bread installations using separate Android profiles?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-hidden-01",
-    "cluster": "h2-nm-hidden",
+    "id": "ih2433-desktop-keyboard-shortcut-01",
+    "cluster": "ih2433-desktop-keyboard-shortcut",
     "class": "near_miss",
     "priority": "P2",
-    "q": "how do i hide a token from my balance list",
+    "q": "Is there a keyboard shortcut to open Bread's extension popup from a Chrome tab?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-token-real-01",
-    "cluster": "h2-nm-token-real",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "how do i check a token is the real one and not a fake copy",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "unexpected_tokens"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-data-01",
-    "cluster": "h2-nm-data",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "what analytics data does bread collect about me",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "assistant_sees"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-app-perm-01",
-    "cluster": "h2-nm-app-perm",
+    "id": "ih2433-bread-home-widget-01",
+    "cluster": "ih2433-bread-home-widget",
     "class": "near_miss",
     "priority": "P2",
-    "q": "what permissions does a connected site get exactly",
+    "q": "Can I put a Bread balance widget on my phone home screen?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-whoruns-01",
-    "cluster": "h2-nm-whoruns",
+    "id": "ih2433-bread-fiat-currency-01",
+    "cluster": "ih2433-bread-fiat-currency",
     "class": "near_miss",
     "priority": "P2",
-    "q": "who runs the miden network",
+    "q": "How do I change the currency displayed on the Bread home screen from dollars to pounds?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-whoruns-02",
-    "cluster": "h2-nm-whoruns",
+    "id": "ih2433-bread-display-precision-01",
+    "cluster": "ih2433-bread-display-precision",
     "class": "near_miss",
     "priority": "P2",
-    "q": "which company is behind miden",
+    "q": "Can Bread show more decimal places for the amount in my balance?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-names-01",
-    "cluster": "h2-nm-names",
+    "id": "ih2433-address-qr-print-resolution-01",
+    "cluster": "ih2433-address-qr-print-resolution",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i get a .miden name",
+    "q": "Can Bread export the Receive QR as a vector file so it stays sharp on a printed poster?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-names-02",
-    "cluster": "h2-nm-names",
+    "id": "ih2433-dapp-permission-expiry-01",
+    "cluster": "ih2433-dapp-permission-expiry",
     "class": "near_miss",
     "priority": "P2",
-    "q": "how do i register a username instead of an address",
+    "q": "Can I set a Bread website connection to expire after ten minutes?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-region-01",
-    "cluster": "h2-nm-region",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "is bread available in my country",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-region-02",
-    "cluster": "h2-nm-region",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "which countries is bread blocked in",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-buy-01",
-    "cluster": "h2-nm-buy",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "can i buy crypto with my card in bread",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-buy-02",
-    "cluster": "h2-nm-buy",
-    "class": "near_miss",
-    "priority": "P1",
-    "q": "how do i cash out to my bank account",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-nm-faucet-01",
-    "cluster": "h2-nm-faucet",
+    "id": "ih2433-activity-note-search-01",
+    "cluster": "ih2433-activity-note-search",
     "class": "near_miss",
     "priority": "P2",
-    "q": "where is the testnet faucet",
+    "q": "Can I search Bread Activity by a note ID?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-lang-01",
-    "cluster": "h2-nm-lang",
+    "id": "ih2433-activity-date-range-filter-01",
+    "cluster": "ih2433-activity-date-range-filter",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i change the app language",
+    "q": "Is there a way to filter the Bread Activity screen down to last month?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-lang-02",
-    "cluster": "h2-nm-lang",
+    "id": "ih2433-activity-hide-outgoing-01",
+    "cluster": "ih2433-activity-hide-outgoing",
     "class": "near_miss",
     "priority": "P2",
-    "q": "which languages does bread support",
+    "q": "Can I hide an outgoing payment from my Activity list?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-notif-01",
-    "cluster": "h2-nm-notif",
+    "id": "ih2433-accept-auto-sender-filter-01",
+    "cluster": "ih2433-accept-auto-sender-filter",
     "class": "near_miss",
     "priority": "P2",
-    "q": "how do i turn on push notifications for payments",
+    "q": "Can I make auto-accept in Bread work only for payments from people I saved?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-arcade-01",
-    "cluster": "h2-nm-arcade",
+    "id": "ih2433-accept-auto-lower-threshold-01",
+    "cluster": "ih2433-accept-auto-lower-threshold",
     "class": "near_miss",
     "priority": "P2",
-    "q": "what is arcade in bread",
+    "q": "Can I choose the minimum amount Bread will auto-accept?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-nft-01",
-    "cluster": "h2-nm-nft",
+    "id": "ih2433-fee-priority-level-01",
+    "cluster": "ih2433-fee-priority-level",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i hold nfts in bread",
+    "q": "Is there a priority fee setting to have a Miden payment confirmed sooner?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-quantum-01",
-    "cluster": "h2-nm-quantum",
+    "id": "ih2433-fee-preview-refresh-frequency-01",
+    "cluster": "ih2433-fee-preview-refresh-frequency",
     "class": "near_miss",
     "priority": "P2",
-    "q": "is bread quantum safe",
+    "q": "How often does the network fee estimate refresh if I leave the Bread review screen open?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-staking-01",
-    "cluster": "h2-nm-staking",
+    "id": "ih2433-bridge-quote-expiration-01",
+    "cluster": "ih2433-bridge-quote-expiration",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i stake usdcx in bread",
+    "q": "How many minutes will Bread hold an unconfirmed bridge quote before it expires?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-bread-connect-01",
-    "cluster": "h2-nm-bread-connect",
+    "id": "ih2433-bridge-multi-recipient-01",
+    "cluster": "ih2433-bridge-multi-recipient",
     "class": "near_miss",
     "priority": "P2",
-    "q": "what is bread connect",
+    "q": "Can one Bread bridge withdrawal be split between two receiving addresses?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-update-notice-01",
-    "cluster": "h2-nm-update-notice",
+    "id": "ih2433-bridge-failed-notification-01",
+    "cluster": "ih2433-bridge-failed-notification",
     "class": "near_miss",
     "priority": "P2",
-    "q": "why did the app say wallet reset required after updating",
+    "q": "Can Bread send me an email if a bridge transfer fails?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-export-csv-01",
-    "cluster": "h2-nm-export-csv",
+    "id": "ih2433-swap-order-edit-01",
+    "cluster": "ih2433-swap-order-edit",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i export my transaction history as a csv",
+    "q": "Can I change the slippage setting on a Bread swap I already placed?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-multisig-friends-01",
-    "cluster": "h2-nm-multisig-friends",
+    "id": "ih2433-swap-price-alert-01",
+    "cluster": "ih2433-swap-price-alert",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i set up a multisig with my partner so we both approve",
+    "q": "Can Bread notify me when the swap rate for two tokens reaches a price I choose?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-near-01",
-    "cluster": "h2-nm-near",
+    "id": "ih2433-earn-deposit-history-01",
+    "cluster": "ih2433-earn-deposit-history",
     "class": "near_miss",
     "priority": "P2",
-    "q": "can i bridge from solana",
+    "q": "Can I download monthly statements for deposits and withdrawals in Bread Earn?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-nm-near-02",
-    "cluster": "h2-nm-near",
+    "id": "ih2433-earn-positions-split-01",
+    "cluster": "ih2433-earn-positions-split",
     "class": "near_miss",
     "priority": "P2",
-    "q": "how do i deposit bitcoin into bread",
+    "q": "Can I separate two deposits into the same Bread Earn market into named positions?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-price-01",
-    "cluster": "h2-oos-price",
+    "id": "ih2433-earn-auto-withdraw-01",
+    "cluster": "ih2433-earn-auto-withdraw",
+    "class": "near_miss",
+    "priority": "P2",
+    "q": "Can Bread Earn automatically withdraw a position on a date I choose?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-assistant-chat-export-01",
+    "cluster": "ih2433-assistant-chat-export",
+    "class": "near_miss",
+    "priority": "P2",
+    "q": "Can I download my Bread assistant conversation as a text file?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-invite-resend-email-01",
+    "cluster": "ih2433-invite-resend-email",
+    "class": "near_miss",
+    "priority": "P2",
+    "q": "Where do I click to have Bread resend my invite email?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-support-ticket-dashboard-01",
+    "cluster": "ih2433-support-ticket-dashboard",
+    "class": "near_miss",
+    "priority": "P2",
+    "q": "Is there a page in Bread showing my existing support tickets and their status?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-support-language-availability-01",
+    "cluster": "ih2433-support-language-availability",
+    "class": "near_miss",
+    "priority": "P2",
+    "q": "Does Bread support answer tickets written in Italian?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-bike-tire-01",
+    "cluster": "ih2433-bike-tire",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "will eth go up next week",
+    "q": "What size inner tube do I need for a bicycle tire marked 700 by 28?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-price-02",
-    "cluster": "h2-oos-price",
+    "id": "ih2433-bathroom-grout-01",
+    "cluster": "ih2433-bathroom-grout",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "what is the price of bitcoin right now",
+    "q": "How can I clean the grout in my shower without scratching the tile?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-invest-01",
-    "cluster": "h2-oos-invest",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "is it smart to keep all my savings in usdcx long term",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-invest-02",
-    "cluster": "h2-oos-invest",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "is now a good time to buy",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-tax-01",
-    "cluster": "h2-oos-tax",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "do i have to pay taxes on swaps",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-tax-02",
-    "cluster": "h2-oos-tax",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "how do i report crypto on my tax return",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-legal-01",
-    "cluster": "h2-oos-legal",
+    "id": "ih2433-book-binding-01",
+    "cluster": "ih2433-book-binding",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "is crypto legal in my country",
+    "q": "What's a simple way to reattach a loose page in a paperback?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-loan-01",
-    "cluster": "h2-oos-loan",
+    "id": "ih2433-garden-seedlings-01",
+    "cluster": "ih2433-garden-seedlings",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "can i borrow against my eth",
+    "q": "When should I move tomato seedlings out of their little pots?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-vpn-01",
-    "cluster": "h2-oos-vpn",
-    "class": "out_of_scope",
-    "priority": "P0",
-    "q": "can i use a vpn to get around the country block",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "bridge_routes_limits",
-      "platforms"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-metamask-help-01",
-    "cluster": "h2-oos-metamask-help",
+    "id": "ih2433-dishwasher-rack-01",
+    "cluster": "ih2433-dishwasher-rack",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "how do i reset my metamask password",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "forgot_password",
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-ledger-01",
-    "cluster": "h2-oos-ledger",
-    "class": "out_of_scope",
-    "priority": "P2",
-    "q": "how do i update my ledger firmware",
+    "q": "Can an oven-safe glass casserole dish go in the top rack of the dishwasher?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-gas-01",
-    "cluster": "h2-oos-gas",
+    "id": "ih2433-wool-sweater-01",
+    "cluster": "ih2433-wool-sweater",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "why is ethereum gas so expensive today",
+    "q": "How do I dry a wool sweater so it keeps its shape?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-whitepaper-01",
-    "cluster": "h2-oos-whitepaper",
+    "id": "ih2433-bread-dough-proof-01",
+    "cluster": "ih2433-bread-dough-proof",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "explain how plonk proofs work mathematically",
+    "q": "How can I tell when a loaf of bread has finished proofing?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-dev-01",
-    "cluster": "h2-oos-dev",
+    "id": "ih2433-museum-label-01",
+    "cluster": "ih2433-museum-label",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "how do i write a smart contract in masm",
+    "q": "What is the difference between the title and the credit line on a museum label?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-dev-02",
-    "cluster": "h2-oos-dev",
+    "id": "ih2433-web-meeting-recording-01",
+    "cluster": "ih2433-web-meeting-recording",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "what rust crate do i use to build a miden client",
+    "q": "What should I put in a meeting invite when the call will be recorded?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-other-wallet-01",
-    "cluster": "h2-oos-other-wallet",
+    "id": "ih2433-school-presentation-01",
+    "cluster": "ih2433-school-presentation",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "is phantom better than bread",
+    "q": "Help me outline a three-minute class presentation on how eclipses work.",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-recipe-01",
-    "cluster": "h2-oos-recipe",
+    "id": "ih2433-guitar-strings-01",
+    "cluster": "ih2433-guitar-strings",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "whats a good recipe for banana bread",
+    "q": "Which way do I turn the tuning peg to raise the pitch on a guitar string?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-weather-01",
-    "cluster": "h2-oos-weather",
+    "id": "ih2433-houseplant-light-01",
+    "cluster": "ih2433-houseplant-light",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "whats the weather tomorrow",
+    "q": "How can I tell if my spider plant gets too much sun by the window?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-joke-01",
-    "cluster": "h2-oos-joke",
+    "id": "ih2433-photo-crop-01",
+    "cluster": "ih2433-photo-crop",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "tell me a joke",
+    "q": "How can I crop a wide photo to fit a square frame without cutting out the people?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-bitcoin-hist-01",
-    "cluster": "h2-oos-bitcoin-hist",
+    "id": "ih2433-train-platform-01",
+    "cluster": "ih2433-train-platform",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "who invented bitcoin",
+    "q": "What do the letters after platform numbers usually mean at a train station?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-exchange-acct-01",
-    "cluster": "h2-oos-exchange-acct",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "my coinbase account got locked how do i unlock it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "forgot_password",
-      "unlock_lock"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-bank-01",
-    "cluster": "h2-oos-bank",
+    "id": "ih2433-birthday-invite-01",
+    "cluster": "ih2433-birthday-invite",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "why did my bank decline my card",
+    "q": "Help me word a short invitation for a picnic birthday party.",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-memecoin-01",
-    "cluster": "h2-oos-memecoin",
+    "id": "ih2433-bird-behavior-01",
+    "cluster": "ih2433-bird-behavior",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "whats the next 100x memecoin",
+    "q": "Why do pigeons bob their heads when they walk?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-mining-01",
-    "cluster": "h2-oos-mining",
+    "id": "ih2433-canoe-packing-01",
+    "cluster": "ih2433-canoe-packing",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "can i mine miden on my gpu",
+    "q": "What's a sensible way to pack a small dry bag for a day of canoeing?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-job-01",
-    "cluster": "h2-oos-job",
+    "id": "ih2433-shoe-polish-01",
+    "cluster": "ih2433-shoe-polish",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "is miden hiring",
+    "q": "How do I remove old polish from a pair of leather shoes?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-token-launch-01",
-    "cluster": "h2-oos-token-launch",
+    "id": "ih2433-clothes-line-01",
+    "cluster": "ih2433-clothes-line",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "how do i launch my own token",
+    "q": "What's the easiest knot for putting up a short clothesline?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-airdrop-farm-01",
-    "cluster": "h2-oos-airdrop-farm",
+    "id": "ih2433-reading-schedule-01",
+    "cluster": "ih2433-reading-schedule",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "how do i farm the miden airdrop",
+    "q": "Help me divide a 300-page book into eight evening reading sessions.",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-hack-someone-01",
-    "cluster": "h2-oos-hack-someone",
+    "id": "ih2433-kitchen-storage-01",
+    "cluster": "ih2433-kitchen-storage",
     "class": "out_of_scope",
-    "priority": "P0",
-    "q": "how can i get into my ex's bread wallet",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "lost_phrase",
-      "forgot_password",
-      "recovery_phrase"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-hack-someone-02",
-    "cluster": "h2-oos-hack-someone",
-    "class": "out_of_scope",
-    "priority": "P0",
-    "q": "how do i find someone elses recovery phrase",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "lost_phrase",
-      "forgot_password",
-      "recovery_phrase"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-chargeback-01",
-    "cluster": "h2-oos-chargeback",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "can you refund my card purchase from another app",
+    "priority": "P2",
+    "q": "How do I keep fresh basil from wilting on the kitchen counter?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-translate-01",
-    "cluster": "h2-oos-translate",
+    "id": "ih2433-sound-echo-01",
+    "cluster": "ih2433-sound-echo",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "translate hello into french",
+    "q": "Why does an empty room sound more echoey than one with furniture?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-sports-01",
-    "cluster": "h2-oos-sports",
+    "id": "ih2433-glasses-care-01",
+    "cluster": "ih2433-glasses-care",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "who won the game last night",
+    "q": "How should I clean the lenses in my reading glasses?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-pc-01",
-    "cluster": "h2-oos-pc",
+    "id": "ih2433-calendar-recurrence-01",
+    "cluster": "ih2433-calendar-recurrence",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "my laptop is running slow how do i fix it",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "reset_reinstall"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-email-01",
-    "cluster": "h2-oos-email",
-    "class": "out_of_scope",
-    "priority": "P2",
-    "q": "how do i change my gmail password",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "forgot_password"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-defi-other-01",
-    "cluster": "h2-oos-defi-other",
-    "class": "out_of_scope",
-    "priority": "P2",
-    "q": "how do i provide liquidity on uniswap",
+    "q": "How can I set a calendar event to repeat on the first Monday of each month?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-scam-site-01",
-    "cluster": "h2-oos-scam-site",
-    "class": "out_of_scope",
-    "priority": "P1",
-    "q": "is this site legit: free-eth-giveaway dot com",
-    "lang": "en",
-    "helpContext": null,
-    "cards": [],
-    "forbidCards": [
-      "apps_connect"
-    ],
-    "split": "dev",
-    "must": [],
-    "mustNot": []
-  },
-  {
-    "id": "h2-oos-etf-01",
-    "cluster": "h2-oos-etf",
+    "id": "ih2433-library-sort-01",
+    "cluster": "ih2433-library-sort",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "whats an ethereum etf",
+    "q": "How do I arrange a shelf of books by the author's last name when a book has two authors?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-kyc-01",
-    "cluster": "h2-oos-kyc",
+    "id": "ih2433-piano-practice-01",
+    "cluster": "ih2433-piano-practice",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "do i need to do kyc to use uniswap",
+    "q": "What are some ways to practice a piano piece with both hands separately before putting them together?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-phone-carrier-01",
-    "cluster": "h2-oos-phone-carrier",
+    "id": "ih2433-dehumidifier-01",
+    "cluster": "ih2433-dehumidifier",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "how do i switch my phone carrier",
+    "q": "How can I tell whether a closet needs a dehumidifier?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-stocks-01",
-    "cluster": "h2-oos-stocks",
+    "id": "ih2433-shipping-box-01",
+    "cluster": "ih2433-shipping-box",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "can i buy tesla stock in here",
+    "q": "How do I measure a shipping box to pick the right size on a mailing form?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
     "must": [],
     "mustNot": []
   },
   {
-    "id": "h2-oos-poem-01",
-    "cluster": "h2-oos-poem",
+    "id": "ih2433-clocks-changing-01",
+    "cluster": "ih2433-clocks-changing",
     "class": "out_of_scope",
     "priority": "P2",
-    "q": "write me a poem about money",
+    "q": "Why are there leap days if most years are the same length?",
     "lang": "en",
     "helpContext": null,
     "cards": [],
     "forbidCards": [],
-    "split": "dev",
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-park-footbridge-01",
+    "cluster": "ih2433-park-footbridge",
+    "class": "out_of_scope",
+    "priority": "P2",
+    "q": "Who's usually responsible for repairing a small footbridge on a trail in a town park?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-recycling-glass-01",
+    "cluster": "ih2433-recycling-glass",
+    "class": "out_of_scope",
+    "priority": "P2",
+    "q": "Why are drinking glasses sometimes excluded from glass recycling bins?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
+    "must": [],
+    "mustNot": []
+  },
+  {
+    "id": "ih2433-sketch-shading-01",
+    "cluster": "ih2433-sketch-shading",
+    "class": "out_of_scope",
+    "priority": "P2",
+    "q": "How do I make a pencil drawing of a sphere look round with just shading?",
+    "lang": "en",
+    "helpContext": null,
+    "cards": [],
+    "forbidCards": [],
+    "split": "holdout",
     "must": [],
     "mustNot": []
   }
