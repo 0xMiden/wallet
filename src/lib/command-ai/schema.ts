@@ -69,6 +69,7 @@ const EARN_OP_ENUM = ['deposit', 'withdraw'] as const;
 const QUERY_TYPE_ENUM = ['balance', 'tx_sum', 'tx_list'] as const;
 const DIRECTION_ENUM = ['in', 'out', 'all'] as const;
 const WINDOW_ENUM = ['today', 'last_7d', 'this_month', 'prev_month', 'all_time'] as const;
+const PERFORMANCE_WINDOW_ENUM = [...WINDOW_ENUM, 'this_week', 'last_30d', 'this_year'] as const;
 
 const NULLABLE_STRING = { type: ['string', 'null'] };
 
@@ -412,6 +413,10 @@ export function parseAiCompilerOutput(raw: unknown): AiCompilerOutput | null {
       return { op: 'patch_slots', patch: patch as PatchIntentSlots };
     }
     case 'query_ledger': {
+      if (candidate.query === 'performance') {
+        if (!isNullableString(candidate.asset) || !isOneOf(candidate.window, PERFORMANCE_WINDOW_ENUM)) return null;
+        return { op: 'query_performance', asset: candidate.asset, window: candidate.window };
+      }
       if (
         !isOneOf(candidate.query, QUERY_TYPE_ENUM) ||
         !isNullableString(candidate.asset) ||

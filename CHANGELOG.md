@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
 - [FEATURE][all] With usage sharing enabled, report closed-list Send and Funding step progression (steps reached, transition actions, active visible time, repeats, and retries) without transaction or wallet details, and update consent copy and telemetry docs (#1969).
 - [FIX][ci] Count a mainnet nightly NEAR leg as skipped instead of failed when its forward requote window ends with no quote at the prepared minimum and closes the authority as unspent before anything is sent, with the reason in the run notice and step summary, so the run stays green if everything else passed; every other NEAR failure, including any doubt about whether funds moved, still fails the run, and the minimum, caps, budget and signing rules are unchanged.
 

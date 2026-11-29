@@ -71,7 +71,9 @@ const NO_STORE_HEADERS: Record<string, string> = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff'
 };
-const ALLOWED_BODY_KEYS = new Set(['redactedText', 'snapshot', 'helpContext']);
+const ALLOWED_BODY_KEYS = new Set(['redactedText', 'snapshot', 'helpContext', 'answers']);
+// Answers an app renders itself, named by the app so an older one is never sent an op its parser refuses.
+const ANSWER_KINDS = new Set(['performance']);
 
 export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -281,7 +283,22 @@ Intent Rules:
 - "cancel": user aborts ("never mind", "cancel", "stop").
 - "unsupported": anything not supported (e.g., NFT mint, perp leverage, contract deployment, exporting seed phrase, general trivia). Give a concise reason and optional suggested_route.`;
 
-export const PERFORMANCE_RULES = '';
+// The router prompt has room for about 80 more tokens under the selection gate's 3,600, so performance reuses
+// query_ledger: one more query and three more windows, and the app works out every figure.
+export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, up or down, best or worst token), even asked as a question. No period said is last_30d.`;
+
+interface SchemaVariants {
+  properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
+}
+
+/** The schema with query_ledger's performance query and windows. */
+function withPerformance(schema: object): object {
+  const copy: SchemaVariants = JSON.parse(JSON.stringify(schema));
+  const ledger = copy.properties.result.anyOf.find(variant => variant.properties.op?.enum?.[0] === 'query_ledger');
+  ledger?.properties.query?.enum?.push('performance');
+  ledger?.properties.window?.enum?.push('this_week', 'last_30d', 'this_year');
+  return copy;
+}
 
 // A clarification follow-up gets bare or partial patches without this, and the provider refuses them. Sent only with
 // a snapshot, so every other request stays as it was.
@@ -451,11 +468,12 @@ function parseCompileBody(body: Record<string, unknown>): {
   redactedText: string;
   snapshot: Record<string, unknown> | undefined;
   helpContext: string | null | undefined;
+  performance: boolean;
 } {
   for (const key of Object.keys(body)) {
     if (!ALLOWED_BODY_KEYS.has(key)) throw new HttpError(400, 'bad_request', `Unexpected field: ${key}.`);
   }
-  const { redactedText, snapshot, helpContext } = body;
+  const { redactedText, snapshot, helpContext, answers } = body;
   if (
     typeof redactedText !== 'string' ||
     redactedText.trim().length === 0 ||
@@ -476,7 +494,20 @@ function parseCompileBody(body: Record<string, unknown>): {
   ) {
     throw new HttpError(400, 'bad_request', 'Invalid snapshot.');
   }
-  return { redactedText, snapshot, helpContext };
+  if (
+    answers !== undefined &&
+    (!Array.isArray(answers) ||
+      new Set(answers).size !== answers.length ||
+      !answers.every(kind => typeof kind === 'string' && ANSWER_KINDS.has(kind)))
+  ) {
+    throw new HttpError(400, 'bad_request', 'Invalid answers.');
+  }
+  return {
+    redactedText,
+    snapshot,
+    helpContext,
+    performance: Array.isArray(answers) && answers.includes('performance')
+  };
 }
 
 function compilationFailed(): HttpError {
@@ -661,7 +692,9 @@ async function handleCompile(
     throw new HttpError(503, 'service_unavailable', 'The service is not configured.');
   }
 
-  const { redactedText, snapshot, helpContext } = parseCompileBody(await readJsonBody(request));
+  const { redactedText, snapshot, helpContext, performance } = parseCompileBody(await readJsonBody(request));
+  const commandPrompt = performance ? `${SYSTEM_PROMPT}\n${PERFORMANCE_RULES}` : SYSTEM_PROMPT;
+  const commandSchema = helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA;
   const model = env.COMMAND_AI_MODEL?.trim() || DEFAULT_MODEL;
   const reasoningEffort = env.COMMAND_AI_REASONING_EFFORT?.trim() || DEFAULT_REASONING_EFFORT;
   if (typeof helpContext === 'string') {
@@ -700,10 +733,10 @@ async function handleCompile(
           {
             role: 'system',
             content: snapshot
-              ? `${SYSTEM_PROMPT}\n\n${SNAPSHOT_RULES}`
+              ? `${commandPrompt}\n\n${SNAPSHOT_RULES}`
               : helpContext === undefined
-                ? SYSTEM_PROMPT
-                : buildHelpPrompt(`${SYSTEM_PROMPT}\n\n${SLOT_RULES}`, dataset)
+                ? commandPrompt
+                : buildHelpPrompt(`${commandPrompt}\n\n${SLOT_RULES}`, dataset)
           },
           { role: 'user', content: userPayload }
         ],
@@ -717,7 +750,7 @@ async function handleCompile(
           json_schema: {
             name: 'bread_command_intent',
             strict: true,
-            schema: helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA
+            schema: performance ? withPerformance(commandSchema) : commandSchema
           }
         }
       }),
@@ -765,7 +798,9 @@ async function handleCompile(
 
     // The router sent "cancel my last payment" to cancel and "my money back from <CONTACT_1>" to a send of
     // everything. Only such an action is replaced; a help pick of its own stays.
-    const routed = isRecord(output.result) ? output.result : output;
+    const reply = isRecord(output.result) ? output.result : output;
+    // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
+    const routed = reply.op === 'query_ledger' && reply.query === 'performance' ? { op: 'query_performance' } : reply;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
@@ -778,7 +813,7 @@ async function handleCompile(
         fetchImpl,
         apiKey,
         model,
-        system: buildSelectPrompt(dataset),
+        system: buildSelectPrompt(dataset, performance),
         user: userPayload,
         name: 'bread_help_select',
         schema: SELECT_SCHEMA,

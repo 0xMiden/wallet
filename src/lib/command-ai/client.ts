@@ -46,6 +46,7 @@ export interface CompileCommandRequest {
 }
 
 const REQUEST_TIMEOUT_MS = 12_000;
+const COMMAND_AI_ANSWERS = ['performance'];
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
 export function resolveCommandAiEndpoint(override?: string): string | null {
@@ -85,8 +86,13 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
   req.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
+    // A first message may get an answer the app renders itself; a Worker from before it never offers one.
     const context =
-      req.helpContext !== undefined ? { helpContext: req.helpContext } : req.snapshot ? { snapshot: req.snapshot } : {};
+      req.helpContext !== undefined
+        ? { helpContext: req.helpContext, answers: COMMAND_AI_ANSWERS }
+        : req.snapshot
+          ? { snapshot: req.snapshot }
+          : {};
     const response = await fetch(`${endpoint}/v1/compile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

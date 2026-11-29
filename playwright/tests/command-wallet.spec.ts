@@ -168,8 +168,8 @@ test('Bread answers questions without moving the composer while the model replie
     const first = requests === 1;
     expect(route.request().postDataJSON()).toEqual(
       first
-        ? { redactedText: 'How private is it?', helpContext: null }
-        : { redactedText: 'How can I check?', helpContext: 'Privacy' }
+        ? { redactedText: 'How private is it?', helpContext: null, answers: ['performance'] }
+        : { redactedText: 'How can I check?', helpContext: 'Privacy', answers: ['performance'] }
     );
     if (!first) await pendingReply;
     await route.fulfill({
@@ -309,6 +309,79 @@ test('Bread says when no bridge route matches and leaves the choice to the user'
         await captureCommand(command, info, `command-ai-bridge-no-route-${theme}-${width}x1400`);
       }
     }
+  } finally {
+    await command.close();
+  }
+});
+
+test('Bread answers how the portfolio performed over a period from the wallet itself', async ({
+  extensionContext,
+  extensionId
+}, info) => {
+  test.setTimeout(250_000);
+  await importWallet(extensionContext, extensionId);
+  const command = await extensionContext.newPage();
+  await command.setViewportSize({ width: 390, height: 1100 });
+  await command.addInitScript(() => {
+    localStorage.setItem('bread_command_ai_proxy_url', 'http://127.0.0.1:47989');
+  });
+  const windows = {
+    'how did my portfolio perform last month': 'prev_month',
+    'what are the trends of my portfolio': 'last_30d',
+    'how much have I lost this year': 'this_year'
+  } as const;
+  const bodies: unknown[] = [];
+  await command.route('http://127.0.0.1:47989/v1/compile', async route => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type'
+        }
+      });
+      return;
+    }
+    const body = route.request().postDataJSON() as { redactedText: keyof typeof windows };
+    bodies.push(body);
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' },
+      json: {
+        output: {
+          result: {
+            op: 'query_ledger',
+            query: 'performance',
+            asset: null,
+            counterparty_ref: null,
+            direction: 'all',
+            window: windows[body.redactedText]
+          }
+        }
+      }
+    });
+  });
+
+  try {
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/`);
+    const input = command.getByTestId('command-ai-input');
+    const card = command.getByTestId('command-ai-performance-result');
+    for (const [question, window] of Object.entries(windows)) {
+      await input.fill(question);
+      await input.press('Enter');
+      await expect(card).toContainText('Portfolio performance');
+      // The period the answer covers is always on the card, so a guessed window is visible.
+      await expect(card).toContainText(' to ');
+      await expect(card).toContainText('Computed privately on this device');
+      await expect(command.getByTestId('command-ai-help-answer')).toHaveCount(0);
+      await expect(command.getByTestId('command-ai-error')).toHaveCount(0);
+      await expect(card).toBeInViewport();
+      await captureCommand(command, info, `command-ai-performance-${window}-390x1100`);
+    }
+    // The Worker gets the redacted words and the answers the app renders, never a figure.
+    expect(bodies).toEqual(
+      Object.keys(windows).map(redactedText => ({ redactedText, helpContext: null, answers: ['performance'] }))
+    );
   } finally {
     await command.close();
   }

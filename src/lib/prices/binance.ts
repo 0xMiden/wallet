@@ -338,7 +338,7 @@ const TIMEFRAME_CONFIGS: Record<Exclude<Timeframe, 'YTD'>, { interval: string; l
   '1D': { interval: '5m', limit: 288 },
   '1W': { interval: '1h', limit: 168 },
   '1M': { interval: '6h', limit: 120 },
-  '1Y': { interval: '6h', limit: 120 }
+  '1Y': { interval: '1d', limit: 366 }
 };
 
 function getYtdConfig(): { interval: string; limit: number; startTime: number } {

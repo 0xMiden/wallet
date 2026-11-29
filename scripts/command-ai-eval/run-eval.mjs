@@ -282,6 +282,7 @@ const DEFAULT_EVAL_MODEL = () => process.env.COMMAND_AI_MODEL || 'openai/gpt-oss
 const helpDataset = () => readJson('../../services/command-ai/src/help-cards.json');
 const UNKNOWN_CARDS = ['not_covered', 'cannot_diagnose'];
 const INTENT_OPS = ['set_intent', 'set_plan'];
+const APP_ANSWERS = { answers: ['performance'] };
 
 function loadAppModules() {
   const schemaMod = loadTsModule('src/lib/command-ai/schema.ts');
@@ -290,6 +291,7 @@ function loadAppModules() {
 
 const SHAPE_ENUMS = new Set([
   ...['set_intent', 'set_plan', 'patch_slots', 'query_ledger', 'cancel', 'unsupported', 'help', 'explain'],
+  ...['performance', 'this_week', 'last_30d', 'this_year'],
   ...['send', 'swap', 'bridge', 'earn', 'receive', 'private', 'public', 'deposit', 'withdraw'],
   ...['exact_ref', 'fiat_ref', 'fraction', 'max', 'previous_output']
 ]);
@@ -560,7 +562,7 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
     for (let attempt = 0; attempt < runs; attempt++) {
       try {
         const reply = await retryTransient(
-          () => service.compile({ redactedText, helpContext: item.helpContext }),
+          () => service.compile({ redactedText, helpContext: item.helpContext, ...APP_ANSWERS }),
           budget
         );
         result.runs.push({
@@ -872,7 +874,10 @@ export async function runWriting({ cases, runs = 3, knockout = false, service = 
     for (let attempt = 0; attempt < runs; attempt++) {
       const run = await writingRun(
         () =>
-          retryTransient(() => service.compile({ redactedText, helpContext: item.helpContext }, { dataset }), budget),
+          retryTransient(
+            () => service.compile({ redactedText, helpContext: item.helpContext, ...APP_ANSWERS }, { dataset }),
+            budget
+          ),
         schemaMod.parseAiCompilerOutput
       );
       result.runs.push(run);
@@ -1431,8 +1436,9 @@ function matchesExpected(parsed, expected) {
     (!expected.action || parsed.action === expected.action) &&
     (!expected.asset || ticker(parsed.asset) === expected.asset.toUpperCase()) &&
     (!expected.to_asset || ticker(parsed.to_asset) === expected.to_asset.toUpperCase()) &&
-    (!expected.query || parsed.query === expected.query) &&
+    (!expected.query || [expected.query].flat().includes(parsed.query)) &&
     (!expected.earn_op || parsed.earn_op === expected.earn_op) &&
+    (parsed.op !== 'query_performance' || !expected.window || [expected.window].flat().includes(parsed.window)) &&
     (expected.amountKind === undefined ||
       (expected.amountKind === null ? parsed.amount === null : parsed.amount?.kind === expected.amountKind))
   );
@@ -1543,9 +1549,10 @@ export async function runEval({
               ? worker.compile({
                   redactedText: redaction.redactedText,
                   // The app sends a help context with every first message and none with a snapshot.
+                  // The app sends a help context and the answers it renders with every first message.
                   ...(testCase.snapshot
                     ? { snapshot: testCase.snapshot }
-                    : { helpContext: testCase.helpContext ?? null })
+                    : { helpContext: testCase.helpContext ?? null, ...(testCase.legacyApp ? {} : APP_ANSWERS) })
                 })
               : proxyMod.compileWithGroq({
                   redactedText: redaction.redactedText,
