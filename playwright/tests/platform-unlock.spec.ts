@@ -226,9 +226,12 @@ async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 
   const diagnosticPath = test.info().outputPath('platform-boundaries.json');
   await writeFile(diagnosticPath, diagnostic);
   await test.info().attach('platform-boundaries', { contentType: 'application/json', path: diagnosticPath });
-  if (entry === 'settings') {
-    await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible({ timeout: 30_000 });
-  }
+  const readyTestId = {
+    onboarding: 'finish-side-panel',
+    home: 'asset-list',
+    settings: 'passkey-unlock-settings'
+  }[entry];
+  await expect(page.getByTestId(readyTestId)).toBeVisible({ timeout: 30_000 });
   return page;
 }
 
