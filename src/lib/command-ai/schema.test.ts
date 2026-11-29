@@ -110,7 +110,7 @@ describe('command-ai schema', () => {
     ).toBeNull();
   });
 
-  it('reads a performance query as its own answer and keeps the ledger windows for the other queries', () => {
+  it('reads a performance query as its own answer and its windows on the other queries', () => {
     const performance = {
       op: 'query_ledger',
       query: 'performance',
@@ -131,7 +131,14 @@ describe('command-ai schema', () => {
     });
     expect(parseAiCompilerOutput({ ...performance, window: 'last_decade' })).toBeNull();
     expect(parseAiCompilerOutput({ ...performance, asset: 7 })).toBeNull();
-    expect(parseAiCompilerOutput({ ...performance, query: 'tx_sum', window: 'this_year' })).toBeNull();
+    // The Worker offers the performance windows to every query_ledger reply, so "received this week" is one.
+    expect(parseAiCompilerOutput({ ...performance, query: 'tx_sum', direction: 'in', window: 'this_week' })).toEqual({
+      ...performance,
+      query: 'tx_sum',
+      direction: 'in',
+      window: 'this_week'
+    });
+    expect(parseAiCompilerOutput({ ...performance, query: 'tx_sum', window: 'last_decade' })).toBeNull();
     expect(parseAiCompilerOutput({ op: 'query_performance', asset: null, window: 'last_30d' })).toBeNull();
   });
 });
