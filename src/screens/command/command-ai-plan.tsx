@@ -439,12 +439,6 @@ function ActivePlanBanner({
         <div className="flex flex-wrap items-center gap-2">
           {plan.steps.map(step => {
             const labels = stepDisplayLabels(step.draft, t);
-            const className =
-              step.status === 'active'
-                ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
-                : step.status === 'done'
-                  ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
-                  : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted';
             const content = (
               <>
                 <span className="font-semibold">{step.index + 1}.</span>
@@ -461,12 +455,22 @@ function ActivePlanBanner({
                   hapticLight();
                   reopenActiveStep();
                 }}
-                className={`${className} transition-colors hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-primary`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink transition-colors hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-primary"
               >
                 {content}
               </button>
             ) : (
-              <span key={step.index} data-testid={`command-ai-plan-chip-step-${step.index}`} className={className}>
+              <span
+                key={step.index}
+                data-testid={`command-ai-plan-chip-step-${step.index}`}
+                className={
+                  step.status === 'active'
+                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
+                    : step.status === 'done'
+                      ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
+                      : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted'
+                }
+              >
                 {content}
               </span>
             );

@@ -793,7 +793,6 @@ export function CommandAiBar({
                   </span>
                 </>
               );
-              const layout = 'flex w-full items-center justify-between gap-3 px-3.5 py-2.5';
               return (
                 <li
                   key={step.index}
@@ -816,12 +815,12 @@ export function CommandAiBar({
                         hapticLight();
                         planCtx.reopenActiveStep();
                       }}
-                      className={`${layout} rounded-2xl text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary`}
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary`}
                     >
                       {content}
                     </button>
                   ) : (
-                    <div className={layout}>{content}</div>
+                    <div className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5">{content}</div>
                   )}
                 </li>
               );
