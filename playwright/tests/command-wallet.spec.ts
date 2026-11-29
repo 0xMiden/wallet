@@ -645,8 +645,10 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
     await command.goto(`chrome-extension://${extensionId}/fullpage.html#/send`);
     const composer = command.getByTestId('command-send-composer');
     await expect(composer).toBeVisible({ timeout: 30_000 });
+    // The workbench keeps the previous viewport's recipient as a draft.
+    await composer.getByTestId('send-recipient-input').fill('');
 
-    await composer.getByTestId('send-address-book').click();
+    await composer.getByTestId('send-address-book').filter({ hasText: 'Address Book' }).click();
     await expectDropdown();
     await captureCommand(command, info, `command-dropdown-address-book-${size}`);
     await command.keyboard.press('Escape');

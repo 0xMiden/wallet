@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkLogo } from 'components/NetworkChip';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
@@ -36,6 +37,8 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
 }) => {
   const { t } = useTranslation();
   const nested = useIsInDrawer();
+  // Command opens the list as a dropdown, whose rows sit on the panel itself as the bridge pickers' do.
+  const dropdown = useFlowPresentation() === 'command';
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
   const kind = chain === undefined ? undefined : sendNetworkKind(chain);
@@ -79,7 +82,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
             <DrawerTitle>{t('selectNetwork')}</DrawerTitle>
           </DrawerHeader>
           <div className="min-h-0 overflow-y-auto">
-            <ListGroup className="mx-4 mb-6">
+            <ListGroup surface={dropdown ? 'plain' : 'fill'} className={dropdown ? 'p-2' : 'mx-4 mb-6'}>
               {options.map(option => (
                 <ListRow
                   variant="choice"
@@ -88,6 +91,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
                   avatar={<NetworkLogo kind="ethereum" network={option.id} size="md" />}
                   checked={network === option.id}
                   accent="send"
+                  className={dropdown ? 'rounded-xl before:hidden' : undefined}
                   onClick={() => {
                     onSelect(option.id);
                     setOpen(false);

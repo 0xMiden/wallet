@@ -6,6 +6,7 @@ import { IconName } from 'app/icons/v2';
 import { AddressTab, ReceiveBridgeTile } from 'app/pages/Receive/AddressTab';
 import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { FeatureUnavailableNotice } from 'components/FeatureUnavailable';
+import { TokenLogo } from 'components/TokenLogo';
 import { useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -146,6 +147,7 @@ export function CommandReceive({
           <ListGroup>
             <ListRow
               ref={pickerTrigger}
+              avatar={selectedAsset ? <TokenLogo faucetId={selectedAsset.tokenId} /> : undefined}
               title={
                 <span data-testid="receive-selected-asset">{selectedAsset?.metadata.symbol ?? t('selectAToken')}</span>
               }
@@ -172,11 +174,15 @@ export function CommandReceive({
             <DrawerHeader>
               <DrawerTitle>{t('selectAToken')}</DrawerTitle>
             </DrawerHeader>
-            <ListGroup className="mx-4 mb-4">
+            <div className="flex flex-col p-2">
               {balances.map(balance => (
                 <ListRow
                   key={balance.tokenId}
+                  variant="choice"
+                  className="rounded-xl before:hidden"
+                  avatar={<TokenLogo faucetId={balance.tokenId} />}
                   title={balance.metadata.symbol}
+                  subtitle={balance.metadata.name}
                   checked={balance.tokenId === selectedFaucetId}
                   accent="receive"
                   data-testid={`receive-asset-${balance.tokenId}`}
@@ -186,7 +192,7 @@ export function CommandReceive({
                   }}
                 />
               ))}
-            </ListGroup>
+            </div>
           </DrawerContent>
         </Drawer>
       </div>
