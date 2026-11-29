@@ -1,5 +1,4 @@
 import { validateMnemonic } from '@miden/hd-key';
-
 import { KB_URL } from 'app/constants';
 import { parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 
