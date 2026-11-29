@@ -259,6 +259,10 @@ jest.mock('lib/remote-config/values', () => ({
           chainId: config.supportedEvmChains.source.chainId
         }
       : null,
+  // The faucets that the token labels read: the Epoch USDC output (the one testnet names), and no swap token.
+  selectMidenUsdcFaucetId: ({ config }: MockSnapshot) =>
+    config ? config['bridge-providers'].epoch.outputs['usdc-testnet-output'].faucetId : null,
+  selectSwapTokenFaucetId: () => null,
   selectMidenUsdc: ({ config }: MockSnapshot) =>
     config
       ? {
