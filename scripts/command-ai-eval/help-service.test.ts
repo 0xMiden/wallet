@@ -828,6 +828,9 @@ describe('card selector', () => {
     ['query_ledger', 'balance show -- only', true],
     ['cancel', 'how cancel swap', true],
     ['set_intent', 'send <AMT_1> ETH to <ADDR_1>', false],
+    ['set_intent', 'swap eth to usdc', true],
+    ['set_plan', 'bridge usdc in then swap it', true],
+    ['set_intent', 'send <AMT_1> to <CONTACT_1>', false],
     ['query_ledger', 'balance', true],
     ['cancel', 'never mind', false],
     ['patch_slots', 'what about <AMT_1>?', false]
@@ -876,18 +879,35 @@ describe('card selector', () => {
     expect(run.traces[0]).toMatchObject({ served: 'usdcx', checked: outcome });
   });
 
-  it('never checks an urgent card', async () => {
+  it('checks an urgent card too, and a refused one still gives the safe next step and support', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['phrase_exposed'] } },
       { kind: 'card', cards: ['phrase_exposed'] },
       { answers: false }
     );
     const { body: reply } = await compile(run.service, {
+      redactedText: 'can bread tell me who used my stolen words',
+      helpContext: null
+    });
+    expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
+    const answer = card('cannot_diagnose').answer;
+    expect(answer).toMatch(/Don't reset or delete Bread/);
+    expect(answer).toMatch(/support\.miden\.xyz/);
+    expect(card('not_covered').answer).toMatch(/support\.miden\.xyz/);
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('serves an urgent card the check accepts', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['phrase_exposed'] } },
+      { kind: 'card', cards: ['phrase_exposed'] },
+      { answers: true }
+    );
+    const { body: reply } = await compile(run.service, {
       redactedText: 'somone has my sead phrase',
       helpContext: null
     });
     expect(reply).toEqual({ output: explainReply(card('phrase_exposed')) });
-    expect(run.fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('asks the selector about a help question the router could not shape', async () => {

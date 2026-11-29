@@ -790,8 +790,9 @@ async function handleCompile(
     if (selector) help = { ...help, trace: { ...help.trace, selector } };
     // The selector picks by card lines; this reads the exact text the user would get. A failed check serves the card.
     const served = help.selected[0];
-    // An urgent card is never withheld: a borderline question about an emergency still gets its safety steps.
-    if (selector === 'card' && served && !served.urgent && help.trace.path === 'card') {
+    // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
+    // so a refused urgent card still gives a safe next step.
+    if (selector === 'card' && served && help.trace.path === 'card') {
       const verdict = await askModel({
         fetchImpl,
         apiKey,
