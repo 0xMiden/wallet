@@ -1220,9 +1220,7 @@ export function formatPlanStepSummary(draft: HydratedIntentDraft): {
       ? `$${draft.fiatUsdAmount}`
       : draft.amountIsMax
         ? 'Max'
-        : draft.amountFromPrevious
-          ? 'Previous output'
-          : '';
+        : '';
   const asset = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
   const qty = [amt, asset].filter(Boolean).join(' ');
 

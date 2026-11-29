@@ -44,6 +44,8 @@ export interface PopoverProps {
 const VIEWPORT_MARGIN = 16;
 /** 8px under the anchor, the same gap the header's rule leaves under itself. */
 const ANCHOR_GAP = 8;
+/** The shortest Command menu worth opening below its control: a search field and about three rows. */
+const COMMAND_MIN_HEIGHT = 240;
 
 /**
  * The wallet's anchored popover: a panel hanging off the control that opened it, for a short menu
@@ -83,17 +85,29 @@ export const Popover: React.FC<PopoverProps> = ({
     // top/left rather than a translate, so framer-motion owns the panel's transform.
     transform: false,
     whileElementsMounted: autoUpdate,
-    middleware: [
-      offset(ANCHOR_GAP),
-      command && flip({ padding: VIEWPORT_MARGIN }),
-      shift({ padding: VIEWPORT_MARGIN }),
-      size({
-        padding: VIEWPORT_MARGIN,
-        apply: ({ availableHeight, elements }) => {
-          elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
-        }
-      })
-    ]
+    middleware: command
+      ? [
+          offset(ANCHOR_GAP),
+          // Capped to the room below before flip measures it, so a long list flips only when that room is too small.
+          size({
+            padding: VIEWPORT_MARGIN,
+            apply: ({ availableHeight, elements }) => {
+              elements.floating.style.maxHeight = `${Math.max(COMMAND_MIN_HEIGHT, availableHeight)}px`;
+            }
+          }),
+          flip({ padding: VIEWPORT_MARGIN }),
+          shift({ padding: VIEWPORT_MARGIN })
+        ]
+      : [
+          offset(ANCHOR_GAP),
+          shift({ padding: VIEWPORT_MARGIN }),
+          size({
+            padding: VIEWPORT_MARGIN,
+            apply: ({ availableHeight, elements }) => {
+              elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+            }
+          })
+        ]
   });
 
   const { getFloatingProps } = useInteractions([

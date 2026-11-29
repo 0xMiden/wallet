@@ -1,4 +1,9 @@
+import BigNumber from 'bignumber.js';
+
 import { assetKey, sameAsset, type BridgeAsset } from 'lib/bridge/core/assets';
+import type { BridgeProvider } from 'lib/bridge/core/models';
+import { bridgeFeeCharging } from 'lib/bridge/core/provider';
+import { quoteAmounts, type TransferQuote } from 'lib/bridge/core/quote';
 import type { BridgeRoute } from 'lib/bridge/core/routes';
 
 export type BridgeSide = 'source' | 'destination';
@@ -77,4 +82,36 @@ export function pairRoutes(routes: readonly BridgeRoute[], current: BridgeRoute)
   return routes.filter(
     route => sameAsset(route.source, current.source) && sameAsset(route.destination, current.destination)
   );
+}
+
+/**
+ * Typical minutes from submit to funds arriving, measured on the mainnet nightly AggLayer loop (four runs on
+ * 2026-11-29: the deposit landed 16 to 20 minutes after the run started and the exit was paid 13 to 20 minutes
+ * after it). Epoch and Circle have no such measurement, so they show no time.
+ */
+const TYPICAL_MINUTES: Partial<Record<BridgeProvider, readonly [number, number]>> = { agglayer: [15, 20] };
+
+export interface RouteCardFacts {
+  typicalMinutes?: readonly [number, number];
+  /** `none` when the provider takes no fee; else the live quote's fee in the source token. */
+  fee?: 'none' | string;
+}
+
+/** What a route card can say about its route without inventing a number: unknown values are left out. */
+export function routeCardFacts(
+  route: BridgeRoute,
+  selected: BridgeRoute | undefined,
+  quote: TransferQuote | null | undefined
+): RouteCardFacts {
+  const minutes = TYPICAL_MINUTES[route.provider];
+  const facts: RouteCardFacts = minutes ? { typicalMinutes: minutes } : {};
+  const charging = bridgeFeeCharging(route);
+  if (charging === 'none') return { ...facts, fee: 'none' };
+  // Only the chosen route is quoted.
+  if (!quote || route.id !== selected?.id || quote.request.routeId !== route.id) return facts;
+  const { fee, sourceTotal, received } = quoteAmounts(route, quote);
+  if (fee !== undefined) return { ...facts, fee };
+  if (charging !== 'deducted' || route.source.symbol !== route.destination.symbol) return facts;
+  const spread = new BigNumber(sourceTotal).minus(received);
+  return spread.gte(0) ? { ...facts, fee: spread.toFixed() } : facts;
 }

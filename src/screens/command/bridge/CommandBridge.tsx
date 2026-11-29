@@ -31,6 +31,7 @@ import {
   externalSide,
   networkChoices,
   pairRoutes,
+  routeCardFacts,
   routeForNetwork,
   tokenChoices,
   type BridgeSide
@@ -39,6 +40,7 @@ import { BridgePicker, type BridgePickerOption } from './BridgePicker';
 import { useCommandBridge } from './useCommandBridge';
 
 const SIDES: readonly BridgeSide[] = ['source', 'destination'];
+const FACT_SEPARATOR = ' · ';
 
 export function CommandBridge(): React.ReactElement {
   const { t } = useTranslation();
@@ -312,11 +314,36 @@ export function CommandBridge(): React.ReactElement {
               (pair.length >= 2 ? (
                 <ChoiceCardGroup
                   aria-label={t('route')}
-                  items={pair.map(item => ({
-                    id: item.id,
-                    title: t(`commandBridgeProvider_${item.provider}`),
-                    'data-testid': `command-bridge-route-${item.provider}`
-                  }))}
+                  items={pair.map(item => {
+                    const facts = routeCardFacts(item, route, quote);
+                    const parts = [
+                      facts.typicalMinutes &&
+                        t('commandBridgeRouteTypicalTime', {
+                          min: String(facts.typicalMinutes[0]),
+                          max: String(facts.typicalMinutes[1])
+                        }),
+                      facts.fee === 'none' && t('commandBridgeRouteNoFee'),
+                      facts.fee !== undefined && facts.fee !== 'none' && (
+                        <span key="fee">
+                          {t('commandBridgeFee')}{' '}
+                          <TokenAmount amount={facts.fee} symbol={item.source.symbol} rounding="up" />
+                        </span>
+                      )
+                    ].filter(Boolean);
+                    return {
+                      id: item.id,
+                      title: t(`commandBridgeProvider_${item.provider}`),
+                      subtitle: parts.length
+                        ? parts.map((part, index) => (
+                            <React.Fragment key={index}>
+                              {index > 0 && FACT_SEPARATOR}
+                              {part}
+                            </React.Fragment>
+                          ))
+                        : undefined,
+                      'data-testid': `command-bridge-route-${item.provider}`
+                    };
+                  })}
                   value={route.id}
                   onChange={bridge.selectRoute}
                   className="sm:grid-cols-3 lg:col-span-2"

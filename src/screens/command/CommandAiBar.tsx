@@ -27,6 +27,7 @@ import {
 import { COMMAND_AI_MAX_TEXT_CHARS, commandHelpTopicIds, type AiCompilerOutput } from 'lib/command-ai/schema';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
@@ -757,18 +758,9 @@ export function CommandAiBar({
               const labels = stepDisplayLabels(step.draft, t);
               const isActive = step.status === 'active';
               const isDone = step.status === 'done';
-              return (
-                <li
-                  key={step.index}
-                  data-testid={`command-ai-plan-step-${step.index}`}
-                  className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 ${
-                    isActive
-                      ? 'border-accent-primary/60 bg-accent-tint/55'
-                      : isDone
-                        ? 'border-accent-receive-ink/30 bg-page/65'
-                        : 'border-hairline bg-page/55'
-                  }`}
-                >
+              const reopenable = isActive && activePlan.status === 'executing' && Boolean(activePlan.handoff);
+              const content = (
+                <>
                   <div className="flex min-w-0 items-center gap-3">
                     <span
                       className={`grid size-7 shrink-0 place-items-center rounded-full text-caption font-bold ${
@@ -799,6 +791,38 @@ export function CommandAiBar({
                           : 'commandAiPlanStatusPending'
                     )}
                   </span>
+                </>
+              );
+              const layout = 'flex w-full items-center justify-between gap-3 px-3.5 py-2.5';
+              return (
+                <li
+                  key={step.index}
+                  data-testid={`command-ai-plan-step-${step.index}`}
+                  className={`rounded-2xl border ${
+                    isActive
+                      ? 'border-accent-primary/60 bg-accent-tint/55'
+                      : isDone
+                        ? 'border-accent-receive-ink/30 bg-page/65'
+                        : 'border-hairline bg-page/55'
+                  }`}
+                >
+                  {reopenable ? (
+                    <button
+                      type="button"
+                      data-testid={`command-ai-plan-step-${step.index}-open`}
+                      aria-label={t('commandAiPlanReopenStep', { num: String(step.index + 1), step: labels.summary })}
+                      disabled={busy}
+                      onClick={() => {
+                        hapticLight();
+                        planCtx.reopenActiveStep();
+                      }}
+                      className={`${layout} rounded-2xl text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary`}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div className={layout}>{content}</div>
+                  )}
                 </li>
               );
             })}

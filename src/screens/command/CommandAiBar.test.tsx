@@ -1353,25 +1353,30 @@ describe('CommandAiBar', () => {
   });
 
   it('names networks and providers in bridge plan steps', () => {
-    const t = (key: string) => key;
-    const detail = (draft: Parameters<typeof stepDisplayLabels>[0]) => stepDisplayLabels(draft, t).summary;
+    const t = (key: string, values?: Record<string, string>) =>
+      values ? `${key}(${Object.values(values).join('|')})` : key;
+    const labels = (draft: Parameters<typeof stepDisplayLabels>[0], tr = t) => stepDisplayLabels(draft, tr);
     expect(
-      detail({ action: 'bridge', amount: '5', assetQuery: 'usdc', toChain: 'base-sepolia', provider: 'epoch' })
-    ).toBe('5 USDC (→ Base Sepolia · commandBridgeProvider_epoch)');
-    expect(detail({ action: 'bridge', amount: '5', fromChain: 'ethereum-mainnet', provider: 'xreserve' })).toBe(
-      '5 (Ethereum → Miden · commandBridgeProvider_xreserve)'
-    );
-    const translated = (key: string) => (key === 'miden' ? '米登' : key);
+      labels({ action: 'bridge', amount: '5', assetQuery: 'usdc', toChain: 'base-sepolia', provider: 'epoch' })
+    ).toMatchObject({ summary: 'commandAiPlanStepBridge(5 USDC|Base Sepolia)', detail: 'commandBridgeProvider_epoch' });
     expect(
-      stepDisplayLabels(
+      labels({ action: 'bridge', amount: '5', fromChain: 'ethereum-mainnet', provider: 'xreserve' })
+    ).toMatchObject({
+      summary: 'commandAiPlanStepBridge(5|Miden)',
+      detail: 'commandBridgeProvider_xreserve'
+    });
+    const translated = (key: string, values?: Record<string, string>) => (key === 'miden' ? '米登' : t(key, values));
+    expect(
+      labels(
         { action: 'bridge', amount: '5', fromChain: 'miden-testnet', toChain: 'sepolia', provider: 'near-intents' },
         translated
-      ).summary
-    ).toBe('5 (→ Sepolia · bridgeRouteNearIntents)');
+      )
+    ).toMatchObject({ summary: 'commandAiPlanStepBridge(5|Sepolia)', detail: 'bridgeRouteNearIntents' });
     // A name the wallet does not know stays as the user stated it.
-    expect(detail({ action: 'bridge', amount: '5', toChain: 'elsewhere', provider: 'someone' })).toBe(
-      '5 (→ elsewhere · someone)'
-    );
+    expect(labels({ action: 'bridge', amount: '5', toChain: 'elsewhere', provider: 'someone' })).toMatchObject({
+      summary: 'commandAiPlanStepBridge(5|elsewhere)',
+      detail: 'someone'
+    });
   });
 
   it('cycles animated sample prompt placeholders while empty and stops when typing', () => {

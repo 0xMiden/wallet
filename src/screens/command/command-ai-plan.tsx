@@ -16,6 +16,7 @@ import {
 } from 'lib/command-ai/orchestrator';
 import type { RedactedKind, RedactionMap } from 'lib/command-ai/redactor';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { hapticLight } from 'lib/mobile/haptics';
 import { navigate } from 'lib/woozie';
 
 import { BreadMascot } from './BreadMascot';
@@ -44,6 +45,8 @@ export interface CommandAiPlanState {
   redactedKinds: RedactedKind[];
   clarifying?: PlanClarifyingState;
   error?: { messageKey: string; messageParams?: Record<string, string> };
+  /** The active step's prefilled sheet, kept so a closed sheet can be opened again. */
+  handoff?: CommandPrefillHandoff;
 }
 
 interface PlanContextValue {
@@ -56,6 +59,7 @@ interface PlanContextValue {
   ) => void;
   selectPlanChip: (chip: ClarificationChip, walletCtx: OrchestratorWalletContext) => void;
   advanceToNextStep: (walletCtx: OrchestratorWalletContext) => void;
+  reopenActiveStep: () => void;
   stopPlan: () => void;
   dismissPlan: () => void;
 }
@@ -79,38 +83,58 @@ export function stepDisplayLabels(
   draft: HydratedIntentDraft,
   t: (key: string, params?: Record<string, string>) => string
 ): { actionLabel: string; summary: string; detail: string } {
-  // The summary reads direction from the literal "Miden", which several locales translate.
-  const chainName = (chain: string) => bridgeNetworkName(chain, key => (key === 'miden' ? 'Miden' : t(key)));
-  const raw = formatPlanStepSummary({
-    ...draft,
-    ...(draft.fromChain ? { fromChain: chainName(draft.fromChain) } : {}),
-    ...(draft.toChain ? { toChain: chainName(draft.toChain) } : {}),
-    ...(draft.provider ? { provider: bridgeProviderName(draft.provider, t) } : {})
-  });
   const actionLabel = t(draft.action);
+  // An amount carried from the step before is not known yet, so the step names only its asset.
   const qty = draft.amount
     ? draft.amount
     : draft.fiatUsdAmount
       ? `$${draft.fiatUsdAmount}`
       : draft.amountIsMax
         ? t('commandAiPlanMaxAmount')
-        : draft.amountFromPrevious
-          ? t('commandAiPlanPreviousOutput')
-          : '';
-  const asset = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
+        : '';
+  const symbol = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
+  const asset = [qty, symbol].filter(Boolean).join(' ') || t('commandAiPlanAnyToken');
   const toAsset = draft.toAssetQuery ? draft.toAssetQuery.toUpperCase() : '';
-  const left = [qty, asset].filter(Boolean).join(' ');
-  const summary =
-    draft.action === 'swap' && toAsset
-      ? `${left || actionLabel} → ${toAsset}`
-      : draft.action === 'bridge' && raw.detail
-        ? `${left || actionLabel} (${raw.detail})`
-        : left || actionLabel;
-  return {
-    actionLabel,
-    summary,
-    detail: draft.action === 'send' && raw.detail ? raw.detail : ''
-  };
+  switch (draft.action) {
+    case 'bridge': {
+      const chain = draft.toChain ?? (draft.fromChain ? 'miden' : undefined);
+      // bridgeNetworkName's literal "Miden" stays as the brand; a translated chain name follows the locale.
+      const chainName = chain ? bridgeNetworkName(chain, key => (key === 'miden' ? 'Miden' : t(key))) : '';
+      return {
+        actionLabel,
+        summary: chainName
+          ? t('commandAiPlanStepBridge', { asset, chain: chainName })
+          : t('commandAiPlanStepBridgeAnywhere', { asset }),
+        detail: draft.provider ? bridgeProviderName(draft.provider, t) : ''
+      };
+    }
+    case 'swap':
+      return {
+        actionLabel,
+        summary: toAsset ? t('commandAiPlanStepSwap', { asset, toAsset }) : t('commandAiPlanStepSwapAny', { asset }),
+        detail: ''
+      };
+    case 'earn':
+      return {
+        actionLabel,
+        summary: t(draft.earnOp === 'withdraw' ? 'commandAiPlanStepEarnWithdraw' : 'commandAiPlanStepEarnDeposit', {
+          asset
+        }),
+        detail: ''
+      };
+    case 'send':
+      return {
+        actionLabel,
+        summary: t('commandAiPlanStepSend', { asset }),
+        detail: formatPlanStepSummary(draft).detail
+      };
+    case 'receive':
+      return {
+        actionLabel,
+        summary: t('commandAiPlanStepReceive', { asset: symbol || t('commandAiPlanAnyToken') }),
+        detail: ''
+      };
+  }
 }
 
 export function CommandAiPlanProvider({
@@ -198,7 +222,8 @@ export function CommandAiPlanProvider({
           currentIndex: stepIndex,
           status: 'executing',
           map,
-          redactedKinds
+          redactedKinds,
+          handoff: resolution.handoff
         });
         commitHandoff(resolution.handoff);
         return;
@@ -287,6 +312,10 @@ export function CommandAiPlanProvider({
     [plan, applyStepResolution, setPlanState]
   );
 
+  const reopenActiveStep = useCallback(() => {
+    if (plan?.status === 'executing' && plan.handoff) commitHandoff(plan.handoff);
+  }, [plan, commitHandoff]);
+
   const stopPlan = useCallback(() => {
     setPlanState(null);
     drafts?.clearDrafts();
@@ -298,8 +327,8 @@ export function CommandAiPlanProvider({
   }, [setPlanState]);
 
   const value = useMemo<PlanContextValue>(
-    () => ({ plan, startPlan, selectPlanChip, advanceToNextStep, stopPlan, dismissPlan }),
-    [plan, startPlan, selectPlanChip, advanceToNextStep, stopPlan, dismissPlan]
+    () => ({ plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan }),
+    [plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan]
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -315,6 +344,7 @@ function ActivePlanBanner({
   route,
   selectPlanChip,
   advanceToNextStep,
+  reopenActiveStep,
   stopPlan
 }: {
   plan: CommandAiPlanState;
@@ -322,6 +352,7 @@ function ActivePlanBanner({
   route: Exclude<CommandRoute, { kind: 'dashboard' }>;
   selectPlanChip: (chip: ClarificationChip, walletCtx: OrchestratorWalletContext) => void;
   advanceToNextStep: (walletCtx: OrchestratorWalletContext) => void;
+  reopenActiveStep: () => void;
   stopPlan: () => void;
 }): React.ReactElement {
   const { t } = useTranslation();
@@ -408,19 +439,35 @@ function ActivePlanBanner({
         <div className="flex flex-wrap items-center gap-2">
           {plan.steps.map(step => {
             const labels = stepDisplayLabels(step.draft, t);
-            return (
-              <span
-                key={step.index}
-                className={
-                  step.status === 'active'
-                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
-                    : step.status === 'done'
-                      ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
-                      : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted'
-                }
-              >
+            const className =
+              step.status === 'active'
+                ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
+                : step.status === 'done'
+                  ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
+                  : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted';
+            const content = (
+              <>
                 <span className="font-semibold">{step.index + 1}.</span>
                 <span>{labels.summary}</span>
+              </>
+            );
+            return step.status === 'active' && plan.status === 'executing' && plan.handoff ? (
+              <button
+                key={step.index}
+                type="button"
+                data-testid={`command-ai-plan-chip-step-${step.index}`}
+                aria-label={t('commandAiPlanReopenStep', { num: String(step.index + 1), step: labels.summary })}
+                onClick={() => {
+                  hapticLight();
+                  reopenActiveStep();
+                }}
+                className={`${className} transition-colors hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-primary`}
+              >
+                {content}
+              </button>
+            ) : (
+              <span key={step.index} data-testid={`command-ai-plan-chip-step-${step.index}`} className={className}>
+                {content}
               </span>
             );
           })}
@@ -463,6 +510,7 @@ export function CommandAiPlanBanner({
       route={route}
       selectPlanChip={ctx.selectPlanChip}
       advanceToNextStep={ctx.advanceToNextStep}
+      reopenActiveStep={ctx.reopenActiveStep}
       stopPlan={ctx.stopPlan}
     />
   );
