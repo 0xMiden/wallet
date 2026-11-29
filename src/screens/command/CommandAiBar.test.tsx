@@ -1497,6 +1497,8 @@ describe('CommandAiBar portfolio performance', () => {
     expect(card).toHaveTextContent('1,200');
     expect(card).toHaveTextContent('1,450');
     expect(card).toHaveTextContent('commandAiPerformanceNoteAmounts');
+    // No USD figure, so no change from prices is claimed.
+    expect(card).not.toHaveTextContent('commandAiPerformancePriceChange');
 
     ask('how did my portfolio perform last month');
     await waitFor(() =>
