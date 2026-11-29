@@ -10919,6 +10919,10 @@
     "message": "Ücrete dahil olanlar",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Aktarım ücreti",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Bread'e para yatırma",
     "englishSource": "Deposit in Bread"

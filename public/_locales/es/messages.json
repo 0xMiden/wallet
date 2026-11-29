@@ -10925,6 +10925,10 @@
     "message": "Incluido en la comisión",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Comisión de retransmisión",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Depósito en Bread",
     "englishSource": "Deposit in Bread"

@@ -2367,6 +2367,7 @@
   "depositFlowRelayFeeAboveReserve": "Комісія за ретрансляцію зараз перевищує комісію, зазначену у вашому огляді, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",
   "depositFlowRelayFeeTokenNotAccepted": "Релей не бере комісію в цьому токені, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі.",
   "depositFlowRelayGasIncluded": "Включено у комісію",
+  "depositFlowRelayFee": "Комісія за ретрансляцію",
   "depositFlowTokenGroupInBread": "Депозит у Bread",
   "depositFlowTokenGroupPortal": "На порталі Bridge",
   "depositFlowTokenGroupNotYet": "Поки що недоступно",

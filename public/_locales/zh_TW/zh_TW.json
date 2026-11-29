@@ -2368,6 +2368,7 @@
   "depositFlowRelayFeeAboveReserve": "中繼手續費現已高於您審核中的手續費金額，因此未發送任何款項。您的資金仍存於您的存款地址中。請稍後再試。",
   "depositFlowRelayFeeTokenNotAccepted": "中繼節點不會以該代幣收取手續費，因此並未發送任何代幣。您的資金仍存於您的存款地址中。",
   "depositFlowRelayGasIncluded": "費用包含項目",
+  "depositFlowRelayFee": "中繼費",
   "depositFlowTokenGroupInBread": "在 Bread 中存款",
   "depositFlowTokenGroupPortal": "在橋接平台入口網站上",
   "depositFlowTokenGroupNotYet": "尚未提供",

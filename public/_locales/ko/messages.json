@@ -10917,6 +10917,10 @@
     "message": "수수료에 포함됨",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "중계 수수료",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Bread에 입금하기",
     "englishSource": "Deposit in Bread"

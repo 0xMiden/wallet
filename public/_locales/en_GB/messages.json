@@ -10917,6 +10917,10 @@
     "message": "Included in fee",
     "englishSource": "Included in fee"
   },
+  "depositFlowRelayFee": {
+    "message": "Relay fee",
+    "englishSource": "Relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Deposit in Bread",
     "englishSource": "Deposit in Bread"

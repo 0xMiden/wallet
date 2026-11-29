@@ -2365,6 +2365,7 @@
   "depositFlowRelayFeeAboveReserve": "Les frais de relais sont désormais supérieurs aux frais indiqués dans votre relevé ; par conséquent, rien n’a été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer plus tard.",
   "depositFlowRelayFeeTokenNotAccepted": "Le relais ne prélève pas ses frais dans ce jeton ; rien n’a donc été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt.",
   "depositFlowRelayGasIncluded": "Inclus dans les frais",
+  "depositFlowRelayFee": "Frais de relais",
   "depositFlowTokenGroupInBread": "Dépôt sur Bread",
   "depositFlowTokenGroupPortal": "Sur le portail Bridge",
   "depositFlowTokenGroupNotYet": "Pas encore disponible",

@@ -2367,6 +2367,7 @@
   "depositFlowRelayFeeAboveReserve": "Aktarım ücreti şu anda incelemenizdeki ücretten daha yüksek olduğundan, hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Daha sonra tekrar deneyin.",
   "depositFlowRelayFeeTokenNotAccepted": "Relay, ücretini bu token üzerinden almadığından hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
   "depositFlowRelayGasIncluded": "Ücrete dahil olanlar",
+  "depositFlowRelayFee": "Aktarım ücreti",
   "depositFlowTokenGroupInBread": "Bread'e para yatırma",
   "depositFlowTokenGroupPortal": "Köprü portalında",
   "depositFlowTokenGroupNotYet": "Henüz mevcut değil",

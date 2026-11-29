@@ -2359,6 +2359,7 @@
   "depositFlowRelayFeeAboveReserve": "Die Relay-Gebühr ist nun höher als die in Ihrer Übersicht angegebene Gebühr, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",
   "depositFlowRelayFeeTokenNotAccepted": "Der Vermittler zieht seine Gebühr nicht in diesem Token ein, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin auf Ihrer Einzahlungsadresse.",
   "depositFlowRelayGasIncluded": "In der Gebühr enthalten",
+  "depositFlowRelayFee": "Relay-Gebühr",
   "depositFlowTokenGroupInBread": "Einzahlung bei Bread",
   "depositFlowTokenGroupPortal": "Auf dem Bridge-Portal",
   "depositFlowTokenGroupNotYet": "Noch nicht verfügbar",
