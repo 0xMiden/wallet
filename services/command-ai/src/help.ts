@@ -157,17 +157,16 @@ export function buildSelectPrompt(data: HelpDataset): string {
   return `${SELECT_RULES}\n${data.cards.map(({ id, use }) => `${id}: ${use}`).join('\n')}`;
 }
 
-export function selectSchema(data: HelpDataset): object {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['kind', 'cards'],
-    properties: {
-      kind: { type: 'string', enum: ['card', 'action'] },
-      cards: { type: 'array', items: { type: 'string', enum: data.cards.map(card => card.id) } }
-    }
-  };
-}
+// Ids are plain strings: an unknown one is dropped by selectorPick, while a 73-way enum made the provider refuse replies.
+export const SELECT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['kind', 'cards'],
+  properties: {
+    kind: { type: 'string', enum: ['card', 'action'] },
+    cards: { type: 'array', items: { type: 'string' } }
+  }
+};
 
 const QUESTION =
   /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if)\b/i;

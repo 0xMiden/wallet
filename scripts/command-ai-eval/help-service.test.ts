@@ -13,6 +13,7 @@ import {
   type HelpDataset,
   buildHelpPrompt,
   buildSelectPrompt,
+  SELECT_SCHEMA,
   explainReply,
   needsSelection
 } from '../../services/command-ai/src/help';
@@ -773,7 +774,7 @@ describe('card selector', () => {
       JSON.stringify({ utterance: 'why guardian take so long', previousHelpTopic: 'Pending' })
     );
     expect(select.response_format.json_schema.name).toBe('bread_help_select');
-    expect(select.response_format.json_schema.schema.properties.cards.items.enum).toContain('not_covered');
+    expect(select.response_format.json_schema.schema).toEqual(SELECT_SCHEMA);
   });
 
   it('answers a refused question it has no card for with not_covered', async () => {

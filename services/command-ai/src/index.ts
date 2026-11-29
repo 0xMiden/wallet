@@ -17,7 +17,7 @@ import {
   matchTopicButton,
   selectCards,
   selectorPick,
-  selectSchema,
+  SELECT_SCHEMA,
   takeBackCards
 } from './help';
 import {
@@ -520,6 +520,7 @@ export interface ModelCall {
   schema: object;
   maxTokens: number;
   timeoutMs: number;
+  effort?: 'low' | 'medium';
 }
 
 /** One writer or checker call, never retried. `undefined` is any technical failure. */
@@ -544,7 +545,7 @@ export async function askModel(call: ModelCall): Promise<unknown> {
           { role: 'user', content: call.user }
         ],
         temperature: 0.1,
-        reasoning_effort: 'low',
+        reasoning_effort: call.effort ?? 'low',
         include_reasoning: false,
         max_completion_tokens: call.maxTokens,
         stream: false,
@@ -763,9 +764,10 @@ async function handleCompile(
         system: buildSelectPrompt(dataset),
         user: userPayload,
         name: 'bread_help_select',
-        schema: selectSchema(dataset),
+        schema: SELECT_SCHEMA,
         maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS
+        timeoutMs: SELECT_TIMEOUT_MS,
+        effort: 'medium'
       });
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';

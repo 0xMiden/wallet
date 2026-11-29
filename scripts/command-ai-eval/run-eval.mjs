@@ -359,7 +359,14 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
     (seen.calls ??= []).push({
       name: JSON.parse(String(init.body)).response_format?.json_schema?.name ?? null,
-      promptTokens
+      promptTokens,
+      ...(response.ok && data?.choices?.[0]?.finish_reason === 'stop'
+        ? {}
+        : {
+            status: response.status,
+            finish: data?.choices?.[0]?.finish_reason ?? null,
+            code: data?.error?.code ?? null
+          })
     });
     if (requested === model) {
       // The router and the card selector share the model; the bar is on the larger prompt.
