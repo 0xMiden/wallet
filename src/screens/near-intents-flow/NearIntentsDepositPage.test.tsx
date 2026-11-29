@@ -50,6 +50,15 @@ const mockPlatform = {
   }
 };
 
+// The Open wallet action is off in the build for now. The tests of the wallet sheet set it on, so they stay valid.
+const mockOpenWalletAction = { enabled: true };
+jest.mock('screens/deposit-flow/OpenWalletSheet', () => ({
+  ...jest.requireActual('screens/deposit-flow/OpenWalletSheet'),
+  get OPEN_WALLET_ACTION_ENABLED() {
+    return mockOpenWalletAction.enabled;
+  }
+}));
+
 const mockAvailableWallets = jest.fn<Promise<string[]>, []>();
 const mockOpenWalletPayment = jest.fn<Promise<boolean>, [WalletPaymentLink, number | undefined]>();
 jest.mock('lib/mobile/wallet-payments', () => ({
@@ -200,6 +209,21 @@ describe('NearIntentsDepositPage while the address waits', () => {
       expect.objectContaining({ wallet: 'metamask' }),
       Date.parse('2026-11-10T14:32:00Z')
     );
+  });
+
+  it('shows no Open wallet action while the action is off, with wallets installed', async () => {
+    mockOpenWalletAction.enabled = false;
+    try {
+      mockPlatform.mobile = true;
+      mockAvailableWallets.mockResolvedValue(['metamask', 'trust']);
+      showRow({ originAsset: USDC_WITH_CONTRACT });
+      renderPage();
+      await flush();
+      expect(screen.queryByTestId('deposit-address-open-wallet')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-address-qr')).toBeInTheDocument();
+    } finally {
+      mockOpenWalletAction.enabled = true;
+    }
   });
 
   it('opens no wallet once the deadline passed before the tap', async () => {

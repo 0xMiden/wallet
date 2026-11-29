@@ -19,7 +19,7 @@ import {
 import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
 import { useDeadlinePassed } from 'screens/deposit-flow/expiry-countdown';
-import { OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
+import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
 import { DEPOSIT_SCREEN_PATH } from 'screens/deposit-flow/pending-deposit-route';
 import type { DepositFee, DepositLayout } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
@@ -207,7 +207,9 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
             expiresAt={Number.isFinite(deadline) ? deadline : undefined}
             memo={tracking.depositMemo}
             onShowQr={() => setQrSheetOpen(true)}
-            onOpenWallet={walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined}
+            onOpenWallet={
+              OPEN_WALLET_ACTION_ENABLED && walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined
+            }
           />
           <DepositQrSheet open={qrSheetOpen} onOpenChange={setQrSheetOpen} value={depositAddress} />
           <OpenWalletSheet
