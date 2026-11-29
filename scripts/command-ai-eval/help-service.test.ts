@@ -897,6 +897,7 @@ describe('card selector', () => {
     expect(JSON.parse(check.messages[1].content)).toEqual({
       message: 'can i add a message to a payment',
       previousHelpTopic: null,
+      CARD_SCOPE: card('notes_what').use,
       ANSWER: card('notes_what').answer
     });
   });
