@@ -98,7 +98,7 @@ test.afterEach(async ({}, info) => {
         mode: process.env.MAINNET_SWAP_MODE,
         claimStage,
         claimLeg,
-        cause: sanitizedErrorCause(info.error)
+        cause: info.error ? sanitizedErrorCause(info.error) : undefined
       },
       null,
       2
