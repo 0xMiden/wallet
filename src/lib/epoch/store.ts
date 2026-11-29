@@ -75,8 +75,9 @@ interface MidenExecuteOpts {
 
 interface EvmExecuteOpts {
   /**
-   * A relay source in `deduct` gas mode: the reviewed fee of each relay send (the Epoch SDK sends `approve`, then the
-   * deposit, as two relays). Without it, a relay that asks for a fee refuses the send before any signature.
+   * A relay source in `deduct` gas mode: the reviewed fee of each relay send (the Epoch SDK sends `approve` and the
+   * deposit as one EIP-5792 batch, which is one relay). Without it, a relay that asks for a fee refuses the send
+   * before any signature.
    */
   relayFeeFor?: RelaySendFee;
 }

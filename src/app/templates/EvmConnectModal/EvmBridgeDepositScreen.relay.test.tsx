@@ -9,11 +9,7 @@ import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer';
 import { readCompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayRevertedError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
-import {
-  type PendingRelayApproval,
-  type PendingRelayDeposit,
-  setPendingRelayDepositApproval
-} from 'lib/evm-relay/pending-deposit';
+import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
@@ -310,13 +306,10 @@ const mockRelaySendCalls = jest.fn<Promise<string>, [BatchCall[], RelaySendHooks
 const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, hooks: RelaySendHooks = {}) => ({
   sendCalls: (calls: BatchCall[]) => mockRelaySendCalls(calls, hooks)
 }));
-// The follow of a relay job that an earlier screen stored (`submitter.resume`).
-const mockRelayResume = jest.fn<Promise<unknown>, [RelayJobRef]>();
 jest.mock('lib/evm-relay/source', () => ({
   relayServesChain: (chainId: number) => chainId === 11155111,
   buildRelayProvider: (source: RelaySource, chainId: number, hooks?: RelaySendHooks) =>
     mockBuildRelayProvider(source, chainId, hooks),
-  buildRelaySubmitter: () => ({ resume: (job: RelayJobRef) => mockRelayResume(job) }),
   findRelaySource: () => null,
   relaySourceOf: () => null
 }));
@@ -405,17 +398,6 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
   removePendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
     mockPending = mockPending.filter(entry => entry.id !== id);
   }),
-  // As the real writer: it changes only an entry that is in the list.
-  setPendingRelayDepositApproval: jest.fn(
-    async (_account: string, id: string, approval: PendingRelayApproval | null) => {
-      mockPending = mockPending.map(entry => {
-        if (entry.id !== id) return entry;
-        const cleared: PendingRelayDeposit = { ...entry };
-        delete cleared.approval;
-        return approval === null ? cleared : { ...cleared, approval };
-      });
-    }
-  ),
   readPendingRelayDeposits: async () => mockPending
 }));
 jest.mock('./relay-deposit-record', () => ({
@@ -1199,7 +1181,7 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
   describe('on Epoch', () => {
     const RELAY_RESERVE = 10n ** 15n;
-    const APPROVAL_FEE = 3n * 10n ** 14n;
+    /** The fee of the ONE batch of the deposit: the approval and the deposit. */
     const DEPOSIT_FEE = 4n * 10n ** 14n;
     /** The Compact address that the wallet knows for the chain: the constant of the Epoch SDK. */
     const KNOWN_COMPACT = getAddress(COMPACT_ADDRESS[CHAIN_ID] ?? COMPACT);
@@ -1225,173 +1207,114 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
     beforeEach(() => {
       lockWith(KNOWN_COMPACT);
-      mockQuoteRelayFee
-        .mockResolvedValueOnce(checkedQuote(APPROVAL_FEE, USDC))
-        .mockResolvedValueOnce(checkedQuote(DEPOSIT_FEE, USDC));
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(DEPOSIT_FEE, USDC));
     });
     afterEach(() => {
       lockWith(COMPACT);
       mockQuoteRelayFee.mockReset();
     });
 
-    it('keeps a reserve for two relays at the review', async () => {
+    it('keeps a reserve for ONE relay at the review: the approval and the deposit go as one batch', async () => {
       await renderRelay();
       mockReservePerRelay = RELAY_RESERVE;
       await pickUsdc();
       await typeAmount('1.505');
 
-      // 1.505 less two reserves of 0.001: the search asks for 1.503 out, then for it less the Epoch fee.
+      // 1.505 less one reserve of 0.001: the search asks for 1.504 out, then for it less the Epoch fee.
       expect(mockEpochState.quoteEVMToMiden.mock.calls.map(([params]) => params.minTokenOut)).toEqual([
-        '1503000',
-        '1501500'
+        '1504000',
+        '1502500'
       ]);
-      // Two rows: the Epoch fee (0.0015), and the reserve of two relays (0.002). 1.505 less both is the 1.5015 that
+      // Two rows: the Epoch fee (0.0015), and the reserve of the one relay (0.001). 1.505 less both is the 1.5025 that
       // arrives.
       expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.0015 USDC');
-      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.002 USDC');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.001 USDC');
       await toAddress();
       expect(mockPending[0]).toEqual(
-        expect.objectContaining({
-          route: 'epoch',
-          feeReserveBaseUnits: (2n * RELAY_RESERVE).toString(),
-          amount: '1.505'
-        })
+        expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: RELAY_RESERVE.toString(), amount: '1.505' })
       );
     });
 
-    it('sends the approval itself, then deposits the typed amount less the two exact fees', async () => {
+    it('asks ONE quote for the approval and the deposit as one batch, and deposits the typed amount less that fee', async () => {
       await reviewEpoch();
       await arrive();
 
-      // The approval of The Compact for the typed amount goes as its own relay, with the fee of its quote.
-      expect(mockRelaySendCalls).toHaveBeenCalledTimes(1);
-      const [approvalCalls, approvalHooks] = mockRelaySendCalls.mock.calls[0] ?? [];
-      expect(approvalCalls).toHaveLength(1);
-      expect(approvalCalls?.[0]).toMatchObject({ to: USDC, value: 0n });
-      expect(decodeFunctionData({ abi: ERC20_APPROVE_ABI, data: approvalCalls?.[0]?.data ?? '0x' }).args).toEqual([
+      // The wallet itself relays nothing before the deposit: the Epoch SDK sends the one batch.
+      expect(mockRelaySendCalls).not.toHaveBeenCalled();
+      // One quote, for the two calls of the batch, with the reviewed amount (the typed amount less the reserve).
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+      const quoted: BatchCall[] = mockQuoteRelayFee.mock.calls[0]?.[2] ?? [];
+      expect(quoted.map(call => call.to.toLowerCase())).toEqual([USDC, KNOWN_COMPACT.toLowerCase()]);
+      expect(decodeFunctionData({ abi: ERC20_APPROVE_ABI, data: quoted[0]?.data ?? '0x' }).args).toEqual([
         KNOWN_COMPACT,
-        USDC_DEPOSIT
+        USDC_DEPOSIT - RELAY_RESERVE
       ]);
-      expect(approvalHooks?.fee?.amount).toBe(APPROVAL_FEE);
-      // Two quotes: the approval, then the deposit call alone.
-      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
-      const depositQuoteCalls: BatchCall[] = mockQuoteRelayFee.mock.calls[1]?.[2] ?? [];
-      expect(depositQuoteCalls.map(call => call.to.toLowerCase())).toEqual([KNOWN_COMPACT.toLowerCase()]);
 
-      // The last Epoch search is for 1.505 less the two fees (0.0007): 1.5043 sent, 1.5028 out after the Epoch fee.
+      // The Epoch search is for 1.505 less the one fee (0.0004): 1.5046 sent, 1.5031 out after the Epoch fee.
       expect(mockEpochState.quoteEVMToMiden).toHaveBeenLastCalledWith(
-        expect.objectContaining({ evmSourceAddress: RELAY, minTokenOut: '1502800' }),
+        expect.objectContaining({ evmSourceAddress: RELAY, minTokenOut: '1503100' }),
         RELAY
       );
       expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5043', amount: 1_502_800n })
+        expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5046', amount: 1_503_100n })
       );
       await waitFor(() =>
         expect(mockEpochState.executeEVMToMiden).toHaveBeenCalledWith('bridge-tx', {
           relayFeeFor: expect.any(Function)
         })
       );
-      // The send of the SDK pays the prepared fee of the deposit quote, with no third quote.
+      // The batch of the SDK pays the prepared fee, with no second quote. A second send gets no fee.
       const relayFeeFor: RelaySendFee = mockEpochState.executeEVMToMiden.mock.calls[0]?.[1]?.relayFeeFor;
-      expect((await relayFeeFor(depositQuoteCalls)).amount).toBe(DEPOSIT_FEE);
-      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
-    });
-
-    it('stores the approval relay on the pending deposit before its POST', async () => {
-      const events: string[] = [];
-      jest.mocked(setPendingRelayDepositApproval).mockImplementationOnce(async () => {
-        events.push('stored');
-      });
-      relayAnswers(async () => MINED, events);
-      await reviewEpoch();
-      const id = mockPending[0]?.id;
-      await arrive();
-
-      expect(setPendingRelayDepositApproval).toHaveBeenCalledWith('mtst1account', id, {
-        feeBaseUnits: APPROVAL_FEE.toString(),
-        job: JOB
-      });
-      expect(events).toEqual(['stored', 'post']);
-    });
-
-    it('follows the stored approval relay of a deposit that is opened again, and takes its fee out of the deposit', async () => {
-      // The screen sent the approval relay and closed before the deposit started. The address also holds other funds,
-      // so its balance does not show the approval fee.
-      await reviewEpoch();
-      const stored = mockPending[0];
-      mockPending = stored ? [{ ...stored, approval: { feeBaseUnits: APPROVAL_FEE.toString(), job: JOB } }] : [];
-      cleanup();
-      mockQuoteRelayFee.mockReset();
-      mockQuoteRelayFee.mockResolvedValue(checkedQuote(DEPOSIT_FEE, USDC));
-      mockRelayResume.mockResolvedValue({ id: JOB.id, hash: MINED });
-      jest.mocked(readEvmErc20Allowance).mockResolvedValue(USDC_DEPOSIT);
-      await renderRelay(stored?.id);
-      await arrive();
-
-      // The stored relay is followed, and no second approval goes out.
-      expect(mockRelayResume).toHaveBeenCalledWith(JOB);
-      expect(mockRelaySendCalls).not.toHaveBeenCalled();
+      expect((await relayFeeFor(quoted)).amount).toBe(DEPOSIT_FEE);
+      await expect(relayFeeFor(quoted)).rejects.toMatchObject({ refusal: 'above-reserve' });
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
-      // 1.505 less the stored approval fee and the deposit fee (0.0007): 1.5043 sent, as for a screen that stayed open.
-      expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5043', amount: 1_502_800n })
-      );
     });
 
-    it('sends no approval when the allowance covers the typed amount', async () => {
-      mockQuoteRelayFee.mockReset();
-      mockQuoteRelayFee.mockResolvedValue(checkedQuote(DEPOSIT_FEE, USDC));
+    it('quotes the deposit call alone when the allowance covers the typed amount', async () => {
       jest.mocked(readEvmErc20Allowance).mockResolvedValue(USDC_DEPOSIT);
       await reviewEpoch();
       await arrive();
 
       expect(mockRelaySendCalls).not.toHaveBeenCalled();
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+      const quoted: BatchCall[] = mockQuoteRelayFee.mock.calls[0]?.[2] ?? [];
+      expect(quoted.map(call => call.to.toLowerCase())).toEqual([KNOWN_COMPACT.toLowerCase()]);
       // 1.505 less the one fee of 0.0004: 1.5046 sent, 1.5031 out.
       expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
         expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5046', amount: 1_503_100n })
       );
     });
 
-    it('checks the Epoch terms before the approval relay pays its fee', async () => {
+    it('sends nothing and creates no row when the arrival quote is past the tolerance', async () => {
       await reviewEpoch();
-      // The arrival quote is past the tolerance of the review.
       quoteWith(EPOCH_FEE + 10_000_000_000_000_000n);
       await arrive();
 
+      // The relay fee quote is only a read: no fee is paid before the Epoch terms are checked.
       expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('depositFlowTermsChanged');
-      expect(mockQuoteRelayFee).not.toHaveBeenCalled();
       expect(mockRelaySendCalls).not.toHaveBeenCalled();
       expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+      expect(mockEpochState.executeEVMToMiden).not.toHaveBeenCalled();
     });
 
     it('holds the terms of the larger deposit to a reviewed amount that grows with it', async () => {
       await reviewEpoch();
-      // The first arrival quote is the reviewed one. After the fees are fixed, Epoch takes 0.0085 more: the deposit of
-      // 1.5043 then gives 1.4943, which is above the reviewed 1.5015 less 0.5 % (1.49399) and below that floor for the
-      // larger deposit (1.5028 less 0.5 %: 1.49528).
-      let quotes = 0;
-      mockEpochState.quoteEVMToMiden.mockImplementation(
-        async (params: { minTokenOut: string; sourceChainId: number }) => {
-          quotes += 1;
-          const fee = quotes <= 2 ? EPOCH_FEE : EPOCH_FEE + 8_500_000_000_000_000n;
-          const tokenIn = BigInt(params.minTokenOut) * 10n ** 12n + fee;
-          Object.assign(mockEpochState, {
-            status: 'quoted',
-            flow: 'evm-to-miden',
-            quote: { params, quoteResult: { tokenIn: tokenIn.toString(), tokenOut: params.minTokenOut } }
-          });
-          mockBump();
-        }
-      );
+      // The review bridged 1.504 and showed 1.5025. The deposit bridges 1.5046, so its floor is 1.503099 less 0.5 %:
+      // 1.495583. With an Epoch fee of 0.0093 the deposit gives 1.4953. That is above the floor of the reviewed amount
+      // alone (1.5025 less 0.5 %: 1.494988), and below the floor of the larger deposit.
+      quoteWith(EPOCH_FEE + 7_800_000_000_000_000n);
       await arrive();
 
+      expect(mockEpochState.quoteEVMToMiden).toHaveBeenLastCalledWith(
+        expect.objectContaining({ minTokenOut: '1495300' }),
+        RELAY
+      );
       expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('depositFlowTermsChanged');
       expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
       expect(mockEpochState.executeEVMToMiden).not.toHaveBeenCalled();
     });
 
-    it('refuses the approval when the Compact address of the allocator is not the known one', async () => {
+    it('refuses the deposit when the Compact address of the allocator is not the known one', async () => {
       jest.spyOn(console, 'error').mockImplementation(() => undefined);
       lockWith(COMPACT);
       await reviewEpoch();
@@ -1429,14 +1352,14 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       expect(mockPending[0]).toEqual(expect.objectContaining({ feeReserveBaseUnits: '4000000000000000' }));
     });
 
-    it('shows the Epoch fee from one estimate of the approval and the Compact deposit, for each of its two relays', async () => {
-      // 0.0001 USDC for the batch of the two calls: 0.0002 with the margin for one relay, 0.0004 for the two relays.
+    it('shows the Epoch fee from one estimate of the approval and the Compact deposit, which go as one relay', async () => {
+      // 0.0001 USDC for the batch of the two calls: 0.0002 with the margin, for the one relay of the route.
       mockEstimateRelayFee.mockResolvedValue({ fee: 10n ** 14n });
       await renderRelay();
       await pickUsdc();
       await typeAmount('1.505');
 
-      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.0004 USDC'));
+      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.0002 USDC'));
       const epochEstimate = mockEstimateRelayFee.mock.calls.find(([, , calls]) =>
         calls.some((call: BatchCall) => call.to === COMPACT)
       );
@@ -1452,7 +1375,7 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       ]);
       await toAddress();
       expect(mockPending[0]).toEqual(
-        expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: (4n * 10n ** 14n).toString() })
+        expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: (2n * 10n ** 14n).toString() })
       );
     });
 

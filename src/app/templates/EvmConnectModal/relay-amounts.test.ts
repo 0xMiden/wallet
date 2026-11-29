@@ -31,7 +31,7 @@ const input = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
   ...overrides
 });
 
-/** `deduct` mode: the reserve of each route (Epoch keeps two relays of an ERC-20). */
+/** `deduct` mode: the reserve of each route. The Epoch value here is twice the others, to tell the routes apart. */
 const RESERVE = 10n ** 16n;
 const deduct = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
   input({ relayReserve: { agglayer: RESERVE, epoch: 2n * RESERVE, usdcx: RESERVE }, ...overrides });

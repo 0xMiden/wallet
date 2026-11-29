@@ -3,21 +3,10 @@ import { type Address, decodeFunctionData, getAddress } from 'viem';
 import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer/constant';
 import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
-import {
-  RelayApiError,
-  RelayExpiredError,
-  RelayNotSubmittedError,
-  RelayRefusedError,
-  RelayRevertedError,
-  RelayStillPendingError,
-  RelayUnknownOutcomeError
-} from 'lib/evm-relay/errors';
-import type { RelayReviewedFee } from 'lib/evm-relay/guards';
-import type { PendingRelayApproval } from 'lib/evm-relay/pending-deposit';
+import { RelayApiError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { type quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
 import { FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE } from 'lib/evm-relay/testing';
-import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
 
@@ -83,43 +72,24 @@ const checkedQuote = (fee: bigint): RelayCheckedQuote => ({
   tokenValue: USDC_VALUE
 });
 
-/** The job of the approval relay of the fakes. */
-const JOB: RelayJobRef = { chainId: 8453, id: `0x${'ab'.repeat(32)}`, deadline: 1_900_000_000 };
-
 interface FakeOptions {
   balance?: bigint;
   allowance?: bigint;
   /** The fee of each quote, in the order of the quotes. */
   fees?: bigint[];
   quoteError?: Error;
-  /** The relay fails with this error after it stored its job (the POST or the wait failed). */
-  relayError?: Error;
-  /** The follow of a stored approval relay fails with this error. */
-  resumeError?: Error;
 }
-
-type OnJob = (job: RelayJobRef) => Promise<void>;
 
 interface Fakes {
   effects: RelayArrivalEffects;
-  /** The order of the reads and the sends. The writes of the record are in `saveApproval` only. */
+  /** The order of the reads and the quotes. */
   log: string[];
   readBalance: jest.Mock<Promise<bigint>, []>;
   readAllowance: jest.Mock<Promise<bigint>, [Address]>;
-  relay: jest.Mock<Promise<void>, [BatchCall[], RelayReviewedFee, OnJob]>;
-  resumeApproval: jest.Mock<Promise<void>, [RelayJobRef]>;
-  saveApproval: jest.Mock<Promise<void>, [PendingRelayApproval | null]>;
   quote: jest.Mock<Promise<RelayCheckedQuote>, Parameters<typeof quoteRelayFee>>;
 }
 
-function fakes({
-  balance = TYPED,
-  allowance = 0n,
-  fees = [1_000n],
-  quoteError,
-  relayError,
-  resumeError
-}: FakeOptions = {}): Fakes {
+function fakes({ balance = TYPED, allowance = 0n, fees = [1_000n], quoteError }: FakeOptions = {}): Fakes {
   const log: string[] = [];
   const queue = [...fees];
   const readBalance = jest.fn<Promise<bigint>, []>(async () => {
@@ -130,32 +100,12 @@ function fakes({
     log.push('allowance');
     return allowance;
   });
-  // As the relay provider does: the job goes to the caller before the POST.
-  const relay = jest.fn<Promise<void>, [BatchCall[], RelayReviewedFee, OnJob]>(async (_calls, _fee, onJob) => {
-    await onJob(JOB);
-    log.push('relay');
-    if (relayError !== undefined) throw relayError;
-  });
-  const resumeApproval = jest.fn<Promise<void>, [RelayJobRef]>(async () => {
-    log.push('resume');
-    if (resumeError !== undefined) throw resumeError;
-  });
-  const saveApproval = jest.fn<Promise<void>, [PendingRelayApproval | null]>(async () => undefined);
   const quote = jest.fn<Promise<RelayCheckedQuote>, Parameters<typeof quoteRelayFee>>(async () => {
     log.push('quote');
     if (quoteError !== undefined) throw quoteError;
     return checkedQuote(queue.shift() ?? 0n);
   });
-  return {
-    effects: { readBalance, readAllowance, relay, resumeApproval, saveApproval, quote },
-    log,
-    readBalance,
-    readAllowance,
-    relay,
-    resumeApproval,
-    saveApproval,
-    quote
-  };
+  return { effects: { readBalance, readAllowance, quote }, log, readBalance, readAllowance, quote };
 }
 
 function input(fake: Fakes, overrides: Partial<RelayArrivalFeeInput> = {}): RelayArrivalFeeInput {
@@ -217,7 +167,6 @@ describe('priceRelayArrival: Agglayer', () => {
     expect(approveArgs(approve)).toEqual([getAddress(BRIDGE), PROVISIONAL]);
     const bridged = decodeFunctionData({ abi: AGGLAYER_BRIDGE_ABI, data: deposit?.data ?? '0x' });
     expect(bridged.args?.[2]).toBe(PROVISIONAL);
-    expect(fake.relay).not.toHaveBeenCalled();
     expect(fees).toEqual({
       depositId: 'deposit-1',
       route: 'agglayer',
@@ -251,176 +200,89 @@ describe('priceRelayArrival: Agglayer', () => {
 });
 
 describe('priceRelayArrival: Epoch', () => {
-  it('relays the approval first when the allowance is 0, then quotes the deposit call alone', async () => {
-    const fake = fakes({ allowance: 0n, balance: TYPED - 2_000n, fees: [2_000n, 5_000n] });
+  it('asks ONE quote, for the approval and the deposit as one batch, when the allowance is 0', async () => {
+    const fake = fakes({ allowance: 0n, fees: [5_000n] });
 
     const fees = await priceRelayArrival(epochInput(fake));
 
-    expect(fake.log).toEqual(['allowance', 'quote', 'relay', 'balance', 'quote']);
+    // The pricing reads and quotes. It relays nothing: the Epoch SDK sends the batch.
+    expect(fake.log).toEqual(['allowance', 'balance', 'quote']);
     expect(fake.readAllowance).toHaveBeenCalledWith(COMPACT);
-    const approval = [erc20ApproveCall(USDC, { spender: COMPACT, value: TYPED })];
-    expect(quotedCalls(fake, 0)).toEqual(approval);
-    expect(approveArgs(approval[0])).toEqual([getAddress(COMPACT), TYPED]);
-    expect(fake.relay).toHaveBeenCalledWith(approval, relayQuoteFee(checkedQuote(2_000n)), expect.any(Function));
-    expect(quotedCalls(fake, 1)).toEqual([compactDepositCall(USDC)]);
-    const deposit = decodeFunctionData({ abi: COMPACT_DEPOSIT_ABI, data: quotedCalls(fake, 1)[0]?.data ?? '0x' });
+    const calls = quotedCalls(fake, 0);
+    expect(calls).toEqual(compactDepositCalls(EPOCH_LOCK, USDC, PROVISIONAL));
+    expect(calls).toHaveLength(2);
+    // The same calls as the SDK builds: the approval of the deposit amount, then the deposit.
+    expect(approveArgs(calls[0])).toEqual([getAddress(COMPACT), PROVISIONAL]);
+    const deposit = decodeFunctionData({ abi: COMPACT_DEPOSIT_ABI, data: calls[1]?.data ?? '0x' });
     expect(deposit.functionName).toBe('depositERC20AndRegister');
     expect(deposit.args?.[2]).toBe(PROVISIONAL);
     expect(fees).toEqual({
       depositId: 'deposit-1',
       route: 'epoch',
-      paidUnits: 2_000n,
+      paidUnits: 0n,
       fee: relayQuoteFee(checkedQuote(5_000n))
     });
   });
 
-  it('stores the approval relay on the record before its POST, with the fee of its quote', async () => {
-    const fake = fakes({ allowance: 0n, balance: TYPED - 2_000n, fees: [2_000n, 5_000n] });
+  it('puts an approval of 0 in front when the allowance is not 0 and below the typed amount', async () => {
+    const fake = fakes({ allowance: 10n, fees: [5_000n] });
 
     await priceRelayArrival(epochInput(fake));
 
-    expect(fake.saveApproval).toHaveBeenCalledTimes(1);
-    expect(fake.saveApproval).toHaveBeenCalledWith({ feeBaseUnits: '2000', job: JOB });
-    // The fake relay gives its job before it sends, as the relay provider does: the record is written before the read
-    // of the balance that follows the relay.
-    expect(fake.saveApproval.mock.invocationCallOrder[0]).toBeLessThan(
-      fake.readBalance.mock.invocationCallOrder[0] ?? 0
-    );
-  });
-
-  describe('with an approval relay that an earlier pricing stored', () => {
-    const STORED: PendingRelayApproval = { feeBaseUnits: '2000', job: JOB };
-    const storedInput = (fake: Fakes) =>
-      epochInput(fake, {
-        deposit: {
-          id: 'deposit-1',
-          amountBaseUnits: TYPED.toString(),
-          feeReserveBaseUnits: RESERVE.toString(),
-          approval: STORED
-        }
-      });
-    const MINED: `0x${string}` = `0x${'12'.repeat(32)}`;
-
-    it('follows the stored relay, takes its fee as paid, and sends no second approval', async () => {
-      // The address holds the funds of another deposit too, so the balance does not show the fee.
-      const fake = fakes({ allowance: TYPED, balance: TYPED + 50_000n, fees: [5_000n] });
-
-      const fees = await priceRelayArrival(storedInput(fake));
-
-      expect(fake.log).toEqual(['resume', 'balance', 'quote']);
-      expect(fake.resumeApproval).toHaveBeenCalledWith(JOB);
-      expect(fake.readAllowance).not.toHaveBeenCalled();
-      expect(fake.relay).not.toHaveBeenCalled();
-      expect(fake.saveApproval).not.toHaveBeenCalled();
-      expect(quotedCalls(fake, 0)).toEqual([compactDepositCall(USDC)]);
-      expect(fees).toEqual({
-        depositId: 'deposit-1',
-        route: 'epoch',
-        paidUnits: 2_000n,
-        fee: relayQuoteFee(checkedQuote(5_000n))
-      });
-    });
-
-    it.each<[string, Error]>([
-      ['reverted', new RelayRevertedError(JOB.id, MINED)],
-      ['expired', new RelayExpiredError(JOB.id, MINED)],
-      ['was never submitted', new RelayNotSubmittedError(JOB)]
-    ])('removes a stored relay that %s, and prices the deposit as a new one', async (_case, resumeError) => {
-      const fake = fakes({ allowance: 0n, balance: TYPED - 3_000n, fees: [3_000n, 5_000n], resumeError });
-
-      const fees = await priceRelayArrival(storedInput(fake));
-
-      // The stored relay paid no fee: the record loses it, and a new approval relay goes out and is stored.
-      expect(fake.log).toEqual(['resume', 'allowance', 'quote', 'relay', 'balance', 'quote']);
-      expect(fake.saveApproval.mock.calls).toEqual([[null], [{ feeBaseUnits: '3000', job: JOB }]]);
-      expect(fees?.paidUnits).toBe(3_000n);
-    });
-
-    it.each<[string, Error]>([
-      ['has no known end', new RelayUnknownOutcomeError(JOB)],
-      ['is still pending', new RelayStillPendingError(JOB, MINED)]
-    ])('fails and keeps a stored relay that %s', async (_case, resumeError) => {
-      const fake = fakes({ resumeError });
-
-      await expect(priceRelayArrival(storedInput(fake))).rejects.toBe(resumeError);
-      expect(fake.log).toEqual(['resume']);
-      expect(fake.saveApproval).not.toHaveBeenCalled();
-    });
-  });
-
-  it('removes the stored relay when the approval relay fails and its end is known', async () => {
-    const relayError = new RelayRevertedError(JOB.id, `0x${'12'.repeat(32)}`);
-    const fake = fakes({ allowance: 0n, fees: [2_000n, 5_000n], relayError });
-
-    await expect(priceRelayArrival(epochInput(fake))).rejects.toBe(relayError);
-    expect(fake.saveApproval.mock.calls).toEqual([[{ feeBaseUnits: '2000', job: JOB }], [null]]);
-    expect(fake.readBalance).not.toHaveBeenCalled();
-  });
-
-  it.each<[string, Error]>([
-    ['has no known end', new RelayUnknownOutcomeError(JOB)],
-    ['is still pending', new RelayStillPendingError(JOB, `0x${'12'.repeat(32)}`)]
-  ])('keeps the stored relay when the approval relay %s', async (_case, relayError) => {
-    const fake = fakes({ allowance: 0n, fees: [2_000n, 5_000n], relayError });
-
-    await expect(priceRelayArrival(epochInput(fake))).rejects.toBe(relayError);
-    expect(fake.saveApproval.mock.calls).toEqual([[{ feeBaseUnits: '2000', job: JOB }]]);
-  });
-
-  it('sets the allowance to 0 first when it is not 0 and below the typed amount', async () => {
-    const fake = fakes({ allowance: 10n, balance: TYPED - 2_000n, fees: [2_000n, 5_000n] });
-
-    await priceRelayArrival(epochInput(fake));
-
-    const approval = quotedCalls(fake, 0);
-    expect(approval).toEqual([
+    // The SDK sends this call for some tokens only. The quote always has it, so the quote is never too low.
+    expect(quotedCalls(fake, 0)).toEqual([
       erc20ApproveCall(USDC, { spender: COMPACT, value: 0n }),
-      erc20ApproveCall(USDC, { spender: COMPACT, value: TYPED })
+      ...compactDepositCalls(EPOCH_LOCK, USDC, PROVISIONAL)
     ]);
-    expect(fake.relay.mock.calls[0]?.[0]).toEqual(approval);
   });
 
-  it('relays nothing and asks one quote when the allowance is sufficient', async () => {
-    const fake = fakes({ allowance: TYPED, fees: [5_000n] });
+  it.each([TYPED, TYPED + 1n])('quotes the deposit call alone when the allowance is %s', async allowance => {
+    const fake = fakes({ allowance, fees: [5_000n] });
 
     const fees = await priceRelayArrival(epochInput(fake));
 
-    expect(fake.relay).not.toHaveBeenCalled();
     expect(fake.quote).toHaveBeenCalledTimes(1);
     expect(quotedCalls(fake, 0)).toEqual([compactDepositCall(USDC)]);
     expect(fees?.paidUnits).toBe(0n);
   });
 
-  it('reads no allowance and relays nothing for the native coin', async () => {
+  it('keeps the approval in the quote for an allowance one unit below the typed amount', async () => {
+    const fake = fakes({ allowance: TYPED - 1n, fees: [5_000n] });
+
+    await priceRelayArrival(epochInput(fake));
+
+    expect(quotedCalls(fake, 0)).toHaveLength(3);
+  });
+
+  it('reads no allowance for the native coin, and quotes the one deposit call', async () => {
     const fake = fakes({ fees: [5_000n] });
 
     const fees = await priceRelayArrival(epochInput(fake, { token: { address: NATIVE, decimals: 18 } }));
 
     expect(fake.readAllowance).not.toHaveBeenCalled();
-    expect(fake.relay).not.toHaveBeenCalled();
     const calls = quotedCalls(fake, 0);
     expect(calls).toEqual([compactDepositCall(NATIVE)]);
     expect(calls[0]?.value).toBe(PROVISIONAL);
     expect(fees?.fee.amount).toBe(5_000n);
   });
 
-  it('takes the approval fee as paid when the balance shows less (funds of another deposit)', async () => {
-    const fake = fakes({ allowance: 0n, balance: TYPED + 50_000n, fees: [2_000n, 5_000n] });
-
-    const fees = await priceRelayArrival(epochInput(fake));
-
-    expect(fees?.paidUnits).toBe(2_000n);
-  });
-
-  it('takes the balance shortfall as paid when it is above the approval fee', async () => {
-    const fake = fakes({ allowance: 0n, balance: TYPED - 7_000n, fees: [2_000n, 5_000n] });
+  it('takes what the address no longer holds of the typed amount as paid', async () => {
+    const fake = fakes({ allowance: TYPED, balance: TYPED - 7_000n, fees: [5_000n] });
 
     const fees = await priceRelayArrival(epochInput(fake));
 
     expect(fees?.paidUnits).toBe(7_000n);
   });
 
-  it('refuses a Compact address that is not the known one, and reads and sends nothing', async () => {
+  it('takes nothing as paid when the address holds more than the typed amount', async () => {
+    const fake = fakes({ allowance: 0n, balance: TYPED + 50_000n, fees: [5_000n] });
+
+    const fees = await priceRelayArrival(epochInput(fake));
+
+    expect(fees?.paidUnits).toBe(0n);
+  });
+
+  it('refuses a Compact address that is not the known one, and reads nothing', async () => {
     const fake = fakes();
 
     await expect(priceRelayArrival(epochInput(fake, { knownCompact: OTHER_COMPACT }))).rejects.toBeInstanceOf(
@@ -429,7 +291,6 @@ describe('priceRelayArrival: Epoch', () => {
     expect(fake.readAllowance).not.toHaveBeenCalled();
     expect(fake.readBalance).not.toHaveBeenCalled();
     expect(fake.quote).not.toHaveBeenCalled();
-    expect(fake.relay).not.toHaveBeenCalled();
   });
 
   it('accepts the known Compact address in another letter case', async () => {
@@ -469,29 +330,17 @@ describe('priceRelayArrival: the deposit keeps the reserve of the review', () =>
     expect(fake.readAllowance).not.toHaveBeenCalled();
     expect(fake.readBalance).not.toHaveBeenCalled();
     expect(fake.quote).not.toHaveBeenCalled();
-    expect(fake.relay).not.toHaveBeenCalled();
   });
 });
 
 describe('priceRelayArrival: refusals', () => {
-  it('refuses an approval fee above the reserve of one relay, and relays nothing', async () => {
-    // Two Epoch relays for an ERC-20: one relay has half of the reserve.
-    const fake = fakes({ allowance: 0n, fees: [RESERVE / 2n + 1n] });
+  it('refuses an Epoch fee above the reserve, and accepts a fee equal to it', async () => {
+    const above = priceRelayArrival(epochInput(fakes({ allowance: 0n, fees: [RESERVE + 1n] })));
+    await expect(above).rejects.toBeInstanceOf(RelayFeeRefusedError);
+    await expect(above).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
 
-    const refused = priceRelayArrival(epochInput(fake));
-
-    await expect(refused).rejects.toBeInstanceOf(RelayFeeRefusedError);
-    await expect(refused).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
-    expect(fake.relay).not.toHaveBeenCalled();
-    expect(fake.readBalance).not.toHaveBeenCalled();
-  });
-
-  it('accepts an approval fee equal to the reserve of one relay', async () => {
-    const fake = fakes({ allowance: 0n, fees: [RESERVE / 2n, 1n] });
-
-    const fees = await priceRelayArrival(epochInput(fake));
-
-    expect(fees?.paidUnits).toBe(RESERVE / 2n);
+    const fees = await priceRelayArrival(epochInput(fakes({ allowance: 0n, fees: [RESERVE] })));
+    expect(fees?.fee.amount).toBe(RESERVE);
   });
 
   it('refuses when the paid part takes all of the reserve, before the quote', async () => {
@@ -555,15 +404,6 @@ describe('priceRelayArrival: errors of the effects', () => {
     fake.readAllowance.mockRejectedValueOnce(error);
 
     await expect(priceRelayArrival(epochInput(fake))).rejects.toBe(error);
-  });
-
-  it('gives an error of relay to the caller as it is', async () => {
-    const error = new Error('relay failed');
-    const fake = fakes({ allowance: 0n, fees: [2_000n, 5_000n] });
-    fake.relay.mockRejectedValueOnce(error);
-
-    await expect(priceRelayArrival(epochInput(fake))).rejects.toBe(error);
-    expect(fake.readBalance).not.toHaveBeenCalled();
   });
 });
 

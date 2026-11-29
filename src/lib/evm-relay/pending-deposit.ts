@@ -15,19 +15,6 @@ import { fetchFromStorage, inStorageTurn, putToStorage, useStorage } from 'lib/m
 import { isRecord } from 'lib/update/guards';
 
 import { lowerAddress } from './parse';
-import type { RelayJobRef } from './types';
-
-/**
- * The approval relay that a deposit sent before its bridge call (the Epoch route in `deduct` gas mode). The relay
- * pays its fee out of the deposited amount. The record keeps it, because the screen that sent it can close before the
- * deposit starts: the next start follows the job and takes the fee out of the amount that it bridges.
- */
-export interface PendingRelayApproval {
-  /** The fee that the approval relay pays, in base units of the token, decimal text. More than zero. */
-  feeBaseUnits: string;
-  /** The relay job, as the submitter gives it before the POST. */
-  job: RelayJobRef;
-}
 
 export interface PendingRelayDeposit {
   /** A random id (`createPendingRelayDepositId`). */
@@ -52,8 +39,6 @@ export interface PendingRelayDeposit {
    * decimal text. It is below `amountBaseUnits`. A record without it keeps no reserve (0).
    */
   feeReserveBaseUnits?: string;
-  /** The approval relay that the deposit sent already, when it sent one. Its fee is below `amountBaseUnits`. */
-  approval?: PendingRelayApproval;
   outputAmount?: string;
   outputSymbol?: string;
   /** Unix milliseconds. */
@@ -117,25 +102,6 @@ function parseForm(value: unknown): Record<string, string> | null {
   return form;
 }
 
-const JOB_ID = /^0x[0-9a-fA-F]{64}$/;
-
-/**
- * The approval relay of a record for a deposit of `amountBaseUnits` on `chainId`, or null when it does not match: the
- * fee is more than zero and below the amount, and the job is a job of the chain of the deposit. The job id is in lower
- * case.
- */
-function parseApproval(value: unknown, chainId: number, amountBaseUnits: string): PendingRelayApproval | null {
-  if (!isRecord(value) || !isRecord(value.job)) return null;
-  const { feeBaseUnits } = value;
-  const { id, deadline } = value.job;
-  if (typeof feeBaseUnits !== 'string' || !BASE_UNITS.test(feeBaseUnits)) return null;
-  if (BigInt(feeBaseUnits) >= BigInt(amountBaseUnits)) return null;
-  if (value.job.chainId !== chainId) return null;
-  if (typeof id !== 'string' || !JOB_ID.test(id)) return null;
-  if (typeof deadline !== 'number' || !Number.isSafeInteger(deadline) || deadline <= 0) return null;
-  return { feeBaseUnits, job: { chainId, id: `0x${id.slice(2).toLowerCase()}`, deadline } };
-}
-
 const ROUTE_ID = /^[a-z0-9-]{1,32}$/;
 
 function parseRoute(value: unknown): string | null {
@@ -174,11 +140,6 @@ export function parsePendingRelayDeposit(value: unknown, accountPublicKey: strin
     if (typeof reserve !== 'string' || !BASE_UNITS_OR_ZERO.test(reserve)) return null;
     if (BigInt(reserve) >= BigInt(amountBaseUnits)) return null;
     deposit.feeReserveBaseUnits = reserve;
-  }
-  if (value.approval !== undefined) {
-    const approval = parseApproval(value.approval, chainId, amountBaseUnits);
-    if (approval === null) return null;
-    deposit.approval = approval;
   }
   if (value.outputAmount !== undefined) {
     const outputAmount = decimalText(value.outputAmount);
@@ -243,40 +204,6 @@ export async function savePendingRelayDeposit(deposit: PendingRelayDeposit): Pro
     parsed,
     ...deposits.filter(entry => entry.id !== parsed.id)
   ]);
-}
-
-/**
- * Stores the approval relay of the pending deposit `id` of an account, or removes it (null). It changes only an entry
- * that is in the list: a deposit that started or that the user removed is not put back. Throws a `TypeError` for an
- * approval that the record cannot hold; the list then does not change.
- */
-export async function setPendingRelayDepositApproval(
-  accountPublicKey: string,
-  id: string,
-  approval: PendingRelayApproval | null
-): Promise<void> {
-  await updatePendingRelayDeposits(accountPublicKey, deposits =>
-    deposits.map(entry => {
-      if (entry.id !== id) return entry;
-      const cleared: PendingRelayDeposit = { ...entry };
-      delete cleared.approval;
-      if (approval === null) return cleared;
-      const parsed = parsePendingRelayDeposit({ ...cleared, approval }, accountPublicKey);
-      if (parsed === null) throw new TypeError('relay: the approval of the pending deposit is not valid');
-      return parsed;
-    })
-  );
-}
-
-/**
- * What the address must hold for the deposit to start: the amount, less the fee of the approval relay that the deposit
- * sent already. That relay took its fee out of the amount, so the address holds less after it.
- */
-export function pendingRelayDepositNeededUnits(
-  deposit: Pick<PendingRelayDeposit, 'amountBaseUnits' | 'approval'>
-): bigint {
-  const amount = BigInt(deposit.amountBaseUnits);
-  return deposit.approval === undefined ? amount : amount - BigInt(deposit.approval.feeBaseUnits);
 }
 
 /** Removes the pending deposit `id` of an account. Nothing happens when it is not there. */
