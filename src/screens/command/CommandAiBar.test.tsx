@@ -1402,12 +1402,12 @@ describe('CommandAiBar', () => {
 
 describe('CommandAiBar portfolio performance', () => {
   const OCT_1 = new Date(2026, 9, 1).getTime();
-  const OCT_31 = new Date(2026, 9, 31).getTime();
+  const NOV_1 = new Date(2026, 10, 1).getTime();
   const performance = (changes: Partial<PerformanceResult> = {}): PerformanceResult => ({
     mode: 'value',
     assetSymbol: null,
     startMs: OCT_1,
-    endMs: OCT_31,
+    endMs: NOV_1,
     startValue: 3820,
     endValue: 4454.5,
     change: 124.5,
@@ -1418,7 +1418,7 @@ describe('CommandAiBar portfolio performance', () => {
     series: [
       { at: OCT_1, value: 3820 },
       { at: OCT_1 + 1, value: 4500 },
-      { at: OCT_31, value: 4454.5 }
+      { at: NOV_1, value: 4454.5 }
     ],
     movers: [
       { symbol: 'ETH', change: 98, pricePct: 4.1 },
@@ -1449,6 +1449,8 @@ describe('CommandAiBar portfolio performance', () => {
       expect.objectContaining({ scope, balances: assets, tokenPrices: {} })
     );
     expect(card).toHaveTextContent('commandAiPerformanceTitle');
+    // A calendar month ends at the next one's start; the card names its last day.
+    expect(card).toHaveTextContent('commandAiPerformancePeriod Oct 1 Oct 31');
     expect(within(card).getByTestId('command-ai-performance-change')).toHaveTextContent('+$124.50 (+3.2%)');
     expect(card).toHaveTextContent('commandAiPerformanceDeposits');
     expect(card).toHaveTextContent('$510.00');
