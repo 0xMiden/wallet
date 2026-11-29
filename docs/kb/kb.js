@@ -260,14 +260,21 @@
   // Contents sheet.
   var sheet = $('[data-sheet]');
   function modal(dlg, opener) {
+    if (!dlg.kbBound) {
+      dlg.kbBound = true;
+      dlg.addEventListener('close', function () {
+        var o = dlg.kbOpener,
+          a = d.activeElement;
+        dlg.kbOpener = null;
+        // A link inside the dialog has already focused its destination; leave it there.
+        if (o && d.contains(o) && (!a || a === d.body || dlg.contains(a))) o.focus({ preventScroll: true });
+      });
+      dlg.addEventListener('click', function (e) {
+        if (e.target === dlg) dlg.close();
+      });
+    }
+    dlg.kbOpener = opener;
     dlg.showModal();
-    dlg.addEventListener('close', function once() {
-      dlg.removeEventListener('close', once);
-      if (opener && d.contains(opener)) opener.focus({ preventScroll: true });
-    });
-    dlg.addEventListener('click', function (e) {
-      if (e.target === dlg) dlg.close();
-    });
   }
   pill.addEventListener('click', function () {
     modal(sheet, pill);
