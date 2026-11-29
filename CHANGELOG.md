@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.4 (TBD)
+
+- [FIX][ci] Count a mainnet nightly NEAR leg as skipped instead of failed when its forward requote window ends with no quote at the prepared minimum and closes the authority as unspent before anything is sent, with the reason in the run notice and step summary, so the run stays green if everything else passed; every other NEAR failure, including any doubt about whether funds moved, still fails the run, and the minimum, caps, budget and signing rules are unchanged.
+
 ## 1.18.3 (2026-11-29)
 
 - [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
