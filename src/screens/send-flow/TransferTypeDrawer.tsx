@@ -21,6 +21,8 @@ export interface TransferTypeDrawerProps {
   onOpenChange: (open: boolean) => void;
   value: TransferType;
   onChange: (value: TransferType) => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 /**

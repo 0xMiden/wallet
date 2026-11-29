@@ -90,6 +90,12 @@ describe('SelectRecipient', () => {
     expect(pills?.className).not.toMatch(/overflow-x-|-mx-/);
   });
 
+  it('hangs the address book, add-contact and scan dropdowns from the pill row', () => {
+    const pillsAnchorRef = React.createRef<HTMLDivElement>();
+    renderRecipient({ pillsAnchorRef });
+    expect(pillsAnchorRef.current).toContainElement(screen.getByTestId('send-address-book'));
+  });
+
   it('hides the placeholder while the recipient field is focused, as the other text fields do', () => {
     renderRecipient({ onScan: jest.fn() });
     const field = screen.getByTestId('send-recipient-input');

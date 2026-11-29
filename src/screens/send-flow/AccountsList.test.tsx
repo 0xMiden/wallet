@@ -28,18 +28,22 @@ jest.mock('react-i18next', () => ({
 const drawerOpenChangeSpy = jest.fn();
 // The sheet's closeOnBack, captured so a test can see which tier owns its mobile back.
 let mockDrawerCloseOnBack: boolean | undefined;
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
     closeOnBack,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     closeOnBack?: boolean;
+    anchorRef?: unknown;
     children: React.ReactNode;
   }) => {
+    mockDrawerAnchor = anchorRef;
     drawerOpenChangeSpy(open);
     mockDrawerCloseOnBack = closeOnBack;
     // Expose the handler so a test can invoke the drawer's own close path.
@@ -369,4 +373,10 @@ it('ignores a previous refresh when the drawer closes and opens again', async ()
   expect(screen.getByRole('status')).toBeInTheDocument();
   await act(async () => finishSecond());
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  renderDrawer({ anchorRef });
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

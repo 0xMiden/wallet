@@ -8,6 +8,7 @@ import { IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { HeaderRule } from 'components/ui/HeaderRule';
 import { IconButton } from 'components/ui/IconButton';
+import type { PopoverAlign } from 'components/ui/Popover';
 import { installSheetKeyframes, sheetMotionVars } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
@@ -56,6 +57,9 @@ interface DrawerProps {
    * dismissible never closes on back by itself either.
    */
   closeOnBack?: boolean;
+  /** The control that opens the drawer. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  align?: PopoverAlign;
 }
 
 /** Mounted only while an open sheet closes on back, so it registers on top and unregisters on close. */

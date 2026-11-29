@@ -69,6 +69,8 @@ export interface RecallCalendarDrawerProps {
   skipUnchangedConfirm?: boolean;
   /** Clear the reclaim height entirely — sends a plain P2ID note (no recall window). */
   onRecallNever: () => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 /**

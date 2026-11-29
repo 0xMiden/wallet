@@ -82,6 +82,7 @@ export interface SelectRecipientProps {
   onScan?: () => void;
   /** Fills the recipient from the clipboard. Shown only while the address field is empty. */
   onPaste?: () => void;
+  pillsAnchorRef?: React.RefObject<HTMLDivElement>;
   onConfirm: () => void;
 }
 

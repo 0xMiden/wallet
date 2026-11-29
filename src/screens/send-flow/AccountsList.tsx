@@ -25,6 +25,8 @@ export interface AccountsListDrawerProps {
   recipientAccountId?: string;
   accounts: Contact[];
   onSelectContact: (contact: Contact) => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 function matches(contact: Contact, query: string): boolean {

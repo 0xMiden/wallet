@@ -19,6 +19,8 @@ const NAME_MAX_LENGTH = 50;
 
 export interface AddContactDrawerProps {
   open: boolean;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   /** The recipient address from the send step. It is already known, so the sheet only asks for a name. */
   address: string;

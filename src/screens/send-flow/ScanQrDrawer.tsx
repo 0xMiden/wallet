@@ -14,6 +14,8 @@ type ScanState = 'requesting' | 'scanning' | 'permission-denied' | 'no-camera';
 
 export interface ScanQrDrawerProps {
   open: boolean;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   /** A valid Miden recipient address decoded from a QR code. */
   onDetected: (address: string) => void;

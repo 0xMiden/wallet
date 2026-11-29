@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 import type { SendNetwork } from './bridge-networks';
@@ -54,6 +55,22 @@ it('opens the destination list, changes network and closes the picker', () => {
   fireEvent.click(screen.getByTestId('send-network-arbitrum'));
   expect(select).toHaveBeenCalledWith('arbitrum');
   expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed');
+});
+
+it('in Command, opens the destination list as a dropdown under the row, not a sheet', async () => {
+  const select = jest.fn();
+  render(
+    <FlowPresentationProvider value="command">
+      <NetworkField chain="ethereum" networks={networks} network="base" onSelect={select} testIdPrefix="send" />
+    </FlowPresentationProvider>
+  );
+  fireEvent.click(screen.getByTestId('send-network-picker'));
+  const menu = screen.getByRole('dialog', { name: 'selectNetwork' });
+  expect(menu).toHaveAttribute('data-command-popover');
+  expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+  fireEvent.click(screen.getByTestId('send-network-arbitrum'));
+  expect(select).toHaveBeenCalledWith('arbitrum');
+  await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
 });
 
 it('shows a single available destination as a fact', () => {

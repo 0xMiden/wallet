@@ -86,6 +86,104 @@ describe('Drawer', () => {
     expect(screen.getByRole('dialog', { name: 'Pick a token' })).toHaveClass('dark');
   });
 
+  describe('in Command', () => {
+    const Anchored: React.FC<{
+      presentation: 'command' | 'compact';
+      onOpenChange?: (open: boolean) => void;
+      dismissible?: boolean;
+      children?: React.ReactNode;
+    }> = ({ presentation, onOpenChange, dismissible, children }) => {
+      const anchorRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <FlowPresentationProvider value={presentation}>
+          <button ref={anchorRef}>Network</button>
+          <Drawer open anchorRef={anchorRef} onOpenChange={onOpenChange} dismissible={dismissible} screenKey="net">
+            <DrawerContent data-testid="net-panel">
+              <DrawerHeader>
+                <DrawerTitle>Select network</DrawerTitle>
+              </DrawerHeader>
+              <div>Ethereum</div>
+              {children}
+            </DrawerContent>
+          </Drawer>
+        </FlowPresentationProvider>
+      );
+    };
+
+    it('opens an anchored drawer as a dropdown under its control, with no sheet or scrim', () => {
+      render(<Anchored presentation="command" />);
+      const menu = screen.getByRole('dialog', { name: 'Select network' });
+      expect(menu).toHaveAttribute('data-command-popover');
+      expect(menu).toHaveAttribute('data-testid', 'net-panel');
+      expect(menu).toHaveTextContent('Ethereum');
+      expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+      expect(document.querySelector('[data-vaul-overlay]')).toBeNull();
+      expect(screen.queryByLabelText('close')).toBeNull();
+    });
+
+    it('keeps the anchored drawer a sheet in Compact', () => {
+      render(<Anchored presentation="compact" />);
+      expect(document.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
+      expect(document.querySelector('[data-command-popover]')).toBeNull();
+    });
+
+    it('closes the dropdown on Escape, unless the drawer is not dismissible', () => {
+      const onOpenChange = jest.fn();
+      const { unmount } = render(<Anchored presentation="command" onOpenChange={onOpenChange} />);
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Select network' }), { key: 'Escape' });
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      unmount();
+
+      const held = jest.fn();
+      render(<Anchored presentation="command" onOpenChange={held} dismissible={false} />);
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Select network' }), { key: 'Escape' });
+      expect(held).not.toHaveBeenCalled();
+    });
+
+    it('keeps an outer dropdown open while a press lands in one opened from inside it', () => {
+      const outer = jest.fn();
+      const Inner: React.FC = () => {
+        const innerRef = React.useRef<HTMLButtonElement>(null);
+        return (
+          <>
+            <button ref={innerRef}>Inner anchor</button>
+            <Drawer open anchorRef={innerRef}>
+              <DrawerContent>
+                <DrawerTitle>Inner menu</DrawerTitle>
+                <button>Base</button>
+              </DrawerContent>
+            </Drawer>
+          </>
+        );
+      };
+      render(
+        <Anchored presentation="command" onOpenChange={outer}>
+          <Inner />
+        </Anchored>
+      );
+      fireEvent.pointerDown(screen.getByText('Base'));
+      fireEvent.mouseDown(screen.getByText('Base'));
+      fireEvent.click(screen.getByText('Base'));
+      expect(outer).not.toHaveBeenCalled();
+    });
+
+    it('centres an unanchored drawer as a dialog in Command, and leaves it a bottom sheet in Compact', () => {
+      const prompt = (value: 'command' | 'compact') => (
+        <FlowPresentationProvider value={value}>
+          <Drawer open>
+            <DrawerContent>
+              <DrawerTitle>Confirm</DrawerTitle>
+            </DrawerContent>
+          </Drawer>
+        </FlowPresentationProvider>
+      );
+      const { rerender } = render(prompt('command'));
+      expect(screen.getByRole('dialog', { name: 'Confirm' })).toHaveAttribute('data-command-dialog');
+      rerender(prompt('compact'));
+      expect(screen.getByRole('dialog', { name: 'Confirm' })).not.toHaveAttribute('data-command-dialog');
+    });
+  });
+
   it('stops taking pointer events once dismissed, so a tap during the close reaches what is underneath', () => {
     // The guard is asserted as an inline style, not a class: Radix sets inline pointer-events on both
     // layers, which only an inline style can outrank, and jsdom applies no Tailwind CSS.

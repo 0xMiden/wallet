@@ -21,6 +21,8 @@ export interface AcknowledgeSheetProps {
   descriptionVariant?: DescriptionVariant;
   /** Scrolls with the header and description, above the pinned CTA. */
   children?: ReactNode;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 const descriptionClassName: Record<DescriptionVariant, string | undefined> = {
