@@ -399,6 +399,31 @@ describe('knowledge base page script', () => {
     expect(document.querySelector('.rail [data-nav="notes"]')!.getAttribute('aria-current')).toBe('true');
     expect(document.querySelector('.rail [data-nav="privacy"]')!.hasAttribute('aria-current')).toBe(false);
   });
+
+  it('names private-note delivery in every non-assistant proving-off statement', () => {
+    const offCap =
+      'Off: Bread proves on your device, which is slower. Turning it off does not hide payments from your Guardian, the validators or private-note delivery.';
+    const onCap =
+      'On: an online service makes each proof, so private details leave your device. Your keys stay on your device.';
+    const threeParty =
+      'Turning it off does not hide payments from your Guardian, the validators or private-note delivery.';
+    const twoParty = 'Turning it off does not hide payments from your Guardian or the validators.';
+    const del = document.querySelector<HTMLButtonElement>('[data-delegate]')!;
+    const cap = document.querySelector('[data-split-cap]')!;
+    expect(del.getAttribute('aria-pressed')).toBe('true');
+
+    del.click();
+    expect(cap.textContent).toBe(offCap);
+    expect(document.querySelector('.split-line')!.textContent).toBe(threeParty);
+    expect(document.querySelector('[data-prove-note]')!.textContent).toContain(threeParty);
+    expect(byId('proving-setting').nextElementSibling!.textContent).toContain(threeParty);
+    const lede = document.querySelector('#proving .lede p:last-child')!;
+    expect(lede.textContent).toContain(twoParty);
+    expect(lede.textContent).not.toContain(threeParty);
+
+    del.click();
+    expect(cap.textContent).toBe(onCap);
+  });
 });
 
 // The rule that starts at the first `{` at or after `from`, braces balanced.

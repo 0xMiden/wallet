@@ -914,7 +914,7 @@
       slow.hidden = on;
       cap.textContent = on
         ? 'On: an online service makes each proof, so private details leave your device. Your keys stay on your device.'
-        : 'Off: Bread proves on your device, which is slower. Turning it off does not hide payments from your Guardian or the validators.';
+        : 'Off: Bread proves on your device, which is slower. Turning it off does not hide payments from your Guardian, the validators or private-note delivery.';
     };
     del.addEventListener('click', function () {
       del.setAttribute('aria-pressed', String(del.getAttribute('aria-pressed') !== 'true'));
