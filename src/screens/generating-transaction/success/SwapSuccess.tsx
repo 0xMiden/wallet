@@ -4,6 +4,7 @@ import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 
 import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
+import { swapSettlementOf } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
@@ -28,9 +29,7 @@ const TokenValue: FC<{ faucetId: string | undefined; children: React.ReactNode }
 );
 
 /**
- * A swap's receipt: the pair as the hero, what was offered and roughly what comes back, then a
- * receipt of the order. A swap here is an order that fills after this screen, so its status is
- * "Filling", the amount received is an estimate, and the offered funds stay reserved until it fills.
+ * A swap order receipt. The live row can settle or be reclaimed while this screen is open.
  */
 export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, onDoneClick, onViewExplorer }) => {
   const { t } = useTranslation();
@@ -45,6 +44,13 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
 
   const { nativeFaucetId, offered, offeredLabel, offeredAmount, offeredText, requestedFaucetId, requestedText } =
     useSwapSides(transaction);
+
+  const settlement = transaction && swapSettlementOf(transaction);
+  const pending = settlement === 'pending';
+  const status = pending
+    ? 'swapStatusFilling'
+    : (settlement ??
+      (transaction?.type === 'swap' && transaction.extraInputs?.settledAt != null ? 'confirmed' : 'created'));
 
   const placedAt =
     transaction?.initiatedAt !== undefined
@@ -103,10 +109,14 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         {/* Extra-bold labels and black values, so the receipt reads as a list of facts. */}
         <div className="tx-stage-list mt-1 flex w-full flex-col divide-y divide-hairline [&_[data-slot=label]]:font-extrabold [&_.text-value]:font-black">
           <DetailRow label={t('status')} className="px-0 py-3.5" data-testid="swap-success-status">
-            <span className="inline-flex items-center gap-1.5 text-pending-ink">
-              <span className="size-2 rounded-full bg-status-pending" aria-hidden="true" />
-              {t('swapStatusFilling')}
-            </span>
+            {pending || settlement === 'reclaiming' ? (
+              <span className="inline-flex items-center gap-1.5 text-pending-ink">
+                <span className="size-2 rounded-full bg-status-pending" aria-hidden="true" />
+                {t(status)}
+              </span>
+            ) : (
+              t(status)
+            )}
           </DetailRow>
           {placedAt && (
             <DetailRow label={t('date')} className="px-0 py-3.5">
@@ -140,7 +150,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           )}
         </div>
 
-        {offeredText && (
+        {pending && offeredText && (
           <p className="mt-2 flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
             <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
             <span>

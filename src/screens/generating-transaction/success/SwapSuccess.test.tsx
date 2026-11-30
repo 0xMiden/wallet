@@ -96,6 +96,22 @@ describe('SwapSuccess', () => {
     expect(screen.queryByText(/swapFillsInAbout|swapOrderReservedNote/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['reclaimed', { reclaimedAt: 100 }],
+    ['reclaiming', { expiryTriggeredAt: 100 }],
+    ['created', { orderId: undefined, expiresAt: undefined }]
+  ])('shows %s without the filling estimate', (status, recorded) => {
+    const transaction = swapTx(TEST_TOKEN_IMIDEN.faucetId);
+    render(
+      <SwapSuccess
+        transaction={{ ...transaction, extraInputs: { ...transaction.extraInputs, ...recorded } }}
+        onDoneClick={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('swap-success-status')).toHaveTextContent(status);
+    expect(screen.queryByText(/swapFillsInAbout|swapOrderReservedNote/)).not.toBeInTheDocument();
+  });
+
   it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
