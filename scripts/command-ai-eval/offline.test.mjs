@@ -2313,7 +2313,7 @@ test('records the single evaluated card on refused multi-card picks in runSelect
     const name = JSON.parse(String(init.body)).response_format.json_schema.name;
     if (name === 'bread_command_intent') return completion({ result: { op: 'help', cards: ['usdcx'] } });
     if (name === 'bread_help_select') return completion({ kind: 'card', cards: pick });
-    return completion({ answers: false });
+    return completion({ answers: false, quote: '' });
   });
   const results = await evaluation.runSelection({
     cases: [selectionCase('q-multi', { q: 'what is usdcx', cards: ['usdcx'] })],
