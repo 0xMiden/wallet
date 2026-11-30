@@ -3025,6 +3025,32 @@ describe('MultisigService', () => {
       });
     });
 
+    it('records sdk_load while a parked service_account_read is still pending', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      let finishAccountRead: () => void = () => {};
+      const pendingAccountRead = new Promise<void>(resolve => {
+        finishAccountRead = resolve;
+      });
+      const accountRead = withProposalStep('service_account_read', () => pendingAccountRead);
+      const error = new Error('load failed');
+
+      try {
+        multisigClientConfig.load.mockRejectedValueOnce(error);
+        await expect(
+          withProposalStep('service_load', () =>
+            MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+          )
+        ).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).toMatchObject({
+          proposalStep: 'service_load',
+          proposalServiceLoadPhase: 'sdk_load'
+        });
+      } finally {
+        finishAccountRead();
+        await accountRead;
+      }
+    });
+
     it('leaves an account handle failure without a service load phase', async () => {
       const error = new Error('account handle failed');
       const account = {
