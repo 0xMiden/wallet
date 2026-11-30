@@ -3250,7 +3250,7 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
-      "use": "withdraw or bridge out to another network; received less; a withdrawal or payout late; cancel a Circle or bridge withdrawal. Not: a bank. Not: moving testnet balance to real Mainnet wallet: mainnet_testnet",
+      "use": "withdraw or bridge out to another network; received less; a withdrawal or payout late; cancel a Circle or bridge withdrawal. Not: \"Payout stuck\": swap_not_filled. Not: a bank. Not: moving testnet balance to Mainnet: mainnet_testnet",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3265,7 +3265,7 @@
     {
       "id": "bridge_routes_limits",
       "pick": "which networks, coins, routes, limits",
-      "use": "which chains, coins and routes; Fast vs Slow; sending BTC to a Bitcoin address; minimum or maximum amounts. Not: exact fees",
+      "use": "which chains, coins and routes; Fast vs Slow; sending BTC to a Bitcoin address; bridge minimum or maximum amounts. Not: exact fees, or minimum Miden send amount",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3340,7 +3340,7 @@
     {
       "id": "swap_not_filled",
       "pick": "swap not filling, returning or cancel",
-      "use": "a swap not filling or stuck returning; a swap's \"Payout stuck\"; cancel a swap",
+      "use": "a swap not filling or stuck returning; status \"Payout stuck\"; cancel a swap",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching, training or adding new commands. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting alone or what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching new commands or remembering past chats. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting alone or what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3547,7 +3547,7 @@
     {
       "id": "assistant_privacy",
       "pick": "how private my assistant chat is",
-      "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: AI model training or AI provider retention policy. Not: what it receives, can see or does alone: assistant_sees",
+      "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: whether chats train the AI model. Not: what it receives, can see or does alone: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
