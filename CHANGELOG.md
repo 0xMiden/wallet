@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.4 (TBD)
+
+- [CHANGE][all] Polish across the wallet: the Swap amounts show one bold USD line per field (a zero value when empty) and drop the percent shortcuts and the balance's own USD line; the selected pill of every segmented control is solid brand orange with white lettering; the bottom nav's highlight fills its tab; Devices draws each signer as a pass, with Refresh in the header; an Explore category with no apps shows "Coming soon to Bread" as an open slot between app tiles; and Home's pieces rise into place after an unlock.
+
 ## 1.18.3 (2026-11-29)
 
 - [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
