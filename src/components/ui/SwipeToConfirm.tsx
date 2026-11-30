@@ -12,6 +12,7 @@ import { cn } from 'lib/ui/util';
 const CONFIRM_AT = 0.8;
 /** A fast flick confirms from shorter, in px per ms. */
 const FLICK_VELOCITY = 0.6;
+const FLICK_FRESH_MS = 100;
 const KNOB_INSET_PX = 4;
 
 export interface SwipeToConfirmProps {
@@ -44,6 +45,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
   const trackRef = useRef<HTMLButtonElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
+  const glideAnimation = useRef<Animation | null>(null);
   const drag = useRef<{ startX: number; x: number; lastX: number; lastT: number; velocity: number } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   // Where the knob is drawn, so a glide starts from there whatever moved it last.
@@ -64,20 +66,29 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
     if (knob) knob.style.transform = `translateX(${x}px)`;
     if (text && max > 0) text.style.opacity = String(Math.max(0, 1 - (x / max) * 1.6));
   };
-  const glide = (to: number, onDone?: () => void) => {
+  const stopGlide = () => {
+    glideAnimation.current?.cancel();
+    glideAnimation.current = null;
+  };
+  useEffect(() => stopGlide, []);
+
+  const glide = (to: number) => {
     const knob = knobRef.current;
     const from = at.current;
+    stopGlide();
     place(to);
-    if (!knob || reduceMotion || typeof knob.animate !== 'function') return onDone?.();
-    knob
-      .animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
-        duration: durations.normal * 1000,
-        easing: `cubic-bezier(${easings.easeOutCubic.join(', ')})`
-      })
-      .finished.then(
-        () => onDone?.(),
-        () => undefined
-      );
+    if (!knob || reduceMotion || typeof knob.animate !== 'function') return;
+    const animation = knob.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
+      duration: durations.normal * 1000,
+      easing: `cubic-bezier(${easings.easeOutCubic.join(', ')})`
+    });
+    glideAnimation.current = animation;
+    void animation.finished.then(
+      () => {
+        if (glideAnimation.current === animation) glideAnimation.current = null;
+      },
+      () => undefined
+    );
   };
 
   const confirm = () => {
@@ -156,6 +167,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
         )}
         onPointerDown={event => {
           if (inactive || confirmed || loading || !event.isPrimary) return;
+          stopGlide();
           event.currentTarget.setPointerCapture(event.pointerId);
           drag.current = { startX: event.clientX, x: 0, lastX: event.clientX, lastT: event.timeStamp, velocity: 0 };
           void hapticLight();
@@ -171,17 +183,18 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
           d.lastT = event.timeStamp;
           place(x);
         }}
-        onPointerUp={() => {
+        onPointerUp={event => {
           const d = drag.current;
           if (!d) return;
           const max = travel();
-          if (max > 0 && (d.x >= max * CONFIRM_AT || (d.velocity > FLICK_VELOCITY && d.x > max * 0.4))) {
+          const liveFlick =
+            event.timeStamp - d.lastT <= FLICK_FRESH_MS && d.velocity > FLICK_VELOCITY && d.x > max * 0.4;
+          drag.current = null;
+          if (max > 0 && (d.x >= max * CONFIRM_AT || liveFlick)) {
             glide(max);
-            drag.current = null;
             confirm();
           } else {
             glide(0);
-            drag.current = null;
           }
         }}
         onPointerCancel={() => {
