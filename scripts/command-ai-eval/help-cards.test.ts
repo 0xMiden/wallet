@@ -164,8 +164,10 @@ it('resolves every fact reference, uses every fact and cites a public source for
 });
 
 it('keeps pick lines short and unique and the help prompt within its budget', () => {
-  expect(offenders(card => card.pick.length > 40)).toEqual([]);
-  expect(offenders(card => data.cards.some(other => other !== card && other.pick === card.pick))).toEqual([]);
+  expect(offenders(card => (card.pick ?? '').length > 40)).toEqual([]);
+  expect(
+    offenders(card => card.pick !== undefined && data.cards.some(other => other !== card && other.pick === card.pick))
+  ).toEqual([]);
   expect(buildHelpPrompt(SYSTEM_PROMPT, data).length - SYSTEM_PROMPT.length).toBeLessThanOrEqual(5600);
 });
 
@@ -255,7 +257,7 @@ describe('owner decisions', () => {
       "The Bread assistant only does Bread tasks; a request like minting an NFT is not supported. In help answers, the assistant cannot see your account or check a payment. When no help answer fits, it says it does not know. Help answers are in English only. It is only in the Chrome extension, in the full-page view, and needs an internet connection. It can misread a request, so check the token, amount and recipient on Bread's screen before you confirm. This chat cannot contact support for you or open a ticket. For help, contact Bread support at support.miden.xyz."
     );
     expect(answer('assistant_privacy')).toBe(
-      "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
+      "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread tries to block recovery phrases and keys, and to replace addresses, contact names, amounts and less common token names you hold with placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
     );
   });
 
@@ -267,10 +269,22 @@ describe('owner decisions', () => {
 
   it('routes questions about the assistant away from the Bread overview', () => {
     const card = (id: string) => data.cards.find(item => item.id === id);
-    expect(card('bread_overview')?.pick).toBe('what is Bread; what Bread does; custody');
+    expect(card('bread_overview')?.pick).toBe('what is Bread; what can I do; custody');
     expect(card('bread_overview')?.use).toContain('Not: what this assistant or chat can do: assistant_what');
-    expect(card('assistant_sees')?.pick).toBe('what the assistant receives or sees');
+    expect(card('assistant_sees')?.pick).toBe('what the assistant receives and can do');
     expect(card('assistant_sees')?.use).toContain('assistant_privacy');
+  });
+
+  it('leaves the assistant cards to the selector, out of the router list', () => {
+    const assistant = ['assistant_what', 'assistant_limits', 'assistant_privacy'];
+    expect(data.cards.filter(card => assistant.includes(card.id)).map(card => card.pick)).toEqual([
+      undefined,
+      undefined,
+      undefined
+    ]);
+    const listed = buildHelpPrompt(SYSTEM_PROMPT, data).split('\nCards:\n')[1].split('\n');
+    expect(listed.filter(line => assistant.some(id => line.startsWith(`${id}:`)))).toEqual([]);
+    expect(listed).toHaveLength(73);
   });
 
   it('never leaves open that support could recover funds', () => {

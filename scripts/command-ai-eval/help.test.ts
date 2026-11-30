@@ -165,6 +165,12 @@ describe('buildHelpPrompt', () => {
     expect(prompt.endsWith(`Cards:\n${data.cards.map(({ id, pick }) => `${id}: ${pick}`).join('\n')}`)).toBe(true);
   });
 
+  it('leaves a card without a pick line out of the router list', () => {
+    const { pick: _pick, ...selectorOnly } = card('selector_only', 'write');
+    const prompt = buildHelpPrompt('SYSTEM', { ...data, cards: [...data.cards, selectorOnly as HelpCard] });
+    expect(prompt.endsWith(`Cards:\n${data.cards.map(({ id, pick }) => `${id}: ${pick}`).join('\n')}`)).toBe(true);
+  });
+
   it.each([
     'up to 2 card ids, best first',
     'cannot_diagnose',
