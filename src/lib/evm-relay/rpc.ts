@@ -78,6 +78,7 @@ export async function relayRpcRead(
     }
     if (!isRecord(payload)) throw new RelayProviderRpcError(INTERNAL_ERROR, `Invalid RPC response for ${method}`);
     if (payload.error !== undefined && payload.error !== null) throw rpcError(payload, method);
+    if (payload.result === undefined) throw new RelayProviderRpcError(INTERNAL_ERROR, `Invalid RPC response for ${method}`);
     return payload.result;
   });
 }
