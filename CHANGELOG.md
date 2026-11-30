@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [CHANGE][ci] Score the Command AI selection evaluation per call and per stage, add paired run comparisons, shard selection runs across parallel CI jobs, and probe cached prompt token accounting (#2455).
 - [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
 - [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
 - [FIX][all] Bread Command plans name each step by its action and assets ("Swap ETH → USDCX", "Put USDCX in Earn") instead of "Previous output", reopen the active step's prefilled sheet when it is tapped, bridge route cards show the typical time and fee the wallet knows for each route, and Command menus open below their control when a usable list fits there (#2439).
