@@ -8128,6 +8128,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Требуется обновление",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Эта версия кошелька ($currentVersion$) больше не поддерживается. Обновитесь до версии $requiredVersion$ или более поздней, чтобы продолжить использование кошелька.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Эта версия кошелька ($currentVersion$) больше не поддерживается. Установите версию $requiredVersion$ или более позднюю, чтобы продолжить использование кошелька.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Открыть Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Лимиты расходов",
     "englishSource": "Spending limits"

@@ -23,7 +23,8 @@ export default defineConfig({
     '**/dapp-browser.*.spec.ts',
     // The dApp in-app browser journey runs via playwright.ios.dapp-e2e.config.ts on a live network.
     '**/dapp-inapp.*.spec.ts',
-    '**/usdcx-live-*.ios.spec.ts'
+    '**/usdcx-live-*.ios.spec.ts',
+    '**/force-update.ios.spec.ts'
   ],
   // 25 min per test. WASM prove on the simulator is slow (~60-90s per consume),
   // and on degraded macos-26 runners BOTH the two-sim `_simPair` setup (capped
