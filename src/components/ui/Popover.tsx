@@ -4,6 +4,7 @@ import {
   autoUpdate,
   FloatingFocusManager,
   FloatingNode,
+  FloatingPortal,
   FloatingTree,
   flip,
   offset,
@@ -23,7 +24,6 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { useTabBarMotion } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
-import Portal from 'lib/ui/Portal';
 import { cn } from 'lib/ui/util';
 import { useLocation } from 'lib/woozie';
 
@@ -141,7 +141,7 @@ const PopoverNode: React.FC<PopoverProps> = ({
 
   return (
     <FloatingNode id={nodeId}>
-      <Portal>
+      <FloatingPortal>
         {/* Outside AnimatePresence and disabled once closed, so the page stops being hidden and
           focus returns to the anchor as the panel starts its exit, not after it. */}
         <FloatingFocusManager context={context} disabled={!open}>
@@ -172,7 +172,7 @@ const PopoverNode: React.FC<PopoverProps> = ({
             )}
           </AnimatePresence>
         </FloatingFocusManager>
-      </Portal>
+      </FloatingPortal>
     </FloatingNode>
   );
 };
