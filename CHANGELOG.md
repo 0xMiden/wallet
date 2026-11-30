@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
 - [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
 
 - [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).

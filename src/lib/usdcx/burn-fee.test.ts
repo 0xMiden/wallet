@@ -1,6 +1,7 @@
 import { isAddress } from 'viem';
 
 import type { TxAssetView } from 'app/confirm/decode';
+import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 
 import { estimateUsdcxBurnFeeReserve, USDCX_BURN_FEE_LOCK_WAIT_MS, USDCX_BURN_FEE_PROBE_RECIPIENT } from './burn-fee';
@@ -345,6 +346,28 @@ describe('estimateUsdcxBurnFeeReserve', () => {
     expect(mockView).not.toHaveBeenCalled();
   });
 
+  it('classifies a typed offscreen dry-run abort as interrupted', async () => {
+    mockInlineRealm = false;
+    mockDryRun.mockRejectedValue(new OperationAbortedError('op-test', 'deadline'));
+
+    await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
+      outcome: 'failed',
+      failure: 'dry_run_interrupted'
+    });
+    expect(mockView).not.toHaveBeenCalled();
+  });
+
+  it('keeps a generic offscreen dry-run error in the failed category', async () => {
+    mockInlineRealm = false;
+    mockDryRun.mockRejectedValue(new Error('Offscreen call dryRunTransaction failed: WebClient terminated'));
+
+    await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
+      outcome: 'failed',
+      failure: 'dry_run_failed'
+    });
+    expect(mockView).not.toHaveBeenCalled();
+  });
+
   it('rethrows a trap from the dry run instead of reading it as a failed estimate', async () => {
     const trap = new WebAssembly.RuntimeError('unreachable');
     mockDryRun.mockRejectedValue(trap);
@@ -372,7 +395,7 @@ describe('estimateUsdcxBurnFeeReserve', () => {
 
     await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
       outcome: 'failed',
-      failure: 'dry_run_failed'
+      failure: 'dry_run_interrupted'
     });
     // The evicted hold's decode would trap where no lock can retire it, so it never runs.
     expect(mockAssertHold).toHaveBeenCalledWith(mockLock.holds[0], expect.any(String));
