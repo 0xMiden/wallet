@@ -196,7 +196,7 @@ describe('command-ai standalone Worker', () => {
     const readRequest = (index: number) =>
       JSON.parse(String((fetchMock.mock.calls[index] as [string, RequestInit])[1].body));
     const [withFlag, , without] = [readRequest(0), readRequest(1), readRequest(2)];
-    expect(withFlag.messages[0].content).toContain(PERFORMANCE_RULES);
+    expect(withFlag.messages[0].content).toContain(`("tx_list").\n${PERFORMANCE_RULES}\n- "cancel"`);
     expect(JSON.stringify(withFlag.response_format)).toContain('"performance"');
     expect(JSON.stringify(withFlag.response_format)).toContain('"this_year"');
     expect(without.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));

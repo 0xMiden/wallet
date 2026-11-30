@@ -285,7 +285,8 @@ Intent Rules:
 
 // The router prompt has room for about 80 more tokens under the selection gate's 3,600, so performance reuses
 // query_ledger: one more query and three more windows, and the app works out every figure.
-export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, best or worst token), even as a question; worth now is balance. Default last_30d; last month prev_month; since start or in total all_time.`;
+const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
+export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, best or worst token), even as a question; worth now is balance. Last month prev_month, since start or in total all_time, no period last_30d.`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
@@ -693,7 +694,10 @@ async function handleCompile(
   }
 
   const { redactedText, snapshot, helpContext, performance } = parseCompileBody(await readJsonBody(request));
-  const commandPrompt = performance ? `${SYSTEM_PROMPT}\n${PERFORMANCE_RULES}` : SYSTEM_PROMPT;
+  // Beside the query_ledger rule, so the unsupported rule still closes the list as an older app's prompt does.
+  const commandPrompt = performance
+    ? SYSTEM_PROMPT.replace(LEDGER_RULE, `${LEDGER_RULE}\n${PERFORMANCE_RULES}`)
+    : SYSTEM_PROMPT;
   const commandSchema = helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA;
   const model = env.COMMAND_AI_MODEL?.trim() || DEFAULT_MODEL;
   const reasoningEffort = env.COMMAND_AI_REASONING_EFFORT?.trim() || DEFAULT_REASONING_EFFORT;
