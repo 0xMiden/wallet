@@ -571,6 +571,16 @@ describe('the final states', () => {
     expect(error).toMatchObject({ job: refOf(h), cause: refused });
   });
 
+  it('ends the wait at the limit when a retryAfter is longer than the time left', async () => {
+    const h = harness();
+    h.posts = ['pending'];
+    h.jobs = [new RelayApiError('rate_limited', 429, 'slow', 3600), 'pending'];
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayStillPendingError);
+    expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
+    expect(h.signRequests).toHaveLength(1);
+  });
+
   it('gives the job back as not known when the relay forgets it during the wait', async () => {
     const h = harness();
     h.posts = ['pending'];
@@ -846,6 +856,13 @@ describe('resume', () => {
     const h = harness();
     h.jobs = ['pending'];
     expect(await failure(h.submitter.resume(JOB))).toMatchObject({ name: 'RelayStillPendingError', job: JOB });
+  });
+
+  it('ends the wait at the limit when a retryAfter is longer than the time left', async () => {
+    const h = harness();
+    h.jobs = ['pending', new RelayApiError('rate_limited', 429, 'slow', 3600), 'pending'];
+    expect(await failure(h.submitter.resume(JOB))).toMatchObject({ name: 'RelayStillPendingError', job: JOB });
+    expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
   });
 
   it('keeps a found job unknown when a later read answers a refusal code', async () => {

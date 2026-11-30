@@ -43,7 +43,9 @@ submitter.resume(job: RelayJobRef): Promise<RelayResult>
    the relay, and `deadline` is in unix seconds.
 6. `POST /v1/relay`, and check that the job id is the digest.
 7. Read `GET /v1/relay/{id}` every 5 seconds until the job is final, for at most 10 minutes. A passing read failure
-   (`relayErrorAction` gives `wait`) does not end the wait.
+   (`relayErrorAction` gives `wait`) does not end the wait, and its `retryAfter` never stretches the wait past 10
+   minutes. Any other failed read ends it with `RelayUnknownOutcomeError`: the job is stored, so a refusal code from a
+   read never means that the batch cannot execute.
 
 ### The hooks
 
