@@ -3,7 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { IconName } from 'app/icons/v2';
-import { reducedMotionTransition } from 'lib/animation';
+import { durations, reducedMotionTransition } from 'lib/animation';
 import { navigate } from 'lib/woozie';
 
 import TabHeaderDefault, { TabHeader, TabHeaderAction } from './TabHeader';
@@ -129,10 +129,9 @@ describe('TabHeader — no built-in settings affordance', () => {
   it('omits the actions container entirely when actions is undefined', () => {
     const { container } = render(<TabHeader title="Activity" />);
 
-    // Only the h1 remains inside the header — no empty flex row left behind.
     const header = container.querySelector('header')!;
     expect(header.children).toHaveLength(1);
-    expect(header.children[0]!.tagName).toBe('H1');
+    expect(header.firstElementChild).toContainElement(screen.getByRole('heading', { name: 'Activity' }));
   });
 
   it('never navigates on render', () => {
@@ -296,10 +295,15 @@ describe('TabHeader — search swap animation', () => {
     // row's height is the only thing that sets the row's height.
     const header = container.querySelector('header')!;
     expect(header.className).not.toMatch(/\b(py|pt|pb)-/);
-    expect(screen.getByTestId('tab-header-title').className).toContain('h-9');
+    const title = screen.getByTestId('tab-header-title');
+    const slot = title.parentElement;
+    expect(slot).toHaveClass('h-9');
+    expect(title).toHaveClass('absolute', 'inset-0');
 
     rerender(<TabHeader title="Activity" search={search} />);
-    expect(screen.getByTestId('tab-header-search').className).toContain('h-9');
+    const field = screen.getByTestId('tab-header-search');
+    expect(field.parentElement).toBe(slot);
+    expect(field).toHaveClass('absolute', 'inset-0');
   });
 
   it('swaps the title for the search field, and back, through one AnimatePresence slot', () => {
@@ -351,42 +355,40 @@ describe('TabHeader — search swap animation', () => {
     expect(screen.getByPlaceholderText('Search')).toHaveFocus();
   });
 
-  it('opens the title sliding left and the search field growing in from the icon side, on the shared spring, with opacity on its own fade', () => {
+  it('moves the title away while the search field stays in place', () => {
     render(<TabHeader title="Activity" search={search} />);
 
-    const captured = motionCaptures['tab-header-search']!;
-    expect(captured.initial).toEqual({ opacity: 0, scale: 0.96, x: 6 });
-    expect(captured.animate).toEqual({ opacity: 1, scale: 1, x: 0 });
-    expect(captured.exit).toEqual({ opacity: 0, scale: 0.96, x: 6 });
-
-    const transition = captured.transition as { default: unknown; opacity: unknown };
-    // A spring (has stiffness/damping) drives position + scale; opacity is a
-    // separate tween so it doesn't inherit the spring's physics.
-    expect(transition.default).toMatchObject({
-      type: 'spring',
-      stiffness: expect.any(Number),
-      damping: expect.any(Number)
+    expect(motionCaptures['tab-header-search']).toMatchObject({
+      initial: { opacity: 1 },
+      animate: { opacity: 1 },
+      exit: { opacity: 0, transition: { duration: durations.fast } }
     });
-    expect(transition.opacity).toMatchObject({ duration: expect.any(Number), ease: expect.anything() });
-    expect(transition.default).not.toBe(transition.opacity);
+    expect(motionCaptures['tab-header-title']).toMatchObject({
+      initial: false,
+      animate: { transform: 'translateX(-100%)' },
+      transition: { duration: durations.normal }
+    });
+    expect(screen.getByTestId('tab-header-title')).toHaveAttribute('aria-hidden', 'true');
   });
 
-  it('gives the title the mirrored close-side offset', () => {
-    render(<TabHeader title="Activity" search={{ ...search, open: false }} />);
+  it('moves the title back into the slot when search closes', () => {
+    const { rerender } = render(<TabHeader title="Activity" search={search} />);
+    rerender(<TabHeader title="Activity" search={{ ...search, open: false }} />);
 
-    const captured = motionCaptures['tab-header-title']!;
-    expect(captured.initial).toEqual({ opacity: 0, x: -6 });
-    expect(captured.animate).toEqual({ opacity: 1, x: 0 });
-    expect(captured.exit).toEqual({ opacity: 0, x: -6 });
+    expect(motionCaptures['tab-header-title']).toMatchObject({
+      initial: false,
+      animate: { transform: 'translateX(0%)' },
+      transition: { duration: durations.fast }
+    });
+    expect(screen.getByTestId('tab-header-title')).not.toHaveAttribute('aria-hidden');
   });
 
-  it('collapses both the spring and the fade to an instant transition under reduced motion', () => {
+  it('collapses the title slide and search fade to an instant transition under reduced motion', () => {
     mockReduceMotion = true;
     render(<TabHeader title="Activity" search={search} />);
 
-    const transition = motionCaptures['tab-header-search']!.transition as { default: unknown; opacity: unknown };
-    expect(transition.default).toEqual(reducedMotionTransition);
-    expect(transition.opacity).toEqual(reducedMotionTransition);
+    expect(motionCaptures['tab-header-search']?.exit).toEqual({ opacity: 0, transition: reducedMotionTransition });
+    expect(motionCaptures['tab-header-title']?.transition).toEqual(reducedMotionTransition);
   });
 
   it("the search action's active-color swap animates via the shared color-transition utility, not a snap", () => {
