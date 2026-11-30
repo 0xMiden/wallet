@@ -160,7 +160,10 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
         <motion.div {...sideMotion(0, -24)} data-testid="swap-pay-side">
           <SelectAmount
             embedded
-            showAmountShortcuts
+            // The USD value of the amount is the one fiat line on this field; the balance shows its
+            // token amount only.
+            showBalanceFiat={false}
+            prominentEstimate
             // The amount field's own caption, as on Earn's "Deposit Amount", and no rule under a typed
             // amount.
             label={t('youPay')}
@@ -229,6 +232,7 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
             // "You Receive" is the swap output — the user's balance of that token
             // isn't the spendable amount here, so no available-balance helper.
             showBalanceHelper={false}
+            prominentEstimate
             label={t('youReceive')}
             showAmountDivider={false}
             accent="swap"
