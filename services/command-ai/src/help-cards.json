@@ -2724,7 +2724,7 @@
       "limit": ["r.ul.notbackup"],
       "required": ["r.ul.notbackup"],
       "forbid": [],
-      "answer": "The extension unlocks with a password and can add Passkey unlock in Settings > Security; phones unlock with a passcode, Face ID or fingerprint set at onboarding (your passcode works if biometrics fail; Android face unlock may need fingerprint or passcode). On phones, set Auto-lock (1, 5, 10 or 30 min) under Settings > General. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. For a forgotten password or passcode, ask here first. Unlocking is not a backup and cannot restore your account on another device."
+      "answer": "The extension unlocks with a password and can add Passkey unlock in Security in Settings; phones unlock with a passcode, Face ID or fingerprint set at onboarding (your passcode works if biometrics fail; Android face unlock may need fingerprint or passcode). On phones, set Auto-lock (1, 5, 10 or 30 min) under General in Settings. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. For a forgotten password or passcode, ask here first. Unlocking is not a backup and cannot restore your account on another device."
     },
     {
       "id": "stay_safe",
