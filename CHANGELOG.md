@@ -2,7 +2,8 @@
 
 ## 1.18.4 (TBD)
 
-- [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
+- [FIX][all] Clarify in Bread assistant privacy cards and the knowledge base that a public note exposes its token, amount, sender and recipient account to anyone (#2455).
+- [CHANGE][ci] Score the Command AI selection evaluation per call and per stage, add paired run comparisons, shard selection runs across parallel CI jobs, and probe cached prompt token accounting (#2455).
 - [CHANGE][ci] The full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run once a night in the new nightly-e2e workflow (02:00 UTC, or by dispatch) instead of on every push to main; Release E2E runs nightly-e2e on the release ref and fails unless it passes, and the coverage badges read its runs on main (#2469).
 - [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run in nightly-e2e (#2469), and on a pull request's branch through workflow_dispatch (#2461).
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
@@ -19,6 +20,7 @@
 - [FIX][ci] Close a mainnet nightly NEAR leg that stopped before anything was sent (a crash, timeout, cancel, runner loss, preflight refusal or abort while requoting) as unspent on the next nightly, instead of refusing it until a hand-written pin lands: prepare now records the EVM nonce, and recovery closes the leg only when the stopped run is a first attempt on main with no forward-authorized or later NEAR artifact, its fresh-loop steps never passed the forward gate, the checkpoint holds no send authority or transaction field, the 600 s authority plus a 10 minute margin has passed on GitHub's clock (an hour after the job for unfinished steps), and the live nonce, every balance and any saved quote's provider status show nothing moved; anything missing, unreadable or different stays red as before, existing pins keep their own checks, and caps, budget, signing and recovery-return rules are unchanged.
 - [FEATURE][all] With usage sharing enabled, report closed-list Send and Funding step progression (steps reached, transition actions, active visible time, repeats, and retries) without transaction or wallet details, and update consent copy and telemetry docs (#1969).
 - [FIX][ci] Count a mainnet nightly NEAR leg as skipped instead of failed when its forward requote window ends with no quote at the prepared minimum and closes the authority as unspent before anything is sent, with the reason in the run notice and step summary, so the run stays green if everything else passed; every other NEAR failure, including any doubt about whether funds moved, still fails the run, and the minimum, caps, budget and signing rules are unchanged.
+- [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
 
 ## 1.18.3 (2026-11-29)
 

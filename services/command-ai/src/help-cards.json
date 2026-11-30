@@ -389,8 +389,8 @@
       "src": ["owner:wallet#2359", "https://github.com/0xMiden/protocol/blob/v0.18.0/docs/src/note.md"]
     },
     "p.publicsend": {
-      "text": "A public send shows its token, amount and recipient address to anyone.",
-      "src": ["wallet@6d0acae70:public/_locales/en/en.json"]
+      "text": "A public note shows its token, amount, sender and recipient account to anyone.",
+      "src": ["owner:wallet#2359", "wallet@6d0acae70:public/_locales/en/en.json"]
     },
     "p.validators": {
       "text": "Today all three validators, computers that check transactions, receive each transaction's private details.",
@@ -3139,7 +3139,7 @@
       "limit": [],
       "required": ["p.public", "p.validators", "p.services"],
       "forbid": [],
-      "answer": "Before you confirm a send to a Miden address, look at \"Advanced options\": its \"Transfer type\" is \"Private\" or \"Public\". A public send shows its token, amount and recipient address to anyone. A block explorer shows only what was published. It cannot show who else saw details. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
+      "answer": "Before you confirm a send to a Miden address, look at \"Advanced options\": its \"Transfer type\" is \"Private\" or \"Public\". A public note shows its token, amount, sender and recipient account to anyone. A block explorer shows only what was published. It cannot show who else saw details. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
     },
     {
       "id": "who_sees_payment",
@@ -3162,7 +3162,7 @@
       "limit": [],
       "required": ["p.publicsend", "p.public", "p.validators", "p.services"],
       "forbid": [],
-      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public send shows its token, amount and recipient address to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
+      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
     },
     {
       "id": "validators",
@@ -3177,7 +3177,7 @@
       "limit": [],
       "required": ["p.validators", "p.services", "g.see", "p.public"],
       "forbid": [],
-      "answer": "Today all three validators, computers that check transactions, receive each transaction's private details. In Bread, a Guardian is an online service, usually run by a company. Assume the company running it can see your account and payments. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details. A public send shows its token, amount and recipient address to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. People you pay, swap and bridge services, and apps you allow can see details."
+      "answer": "Today all three validators, computers that check transactions, receive each transaction's private details. In Bread, a Guardian is an online service, usually run by a company. Assume the company running it can see your account and payments. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. People you pay, swap and bridge services, and apps you allow can see details."
     },
     {
       "id": "delegated_proving",
