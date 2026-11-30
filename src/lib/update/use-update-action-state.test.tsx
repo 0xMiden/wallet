@@ -113,10 +113,10 @@ describe('useUpdateActionState', () => {
     const execute = jest.fn().mockRejectedValueOnce(new Error('failed'));
     const view = render(<Harness active={true} actionLabelKey="updateNotificationActionChrome" execute={execute} />);
 
+    jest.useFakeTimers();
     fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionChrome' }));
     await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('failure'));
 
-    jest.useFakeTimers();
     view.rerender(<Harness active={true} actionLabelKey={undefined} execute={execute} />);
     expect(screen.getByTestId('state')).toHaveTextContent('idle');
     expect(screen.getByTestId('failure')).toHaveTextContent('false');
