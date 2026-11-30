@@ -120,9 +120,11 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   // until the first character, when the field's own caret takes over.
   const idleCaret = !embedded && address === '';
   // A text caret's blink: on, then off, in steps, on the compositor. Held on under reduced motion.
-  const blinkCaret = (el: HTMLSpanElement | null) => {
-    if (!el || reduceMotion || typeof el.animate !== 'function') return;
-    el.animate(
+  const caretRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const caret = caretRef.current;
+    if (!idleCaret || !caret || reduceMotion || typeof caret.animate !== 'function') return;
+    const animation = caret.animate(
       [
         { opacity: 1, offset: 0 },
         { opacity: 1, offset: 0.5 },
@@ -131,7 +133,8 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
       ],
       { duration: 1060, iterations: Infinity }
     );
-  };
+    return () => animation.cancel();
+  }, [idleCaret, reduceMotion]);
   const transition = reduceMotion ? { duration: 0 } : { duration: DURATION, ease: EASE };
   // Collapses/expands a block's height so the content under it slides instead of jumping.
   const reveal = {
@@ -286,7 +289,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           />
           {idleCaret && (
             <span
-              ref={blinkCaret}
+              ref={caretRef}
               aria-hidden="true"
               className="pointer-events-none absolute top-0.5 left-0 h-6 w-0.5 rounded-full bg-accent-send"
             />
