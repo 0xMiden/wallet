@@ -93,6 +93,7 @@ describe('knowledge base page (docs/kb)', () => {
     const card = helpCards.cards.find(({ id }) => id === 'privacy_overview');
     expect(card).toBeDefined();
     expect(text).toContain(card!.answer);
+    expect(text).toContain('A public note shows its token, amount, sender and recipient account to anyone.');
   });
 
   it('has no front matter, inline script, inline style or remote resource', () => {
