@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { Receive } from 'app/pages/Receive';
 import { CommandShell } from 'screens/command/CommandShell';
@@ -196,6 +198,11 @@ it('opens the asset picker as a dropdown, closes it on Escape and returns focus 
   await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(screen.getByTestId('receive-current-address')).toHaveTextContent('account-address');
+});
+
+it('leaves focus return to the dropdown, with no sheet-only restore left behind', () => {
+  const source = readFileSync(join(__dirname, 'CommandReceive.tsx'), 'utf8');
+  expect(source).not.toContain('data-receive-asset-picker');
 });
 
 it('retains only the selected faucet over minimize and clears it on account, network, RPC and lock remount', () => {

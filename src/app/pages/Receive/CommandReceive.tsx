@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -50,11 +50,6 @@ export function CommandReceive({
   const selectedNote = privacyReady ? listItems.find(item => item.note.id === selectedNoteId) : undefined;
 
   const closePicker = useCallback(() => setPickerOpen(false), []);
-  useEffect(() => {
-    if (!pickerOpen && document.activeElement?.closest('[data-receive-asset-picker="true"][data-state="closed"]')) {
-      pickerTrigger.current?.focus();
-    }
-  }, [pickerOpen]);
   const back = useCallback(() => {
     if (pickerOpen) closePicker();
     else setSelectedNoteId(null);
@@ -170,7 +165,7 @@ export function CommandReceive({
           closeOnBack={false}
           anchorRef={pickerTrigger}
         >
-          <DrawerContent data-receive-asset-picker="true">
+          <DrawerContent>
             <DrawerHeader>
               <DrawerTitle>{t('selectAToken')}</DrawerTitle>
             </DrawerHeader>
