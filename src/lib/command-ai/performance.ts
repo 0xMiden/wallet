@@ -203,10 +203,17 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
     const end = heldAt(token, endMs);
     const relevant = start > 0n || end > 0n || inside.length > 0;
     const priced = token.priceNow !== undefined;
+    // A token first held inside the period needs a price only from then on.
+    let heldFrom = startMs;
+    if (start === 0n) {
+      let held = 0n;
+      const firstHeld = [...inside].sort((a, b) => a.at - b.at).find(move => (held += move.delta) > 0n);
+      heldFrom = firstHeld?.at ?? startMs;
+    }
     const historyMissing =
       priced &&
       token.historySymbol !== undefined &&
-      priceIn(input.history.get(token.historySymbol) ?? [], startMs) === undefined;
+      priceIn(input.history.get(token.historySymbol) ?? [], heldFrom) === undefined;
     return {
       token,
       start: start < 0n ? 0n : start,
