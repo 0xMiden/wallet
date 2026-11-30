@@ -321,8 +321,7 @@ export function CommandBridge(): React.ReactElement {
                       facts.fee === 'none' && t('commandBridgeRouteNoFee'),
                       facts.fee !== undefined && facts.fee !== 'none' && (
                         <span key="fee">
-                          {t(fee.labelKey)}{' '}
-                          <TokenAmount amount={facts.fee} symbol={fee.symbol} rounding="up" />
+                          {t(fee.labelKey)} <TokenAmount amount={facts.fee} symbol={fee.symbol} rounding="up" />
                         </span>
                       )
                     ].filter(Boolean);
