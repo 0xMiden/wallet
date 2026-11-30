@@ -102,6 +102,8 @@
       s.classList.add('static', 'in');
     });
     if (el.id.indexOf('--') > 0) showStatus(el.id);
+    heroOnScreen = false;
+    setActive(sec);
     var behavior = smooth && !calm() ? 'smooth' : 'instant';
     el.scrollIntoView({ block: 'start', behavior: behavior });
     // Sections rendered on the way can change height; settle on the target once more.
@@ -161,12 +163,12 @@
     if (id) arrive(id, false);
   });
 
-  // Active chapter: rail, pill, title, aside and hash.
+  // Active chapter: rail, header title, progress and hash. None while the hero is in view.
   var navLinks = $$('[data-nav]'),
     pill = $('[data-pill]'),
     pillLabel = $('[data-pill-label]');
-  var aside = $('[data-aside]'),
-    asideSrc = $('[data-aside-src]'),
+  var railSub = d.createElement('ol'),
+    heroOnScreen = false,
     scrolled = false,
     hashTimer,
     active;
@@ -180,6 +182,19 @@
       { once: true, passive: true }
     );
   });
+  railSub.className = 'rail-sub';
+  function detach(el) {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }
+  function clearActive() {
+    active = null;
+    navLinks.forEach(function (a) {
+      a.removeAttribute('aria-current');
+    });
+    pillLabel.textContent = 'Contents';
+    detach(railSub);
+    d.documentElement.removeAttribute('data-part');
+  }
   function setActive(sec) {
     if (sec === active) return;
     active = sec;
@@ -190,25 +205,23 @@
       if (a.getAttribute('data-nav') === id) a.setAttribute('aria-current', 'true');
       else a.removeAttribute('aria-current');
     });
-    var part = sec.className.match(/\bp(\d)\b/)[1],
-      inPart = chapters.filter(function (s) {
-        return s.classList.contains('p' + part);
-      });
-    pillLabel.textContent = $('.kicker', sec).textContent.split(' ')[0] + ' ' + title;
-    pill.style.setProperty('--ring', String(Math.round((100 * (inPart.indexOf(sec) + 1)) / inPart.length)));
+    var part = sec.className.match(/\bp(\d)\b/)[1];
+    pillLabel.textContent = title;
+    d.documentElement.setAttribute('data-part', part);
     $('.progress span').style.setProperty('--p', String((i + 1) / chapters.length));
     d.title = title + ' · ' + baseTitle;
-    aside.innerHTML = '';
+    railSub.innerHTML = '';
     $$('.body > h3', sec).forEach(function (h) {
       var li = d.createElement('li'),
         a = d.createElement('a');
       a.href = '#' + h.id;
       a.textContent = h.textContent;
       li.appendChild(a);
-      aside.appendChild(li);
+      railSub.appendChild(li);
     });
-    var src = $('.sources', sec);
-    asideSrc.innerHTML = src ? src.innerHTML : '';
+    var railLink = $('.rail [data-nav="' + id + '"]');
+    if (railLink && railSub.children.length) railLink.parentNode.appendChild(railSub);
+    else detach(railSub);
     if (scrolled) {
       clearTimeout(hashTimer);
       hashTimer = setTimeout(function () {
@@ -220,10 +233,10 @@
     var io = new IntersectionObserver(
       function (es) {
         es.forEach(function (e) {
-          if (e.isIntersecting) setActive(e.target);
+          if (e.isIntersecting && !heroOnScreen) setActive(e.target);
         });
       },
-      { rootMargin: '-40% 0px -55% 0px' }
+      { rootMargin: '-35% 0px -60% 0px' }
     );
     chapters.forEach(function (s) {
       io.observe(s);
@@ -242,18 +255,17 @@
     chapters.forEach(function (s) {
       reveal.observe(s);
     });
-    var hero = $('.hero'),
-      heroOnScreen = true;
+    var hero = $('.hero');
     var pauseHero = function () {
       hero.classList.toggle('paused', !heroOnScreen || d.hidden);
     };
     new IntersectionObserver(
       function (es) {
         heroOnScreen = es[0].isIntersecting;
-        pill.classList.toggle('hide', heroOnScreen);
+        if (heroOnScreen) clearActive();
         pauseHero();
       },
-      { threshold: 0.15 }
+      { rootMargin: '-35% 0px -60% 0px' }
     ).observe(hero);
     d.addEventListener('visibilitychange', pauseHero);
   }
@@ -308,6 +320,19 @@
   function tokens(s) {
     return s.toLowerCase().match(/[a-z0-9]+/g) || [];
   }
+  var SKIP = '[aria-hidden="true"], [hidden], svg, .js-skip-index';
+  // Text nodes joined by a space, so adjacent elements never run together.
+  function readable(el) {
+    var out = [],
+      w = d.createTreeWalker(el, NodeFilter.SHOW_TEXT, null),
+      n;
+    while ((n = w.nextNode())) if (!n.parentNode.closest(SKIP)) out.push(n.nodeValue);
+    return out
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .replace(/ ([.,;:])/g, '$1')
+      .trim();
+  }
   function build() {
     index = [];
     chapters.forEach(function (s) {
@@ -323,9 +348,11 @@
         // A result that opens a subsection is named after it, not after the chapter again.
         add(h.textContent, 4, id, id === s.id ? '' : h.textContent);
       });
-      add($('.lede p:last-child', s).textContent, 2);
+      add(readable($('.lede p:last-child', s)), 2);
       $$('.body p, .body li', s).forEach(function (p) {
-        add(p.textContent, 1);
+        if (p.closest(SKIP)) return;
+        var t = readable(p);
+        if (t) add(t, 1);
       });
     });
   }
@@ -585,7 +612,12 @@
       ],
       DET = [['Some or all details', 1]];
     var common = {
-      'Validators (three today)': [['Private details (stored encrypted; any two validators together can decrypt them)', 1]],
+      'Validators (three today)': [
+        [
+          'Private details (each validator can read what you submit; the stored copy is encrypted so that two of them together can open it)',
+          1
+        ]
+      ],
       'Guardian company': [['Account and payments (assume so)', 1]],
       'Proving service (on by default)': DET
     };
@@ -593,7 +625,10 @@
       {
         sum: 'Private send: your account ID, the sender and that it happened are public. The amount stays off the public chain and the recipient reads it. Validators, your Guardian, the proving service and private-note delivery see some or all details.',
         rows: {
-          'Anyone (public chain)': ANY.concat([['Amount', 0]]),
+          'Anyone (public chain)': ANY.concat([
+            ['Fee', 1],
+            ['Amount: hidden unless either account is public', 0]
+          ]),
           Recipient: [
             ['Amount', 1],
             ['Contents', 1]
@@ -669,20 +704,44 @@
     var proveBtn = $('[data-prove]', lens),
       proveNote = $('[data-prove-note]', lens),
       cur = 0;
+    var ORDER = [
+      'Recipient',
+      'Validators (three today)',
+      'Guardian company',
+      'Private-note delivery',
+      'Proving service (on by default)',
+      'Connected apps',
+      "Bread Assistant's AI service",
+      'Earn provider',
+      'Services',
+      'Anyone (public chain)'
+    ];
     function draw() {
       var sc = S[cur],
-        local = proveBtn.getAttribute('aria-pressed') === 'true';
-      rowsEl.innerHTML = Object.keys(sc.rows)
+        local = proveBtn.getAttribute('aria-pressed') === 'true',
+        seen = 0;
+      rowsEl.innerHTML = ORDER.map(function (p) {
+        if (p !== 'Services') return p;
+        return sc.rows['Trading service']
+          ? 'Trading service'
+          : sc.rows['Bridge services']
+            ? 'Bridge services'
+            : 'Swap and bridge services';
+      })
         .map(function (p) {
+          // A party with no items in this scenario reads as not involved; nothing else is inferred.
+          if (!sc.rows[p])
+            return '<div class="lrow none"><b>' + p + '</b><p class="lnone">Not involved in this scenario</p></div>';
           var prover = local && /Proving/.test(p),
             muted = prover && !sc.remote;
+          if (!muted) seen++;
           var chips = sc.rows[p]
             .map(function (f) {
               return (
                 '<span class="fchip ' +
                 (f[1] ? 'pub' : 'priv') +
                 '">' +
-                (f[1] ? eye + 'Sees: ' : off + 'Hidden: ') +
+                (f[1] ? eye + 'Sees: ' : off) +
                 f[0] +
                 '</span>'
               );
@@ -691,6 +750,7 @@
           return (
             '<div class="lrow' +
             (muted ? ' muted' : '') +
+            (local && /Validators|Guardian/.test(p) ? ' pulse' : '') +
             '"><b>' +
             p +
             (muted ? ' (off: proving on your device)' : prover ? ' (still used for ' + sc.remote + ')' : '') +
@@ -708,7 +768,7 @@
           });
         });
       });
-      sum.textContent = sc.sum;
+      sum.textContent = sc.sum + ' ' + seen + ' parties can see details.';
       proveNote.hidden = !local;
     }
     $$('input[name="lens"]', lens).forEach(function (r) {
@@ -776,6 +836,8 @@
       keys.classList.toggle('down', dn);
       $('[data-key="guardian"]', keys).disabled = dn;
       keys.classList.toggle('open', own && g && !dn);
+      keys.classList.toggle('k-own', own);
+      keys.classList.toggle('k-grd', g && !dn);
       pay.textContent = dn
         ? 'Guardian is down: payments stop, even accepting money sent to you. Switching needs the list below.'
         : own && g

@@ -116,9 +116,26 @@ describe('knowledge base chapter links', () => {
     expect(unlinkedChapterIds(fixture)).toEqual(['using-bread', 'privacy']);
   });
 
+  it('has exactly one part index and no hub', () => {
+    expect(html.match(/class="spread"/g)).toHaveLength(1);
+    expect(html).not.toMatch(/class="(hub|tiles)"/);
+  });
+
+  it('puts the contents button in the header', () => {
+    const bar = html.match(/<header class="bar">[\s\S]*?<\/header>/)?.[0] ?? '';
+    expect(bar).toMatch(/\sdata-pill(?=[\s>])/);
+    expect(html.match(/\sdata-pill(?=[\s>])/g)).toHaveLength(1);
+  });
+
+  it('keeps the address checksum and prefix unbroken', () => {
+    expect(readKb('kb.css').toString('utf8')).toMatch(/\.addr-prefix,\s*\.addr-sum\s*\{[^}]*white-space:\s*nowrap/);
+  });
+
   it('qualifies the validators row with the policy wording', () => {
     const row = html.match(/<tr data-party="validators">[\s\S]*?<\/tr>/)?.[0] ?? '';
-    expect(row).toMatch(/stored encrypted; any two validators acting together can decrypt them/);
+    expect(row).toMatch(
+      /Each validator can read what you submit; the copy they store is encrypted so that two of them together can open it/
+    );
   });
 });
 
@@ -221,6 +238,42 @@ describe('knowledge base page script', () => {
     expect(hero.classList.contains('paused')).toBe(true);
   });
 
+  it('indexes visible text with spaces between elements and skips hidden figures', () => {
+    document.querySelector<HTMLElement>('[data-search-open]')!.click();
+    const q = document.querySelector<HTMLInputElement>('[data-q]')!;
+    q.value = 'payout stuck';
+    q.dispatchEvent(new Event('input'));
+    const results = document.querySelector('[data-results]')!.textContent!;
+    expect(results).not.toMatch(/PayoutPayout/);
+    q.value = 'Tokens, amounts, addresses';
+    q.dispatchEvent(new Event('input'));
+    expect(document.querySelector('[data-results]')!.textContent).not.toMatch(/Tokens, amounts, addresses/);
+    document.querySelector<HTMLDialogElement>('[data-palette]')!.close();
+  });
+
+  it('marks no chapter current while the hero is in view, and a hash arrival marks its chapter', () => {
+    const hero = document.querySelector('.hero')!;
+    intersect(hero, true);
+    expect(document.querySelectorAll('[data-nav][aria-current]')).toHaveLength(0);
+    expect(document.querySelector('[data-pill-label]')!.textContent).toBe('Contents');
+    intersect(byId('notes'));
+    expect(document.querySelectorAll('[data-nav][aria-current]')).toHaveLength(0);
+    arriveAt('#swaps-slippage');
+    expect(document.querySelector('.rail [data-nav="swaps"]')!.getAttribute('aria-current')).toBe('true');
+    expect(document.querySelector('[data-pill-label]')!.textContent).toBe('Swaps');
+  });
+
+  it('shows only data-derived lens items and marks parties with none as not involved', () => {
+    const radio = document.querySelector<HTMLInputElement>('input[name="lens"][value="1"]')!;
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change'));
+    const rows = [...document.querySelectorAll('[data-rows] .lrow')];
+    expect(rows).toHaveLength(10);
+    const delivery = rows.find(r => r.textContent!.includes('Private-note delivery'))!;
+    expect(delivery.textContent).toMatch(/Not involved in this scenario/);
+    expect(document.querySelector('[data-rows]')!.textContent).not.toMatch(/(cannot|does not) see/i);
+  });
+
   it('caps search input at 80 characters', () => {
     const q = document.querySelector<HTMLInputElement>('[data-q]')!;
     expect(q.getAttribute('maxlength')).toBe('80');
@@ -241,7 +294,7 @@ describe('knowledge base page script', () => {
     for (const value of ['0', '1', '2', '3', '4']) {
       pick(value);
       const validators = rows().find(r => r.textContent!.includes('Validators'))!;
-      expect(validators.textContent).toMatch(/can decrypt/);
+      expect(validators.textContent).toMatch(/two of them together can open it/);
       const proving = rows().find(r => r.textContent!.includes('Proving service'))!;
       expect(proving.classList.contains('muted')).toBe(remote[value] === undefined);
       expect(proving.textContent).toMatch(remote[value] ?? /off: proving on your device/);
