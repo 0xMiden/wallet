@@ -283,6 +283,17 @@ describe('submit', () => {
     expect(h.submissions).toHaveLength(0);
   });
 
+  it('stops when the review changes after authorization', async () => {
+    const h = harness();
+    h.accounts = [relayAccount({ needsAuthorization: true })];
+    const stop = new Error('the quote expired');
+    const beforeSign = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(stop);
+
+    await expect(h.submitter.submit([CALL], { beforeSign })).rejects.toBe(stop);
+    expect(h.signRequests.map(request => request.op)).toEqual(['authorization']);
+    expect(h.submissions).toHaveLength(0);
+  });
+
   it('posts nothing when onJob throws', async () => {
     const h = harness();
     const stop = new Error('the store is full');
@@ -555,6 +566,16 @@ describe('the final states', () => {
     ];
     expect((await h.submitter.submit([CALL])).hash).toBe(hashOf('f1'));
     expect(h.sleeps).toEqual([RELAY_POLL_MS, RELAY_POLL_MS, 20_000, RELAY_POLL_MS]);
+  });
+
+  it('caps a long retry hint at the job wait limit', async () => {
+    const h = harness();
+    h.posts = ['pending'];
+    h.jobs = [new RelayApiError('rate_limited', 429, 'slow', 3600), 'pending'];
+
+    await expect(h.submitter.submit([CALL])).rejects.toBeInstanceOf(RelayStillPendingError);
+    expect(h.sleeps).toEqual([RELAY_POLL_MS, RELAY_WAIT_MS - RELAY_POLL_MS]);
+    expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
   });
 
   it('ends the wait on a read failure that is not passing', async () => {

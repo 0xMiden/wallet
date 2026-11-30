@@ -319,6 +319,19 @@ describe('submitRelay', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it.each<[string, Partial<RelaySubmission>]>([
+    ['an invalid relay address', { evmAddress: '0x12' }],
+    ['an invalid call target', { calls: [{ to: '0x12', value: 0n, data: '0x' }] }],
+    [
+      'an invalid authorization address',
+      { authorization: { address: '0x12', chainId: 8453, nonce: 0, r: SALT, s: JOB_ID, yParity: 1 } }
+    ]
+  ])('refuses %s before any request', async (_name, overrides) => {
+    const fetchFn = fetchReturning(stubResponse(200, jobBody()));
+    await expect(submitRelay(submission(overrides), { fetch: fetchFn })).rejects.toBeInstanceOf(TypeError);
+    expect(calls).toHaveLength(0);
+  });
+
   it.each([
     ['an unknown state', jobBody('done')],
     ['a missing tx hash', { id: JOB_ID, state: 'pending' }],

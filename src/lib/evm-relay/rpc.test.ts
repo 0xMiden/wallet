@@ -80,7 +80,9 @@ describe('relayRpcRead', () => {
 
   it.each([
     ['a body that is not an object', 'text'],
-    ['a null body', null]
+    ['a null body', null],
+    ['an empty success object', {}],
+    ['a null error without a result', { error: null }]
   ])('refuses %s', async (_name, payload) => {
     const error = await failure(relayRpcRead(RPC, 'eth_call', [], answering(payload)));
     expect(error).toMatchObject({ code: -32603, message: 'Invalid RPC response for eth_call' });
