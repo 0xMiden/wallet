@@ -287,7 +287,7 @@ Intent Rules:
 // The router prompt has room for about 80 more tokens under the selection gate's 3,600, so performance reuses
 // query_ledger: one more query and three more windows, and the app works out every figure.
 const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
-export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, best or worst token), even as a question; worth now is balance. Default last_30d; last month prev_month; since start or in total all_time.`;
+export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, best or worst token), even as a question; not a forecast. No period said is last_30d.`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
