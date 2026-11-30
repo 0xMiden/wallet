@@ -10728,10 +10728,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge gizlilik politikası",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Eylem planı",
     "englishSource": "Action plan"

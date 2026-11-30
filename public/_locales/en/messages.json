@@ -10726,10 +10726,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge privacy policy",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Action plan",
     "englishSource": "Action plan"

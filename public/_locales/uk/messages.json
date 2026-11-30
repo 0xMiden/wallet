@@ -10728,10 +10728,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Політика конфіденційності Bridge",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "План дій",
     "englishSource": "Action plan"
