@@ -102,7 +102,9 @@ export function PerformanceAnswer({
   if (result.mode === 'empty') {
     return (
       <div className="rounded-2xl border border-hairline bg-page/80 px-4 py-3.5 shadow-xs">
-        <p className="text-caption text-muted">{period}</p>
+        <p className="text-caption text-muted">
+          <span data-testid="command-ai-performance-period">{period}</span>
+        </p>
         <p className="text-xl font-semibold text-ink">{t('commandAiPerformanceEmpty')}</p>
       </div>
     );
@@ -114,7 +116,7 @@ export function PerformanceAnswer({
         <p className="text-caption text-muted">
           {result.mode !== 'amounts' &&
             `${t(result.mode === 'recorded' ? 'commandAiPerformanceRecordedChange' : 'commandAiPerformancePriceChange')} · `}
-          {period}
+          <span data-testid="command-ai-performance-period">{period}</span>
         </p>
         {result.mode !== 'amounts' && (
           <p

@@ -391,17 +391,14 @@ test('Bread answers how the portfolio performed over a period from the wallet it
     await command.goto(`chrome-extension://${extensionId}/fullpage.html#/`);
     const input = command.getByTestId('command-ai-input');
     const card = command.getByTestId('command-ai-performance-result');
-    let previousLabel: string | undefined;
     for (const [question, window] of Object.entries(windows)) {
       await input.fill(question);
       await input.press('Enter');
       await expect(card).toContainText('Portfolio performance');
-      // The period this answer covers, so a card still showing the previous window fails.
-      const label = await performancePeriodLabel(command, window);
-      await expect(card).toContainText(label);
-      // On 31 January last_30d and this_year share one label, so only a different label can be stale.
-      if (previousLabel !== undefined && previousLabel !== label) await expect(card).not.toContainText(previousLabel);
-      previousLabel = label;
+      // The exact period this answer covers, so a card still showing the previous window fails.
+      await expect(card.getByTestId('command-ai-performance-period')).toHaveText(
+        await performancePeriodLabel(command, window)
+      );
       await expect(card).toContainText('Computed privately on this device');
       await expect(command.getByTestId('command-ai-help-answer')).toHaveCount(0);
       await expect(command.getByTestId('command-ai-error')).toHaveCount(0);
