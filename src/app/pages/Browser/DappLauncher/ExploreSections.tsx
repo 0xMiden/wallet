@@ -152,16 +152,16 @@ const ExploreComingSoon: FC<{ title: string; description?: string }> = ({ title,
         </div>
       ))}
     </div>
-    <div aria-hidden="true" className="relative h-32 w-64">
-      <span className="absolute left-2 top-10 flex size-20 -rotate-12 items-center justify-center rounded-[25px] bg-card-green text-pure-white shadow-raised">
-        <Icon name={IconName.Coins} size="xl" fill="currentColor" />
+    <div aria-hidden="true" className="relative h-29 w-58">
+      <span className="absolute left-2 top-9 flex size-18 -rotate-12 items-center justify-center rounded-[22px] bg-card-green text-pure-white shadow-raised">
+        <Icon name={IconName.Coins} size="xl" fill="currentColor" className="h-10! w-10!" />
       </span>
-      <span className="absolute right-2 top-10 flex size-20 rotate-12 items-center justify-center rounded-[25px] bg-card-purple text-pure-white shadow-raised">
-        <Icon name={IconName.Rocket} size="xl" fill="currentColor" />
+      <span className="absolute right-2 top-9 flex size-18 rotate-12 items-center justify-center rounded-[22px] bg-card-purple text-pure-white shadow-raised">
+        <Icon name={IconName.Rocket} size="xl" fill="currentColor" className="h-10! w-10!" />
       </span>
-      <span className="absolute left-20 top-2 flex size-24 items-center justify-center rounded-[30px] bg-page text-accent-primary shadow-raised">
-        <span className="absolute inset-2.5 rounded-[21px] border-2 border-dashed border-hairline" />
-        <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+      <span className="absolute left-18 top-2 flex size-22 items-center justify-center rounded-[27px] bg-page text-accent-primary shadow-raised">
+        <span className="absolute inset-2.5 rounded-[19px] border-2 border-dashed border-hairline" />
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
           <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
         </svg>
       </span>
