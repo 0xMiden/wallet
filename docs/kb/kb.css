@@ -217,7 +217,7 @@ code {
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 56px;
+  height: var(--bar-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -467,7 +467,7 @@ h1 .line > span {
 .chapter {
   position: relative;
   padding: 56px 0 24px;
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(var(--bar-h) + 16px);
 }
 .chapter:nth-of-type(n + 3) {
   content-visibility: auto;
@@ -535,7 +535,7 @@ h3 {
   letter-spacing: -0.01em;
   line-height: 1.3;
   margin: 36px 0 10px;
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(var(--bar-h) + 16px);
 }
 .body p,
 .body ul,
@@ -895,7 +895,7 @@ h3 {
 .status {
   padding: 4px 0 8px;
   border-top: 1px solid var(--hairline);
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(var(--bar-h) + 16px);
 }
 .status h3 {
   margin: 12px 0 6px;
@@ -1589,9 +1589,9 @@ mark {
   .rail {
     display: block;
     position: sticky;
-    top: 72px;
+    top: calc(var(--bar-h) + 16px);
     align-self: start;
-    max-height: calc(100vh - 88px);
+    max-height: calc(100vh - var(--bar-h) - 32px);
     overflow: auto;
     padding: 16px 0;
   }
@@ -1757,6 +1757,7 @@ h2[tabindex='-1']:focus,
   --t-scene: 560ms;
   --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
   --bar-h: 56px;
+  --bar-h: calc(56px + env(safe-area-inset-top, 0px));
   --pi: var(--ink);
   --pi2: var(--ink-2);
   --pp: var(--page);

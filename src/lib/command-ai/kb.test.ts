@@ -421,4 +421,17 @@ describe('knowledge base motion, drawings and header', () => {
       }
     }
   });
+
+  it('includes the top inset in the header height and scroll offsets', () => {
+    expect(css).toContain('--bar-h: calc(56px + env(safe-area-inset-top');
+    const bars = [...css.matchAll(/\n\.bar \{[^}]*\}/g)].map(([b]) => b);
+    expect(bars[0]).toMatch(/height: var\(--bar-h\);/);
+    expect(bars.some(b => b.includes('padding-top: env(safe-area-inset-top)'))).toBe(true);
+    expect(css).not.toContain('scroll-margin-top: 72px');
+    expect(css).not.toContain('max-height: calc(100vh - 88px)');
+    expect(css).toContain('scroll-padding-top: calc(var(--bar-h) + 8px)');
+    for (const line of css.split('\n').filter(l => l.includes('var(--bar-h)'))) {
+      expect(line).not.toContain('env(safe-area-inset-top');
+    }
+  });
 });
