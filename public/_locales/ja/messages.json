@@ -8124,6 +8124,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "更新が必要",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "このバージョンのウォレット（$currentVersion$）はサポート終了となりました。ウォレットを引き続きご利用いただくには、バージョン $requiredVersion$ 以降にアップデートしてください。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "このウォレットのバージョン（$currentVersion$）はサポート終了となりました。ウォレットを引き続きご利用になるには、バージョン$requiredVersion$以降をインストールしてください。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Google Playを開く",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "利用上限",
     "englishSource": "Spending limits"

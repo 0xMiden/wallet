@@ -236,7 +236,14 @@ afterEach(() => {
 describe('the store', () => {
   it('starts as loading, with one snapshot object, and reads nothing until something loads it', () => {
     const first = getBridgeConfigSnapshot();
-    expect(first).toEqual({ network: 'testnet', status: 'loading', config: null, derived: null, lastFetch: null });
+    expect(first).toEqual({
+      network: 'testnet',
+      status: 'loading',
+      hydrated: false,
+      config: null,
+      derived: null,
+      lastFetch: null
+    });
     expect(getBridgeConfigSnapshot()).toBe(first);
     expect(mockReadStored).not.toHaveBeenCalled();
   });
@@ -263,6 +270,7 @@ describe('the store', () => {
     expect(snapshot).toEqual({
       network: 'testnet',
       status: 'ready',
+      hydrated: true,
       config: config(3),
       derived: derivedFor(config(3), NOW - 60_000),
       lastFetch: { at: NOW - 60_000, ok: true }
@@ -299,13 +307,14 @@ describe('the store', () => {
       await fetched.opened;
       return storeEntry(network, 1);
     });
-    await expect(initBridgeConfig()).resolves.toMatchObject({ status: 'loading', config: null });
+    await expect(initBridgeConfig()).resolves.toMatchObject({ status: 'loading', hydrated: true, config: null });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     fetched.release();
     await flush();
     expect(getBridgeConfigSnapshot()).toEqual({
       network: 'testnet',
       status: 'ready',
+      hydrated: true,
       config: config(1),
       derived: derivedFor(config(1), NOW),
       lastFetch: { at: NOW, ok: true }
@@ -341,6 +350,7 @@ describe('the store', () => {
     expect(getBridgeConfigSnapshot()).toEqual({
       network: 'testnet',
       status: 'ready',
+      hydrated: true,
       config: config(2),
       derived: derivedFor(config(2), NOW),
       lastFetch: { at: NOW, ok: false, error: 'HTTP 503' }
@@ -353,11 +363,12 @@ describe('the store', () => {
 
   it('with nothing stored and a failed first fetch, publishes ready with no document instead of throwing', async () => {
     failFetch();
-    await expect(initBridgeConfig()).resolves.toMatchObject({ status: 'loading', config: null });
+    await expect(initBridgeConfig()).resolves.toMatchObject({ status: 'loading', hydrated: true, config: null });
     await flush();
     expect(getBridgeConfigSnapshot()).toEqual({
       network: 'testnet',
       status: 'ready',
+      hydrated: true,
       config: null,
       derived: null,
       lastFetch: { at: NOW, ok: false, error: 'HTTP 503' }
@@ -454,6 +465,7 @@ describe('networks', () => {
     expect(getBridgeConfigSnapshot()).toEqual({
       network: 'devnet',
       status: 'loading',
+      hydrated: false,
       config: null,
       derived: null,
       lastFetch: null
@@ -578,6 +590,7 @@ describe('commits from another realm', () => {
     expect(getBridgeConfigSnapshot()).toEqual({
       network: 'testnet',
       status: 'ready',
+      hydrated: true,
       config: config(2),
       derived: derivedFor(config(2), NOW + 2),
       lastFetch: { at: NOW + 1, ok: true }
