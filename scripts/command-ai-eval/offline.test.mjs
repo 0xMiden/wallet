@@ -2157,37 +2157,41 @@ test('shards the selection suites into matrix jobs and scores them in one keyles
   assert.ok(live.includes('cache-probe) node scripts/command-ai-eval/run-eval.mjs --cache-probe --require-live ;;'));
 });
 
-/** A router whose bucket drops by `charged` tokens for each call of 4,000 prompt tokens, 3,000 of them cached. */
-function mockCache(context, charged) {
-  let calls = 0;
-  fakeFetch(context, async () => {
-    calls += 1;
+/** A provider that charges `share` of each call's cached tokens, and caches every prompt it saw before. */
+function mockCache(context, share) {
+  const seen = new Set();
+  fakeFetch(context, async (_url, init) => {
+    const body = JSON.parse(String(init.body));
+    const system = body.messages[0].content;
+    const promptTokens = 6000 + (system.startsWith('Probe') ? 10 : 0);
+    const cached = seen.has(system) ? 5120 : 0;
+    seen.add(system);
     return completion(
-      { result: { op: 'cancel' } },
+      { supported: true, answers: true },
       {
         headers: {
           'x-ratelimit-limit-tokens': '250000',
-          'x-ratelimit-remaining-tokens': String(240000 - calls * charged)
+          'x-ratelimit-remaining-tokens': String(250000 - (promptTokens - cached * share + 200))
         },
-        usage: { prompt_tokens: 4000, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 3000 } }
+        usage: { prompt_tokens: promptTokens, completion_tokens: 30, prompt_tokens_details: { cached_tokens: cached } }
       }
     );
   });
 }
 
-for (const [charged, verdict] of [
-  [1040, 'exempt'],
-  [4040, 'counted'],
-  [2500, 'unclear']
+for (const [share, verdict] of [
+  [1, 'exempt'],
+  [0, 'counted'],
+  [0.5, 'unclear']
 ]) {
-  test(`finds cached prompt tokens ${verdict} when the bucket drops ${charged} a call`, async context => {
+  test(`finds cached prompt tokens ${verdict} when the bucket waives ${share} of them`, async context => {
     mockProviderKey(context);
-    mockCache(context, charged);
-    const report = await evaluation.runCacheProbe();
+    mockCache(context, share);
+    const report = await evaluation.runCacheProbe({ sleep: async () => {} });
     assert.equal(report.verdict, verdict);
-    assert.equal(report.calls, 16);
-    assert.equal(report.cachedTokens, 48000);
-    assert.equal(report.ifCounted, 16 * 4040);
-    assert.equal(report.ifExempt, 16 * 1040);
+    assert.equal(report.warm.length, 3);
+    assert.equal(report.cold.length, 3);
+    assert.equal(report.cachedGap, 5120);
+    assert.equal(report.warm[0].charged, 6200 - 5120 * share);
   });
 }

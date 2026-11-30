@@ -418,6 +418,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     stats.last[requested] = {
       status: response.status,
       promptTokens,
+      cachedTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
       ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       latencyMs: Date.now() - started,
@@ -1474,54 +1475,66 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
   return { router, writer: written, checker: checked, separation: { proven, attempts }, failures };
 }
 
-const CACHE_PROBE_CALLS = 16;
+const CACHE_PROBE_PAIRS = 3;
+const CACHE_PROBE_REFILL_MS = 4000;
 
 /**
- * Whether the provider charges cached prompt tokens to the per-minute token bucket: a burst of identical router calls
- * after one that fills the cache, against the drop in the bucket's remaining tokens with its refill added back. The
- * verdict is the hypothesis within a quarter of the cached tokens of what the bucket shows. Run it unpaced.
+ * Whether the provider charges cached prompt tokens to the per-minute token bucket. A burst cannot tell: each reply's
+ * headers show the bucket less that request alone. So the probe asks one at a time, each after the bucket has refilled,
+ * the same long prompt with the cache warm and with a fresh prefix that misses it, and reads each charge as the limit
+ * less the remaining tokens. The charge gap between the two, over the cached-token gap, is 1 when cached tokens are
+ * free and 0 when they count. Run it unpaced.
  */
-export async function runCacheProbe({ service = createEvalWorker({ paced: false }) } = {}) {
-  const routerCall = () => service.compile({ redactedText: 'cancel', helpContext: null });
-  const usage = () => ({ ...service.stats.models[service.model] });
-  await routerCall();
-  const before = service.stats.last[service.model];
-  const spentBefore = usage();
-  await Promise.all(Array.from({ length: CACHE_PROBE_CALLS }, routerCall));
-  // stats.last is the reply that arrived last, so it carries the lowest level the burst left.
-  const after = service.stats.last[service.model];
-  const spent = usage();
-  const prompt = spent.promptTokens - spentBefore.promptTokens;
-  const cachedTokens = spent.cachedTokens - spentBefore.cachedTokens;
-  const completion = spent.completionTokens - spentBefore.completionTokens;
-  const read = (reply, name) => Number(reply.headers[`x-ratelimit-${name}`] ?? Number.NaN);
-  const elapsedMs = after.respondedAt - before.respondedAt;
-  const refill = (read(after, 'limit-tokens') / 60000) * elapsedMs;
-  const observed = read(before, 'remaining-tokens') - read(after, 'remaining-tokens') + refill;
-  const ifCounted = prompt + completion;
-  const ifExempt = ifCounted - cachedTokens;
-  const near = value => Math.abs(observed - value) <= cachedTokens / 4;
+export async function runCacheProbe({
+  service = createEvalWorker({ paced: false }),
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+} = {}) {
+  const { CHECKER } = loadWorker();
+  const text = JSON.stringify(helpDataset().cards).slice(0, 24000);
+  const ask = async system => {
+    await sleep(CACHE_PROBE_REFILL_MS);
+    await service.call({
+      model: service.model,
+      system,
+      user: 'Is this list empty?',
+      name: CHECKER.name,
+      schema: CHECKER.schema,
+      maxTokens: 200,
+      timeoutMs: 20000
+    });
+    const last = service.stats.last[service.model];
+    const limit = Number(last.headers['x-ratelimit-limit-tokens'] ?? Number.NaN);
+    const remaining = Number(last.headers['x-ratelimit-remaining-tokens'] ?? Number.NaN);
+    return {
+      promptTokens: last.promptTokens,
+      cachedTokens: last.cachedTokens,
+      completionTokens: last.completionTokens,
+      charged: limit - remaining
+    };
+  };
+  // The first warm call fills the cache and is not counted.
+  await ask(text);
+  const warm = [];
+  const cold = [];
+  for (let pair = 0; pair < CACHE_PROBE_PAIRS; pair++) {
+    cold.push(await ask(`Probe ${Date.now()}-${pair}. ${text}`));
+    warm.push(await ask(text));
+  }
+  const mean = (list, key) => list.reduce((sum, item) => sum + item[key], 0) / list.length;
+  const cachedGap = mean(warm, 'cachedTokens') - mean(cold, 'cachedTokens');
+  // Prompts differ by the prefix; compare what each call would be charged with the cache ignored.
+  const chargedGap =
+    mean(cold, 'charged') - mean(cold, 'promptTokens') - (mean(warm, 'charged') - mean(warm, 'promptTokens'));
+  const share = cachedGap > 0 ? chargedGap / cachedGap : Number.NaN;
   const verdict =
-    !Number.isFinite(observed) || cachedTokens === 0
+    !(cachedGap >= 500) || !Number.isFinite(share)
       ? 'unclear'
-      : near(ifExempt) && !near(ifCounted)
+      : share > 0.75
         ? 'exempt'
-        : near(ifCounted) && !near(ifExempt)
+        : share < 0.25
           ? 'counted'
           : 'unclear';
-  return {
-    calls: CACHE_PROBE_CALLS,
-    promptTokens: prompt,
-    cachedTokens,
-    completionTokens: completion,
-    observed: Math.round(observed),
-    refill: Math.round(refill),
-    elapsedMs,
-    ifCounted,
-    ifExempt,
-    verdict,
-    headers: { before: before.headers, after: after.headers }
-  };
+  return { warm, cold, cachedGap, chargedGap, share, verdict };
 }
 
 const GATE_HELP_ACCURACY = 0.9;
