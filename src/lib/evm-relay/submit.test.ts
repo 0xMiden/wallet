@@ -330,10 +330,37 @@ describe('submit', () => {
   });
 
   it('runs one relay at a time, and a failed relay does not stop the next', async () => {
-    const h = harness();
-    h.posts = [new RelayApiError('fee_too_low', 400, 'low'), 'succeeded'];
+    let markFirstPost = () => {};
+    const firstPosted = new Promise<void>(resolve => {
+      markFirstPost = resolve;
+    });
+    let releaseFirstPost = () => {};
+    const firstPostHold = new Promise<void>(resolve => {
+      releaseFirstPost = resolve;
+    });
+    const h = harness({
+      postRelay: async submission => {
+        h.submissions.push(submission);
+        if (h.submissions.length === 1) {
+          markFirstPost();
+          await firstPostHold;
+          throw new RelayApiError('fee_too_low', 400, 'low');
+        }
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+      }
+    });
+
     const first = failure(h.submitter.submit([CALL]));
     const second = h.submitter.submit([APPROVE]);
+    try {
+      await firstPosted;
+      expect(h.accountQueries).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(1);
+      expect(h.submissions).toHaveLength(1);
+    } finally {
+      releaseFirstPost();
+    }
+
     expect(await first).toMatchObject({ code: 'fee_too_low' });
     expect((await second).hash).toBe(hashOf('a1'));
     expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [APPROVE]]);
