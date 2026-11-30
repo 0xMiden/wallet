@@ -289,6 +289,34 @@ describe('computePerformance', () => {
     expect(edge.startValue).toBeCloseTo(100);
   });
 
+  it('values a token bought inside the period from when it was first held', () => {
+    const run = (boughtAt: number) =>
+      computePerformance({
+        period: october,
+        nowMs: NOW,
+        tokens: [eth(UNIT)],
+        rows: [row(boughtAt, { faucetId: 'faucet-eth', amount: UNIT })],
+        history: new Map([
+          [
+            'ETH',
+            [
+              { time: OCT_8, value: 100 },
+              { time: OCT_8 + DAY, value: 110 }
+            ]
+          ]
+        ])
+      });
+    const bought = run(OCT_8);
+    expect(bought.mode).toBe('value');
+    expect(bought.startValue).toBe(0);
+    expect(bought.deposits).toBeCloseTo(100);
+    expect(bought.endValue).toBeCloseTo(110);
+    expect(bought.notes).not.toContainEqual({ kind: 'noHistory', symbols: ['ETH'] });
+    const early = run(OCT_5);
+    expect(early.notes).toContainEqual({ kind: 'noHistory', symbols: ['ETH'] });
+    expect(early.mode).not.toBe('value');
+  });
+
   it('has nothing to compare for a wallet with no tokens', () => {
     expect(computePerformance({ period: october, nowMs: NOW, tokens: [], rows: [], history: new Map() }).mode).toBe(
       'empty'
@@ -457,6 +485,48 @@ describe('loadPerformance', () => {
       });
       expect(niche.assetSymbol).toBe('ETH');
       expect(niche.mode).toBe('value');
+    } finally {
+      mockListed.clear();
+    }
+  });
+
+  it('counts execute spends and notes an execute whose spend was not measured', async () => {
+    mockListed.set('faucet-eth', { decimals: 6, symbol: 'ETH' });
+    const load = (loadRows: ITransaction[], held: TokenBalanceData[]) =>
+      loadPerformance(query({ window: 'this_month' }), {
+        scope,
+        balances: held,
+        tokenPrices: {},
+        map: redactPrompt('how is my portfolio doing this month', { contacts: [] }).map,
+        nowMs: NOW,
+        readAccountTransactions: async () => loadRows,
+        readHistory: async () => ETH_HISTORY.get('ETH')!
+      });
+    try {
+      const spent = await load(
+        [row(OCT_8, { type: 'execute', spentAssetTotals: [{ faucetId: 'faucet-eth', amount: UNIT }] })],
+        []
+      );
+      expect(spent.mode).toBe('value');
+      expect(spent.startValue).toBeCloseTo(100);
+      expect(spent.withdrawals).toBeCloseTo(105);
+      expect(spent.endValue).toBe(0);
+      expect(spent.change).toBeCloseTo(5);
+      expect(spent.notes).not.toContainEqual({ kind: 'historyGap' });
+      const held = balances.slice(0, 1);
+      const unmeasured = await load(
+        [row(SEP_20, { faucetId: 'faucet-eth', amount: 2n * UNIT }), row(OCT_8, { type: 'execute' })],
+        held
+      );
+      expect(unmeasured.notes).toContainEqual({ kind: 'historyGap' });
+      const none = await load(
+        [
+          row(SEP_20, { faucetId: 'faucet-eth', amount: 2n * UNIT }),
+          row(OCT_8, { type: 'execute', spentAssetTotals: [] })
+        ],
+        held
+      );
+      expect(none.notes).not.toContainEqual({ kind: 'historyGap' });
     } finally {
       mockListed.clear();
     }
