@@ -59,10 +59,22 @@ const isStoredAvailability = (value: unknown): value is StoredAvailability =>
   isStrictVersion(value.currentVersion) &&
   isStrictVersion(value.availableVersion);
 
-const isNormalInstall = async (dependencies: ChromeUpdateDependencies): Promise<boolean> => {
+const isNormalInstall = async (dependencies: Pick<ChromeUpdateDependencies, 'management'>): Promise<boolean> => {
   if (!dependencies.management?.getSelf) return false;
   return (await dependencies.management.getSelf()).installType === 'normal';
 };
+
+export async function isChromeNormalInstall(
+  dependencies: Pick<ChromeUpdateDependencies, 'management'> = {
+    management: browser.management as unknown as ChromeManagement
+  }
+): Promise<boolean> {
+  try {
+    return await isNormalInstall(dependencies);
+  } catch {
+    return false;
+  }
+}
 
 export async function persistChromeUpdate(
   details: { version: string },

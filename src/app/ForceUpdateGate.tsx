@@ -1,36 +1,35 @@
-import React, { FC, PropsWithChildren, useCallback, useEffect, useState } from 'react';
+import React, { FC, PropsWithChildren, useEffect } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import {
-  type ForceUpdateAction,
   hintChromeForceUpdate,
-  resolveForceUpdateAction
+  isChromeForceUpdatePlatform,
+  useForceUpdateAction
 } from 'lib/update/force-update-action';
 import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
+import { useUpdateActionState } from 'lib/update/use-update-action-state';
 
-export interface ForceUpdateGateProps extends PropsWithChildren {
-  currentVersion?: string;
-  action?: ForceUpdateAction | null;
-}
-
-type ActionState = 'idle' | 'loading' | 'failure';
-
-export const ForceUpdateGate: FC<ForceUpdateGateProps> = ({ children, currentVersion, action }) => {
+export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
   const { t } = useTranslation();
   const snapshot = useBridgeConfigSnapshot();
-  const [actionState, setActionState] = useState<ActionState>('idle');
+  const hydrated = snapshot.hydrated !== false;
 
-  const resolvedVersion = currentVersion ?? getCurrentWalletVersion();
-  const requirement = evaluateHardUpdateBreakpoint(resolvedVersion, snapshot.config?.updates?.hardBreakpoints);
-  const resolvedAction = action === undefined ? resolveForceUpdateAction() : action;
-  const shouldHintChrome = requirement !== null && resolvedAction?.platform === 'chrome';
+  const resolvedVersion = getCurrentWalletVersion();
+  const requirement = hydrated
+    ? evaluateHardUpdateBreakpoint(resolvedVersion, snapshot.config?.updates?.hardBreakpoints)
+    : null;
+  const blocked = requirement !== null;
+  const resolvedAction = useForceUpdateAction(blocked);
+  const shouldHintChrome = blocked && isChromeForceUpdatePlatform();
 
-  useUserVisibleError(requirement && actionState === 'failure' ? 'updateNotificationActionFailed' : null, 'inline');
+  const { isLoading, isFailure, buttonLabel, runAction } = useUpdateActionState({
+    active: blocked,
+    actionLabelKey: resolvedAction?.labelKey
+  });
 
   useEffect(() => {
     if (shouldHintChrome) {
@@ -38,26 +37,8 @@ export const ForceUpdateGate: FC<ForceUpdateGateProps> = ({ children, currentVer
     }
   }, [shouldHintChrome]);
 
-  useEffect(() => {
-    if (!requirement) {
-      setActionState('idle');
-    }
-  }, [requirement]);
-
-  const runAction = useCallback(async (target: ForceUpdateAction) => {
-    setActionState('loading');
-    try {
-      await target.run();
-      setActionState('idle');
-    } catch {
-      setActionState('failure');
-    }
-  }, []);
-
+  if (!hydrated) return null;
   if (!requirement) return <>{children}</>;
-
-  const actionLabel = resolvedAction ? (actionState === 'failure' ? t('retry') : t(resolvedAction.labelKey)) : '';
-  const buttonLabel = actionState === 'loading' ? t('updateNotificationActionInProgress') : actionLabel;
 
   return (
     <main
@@ -81,17 +62,15 @@ export const ForceUpdateGate: FC<ForceUpdateGateProps> = ({ children, currentVer
             requiredVersion: requirement.requiredVersion
           })}
         </p>
-        {actionState === 'failure' && (
-          <p className="text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>
-        )}
+        {isFailure && <p className="text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>}
         {resolvedAction && (
           <Button
             variant={ButtonVariant.Primary}
             data-testid="force-update-action"
-            disabled={actionState === 'loading'}
-            isLoading={actionState === 'loading'}
+            disabled={isLoading}
+            isLoading={isLoading}
             aria-label={buttonLabel}
-            onClick={() => void runAction(resolvedAction)}
+            onClick={() => void runAction(resolvedAction.run)}
           >
             {buttonLabel}
           </Button>

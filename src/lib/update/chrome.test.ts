@@ -4,6 +4,7 @@ import {
   CHROME_UPDATE_AVAILABLE_MESSAGE,
   CHROME_UPDATE_STORAGE_KEY,
   ChromeUpdateAdapter,
+  isChromeNormalInstall,
   persistChromeUpdate,
   registerChromeUpdateListener
 } from './chrome';
@@ -242,5 +243,21 @@ describe('ChromeUpdateAdapter', () => {
 
     browserApi.management = originalManagement;
     browserApi.runtime.getManifest = originalGetManifest;
+  });
+
+  it('checks normal Web Store install status safely across install types and failures', async () => {
+    const deps = makeDependencies();
+    await expect(isChromeNormalInstall(deps)).resolves.toBe(true);
+
+    deps.management.getSelf.mockResolvedValueOnce({ installType: 'development' });
+    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+
+    deps.management.getSelf.mockResolvedValueOnce({ installType: 'sideload' });
+    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+
+    deps.management.getSelf.mockRejectedValueOnce(new Error('management unavailable'));
+    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+
+    await expect(isChromeNormalInstall({ management: undefined })).resolves.toBe(false);
   });
 });

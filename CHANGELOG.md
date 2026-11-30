@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FEATURE][all] Block wallet usage behind a non-dismissible forced-update screen when the installed version is behind a hard breakpoint configured in wallet-config, with platform-specific App Store, Google Play, or Chrome restart actions (#2463).
 - [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run on every push to main, and on a pull request's branch through workflow_dispatch (#2461).
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
 - [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
