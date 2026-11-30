@@ -10,6 +10,7 @@ import {
   answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
+  statedPeriod,
   explainReply,
   isTypedReply,
   needsSelection,
@@ -804,7 +805,9 @@ async function handleCompile(
     // everything. Only such an action is replaced; a help pick of its own stays.
     const reply = isRecord(output.result) ? output.result : output;
     // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
-    const routed = reply.op === 'query_ledger' && reply.query === 'performance' ? { op: 'query_performance' } : reply;
+    const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
+    if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
+    const routed = isPerformance ? { op: 'query_performance' } : reply;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);

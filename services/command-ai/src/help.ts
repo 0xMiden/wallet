@@ -183,6 +183,17 @@ const PROBLEM =
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
   /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+// The router often keeps its default period when a message names one of these, so the words decide.
+const STATED_PERIODS: [RegExp, string][] = [
+  [/\bthis week\b/i, 'this_week'],
+  [/\b(?:a|one) month ago\b|\b(?:past|last) 30 days\b/i, 'last_30d'],
+  [/\blast month\b/i, 'prev_month'],
+  [/\bsince (?:i|we) (?:started|began|joined)\b|\bin total\b|\ball[- ]time\b/i, 'all_time']
+];
+
+/** The performance period an English message names outright, if any. */
+export const statedPeriod = (text: string): string | undefined =>
+  STATED_PERIODS.find(([words]) => words.test(text))?.[1];
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 
 /** Whether the selector should check a router reply: every help pick, and a command or refusal worded as a question or a problem. */
