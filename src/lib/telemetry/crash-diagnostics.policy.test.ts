@@ -270,6 +270,7 @@ it('documents every closed burnFeeFailure value', () => {
       'native_asset_failed',
       'request_build_failed',
       'dry_run_failed',
+      'dry_run_interrupted',
       'result_decode_failed',
       'probe_mismatch',
       'busy_exhausted',
