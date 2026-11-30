@@ -863,6 +863,25 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
     await expect(dropdown).toBeInViewport({ ratio: 1 });
     await expect(sheet).toHaveCount(0);
   };
+
+  await command.setViewportSize({ width: 390, height: 844 });
+  await command.goto(`chrome-extension://${extensionId}/fullpage.html#/send`);
+  for (const theme of ['light', 'dark'] as const) {
+    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+    await command.evaluate(value => localStorage.setItem('theme_setting', value), theme);
+    await command.reload({ waitUntil: 'domcontentloaded' });
+    await expect(command.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
+    const network = command.getByTestId('command-send-composer').getByTestId('send-network-picker');
+    await expect(network).toHaveText('Miden');
+    await captureCommand(command, info, `command-send-miden-default-${theme}`);
+    await network.click();
+    await expectDropdown(network);
+    await expect(dropdown.getByTestId('send-network-miden')).toHaveAttribute('aria-pressed', 'true');
+    await captureCommand(command, info, `command-send-miden-picker-${theme}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+  }
+
   for (const viewport of [
     { width: 1440, height: 1000 },
     { width: 390, height: 844 }

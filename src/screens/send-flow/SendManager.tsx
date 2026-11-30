@@ -68,7 +68,6 @@ import { AccountsListDrawer } from './AccountsList';
 import { AddContactDrawer } from './AddContactDrawer';
 import {
   BRIDGE_NETWORKS,
-  BridgeNetworkId,
   isEpochBridgeNetwork,
   isSendNetworkId,
   SendNetworkId,
@@ -526,12 +525,13 @@ export const SendManager: React.FC<SendManagerProps> = ({
       if (!commandDrafts || (admission && (admission.status === 'pending' || admission.intent === restoredSendIntent)))
         return;
       const previous = commandDrafts.readDraft('send');
+      const network = getValues('bridgeNetwork');
       commandDrafts.writeDraft('send', {
         ...previous,
         amount: getValues('amount') ?? '',
         recipientAddress: getValues('recipientAddress') ?? '',
         tokenId: getValues('token')?.id ?? previous?.tokenId ?? '',
-        bridgeNetwork: getValues('bridgeNetwork'),
+        bridgeNetwork: network === 'miden' ? undefined : network,
         bridgeRoute: getValues('bridgeRoute'),
         midenName: changes.recipientAddress === undefined ? previous?.midenName : undefined,
         ...changes
@@ -543,7 +543,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
   const amount = watch('amount');
   const recipientAddress = watch('recipientAddress');
   const token = watch('token');
-  const bridgeNetwork = watch('bridgeNetwork');
+  const pickedNetwork = watch('bridgeNetwork');
+  const bridgeNetwork = pickedNetwork === 'miden' ? undefined : pickedNetwork;
   const bridgeRoute = watch('bridgeRoute');
 
   // A recipient on another chain (0x, Solana, Bitcoin, NEAR) routes cross-chain instead of a same-chain Miden send.
@@ -565,9 +566,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // The bridge networks and the NEAR Intents chains. One array per config snapshot, so effects can depend on it.
   const offeredNetworks = sendNetworks(isUsdcxWithdrawalNetwork());
   // The selected destination, only when it is offered and matches the address chain.
-  const selectedNetwork = isBridge
-    ? offeredNetworks.find(n => n.id === bridgeNetwork && n.kind === networkKind)
-    : undefined;
+  const offeredNetwork = offeredNetworks.find(n => n.id === bridgeNetwork);
+  const selectedNetwork = isBridge && offeredNetwork?.kind === networkKind ? offeredNetwork : undefined;
   // Epoch, Agglayer and USDCx serve only a network with a bridge and an EVM chain id.
   const bridgeChainId = selectedNetwork?.bridge ? selectedNetwork.chainId : undefined;
   const destinationChainId = bridgeChainId;
@@ -595,7 +595,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
     ? 'miden'
     : isValidRecipient
       ? selectedNetwork?.id
-      : offeredNetworks.find(n => n.id === bridgeNetwork)?.id;
+      : pickedNetwork === 'miden'
+        ? pickedNetwork
+        : offeredNetwork?.id;
   // A network that only USDCx serves takes only USDCx. NEAR Intents and Epoch take other tokens.
   const displayedSendNetwork = offeredNetworks.find(n => n.id === displayedNetwork);
   const usdcxOnly =
@@ -618,12 +620,28 @@ export const SendManager: React.FC<SendManagerProps> = ({
     [recentSendRecipients, allContactsList]
   );
 
-  // Keep the chosen network while typing. Only a validated Miden recipient replaces it.
+  // Keep the choice through partial input and route availability changes.
   useEffect(() => {
-    if (!isMidenRecipient || bridgeNetwork === undefined) return;
+    const incompatible = isMidenRecipient
+      ? bridgeNetwork !== undefined
+      : (isValidRecipient || recipientNetworkUnsupported) &&
+        isBridge &&
+        (pickedNetwork === 'miden' || (offeredNetwork !== undefined && !selectedNetwork));
+    if (!incompatible) return;
     setValue('bridgeNetwork', undefined);
     saveCommandDraft({ bridgeNetwork: undefined });
-  }, [isMidenRecipient, bridgeNetwork, setValue, saveCommandDraft]);
+  }, [
+    isMidenRecipient,
+    bridgeNetwork,
+    isValidRecipient,
+    recipientNetworkUnsupported,
+    isBridge,
+    pickedNetwork,
+    offeredNetwork,
+    selectedNetwork,
+    setValue,
+    saveCommandDraft
+  ]);
 
   // Forward-quote the USDC output for the Fast (Epoch) route, so the Route
   // screen can show a live fee regardless of which route is selected.
@@ -1408,6 +1426,10 @@ export const SendManager: React.FC<SendManagerProps> = ({
     (address: string) => {
       cancelPendingValidation();
       const result = recipientErrorKey(address);
+      if (result?.key === 'invalidMidenAccountId' && getValues('bridgeNetwork') !== undefined) {
+        setValue('bridgeNetwork', undefined);
+        saveCommandDraft({ bridgeNetwork: undefined });
+      }
       if (result) {
         setError('recipientAddress', {
           type: 'manual',
@@ -1419,7 +1441,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }
       return result;
     },
-    [cancelPendingValidation, recipientErrorKey, setError, clearErrors]
+    [cancelPendingValidation, recipientErrorKey, getValues, setValue, saveCommandDraft, setError, clearErrors]
   );
   // The timer callback reads the newest validation, with the lookup state of that moment.
   const applyRecipientValidationRef = useRef(applyRecipientValidation);
@@ -1614,11 +1636,10 @@ export const SendManager: React.FC<SendManagerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselectedRecipient, preselectedNetwork]);
 
-  // A 0x recipient's destination network, picked from the chips on the recipient step.
   const onSelectNetwork = useCallback(
-    (network: BridgeNetworkId) => {
+    (network: SendNetworkId) => {
       onAction({ id: SendFlowActionId.SetFormValues, payload: { bridgeNetwork: network } });
-      saveCommandDraft({ bridgeNetwork: network });
+      saveCommandDraft({ bridgeNetwork: network === 'miden' ? undefined : network });
     },
     [onAction, saveCommandDraft]
   );
