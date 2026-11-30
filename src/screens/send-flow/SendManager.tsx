@@ -272,7 +272,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Token picker is a bottom sheet over the Amount step, not a Navigator step.
   const [showTokenDrawer, setShowTokenDrawer] = useState(false);
   const tokenAnchorRef = useRef<HTMLButtonElement>(null);
-  const recipientPillsRef = useRef<HTMLDivElement>(null);
+  // Each recipient dropdown hangs from its own pill, so Escape returns focus to the control
+  // that opened it rather than to the first pill in the shared row.
+  const addressBookAnchorRef = useRef<HTMLElement>(null);
+  const addContactAnchorRef = useRef<HTMLElement>(null);
+  const scanAnchorRef = useRef<HTMLElement>(null);
   // Contact picker is likewise a bottom sheet over the recipient step.
   const [showContactsDrawer, setShowContactsDrawer] = useState(false);
   // EVM destination networks are selected in a bottom sheet from the recipient step.
@@ -1718,7 +1722,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
     onSelectNetwork,
     onScan: isScanAvailable() ? onScan : undefined,
     onPaste: isMobile() ? onPaste : undefined,
-    pillsAnchorRef: recipientPillsRef,
+    addressBookAnchorRef,
+    addContactAnchorRef,
+    scanAnchorRef,
     onConfirm: () => {
       if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) {
         recordSendActionWithoutProgress();
@@ -1830,7 +1836,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         recipientAccountId={recipientAddress}
         accounts={allContactsList}
         onSelectContact={onSelectContact}
-        anchorRef={recipientPillsRef}
+        anchorRef={addressBookAnchorRef}
       />
 
       <AddContactDrawer
@@ -1840,7 +1846,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         address={effectiveRecipientAddress ?? ''}
         initialName={resolvedMidenName ? formatMidenName(resolvedMidenName.label) : undefined}
         network={chain === 'ethereum' ? bridgeNetwork : undefined}
-        anchorRef={recipientPillsRef}
+        anchorRef={addContactAnchorRef}
       />
 
       <ScanQrDrawer
@@ -1848,7 +1854,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         onOpenChange={setShowScanDrawer}
         onDetected={applyScannedAddress}
         onError={applyScanError}
-        anchorRef={recipientPillsRef}
+        anchorRef={scanAnchorRef}
       />
     </>
   );

@@ -82,8 +82,12 @@ export interface SelectRecipientProps {
   onScan?: () => void;
   /** Fills the recipient from the clipboard. Shown only while the address field is empty. */
   onPaste?: () => void;
-  /** The pill row the address book, add-contact and scan dropdowns hang from in Command. */
-  pillsAnchorRef?: React.RefObject<HTMLDivElement>;
+  /** The address-book pill the accounts dropdown hangs from in Command, so Escape returns focus to it. */
+  addressBookAnchorRef?: React.RefObject<HTMLElement>;
+  /** The "Add to contacts?" pill the add-contact dropdown hangs from in Command. */
+  addContactAnchorRef?: React.RefObject<HTMLElement>;
+  /** The scan pill the scan dropdown hangs from in Command. */
+  scanAnchorRef?: React.RefObject<HTMLElement>;
   onConfirm: () => void;
 }
 
@@ -107,7 +111,9 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   onSelectNetwork,
   onScan,
   onPaste,
-  pillsAnchorRef,
+  addressBookAnchorRef,
+  addContactAnchorRef,
+  scanAnchorRef,
   onConfirm
 }) => {
   const { t } = useTranslation();
@@ -307,7 +313,6 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         <AnimatePresence initial={false} mode="wait">
           <motion.div
             key={pillSet}
-            ref={pillsAnchorRef}
             // The pills wrap onto a second line rather than scrolling sideways. A sideways
             // scroller here was the horizontal gesture's handler, so it — not the home carousel —
             // won the swipe, and the pane could no longer be swiped to the next tab.
@@ -316,6 +321,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           >
             {pillSet === 'add' ? (
               <Pill
+                ref={addContactAnchorRef}
                 icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                 onClick={() => onAddContact?.()}
                 data-testid="send-address-book"
@@ -330,6 +336,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   </Pill>
                 )}
                 <Pill
+                  ref={addressBookAnchorRef}
                   icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                   onClick={onAddressBook}
                   data-testid="send-address-book"
@@ -337,7 +344,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   {t('addressBook')}
                 </Pill>
                 {onScan && pillSet === 'empty' && (
-                  <Pill icon={<ScanFrameIcon data-testid="send-scan-icon" />} onClick={onScan}>
+                  <Pill ref={scanAnchorRef} icon={<ScanFrameIcon data-testid="send-scan-icon" />} onClick={onScan}>
                     {scanQrCodeLabel}
                   </Pill>
                 )}
