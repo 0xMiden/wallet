@@ -188,7 +188,10 @@ jobs:
           done
           conclusion=${state#* }
           if [ "$conclusion" != success ]; then
-            echo "::error title=Release E2E::nightly-e2e ${conclusion} on ${REF}: ${url}"
+            # A newer queued nightly-e2e cancels a waiting one (shared concurrency group); that is no test failure.
+            hint=''
+            [ "$conclusion" != cancelled ] || hint=' (cancelled while queued or by hand; dispatch Release E2E again)'
+            echo "::error title=Release E2E::nightly-e2e ${conclusion} on ${REF}${hint}: ${url}"
             echo "| [nightly-e2e.yml](${url}) | **${conclusion}** |" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

@@ -7,8 +7,8 @@ on:
   workflow_dispatch: {}
   workflow_call: {}
 concurrency:
-  # Per commit, so one run never cancels another commit's suite.
-  group: local-e2e-${{ github.event_name }}-${{ github.sha }}
+  # Per workflow and commit, so a by-hand run never cancels nightly-e2e's call (github.workflow is the caller's name there).
+  group: local-e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
