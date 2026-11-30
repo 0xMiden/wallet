@@ -3,9 +3,9 @@
 // node scripts/command-ai-eval/compare.mjs compare <baseline.json>... -- <candidate.json>...
 import { readFileSync } from 'node:fs';
 
-const UNKNOWN_CARDS = ['not_covered', 'cannot_diagnose'];
-const isUnknown = run => UNKNOWN_CARDS.includes(run.served);
-const isAnswered = run => run.served != null && !isUnknown(run);
+export const UNKNOWN_CARDS = ['not_covered', 'cannot_diagnose'];
+export const isUnknown = run => UNKNOWN_CARDS.includes(run.served);
+export const isAnswered = run => run.served != null && !isUnknown(run);
 const isRight = (item, run) => (item.class === 'answerable' ? item.cards.includes(run.served) : isUnknown(run));
 
 /** The selection metrics as `scoreSelection` defines them: which runs count, and which are right. */

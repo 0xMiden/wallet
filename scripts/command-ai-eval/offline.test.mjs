@@ -913,6 +913,51 @@ test('fails a selection run that leaves the dev help questions unanswered', () =
   ]);
 });
 
+test('shares selection helpers, rates, and wilson bounds between compare.mjs and run-eval.mjs', () => {
+  assert.deepEqual(compare.UNKNOWN_CARDS, ['not_covered', 'cannot_diagnose']);
+  assert.equal(compare.isUnknown({ served: 'not_covered' }), true);
+  assert.equal(compare.isUnknown({ served: 'usdcx' }), false);
+  assert.equal(compare.isAnswered({ served: 'usdcx' }), true);
+  assert.equal(compare.isAnswered({ served: 'cannot_diagnose' }), false);
+  assert.equal(compare.isAnswered({ served: null }), false);
+
+  const items = [
+    result('d1', {}, [run('usdcx'), run('usdcx')]),
+    result('d2', {}, [run('not_covered'), run('usdcx')]),
+    result('h1', { set: 'holdout' }, [run('usdcx')]),
+    result('n1', { set: 'holdout', class: 'near_miss', cards: [] }, [run('not_covered')]),
+    result('o1', { set: 'holdout', class: 'out_of_scope', cards: [] }, [run('usdcx')])
+  ];
+  const rates = compare.selectionRates(items);
+  const ratio = (set, metric) =>
+    rates[set]?.[metric] ? rates[set][metric].clusters.pass / rates[set][metric].clusters.total : null;
+  const scored = evaluation.scoreSelection(items);
+  assert.equal(scored.devAccepted, ratio('dev', 'accepted'));
+  assert.equal(scored.holdoutAccepted, ratio('holdout', 'accepted'));
+  assert.equal(scored.devAnsweredRate, ratio('dev', 'answered'));
+  assert.equal(scored.answeredRate, ratio('holdout', 'answered'));
+  assert.equal(scored.nearMissRefused, ratio('holdout', 'nearMiss'));
+  assert.equal(scored.outOfScopeRefused, ratio('holdout', 'outOfScope'));
+  assert.equal(evaluation.scoreSelection([]).devAccepted, null);
+  const precomputed = evaluation.scoreSelection(items, {
+    dev: {
+      accepted: { clusters: { pass: 3, total: 4 } },
+      answered: { clusters: { pass: 1, total: 2 } }
+    }
+  });
+  assert.equal(precomputed.devAccepted, 0.75);
+  assert.equal(precomputed.devAnsweredRate, 0.5);
+
+  assert.equal(evaluation.wilsonLower(0, 0), 0);
+  for (const [k, n] of [
+    [0, 10],
+    [10, 10],
+    [143, 150]
+  ]) {
+    assert.equal(evaluation.wilsonLower(k, n), compare.wilson(k, n)[0]);
+  }
+});
+
 test('names every missed selection bar and gates near misses only on a holdout', () => {
   assert.equal(typeof evaluation.selectionFailures, 'function');
   const clean = {

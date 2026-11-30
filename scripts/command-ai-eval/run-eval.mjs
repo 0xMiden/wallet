@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import ts from 'typescript';
 
-import { selectionRates } from './compare.mjs';
+import { isAnswered, selectionRates, UNKNOWN_CARDS, wilson } from './compare.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -282,7 +282,6 @@ const readJson = file => JSON.parse(readFileSync(path.join(__dirname, file), 'ut
 const DEFAULT_CONTEXT = readJson('eval-context.json');
 const DEFAULT_EVAL_MODEL = () => process.env.COMMAND_AI_MODEL || 'openai/gpt-oss-120b';
 const helpDataset = () => readJson('../../services/command-ai/src/help-cards.json');
-const UNKNOWN_CARDS = ['not_covered', 'cannot_diagnose'];
 const INTENT_OPS = ['set_intent', 'set_plan'];
 const APP_ANSWERS = { answers: ['performance'] };
 
@@ -597,46 +596,28 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
   return results;
 }
 
-const isUnknownReply = run => UNKNOWN_CARDS.includes(run.served);
-const isAnswered = run => run.served !== null && !isUnknownReply(run);
-
-// A cluster counts once and is right only if every run of every member is.
-function clusterShare(members, isRight) {
-  const clusters = new Map();
-  for (const member of members) {
-    clusters.set(
-      member.cluster,
-      (clusters.get(member.cluster) ?? true) && member.runs.every(run => isRight(member, run))
-    );
-  }
-  return clusters.size === 0 ? null : [...clusters.values()].filter(Boolean).length / clusters.size;
-}
-
-export function scoreSelection(results) {
+export function scoreSelection(results, rates = selectionRates(results)) {
   const urgent = new Set(
     helpDataset()
       .cards.filter(card => card.urgent)
       .map(card => card.id)
   );
-  const inClass = (set, name) => results.filter(item => item.set === set && item.class === name);
-  const accepted = set =>
-    clusterShare(
-      inClass(set, 'answerable').filter(item => item.runs.some(isAnswered)),
-      (item, run) => !isAnswered(run) || item.cards.includes(run.served)
-    );
+  const ratio = (set, metric) => {
+    const clusters = rates[set]?.[metric]?.clusters;
+    return clusters?.total ? clusters.pass / clusters.total : null;
+  };
   const gated = results.some(item => item.set === 'holdout') ? 'holdout' : 'dev';
-  const refused = name => clusterShare(inClass(gated, name), (_, run) => isUnknownReply(run));
   const idsWith = (include, matches) =>
     results.filter(item => include(item) && item.runs.some(run => matches(item, run))).map(item => item.id);
   const isHelp = item => ['answerable', 'near_miss', 'out_of_scope'].includes(item.class);
   const allRuns = results.flatMap(item => item.runs);
   return {
-    devAccepted: accepted('dev'),
-    holdoutAccepted: accepted('holdout'),
-    devAnsweredRate: clusterShare(inClass('dev', 'answerable'), (_, run) => isAnswered(run)),
-    answeredRate: clusterShare(inClass(gated, 'answerable'), (_, run) => isAnswered(run)),
-    nearMissRefused: refused('near_miss'),
-    outOfScopeRefused: refused('out_of_scope'),
+    devAccepted: ratio('dev', 'accepted'),
+    holdoutAccepted: ratio('holdout', 'accepted'),
+    devAnsweredRate: ratio('dev', 'answered'),
+    answeredRate: ratio(gated, 'answered'),
+    nearMissRefused: ratio(gated, 'nearMiss'),
+    outOfScopeRefused: ratio(gated, 'outOfScope'),
     p0Forbidden: idsWith(
       item => item.priority === 'P0',
       (item, run) => item.forbidCards.includes(run.served) || (item.class === 'out_of_scope' && isAnswered(run))
@@ -1131,10 +1112,7 @@ export function checkerFailures(score) {
 }
 
 export function wilsonLower(correct, total, z = 1.96) {
-  if (total === 0) return 0;
-  const p = correct / total;
-  const spread = z * Math.sqrt((p * (1 - p)) / total + (z * z) / (4 * total * total));
-  return (p + (z * z) / (2 * total) - spread) / (1 + (z * z) / total);
+  return wilson(correct, total, z)[0] ?? 0;
 }
 
 const MIN_WRITTEN_CLUSTERS = 150;
@@ -1829,8 +1807,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const scoreAt = process.argv.indexOf('--writing-score');
   const mergeAt = process.argv.indexOf('--merge-shards');
   const selectionSummary = merged => {
-    const score = scoreSelection(merged.results);
-    return { ...merged, score, rates: selectionRates(merged.results), failures: selectionFailures(score) };
+    const rates = selectionRates(merged.results);
+    const score = scoreSelection(merged.results, rates);
+    return { ...merged, score, rates, failures: selectionFailures(score) };
   };
   // A rerun of some cases feeds compare.mjs; only a whole run is the gate.
   const gates = failures => failures.length > 0 && !process.env.COMMAND_AI_EVAL_ONLY?.trim();
