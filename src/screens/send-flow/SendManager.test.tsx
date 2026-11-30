@@ -1933,6 +1933,44 @@ describe('recipient address entry', () => {
     expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
   });
 
+  it('clears an incompatible network after pasting a valid EVM address', async () => {
+    const address = `0x${'1'.repeat(40)}`;
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: address });
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-solana'));
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: MOCK_SOLANA_ADDRESS } });
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^solana$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(address);
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '' } });
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
+  it('clears the previous network after pasting unrecognized text', async () => {
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: 'not an address' });
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^sepolia$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('not an address');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
   it('leaves the address untouched when the clipboard is empty or unreadable', async () => {
     clipboardReadMock.mockResolvedValueOnce({ type: 'text/plain', value: '   ' });
     clipboardReadMock.mockRejectedValueOnce(new Error('denied'));
