@@ -17,7 +17,7 @@ import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
-import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
+import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
 import {
@@ -2975,10 +2975,14 @@ describe('MultisigService', () => {
       multisigClientConfig.load.mockClear();
       evictDuringClientBuild = true;
 
-      await expect(
+      const initializing = withProposalStep('service_load', () =>
         MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+      );
+      await expect(initializing).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
       expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = await initializing.catch(snapshotCrashDiagnostics);
+      expect(diagnostics).toMatchObject({ proposalStep: 'service_load' });
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
 
       // Falsifier: with the hold intact the same init loads as before.
       evictDuringClientBuild = false;
@@ -2986,13 +2990,58 @@ describe('MultisigService', () => {
       expect(multisigClientConfig.load).toHaveBeenCalledTimes(1);
     });
 
-    it('re-throws when MultisigClient.load rejects', async () => {
+    it('records client_acquire when acquiring the service client rejects', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
-      multisigClientConfig.load.mockRejectedValueOnce(new Error('load failed'));
+      const error = new Error('client acquisition failed');
+      duringClientBuild = () => {
+        throw error;
+      };
 
       await expect(
-        MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toThrow('load failed');
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'client_acquire'
+      });
+    });
+
+    it('records sdk_load when MultisigClient.load rejects', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
+    it('leaves an account handle failure without a service load phase', async () => {
+      const error = new Error('account handle failed');
+      const account = {
+        id: () => {
+          throw error;
+        }
+      } as never;
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = snapshotCrashDiagnostics(error);
+      expect(diagnostics.proposalStep).toBe('service_load');
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
     });
 
     it('holds its lock on the options a caller passes, and on the default hold otherwise', async () => {
