@@ -2,6 +2,7 @@ import { simulatedBytesToView, type TxAssetView } from 'app/confirm/decode';
 import { midenClientProxy, runsWasmInThisRealm } from 'lib/miden/back/miden-client-proxy';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { assertWasmHoldCurrent, withWasmClientLock } from 'lib/miden/sdk/miden-client';
+import { isKilledPipeline } from 'lib/miden/sdk/sdk-error-code';
 import { getNativeAssetId, getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import type { UsdcxBurnFeeEstimate } from 'lib/shared/types';
@@ -126,10 +127,11 @@ async function measureBurnFeeReserve(
       scope
     };
   } catch (err) {
-    if (decoding) failure = 'result_decode_failed';
     // A trap from the dry run or from decoding its result rejects this hold, and `withWasmClientLock` retires the
     // client before this rethrow; reading that trap as an unmeasured cost would hide it.
     if (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) throw err;
+    if (decoding) failure = 'result_decode_failed';
+    else if (failure === 'dry_run_failed' && isKilledPipeline(err)) failure = 'dry_run_interrupted';
     console.warn('[usdcx burn fee] could not estimate the burn fee', err);
     return { outcome: 'failed', failure };
   }
