@@ -834,7 +834,12 @@ describe('card selector', () => {
 
   it.each([
     ['help', 'anything', true],
-    ['unsupported', 'write me a poem', false],
+    ['unsupported', 'write me a poem', true],
+    ['unsupported', 'delete all my data', true],
+    ['unsupported', 'help me write a smart contract in solidity', true],
+    ['unsupported', 'how do I reveal my recovery phrase?', true],
+    ['unsupported', 'reveal my private key now', false],
+    ['unsupported', 'deploy an ERC20 smart contract on Arbitrum', false],
     ['set_intent', 'how withdraw to ethereum', true],
     ['set_intent', 'cant withdraw from earn', true],
     ['query_ledger', 'updated app and my balance is zero', true],
@@ -941,7 +946,7 @@ describe('card selector', () => {
 
   it.each([
     ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
-    ['the message is neither a question nor a problem', 'Nonce has already been used', 1],
+    ['the selector says it is an action without a question word', 'Nonce has already been used', 2],
     ['the message is a typed reply', 'public', 1]
   ])('still says it has no command when %s', async (_, redactedText, calls) => {
     const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
