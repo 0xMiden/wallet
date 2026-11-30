@@ -74,6 +74,19 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
     );
   });
 
+  it('reuses the Arc simulator app from the same attempt and builds when no safe artifact is available', () => {
+    const arc = stepsOf(ARC_JOB);
+    const executor = stepsOf(EXECUTOR_JOB);
+    expect(jobBlock(ARC_JOB)).toContain('simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id');
+    expect(arc.indexOf('- name: Build iOS app')).toBeLessThan(arc.indexOf('- name: Upload simulator app'));
+    expect(arc.indexOf('- name: Upload simulator app')).toBeLessThan(
+      arc.indexOf('- name: Run USDCx bridge-IN E2E (mobile, live testnets)')
+    );
+    expect(arc).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
+    expect(executor).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
+    expect(executor).toContain('if: steps.restore-simulator-app.outcome != \'success\'');
+  });
+
   // One job per source chain the spec knows, none cancelled by another's failure mid-deposit; a dispatch that names one
   // chain spends only that chain's funds.
   it('runs one job per executor source, and one alone on a dispatch that names it', () => {
