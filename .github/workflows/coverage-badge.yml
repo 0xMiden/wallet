@@ -2,15 +2,16 @@ name: Badges
 
 # Publishes the Jest line-coverage % (coverage.json) and total test count
 # (tests.json) to the orphan `badges` branch so shields.io renders live badges
-# in README.md. Runs after each pr.yml run for a push to main. It does not rerun
-# the suite: that run's Coverage Check uploads both as the `coverage-badge-data`
+# in README.md. Runs after each nightly-e2e run on main (scheduled or dispatched).
+# It does not rerun the suite: that run's Coverage Check, from the pr.yml it
+# calls, uploads both as the `coverage-badge-data`
 # artifact, and this reads it. A run without the artifact leaves the badges as
 # they are. No external service login required - shields.io reads the JSON
 # directly from raw.githubusercontent.com. The `badges` branch is an orphan
 # holding only the endpoint JSON and source.json; nothing merges back into main.
 on:
   workflow_run:
-    workflows: [PR Tests]
+    workflows: [nightly-e2e]
     types: [completed]
     branches: [main]
 
@@ -29,14 +30,15 @@ concurrency:
 permissions: {}
 
 # Every value that comes from the API or the artifact reaches a script through
-# `env:`, never `${{ }}` inside `run:`. The artifact comes from a pr.yml run,
+# `env:`, never `${{ }}` inside `run:`. The artifact comes from a nightly-e2e run,
 # so the job that unpacks it holds no token that can push; the publish
 # job gets write access and only the checked numbers.
 jobs:
   badge-data:
     name: Read the coverage badge data
-    # workflow_run's branch filter matches a fork pull request from a branch named main too.
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    # A called workflow's artifacts belong to the caller's run. The repository check keeps any run from another
+    # repository out, as the branch filter alone matches any branch named main.
+    if: contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
