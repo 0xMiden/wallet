@@ -314,6 +314,31 @@ test('Bread says when no bridge route matches and leaves the choice to the user'
   }
 });
 
+/** Shared finite-window bounds, then the performance year floor, labeled as the card labels them. */
+async function performancePeriodLabel(page: Page, window: 'prev_month' | 'last_30d' | 'this_year'): Promise<string> {
+  return page.evaluate(name => {
+    const nowMs = Date.now();
+    const now = new Date(nowMs);
+    const day = 24 * 60 * 60_000;
+    let startMs: number;
+    let endMs: number;
+    if (name === 'last_30d') {
+      startMs = nowMs - 30 * day;
+      endMs = nowMs;
+    } else if (name === 'this_year') {
+      startMs = new Date(now.getFullYear(), 0, 1).getTime();
+      endMs = nowMs;
+    } else {
+      startMs = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+      endMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    }
+    const floor = nowMs - 365 * day;
+    if (startMs < floor) startMs = floor;
+    const format = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return `${format(startMs)} to ${format(endMs - 1)}`;
+  }, window);
+}
+
 test('Bread answers how the portfolio performed over a period from the wallet itself', async ({
   extensionContext,
   extensionId
@@ -366,12 +391,16 @@ test('Bread answers how the portfolio performed over a period from the wallet it
     await command.goto(`chrome-extension://${extensionId}/fullpage.html#/`);
     const input = command.getByTestId('command-ai-input');
     const card = command.getByTestId('command-ai-performance-result');
+    let previousLabel: string | undefined;
     for (const [question, window] of Object.entries(windows)) {
       await input.fill(question);
       await input.press('Enter');
       await expect(card).toContainText('Portfolio performance');
-      // The period the answer covers is always on the card, so a guessed window is visible.
-      await expect(card).toContainText(' to ');
+      // The period this answer covers, so a card still showing the previous window fails.
+      const label = await performancePeriodLabel(command, window);
+      await expect(card).toContainText(label);
+      if (previousLabel !== undefined) await expect(card).not.toContainText(previousLabel);
+      previousLabel = label;
       await expect(card).toContainText('Computed privately on this device');
       await expect(command.getByTestId('command-ai-help-answer')).toHaveCount(0);
       await expect(command.getByTestId('command-ai-error')).toHaveCount(0);

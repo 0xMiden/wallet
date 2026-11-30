@@ -1,11 +1,22 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
+import { PERFORMANCE_CASES } from './fixture';
+
 async function open(page: Page, query: string) {
   await page.setViewportSize({ width: 390, height: 1000 });
   await page.goto(`/?${query}`);
   const card = page.getByTestId('command-ai-performance-result');
   await expect(card).toContainText('Portfolio performance');
-  await expect(card).toContainText(' to ');
+  const result = PERFORMANCE_CASES[new URLSearchParams(query).get('case') ?? 'prev_month'];
+  if (result === undefined) throw new Error(`No performance case for ${query}`);
+  const label = await page.evaluate(
+    ({ startMs, endMs }) => {
+      const format = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      return `${format(startMs)} to ${format(endMs - 1)}`;
+    },
+    { startMs: result.startMs, endMs: result.endMs }
+  );
+  await expect(card).toContainText(label);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   return card;
 }
