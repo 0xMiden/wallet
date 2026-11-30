@@ -2195,3 +2195,146 @@ for (const [share, verdict] of [
     assert.equal(report.warm[0].charged, 6200 - 5120 * share);
   });
 }
+
+for (const [label, failAt, failReply] of [
+  [
+    'cold 429',
+    2,
+    async () =>
+      new Response(null, {
+        status: 429,
+        headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '0' }
+      })
+  ],
+  [
+    'warm 429',
+    3,
+    async () =>
+      new Response(null, {
+        status: 429,
+        headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '0' }
+      })
+  ],
+  [
+    'rejected fetch',
+    2,
+    async () => {
+      throw new Error('network down');
+    }
+  ],
+  [
+    'missing headers',
+    2,
+    async () =>
+      completion({ supported: true, answers: true }, { usage: { prompt_tokens: 6000, completion_tokens: 30 } })
+  ],
+  [
+    'zero prompt tokens',
+    2,
+    async () =>
+      completion(
+        { supported: true, answers: true },
+        {
+          headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '243800' },
+          usage: { prompt_tokens: 0, completion_tokens: 30 }
+        }
+      )
+  ]
+]) {
+  test(`rejects runCacheProbe on ${label}`, async context => {
+    mockProviderKey(context);
+    let calls = 0;
+    fakeFetch(context, async () =>
+      ++calls === failAt
+        ? failReply()
+        : completion(
+            { supported: true, answers: true },
+            {
+              headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '243800' },
+              usage: { prompt_tokens: 6000, completion_tokens: 30 }
+            }
+          )
+    );
+    await assert.rejects(() => evaluation.runCacheProbe({ sleep: async () => {} }), /cache probe/i);
+  });
+}
+
+test('does not reuse stale stats.last in runMeasure when a later router call throws', async context => {
+  mockProviderKey(context);
+  let routerCalls = 0;
+  fakeFetch(context, async (_url, init) => {
+    const name = JSON.parse(String(init.body)).response_format.json_schema.name;
+    if (name === 'bread_command_intent') {
+      routerCalls += 1;
+      if (routerCalls === 3) throw new Error('socket hang up');
+      return completion(
+        { result: { op: 'cancel' } },
+        {
+          headers: {
+            'x-ratelimit-limit-tokens': '250000',
+            'x-ratelimit-remaining-tokens': '240000',
+            'x-ratelimit-limit-requests': '500000',
+            'x-ratelimit-remaining-requests': String(100000 - routerCalls)
+          },
+          usage: { prompt_tokens: 3300, completion_tokens: 40 }
+        }
+      );
+    }
+    const opts = {
+      headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '200000' },
+      usage: { prompt_tokens: 1500, completion_tokens: 500 }
+    };
+    return name === 'bread_help_answer'
+      ? completion({ answerable: false, sentences: [] }, opts)
+      : completion({ supported: true, answers: true }, opts);
+  });
+  const report = await evaluation.runMeasure();
+  assert.equal(report.separation.proven, false);
+  assert.ok(report.failures.some(msg => msg.includes('the router call failed')), JSON.stringify(report.failures));
+  assert.equal(report.separation.attempts.length, 0);
+});
+
+for (const [name, failWhen, expectedFailure] of [
+  ['initial router call throws', ({ routerCalls }) => routerCalls === 1, 'the router call failed:'],
+  ['initial writer call throws', ({ writerCalls }) => writerCalls === 1, 'the writer call failed with HTTP error'],
+  ['second router call throws', ({ routerCalls }) => routerCalls === 2, 'the router call failed:'],
+  ['separation batch writer call fails', ({ writerCalls }) => writerCalls === 2, 'a writer call failed during separation measurement']
+]) {
+  test(`reports failed runMeasure calls cleanly when ${name}`, async context => {
+    mockProviderKey(context);
+    let routerCalls = 0;
+    let writerCalls = 0;
+    fakeFetch(context, async (_url, init) => {
+      const schemaName = JSON.parse(String(init.body)).response_format.json_schema.name;
+      if (schemaName === 'bread_command_intent') {
+        routerCalls += 1;
+        if (failWhen({ routerCalls, writerCalls })) throw new Error('router fail');
+        return completion(
+          { result: { op: 'cancel' } },
+          {
+            headers: {
+              'x-ratelimit-limit-tokens': '250000',
+              'x-ratelimit-remaining-tokens': '240000',
+              'x-ratelimit-limit-requests': '500000',
+              'x-ratelimit-remaining-requests': String(100000 - routerCalls)
+            },
+            usage: { prompt_tokens: 3300, completion_tokens: 40 }
+          }
+        );
+      }
+      const opts = {
+        headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '200000' },
+        usage: { prompt_tokens: 1500, completion_tokens: 500 }
+      };
+      if (schemaName === 'bread_help_answer') {
+        writerCalls += 1;
+        if (failWhen({ routerCalls, writerCalls })) throw new Error('writer fail');
+        return completion({ answerable: false, sentences: [] }, opts);
+      }
+      return completion({ supported: true, answers: true }, opts);
+    });
+    const report = await evaluation.runMeasure();
+    assert.equal(report.separation.proven, false);
+    assert.ok(report.failures.some(msg => msg.includes(expectedFailure)), JSON.stringify(report.failures));
+  });
+}

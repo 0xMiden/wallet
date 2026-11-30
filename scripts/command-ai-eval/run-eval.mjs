@@ -1390,17 +1390,20 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
 
   // A plain cancel gets the help prompt but no card selector call, so the probe is one router request.
   const routerCall = async () => {
+    if (service.stats?.last) delete service.stats.last[service.model];
     try {
       await service.compile({ redactedText: 'cancel', helpContext: null });
+      return service.stats?.last?.[service.model];
     } catch (error) {
       failures.push(`the router call failed: ${error?.message}`);
+      return undefined;
     }
-    return service.stats.last[service.model];
   };
   const input = writerInput([card], data, question, null);
   const sentences = [{ facts: [card.facts[0]], text: data.facts[card.facts[0]].text }];
-  const smallCall = (role, model, system, user) =>
-    service.call({
+  const smallCall = (role, model, system, user) => {
+    if (service.stats?.last) delete service.stats.last[model];
+    return service.call({
       model,
       system,
       user,
@@ -1409,15 +1412,16 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
       maxTokens: role.maxTokens,
       timeoutMs: MEASURE_TIMEOUT_MS
     });
+  };
   const writerCall = () => smallCall(WRITER, writer, input.system, input.user);
 
   const router = await routerCall();
-  if (router.promptTokens > MAX_PROMPT_TOKENS) {
+  if (router && router.promptTokens > MAX_PROMPT_TOKENS) {
     failures.push(`the router prompt is ${router.promptTokens} tokens, over ${MAX_PROMPT_TOKENS}`);
   }
   const record = (name, model, accepted) => {
-    const last = service.stats.last[model];
-    if (!accepted) failures.push(`the ${name} call failed with HTTP ${last?.status}`);
+    const last = service.stats?.last?.[model];
+    if (!accepted) failures.push(`the ${name} call failed with HTTP ${last?.status ?? 'error'}`);
     return last;
   };
   const written = record('writer', writer, (await writerCall()) !== undefined);
@@ -1434,23 +1438,29 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
     return usage.promptTokens + usage.completionTokens;
   };
   const tokenLimit = reply => Number(reply?.headers['x-ratelimit-limit-tokens'] ?? Number.NaN);
-  const perCall = written.promptTokens + written.completionTokens;
+  const perCall = written ? written.promptTokens + written.completionTokens : 0;
   // Aims at twice what a shared bucket's drop could hide in, from at most half of the writer's bucket.
   const batchSize = seconds => {
     const hidden = router.promptTokens + ROUTER_OUTPUT_CAP + (tokenLimit(router) / 60) * seconds;
     const most = Math.min(MEASURE_MAX_SMALL_CALLS, Math.floor(tokenLimit(written) / 2 / perCall));
     return Math.max(MEASURE_MIN_SMALL_CALLS, Math.min(Math.ceil((2 * hidden) / perCall), most) || 0);
   };
-  let seconds = (router.latencyMs + written.latencyMs) / 1000;
+  let seconds = router && written ? (router.latencyMs + written.latencyMs) / 1000 : 0;
   const attempts = [];
   let proven = false;
-  while (!proven && attempts.length < MEASURE_ATTEMPTS) {
+  while (router && perCall > 0 && !proven && attempts.length < MEASURE_ATTEMPTS) {
     const calls = batchSize(seconds);
     const before = await routerCall();
     const spentBefore = smallTokens();
-    await Promise.all(Array.from({ length: calls }, writerCall));
+    const batch = before ? await Promise.all(Array.from({ length: calls }, writerCall)) : [];
     const spent = smallTokens() - spentBefore;
-    const after = await routerCall();
+    const after = before && batch.every(item => item !== undefined) ? await routerCall() : undefined;
+    if (!after) {
+      if (before && batch.some(item => item === undefined)) {
+        failures.push('a writer call failed during separation measurement');
+      }
+      break;
+    }
     const read = (reply, name) => Number(reply.headers[`x-ratelimit-${name}`] ?? Number.NaN);
     const elapsedMs = after.respondedAt - before.respondedAt;
     seconds = elapsedMs / 1000;
@@ -1478,6 +1488,12 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
 const CACHE_PROBE_PAIRS = 3;
 const CACHE_PROBE_REFILL_MS = 4000;
 
+function readHeaderNumber(headers, name) {
+  const raw = headers?.[name];
+  if (typeof raw !== 'string' || raw.trim() === '') return Number.NaN;
+  return Number(raw);
+}
+
 /**
  * Whether the provider charges cached prompt tokens to the per-minute token bucket. A burst cannot tell: each reply's
  * headers show the bucket less that request alone. So the probe asks one at a time, each after the bucket has refilled,
@@ -1493,7 +1509,8 @@ export async function runCacheProbe({
   const text = JSON.stringify(helpDataset().cards).slice(0, 24000);
   const ask = async system => {
     await sleep(CACHE_PROBE_REFILL_MS);
-    await service.call({
+    if (service.stats?.last) delete service.stats.last[service.model];
+    const reply = await service.call({
       model: service.model,
       system,
       user: 'Is this list empty?',
@@ -1502,9 +1519,17 @@ export async function runCacheProbe({
       maxTokens: 200,
       timeoutMs: 20000
     });
-    const last = service.stats.last[service.model];
-    const limit = Number(last.headers['x-ratelimit-limit-tokens'] ?? Number.NaN);
-    const remaining = Number(last.headers['x-ratelimit-remaining-tokens'] ?? Number.NaN);
+    const last = service.stats?.last?.[service.model];
+    if (reply === undefined || last?.status !== 200 || !(last.promptTokens > 0)) {
+      throw new Error(
+        `Cache probe call failed (status=${last?.status ?? 'error'}, promptTokens=${last?.promptTokens ?? 0})`
+      );
+    }
+    const limit = readHeaderNumber(last.headers, 'x-ratelimit-limit-tokens');
+    const remaining = readHeaderNumber(last.headers, 'x-ratelimit-remaining-tokens');
+    if (!Number.isFinite(limit) || !(limit > 0) || !Number.isFinite(remaining)) {
+      throw new Error('Cache probe call lacked valid token rate-limit headers.');
+    }
     return {
       promptTokens: last.promptTokens,
       cachedTokens: last.cachedTokens,
