@@ -11,6 +11,8 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
+
 import { NearIntentsForm } from './NearIntentsForm';
 import { previewRefundAddress } from './preview-refund';
 import { PREVIEW_DEBOUNCE_MS } from './useNearIntentsQuote';
@@ -550,6 +552,19 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-submit-error')).toBeInTheDocument();
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('reports a closed 1Click dry quote failure category', async () => {
+    mockRequestQuote.mockRejectedValue(new OneClickHttpError(503));
+    renderForm();
+    typeAmount('46');
+    await flushQuote();
+
+    expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'upstream'
+    });
   });
 
   it('reports an unavailable quote inline', async () => {
