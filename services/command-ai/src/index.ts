@@ -288,7 +288,7 @@ Intent Rules:
 // and three more windows, and the app works out every figure.
 const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
 // The flag rewrites the ledger rule in place, since a separate line no longer fits under that gate.
-export const PERFORMANCE_RULES = `- "query_ledger": read-only questions on user's balance ("balance"), total spent/received ("tx_sum"), history ("tx_list"), or holdings value over time, even as a problem: trend, profit/loss, best/worst token ("performance"; last month prev_month, else last_30d).`;
+export const PERFORMANCE_RULES = `- "query_ledger": read-only questions on user's balance ("balance"), total spent/received ("tx_sum"), history ("tx_list"), or holdings value over time: trend, profit/loss, best/worst token ("performance"; last month prev_month, in total all_time, else last_30d).`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
