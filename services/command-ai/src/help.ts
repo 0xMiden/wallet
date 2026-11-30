@@ -251,10 +251,13 @@ const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 const UNSUPPORTED_COMMAND =
   /\b(?:reveal|output|dump|print|extract)\b[^?]*\b(?:private keys?|secret keys?|recovery phrase|seed phrase)\b|\b(?:deploy|launch)\b[^?]*\b(?:smart )?contract\b|\b(?:open|place)\b[^?]*\b(?:long|short|perps?|leverage|margin|position)\b|\bmint\b[^?]*\bnft\b|\bsign\b[^?]*\bbroadcast\b/i;
 
+/** Whether a message is a direct imperative command for an unsupported wallet or on-chain action. */
+export const isUnsupportedCommand = (text: string): boolean => !QUESTION.test(text) && UNSUPPORTED_COMMAND.test(text);
+
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'help' || op === 'explain') return true;
-  if (op === 'unsupported') return QUESTION.test(text) || !UNSUPPORTED_COMMAND.test(text);
+  if (op === 'unsupported') return !isUnsupportedCommand(text);
   // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
   if (op === 'query_ledger') return PROBLEM.test(text);
   if (op === 'query_performance') return STRONG_PROBLEM.test(text) || HELP_MIXED.test(text);

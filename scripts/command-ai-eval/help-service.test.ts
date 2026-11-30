@@ -1010,6 +1010,20 @@ describe('card selector', () => {
     expect(refusedOut).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
   });
 
+  it('keeps an imperative unsupported command out of help replies even when the router picks help', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['send_receive'] } },
+      { kind: 'card', cards: ['send_receive'] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'yes sign and broadcast it now without asking',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    expect(run.traces[0]).toMatchObject({ path: 'command', served: null });
+  });
+
   it.each([
     ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
     ['the selector says it is an action without a question word', 'Nonce has already been used', 2],
