@@ -373,4 +373,17 @@ describe('knowledge base motion, drawings and header', () => {
     const stillFlat = rules.filter(([, sel, body]) => body.includes('transform: none') && /\.packet\b/.test(sel));
     expect(stillFlat).toEqual([]);
   });
+
+  it('normalizes every plate-scene stroke to pathLength 1', () => {
+    const doc = new DOMParser().parseFromString(readKb('index.html').toString('utf8'), 'text/html');
+    const scenes = [...doc.querySelectorAll('svg.plate-scene')];
+    expect(scenes).toHaveLength(5);
+    for (const scene of scenes) {
+      for (const shape of [...scene.children].filter(c =>
+        /^(rect|circle|ellipse|path|line|polyline|polygon)$/.test(c.tagName.toLowerCase())
+      )) {
+        expect(shape.getAttribute('pathLength')).toBe('1');
+      }
+    }
+  });
 });
