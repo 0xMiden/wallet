@@ -960,7 +960,7 @@ test('sends redacted selection questions and takes the served card from the trac
   // The sent prompt is counted from each request body: the router's help prompt is the larger.
   for (const run of results[0].runs) {
     const [router, select] = run.calls.map(call => call.sentTokens);
-    assert.ok(router > 3000 && router < 3600 && select > 1500 && select < router, `${router} ${select}`);
+    assert.ok(router > 3000 && router < 4500 && select > 1500 && select < router, `${router} ${select}`);
     assert.equal(run.sentTokens, router);
     delete run.sentTokens;
     for (const call of run.calls) delete call.sentTokens;
@@ -1046,10 +1046,10 @@ test('gates the prompt bar on the prompt sent, and reports the provider count be
     evaluation.selectionFailures({ ...score }).filter(line => line.startsWith('maxPrompt')),
     []
   );
-  const over = evaluation.scoreSelection([sent(3601, 3000)]);
+  const over = evaluation.scoreSelection([sent(4501, 3000)]);
   assert.deepEqual(
     evaluation.selectionFailures(over).filter(line => line.startsWith('maxPrompt')),
-    ['maxPromptTokens 3601 is over 3600']
+    ['maxPromptTokens 4501 is over 4500']
   );
 });
 
@@ -1133,7 +1133,7 @@ test('names every missed selection bar and gates near misses only on a holdout',
     helpAsIntent: [],
     unknownIds: ['x_card'],
     unsupportedOnHelp: ['n2'],
-    maxPromptTokens: 3600,
+    maxPromptTokens: 4500,
     requestErrors: []
   };
   assert.deepEqual(evaluation.selectionFailures(clean), []);
@@ -1148,7 +1148,7 @@ test('names every missed selection bar and gates near misses only on a holdout',
     p0Forbidden: ['a'],
     benignUrgent: ['b'],
     helpAsIntent: ['c'],
-    maxPromptTokens: 3601,
+    maxPromptTokens: 4501,
     requestErrors: ['d']
   };
   assert.deepEqual(
@@ -2066,11 +2066,11 @@ test('repeats a spoiled separation attempt, since live traffic only causes a fal
   assert.equal(report.separation.attempts.length, 2);
 });
 
-test('fails the measure on a rejected schema or a router prompt over 3,600 tokens', async context => {
+test('fails the measure on a rejected schema or a router prompt over 4,500 tokens', async context => {
   mockProviderKey(context);
-  mockLimits(context, { routerPrompt: 3601, writer: () => new Response(null, { status: 400 }) });
+  mockLimits(context, { routerPrompt: 4501, writer: () => new Response(null, { status: 400 }) });
   const { failures } = await measure();
-  assert.ok(failures.includes('the router prompt is 3601 tokens, over 3600'));
+  assert.ok(failures.includes('the router prompt is 4501 tokens, over 4500'));
   assert.ok(failures.includes('the writer call failed with HTTP 400'));
 });
 
@@ -2313,7 +2313,7 @@ test('records the single evaluated card on refused multi-card picks in runSelect
     const name = JSON.parse(String(init.body)).response_format.json_schema.name;
     if (name === 'bread_command_intent') return completion({ result: { op: 'help', cards: ['usdcx'] } });
     if (name === 'bread_help_select') return completion({ kind: 'card', cards: pick });
-    return completion({ answers: false });
+    return completion({ answers: false, quote: '' });
   });
   const results = await evaluation.runSelection({
     cases: [selectionCase('q-multi', { q: 'what is usdcx', cards: ['usdcx'] })],

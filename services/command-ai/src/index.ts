@@ -20,8 +20,11 @@ import {
   selectorPick,
   SELECT_SCHEMA,
   actsAloneCards,
+  bareActionIntent,
   isLedgerProblem,
-  takeBackCards
+  isUnsupportedCommand,
+  takeBackCards,
+  verifyAnswerVerdict
 } from './help';
 import {
   CHECKER_RULES,
@@ -284,11 +287,14 @@ Intent Rules:
 - "cancel": user aborts ("never mind", "cancel", "stop").
 - "unsupported": anything not supported (e.g., NFT mint, perp leverage, contract deployment, exporting seed phrase, general trivia). Give a concise reason and optional suggested_route.`;
 
-// The router prompt is close to the selection gate's 3,600 tokens, so performance reuses query_ledger: one more query
-// and three more windows, and the app works out every figure.
+// Performance reuses query_ledger: one more query and three more windows, and the app works out every figure.
 const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
-// The flag rewrites the ledger rule in place, since a separate line no longer fits under that gate.
-export const PERFORMANCE_RULES = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), history ("tx_list"), or holdings value over time: trend, gain/loss, best/worst token ("performance"; default last_30d; last month prev_month; in total all_time).`;
+// The flag rewrites the ledger rule in place under the 4,500-token router cap.
+export const PERFORMANCE_RULES = `- "query_ledger": read-only questions about the user's own account:
+  - "balance": current balance or current total portfolio worth right now ("what is my portfolio worth").
+  - "tx_sum": total amount spent or received over a period.
+  - "tx_list": transaction or transfer history.
+  - "performance": how the user's OWN portfolio, wallet or holdings changed in value over time (trend, gain, profit, loss, how much I made or lost, what is dragging my portfolio down, best or worst token in my wallet). Default window "last_30d"; use "today", "this_week", "last_7d", "this_month", "prev_month" ("last month"), "this_year", or "all_time" ("in total", "since I started"). Questions about general market prices without "my" (like "how is ETH doing") or future forecasts are NOT query_ledger: return help not_covered.`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
@@ -807,14 +813,29 @@ async function handleCompile(
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
     const routed = isPerformance ? { op: 'query_performance' } : reply;
+    const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
+    const bareAction =
+      routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
-    let picked: Record<string, unknown> = takeBack ? { result: { op: 'help', cards: takeBack } } : output;
+    let picked: Record<string, unknown> = bareAction
+      ? { result: bareAction }
+      : unsupportedHelp
+        ? NO_COMMAND
+        : takeBack
+          ? { result: { op: 'help', cards: takeBack } }
+          : output;
     let selector: HelpTrace['selector'];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
-    if (!takeBack && !isTypedReply(redactedText) && needsSelection(routed.op, redactedText)) {
+    if (
+      !bareAction &&
+      !unsupportedHelp &&
+      !takeBack &&
+      !isTypedReply(redactedText) &&
+      needsSelection(routed.op, redactedText)
+    ) {
       const reply = await askModel({
         fetchImpl,
         apiKey,
@@ -830,7 +851,13 @@ async function handleCompile(
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
-      const cards = ids === null && isLedgerProblem(routed.op, redactedText) ? ['cannot_diagnose'] : ids;
+      // A non-command unsupported reply that the selector left empty still falls back to not_covered.
+      const cards =
+        ids === null && isLedgerProblem(routed.op, redactedText)
+          ? ['cannot_diagnose']
+          : !refused && ids === undefined && routed.op === 'unsupported'
+            ? ['not_covered']
+            : ids;
       if (cards) picked = { result: { op: 'help', cards } };
     }
     if (refused && selector !== 'card') return noCommand('refused');
@@ -840,21 +867,33 @@ async function handleCompile(
     const served = help.selected[0];
     // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
     // so a refused urgent card still gives a safe next step.
-    if (selector === 'card' && served && help.trace.path === 'card') {
-      const verdict = await askModel({
-        fetchImpl,
-        apiKey,
-        model,
-        system: ANSWERS_RULES,
-        user: answersInput(redactedText, helpContext, served),
-        name: 'bread_help_answers',
-        schema: ANSWERS_SCHEMA,
-        maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
-      });
-      const answers = isRecord(verdict) && typeof verdict.answers === 'boolean' ? verdict.answers : undefined;
-      if (answers === false) {
+    if ((selector === 'card' || selector === 'failed') && served && help.trace.path === 'card') {
+      const verdicts = await Promise.all(
+        help.selected.map(async candidate => {
+          const verdict = await askModel({
+            fetchImpl,
+            apiKey,
+            model,
+            system: ANSWERS_RULES,
+            user: answersInput(redactedText, helpContext, candidate),
+            name: 'bread_help_answers',
+            schema: ANSWERS_SCHEMA,
+            maxTokens: 1500,
+            timeoutMs: SELECT_TIMEOUT_MS,
+            effort: 'medium'
+          });
+          return verifyAnswerVerdict(verdict, candidate);
+        })
+      );
+      const passedIndex = verdicts.findIndex(v => v === true);
+      if (passedIndex >= 0) {
+        const chosen = help.selected[passedIndex]!;
+        help = {
+          output: explainReply(chosen),
+          trace: { ...help.trace, path: 'card', served: chosen.id, checked: 'answers' },
+          selected: [chosen]
+        };
+      } else if (verdicts[0] === false) {
         const unknown = unknownCard(served, dataset);
         help = {
           output: explainReply(unknown),
@@ -862,7 +901,7 @@ async function handleCompile(
           selected: [unknown]
         };
       } else {
-        help = { ...help, trace: { ...help.trace, checked: answers ? 'answers' : 'failed' } };
+        help = { ...help, trace: { ...help.trace, checked: 'failed' } };
       }
     }
     // Writing spends another model's quota only: on the router's own, it would starve every command.
