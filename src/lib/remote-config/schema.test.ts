@@ -1,6 +1,11 @@
 import { keccak256, toBytes } from 'viem';
 
-import { EARN_VAULT_PROTOCOLS, parseBridgeConfig, SUPPORTED_EVM_CHAIN_IDS } from './schema';
+import {
+  EARN_VAULT_PROTOCOLS,
+  MAX_HARD_UPDATE_BREAKPOINTS,
+  parseBridgeConfig,
+  SUPPORTED_EVM_CHAIN_IDS
+} from './schema';
 import testnet from './testing/testnet.json';
 
 describe('EARN_VAULT_PROTOCOLS', () => {
@@ -1448,5 +1453,40 @@ describe('geo place rules', () => {
 
   it('omits the section when the document names none', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.geo).toBeUndefined();
+  });
+});
+
+describe('updates.hardBreakpoints', () => {
+  it('omits updates when absent or when hardBreakpoints is omitted', () => {
+    expect(parseBridgeConfig(doc(), 'testnet')?.updates).toBeUndefined();
+    expect(parseBridgeConfig(doc({ updates: {} }), 'testnet')?.updates).toBeUndefined();
+  });
+
+  it('accepts an empty hardBreakpoints list and deduplicates repeated entries', () => {
+    expect(parseBridgeConfig(doc({ updates: { hardBreakpoints: [] } }), 'testnet')?.updates).toEqual({
+      hardBreakpoints: []
+    });
+    expect(
+      parseBridgeConfig(doc({ updates: { hardBreakpoints: ['1.18.0', '1.19.2', '1.18.0'] } }), 'testnet')?.updates
+    ).toEqual({
+      hardBreakpoints: ['1.18.0', '1.19.2']
+    });
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a non-object updates section', '1.18.0'],
+    ['an array updates section', ['1.18.0']],
+    ['a non-array hardBreakpoints field', { hardBreakpoints: '1.18.0' }],
+    ['a non-string entry in hardBreakpoints', { hardBreakpoints: [123] }],
+    ['an invalid semver entry', { hardBreakpoints: ['not-a-version'] }],
+    ['a prerelease semver entry', { hardBreakpoints: ['1.18.0-rc.1'] }],
+    ['a v-prefixed version entry', { hardBreakpoints: ['v1.18.0'] }],
+    ['a leading-zero version entry', { hardBreakpoints: ['01.18.0'] }],
+    [
+      'more entries than MAX_HARD_UPDATE_BREAKPOINTS allows',
+      { hardBreakpoints: Array.from({ length: MAX_HARD_UPDATE_BREAKPOINTS + 1 }, (_, i) => `1.0.${i}`) }
+    ]
+  ])('rejects %s', (_label, updates) => {
+    expect(parseBridgeConfig(doc({ updates }), 'testnet')).toBeNull();
   });
 });
