@@ -8,7 +8,9 @@ import { resolve } from 'node:path';
 import YAML from 'yaml';
 
 const workflow = readFileSync(resolve(__dirname, '../.github/workflows/pr-compile-surfaces.yml'), 'utf8');
-const compileWorkflow = YAML.parseDocument(workflow);
+const compileWorkflow: {
+  jobs?: Record<string, { steps?: { id?: string; with?: Record<string, unknown> }[] }>;
+} = YAML.parse(workflow);
 
 it('builds a linked SDK once on Linux and binds each compile job to the same artifact', () => {
   expect(workflow).toMatch(/  prepare-linked-sdk:\n[\s\S]+?runs-on: ubuntu-latest/);
@@ -18,32 +20,32 @@ it('builds a linked SDK once on Linux and binds each compile job to the same art
 });
 
 it('publishes the packed SDK and retains it for partial workflow reruns', () => {
-  expect(compileWorkflow.getIn(['jobs', 'prepare-linked-sdk', 'outputs', 'artifact-id'])).toBe(
+  expect(compileWorkflow).toHaveProperty(
+    ['jobs', 'prepare-linked-sdk', 'outputs', 'artifact-id'],
     '${{ steps.upload.outputs.artifact-id }}'
   );
-  const steps = compileWorkflow.getIn(['jobs', 'prepare-linked-sdk', 'steps']);
-  if (!YAML.isSeq(steps)) throw new Error('Missing portable SDK producer steps');
-  expect(steps.toJSON()).toEqual(
+  const steps = compileWorkflow.jobs?.['prepare-linked-sdk']?.steps;
+  expect(steps).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         run: expect.stringContaining('compile-surfaces-portable-sdk.cjs pack "$RUNNER_TEMP/portable-sdk"')
       })
     ])
   );
-  const upload = steps.items.find(step => YAML.isMap(step) && step.get('id') === 'upload');
-  if (!YAML.isMap(upload)) throw new Error('Missing portable SDK upload');
-  expect(upload.get('uses')).toMatch(/^actions\/upload-artifact@/);
-  expect(upload.getIn(['with', 'path'])).toBe('${{ runner.temp }}/portable-sdk');
-  expect(upload.getIn(['with', 'retention-days'])).toBeGreaterThanOrEqual(30);
+  const upload = steps?.find(step => step.id === 'upload');
+  expect(upload).toMatchObject({
+    uses: expect.stringMatching(/^actions\/upload-artifact@/),
+    with: { path: '${{ runner.temp }}/portable-sdk' }
+  });
+  expect(upload?.with?.['retention-days']).toBeGreaterThanOrEqual(30);
 });
 
 it('extracts the exact-ID SDK artifact into the manifest directory', () => {
-  const action = YAML.parseDocument(
+  const action: unknown = YAML.parse(
     readFileSync(resolve(__dirname, '../.github/actions/restore-linked-web-sdk/action.yml'), 'utf8')
   );
-  const steps = action.getIn(['runs', 'steps']);
-  if (!YAML.isSeq(steps)) throw new Error('Missing portable SDK restore steps');
-  expect(steps.toJSON()).toEqual(
+  expect(action).toHaveProperty(
+    ['runs', 'steps'],
     expect.arrayContaining([
       expect.objectContaining({
         uses: expect.stringMatching(/^actions\/download-artifact@/),
