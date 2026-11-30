@@ -361,7 +361,7 @@ const epochState = {
   quote: null,
   error: null,
   compactWatchClosed: false,
-  quoteEVMToMiden: jest.fn(),
+  quoteEVMToMiden: jest.fn().mockResolvedValue(undefined),
   executeEVMToMiden: jest.fn(),
   poll: jest.fn(),
   reset: jest.fn()
@@ -1471,7 +1471,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     await reachFastReview();
 
     expect(await screen.findByTestId('review-amount')).toHaveTextContent(/^10\.66$/);
-    expect(idleEpoch.quoteEVMToMiden()).toBeUndefined();
+    await expect(idleEpoch.quoteEVMToMiden()).resolves.toBeUndefined();
   });
 
   it('shows The Compact as the Fast-route approval spender and deposit target', async () => {
@@ -2223,10 +2223,10 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     }
   });
 
-  it('starts every case from an idle epoch store', () => {
+  it('starts every case from an idle epoch store', async () => {
     expect(epochState).toMatchObject({ status: 'idle', flow: null, quote: null });
     expect(epochState.quoteEVMToMiden).toBe(idleEpoch.quoteEVMToMiden);
-    expect(epochState.quoteEVMToMiden()).toBeUndefined();
+    await expect(epochState.quoteEVMToMiden()).resolves.toBeUndefined();
   });
 
   it('wires fundFlow step transitions, blocked actions, retries, and closes through runtime routes', async () => {
