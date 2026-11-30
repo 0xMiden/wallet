@@ -48,7 +48,7 @@ const GROUPS = [
   'privacy_overview privacy_check who_sees_payment validators delegated_proving swap_bridge_privacy',
   'bridge_what bridge_in bridge_out bridge_routes_limits connect_outside_wallet bridge_stuck bridge_deposit_locked swap_how swap_not_filled earn_what earn_problem',
   'miden_what miden_proofs accounts_addresses public_private_accounts finality_blocking mainnet_testnet',
-  'bread_overview assistant_sees apps_connect platforms invite_code support_contact'
+  'bread_overview assistant_sees assistant_what assistant_limits assistant_privacy apps_connect platforms invite_code support_contact'
 ].map(group => group.split(' '));
 
 const ids = (bad: (item: HelpCase) => boolean) => cases.filter(bad).map(item => item.id);
