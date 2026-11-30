@@ -5,10 +5,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import YAML from 'yaml';
 
 /**
  * A workflow_dispatch on a pull request's branch builds against the web-sdk and Guardian PRs that pull
- * request links, but only in a job that runs both inject actions before it installs, web-sdk first as in
+ * request links, but only when both linked packages are prepared before it installs, web-sdk first as in
  * pr.yml. A job without them installs the published packages and goes green on code the pull request
  * does not use, so every job that installs the wallet's dependencies in a workflow a push or a dispatch
  * can start is checked here. Workflows are read as text in the plain shape every one of them uses; any
@@ -16,6 +17,8 @@ import { join, resolve } from 'node:path';
  */
 const workflowsDir = resolve(__dirname, '../../../.github/workflows');
 const WEB_SDK = './.github/actions/inject-linked-web-sdk-pr';
+const COMPILE_SURFACES = 'pr-compile-surfaces.yml';
+const PORTABLE_WEB_SDK = './.github/actions/restore-linked-web-sdk';
 const GUARDIAN = './.github/actions/inject-linked-guardian-pr';
 const GUARDED_EVENTS = ['push', 'workflow_dispatch'];
 const NOT_INJECTED =
@@ -123,10 +126,10 @@ const installs = (step: Step): boolean =>
 const guarded = (file: string, text: string): boolean => triggers(file, text).some(e => GUARDED_EVENTS.includes(e));
 
 /** Why a job breaks the rule, or undefined when it installs nothing or injects both, web-sdk first, before. */
-const violation = (job: Job): string | undefined => {
+const violation = (job: Job, webSdkAction = WEB_SDK): string | undefined => {
   const install = job.steps.findIndex(installs);
   if (install === -1) return undefined;
-  const webSdk = job.steps.findIndex(step => usesOf(step) === WEB_SDK);
+  const webSdk = job.steps.findIndex(step => usesOf(step) === webSdkAction);
   const guardian = job.steps.findIndex(step => usesOf(step) === GUARDIAN);
   const at = `installs at line ${job.steps[install]!.line}`;
   if (webSdk === -1 || webSdk > install) return `${at} without injecting the linked web-sdk PR first`;
@@ -415,7 +418,7 @@ const workflowViolations = (file: string, text: string): string[] =>
   guarded(file, text) && !immutableStoreWorkflow(file, text) && !technicalScreenshotWorkflow(file, text)
     ? jobs(file, text).flatMap(job => {
         if (linkedRuntimeExemptJobs.has(`${file} ${job.id}`)) return [];
-        const why = violation(job);
+        const why = violation(job, file === COMPILE_SURFACES ? PORTABLE_WEB_SDK : WEB_SDK);
         return why === undefined ? [] : [`${file} ${job.id}: ${why}`];
       })
     : [];
@@ -597,15 +600,25 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     ).toBe("github.event_name != 'workflow_dispatch' || inputs.suite == 'all'");
 
     const fixedDispatchBudgets = [
-      ['pr-compile-surfaces.yml', 'android', '60'],
-      ['pr-compile-surfaces.yml', 'desktop', '60'],
-      ['pr-compile-surfaces.yml', 'ios', '120'],
+      [COMPILE_SURFACES, 'prepare-linked-sdk', '90'],
+      [COMPILE_SURFACES, 'android', '60'],
+      [COMPILE_SURFACES, 'desktop', '60'],
+      [COMPILE_SURFACES, 'ios', '120'],
       ['pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e', '120']
     ] as const;
     for (const [file, id, budget] of fixedDispatchBudgets) {
       const job = jobOf(file, id);
       expect(triggers(file, source(file))).toEqual(['pull_request', 'workflow_dispatch']);
-      expect(job.keys['if']).toBe("github.event_name != 'pull_request'");
+      if (file === COMPILE_SURFACES) {
+        const condition =
+          id === 'prepare-linked-sdk'
+            ? "github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && github.ref_name != 'next'"
+            : "!cancelled() && github.event_name != 'pull_request' " +
+              "&& (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')";
+        expect(YAML.parse(source(file)).jobs[id].if).toBe(condition);
+      } else {
+        expect(job.keys['if']).toBe("github.event_name != 'pull_request'");
+      }
       expect(job.keys['timeout-minutes']).toBe(budget);
     }
     expect(
