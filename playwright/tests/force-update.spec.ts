@@ -125,6 +125,18 @@ test('allows onboarding when currentVersion meets every hard breakpoint', async 
   const page = await extensionContext.newPage();
   await page.goto(`chrome-extension://${extensionId}/fullpage.html`, { waitUntil: 'domcontentloaded' });
 
+  const serviceWorker = extensionContext.serviceWorkers()[0] ?? (await extensionContext.waitForEvent('serviceworker'));
+  await expect
+    .poll(async () => {
+      return serviceWorker.evaluate(async () => {
+        const items = await chrome.storage.local.get(['bridge_config_v1:testnet', 'bridge_config_derived_v2:testnet']);
+        const cache = items['bridge_config_v1:testnet'] as { body?: { version?: unknown } } | undefined;
+        const derived = items['bridge_config_derived_v2:testnet'] as { version?: unknown } | undefined;
+        return cache?.body?.version === 10000 && derived?.version === 10000;
+      });
+    })
+    .toBe(true);
+
   await expect(page.getByTestId('onboarding-welcome')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('force-update-gate')).toHaveCount(0);
 });

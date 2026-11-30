@@ -4,9 +4,11 @@ import {
   CHROME_UPDATE_AVAILABLE_MESSAGE,
   CHROME_UPDATE_STORAGE_KEY,
   ChromeUpdateAdapter,
-  isChromeNormalInstall,
+  isChromeUpdateAvailableMessage,
   persistChromeUpdate,
-  registerChromeUpdateListener
+  registerChromeUpdateListener,
+  requestChromeUpdateCheck,
+  subscribeChromeUpdateEvents
 } from './chrome';
 import type { UpdateAvailability } from './types';
 
@@ -245,19 +247,79 @@ describe('ChromeUpdateAdapter', () => {
     browserApi.runtime.getManifest = originalGetManifest;
   });
 
-  it('checks normal Web Store install status safely across install types and failures', async () => {
+  it('requests a Chrome update check only on normal installs and swallows failures', async () => {
     const deps = makeDependencies();
-    await expect(isChromeNormalInstall(deps)).resolves.toBe(true);
+    await requestChromeUpdateCheck(deps);
+    expect(deps.runtime.requestUpdateCheck).toHaveBeenCalledTimes(1);
 
     deps.management.getSelf.mockResolvedValueOnce({ installType: 'development' });
-    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+    await requestChromeUpdateCheck(deps);
+    expect(deps.runtime.requestUpdateCheck).toHaveBeenCalledTimes(1);
 
     deps.management.getSelf.mockResolvedValueOnce({ installType: 'sideload' });
-    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+    await requestChromeUpdateCheck(deps);
+    expect(deps.runtime.requestUpdateCheck).toHaveBeenCalledTimes(1);
 
     deps.management.getSelf.mockRejectedValueOnce(new Error('management unavailable'));
-    await expect(isChromeNormalInstall(deps)).resolves.toBe(false);
+    await requestChromeUpdateCheck(deps);
+    expect(deps.runtime.requestUpdateCheck).toHaveBeenCalledTimes(1);
 
-    await expect(isChromeNormalInstall({ management: undefined })).resolves.toBe(false);
+    deps.runtime.requestUpdateCheck.mockRejectedValueOnce(new Error('throttled'));
+    await expect(requestChromeUpdateCheck(deps)).resolves.toBeUndefined();
+
+    await expect(
+      requestChromeUpdateCheck({ runtime: { requestUpdateCheck: undefined } as any, management: undefined })
+    ).resolves.toBeUndefined();
+  });
+
+  it('matches only authoritative Chrome update messages and routes event/storage subscriptions', () => {
+    expect(isChromeUpdateAvailableMessage({ type: CHROME_UPDATE_AVAILABLE_MESSAGE })).toBe(true);
+    expect(isChromeUpdateAvailableMessage({ type: 'OTHER' })).toBe(false);
+    expect(isChromeUpdateAvailableMessage(null)).toBe(false);
+    expect(isChromeUpdateAvailableMessage('text')).toBe(false);
+
+    const browserApi = browser as any;
+    const originalOnMessage = browserApi.runtime.onMessage;
+    const originalOnChanged = browserApi.storage.onChanged;
+    const msgListeners = new Set<(message: unknown) => void>();
+    const storageListeners = new Set<(changes: Record<string, unknown>, areaName: string) => void>();
+
+    browserApi.runtime.onMessage = {
+      addListener: jest.fn((listener: (message: unknown) => void) => msgListeners.add(listener)),
+      removeListener: jest.fn((listener: (message: unknown) => void) => msgListeners.delete(listener))
+    };
+    browserApi.storage.onChanged = {
+      addListener: jest.fn((listener: (changes: Record<string, unknown>, areaName: string) => void) =>
+        storageListeners.add(listener)
+      ),
+      removeListener: jest.fn((listener: (changes: Record<string, unknown>, areaName: string) => void) =>
+        storageListeners.delete(listener)
+      )
+    };
+
+    try {
+      const onUpdate = jest.fn();
+      const unsubscribeMsgOnly = subscribeChromeUpdateEvents(onUpdate);
+      expect(browserApi.storage.onChanged.addListener).not.toHaveBeenCalled();
+
+      msgListeners.forEach(listener => listener({ type: 'OTHER' }));
+      msgListeners.forEach(listener => listener({ type: CHROME_UPDATE_AVAILABLE_MESSAGE }));
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      unsubscribeMsgOnly();
+      expect(msgListeners.size).toBe(0);
+
+      const unsubscribeBoth = subscribeChromeUpdateEvents(onUpdate, { includeStorageChanges: true });
+      storageListeners.forEach(listener => listener({ [CHROME_UPDATE_STORAGE_KEY]: {} }, 'sync'));
+      storageListeners.forEach(listener => listener({ other_key: {} }, 'local'));
+      storageListeners.forEach(listener => listener({ [CHROME_UPDATE_STORAGE_KEY]: {} }, 'local'));
+      expect(onUpdate).toHaveBeenCalledTimes(2);
+
+      unsubscribeBoth();
+      expect(msgListeners.size).toBe(0);
+      expect(storageListeners.size).toBe(0);
+    } finally {
+      browserApi.runtime.onMessage = originalOnMessage;
+      browserApi.storage.onChanged = originalOnChanged;
+    }
   });
 });

@@ -74,9 +74,11 @@ jest.mock('webextension-polyfill', () => ({
   }
 }));
 
-const HookHarness: React.FC<{ enabled: boolean }> = ({ enabled }) => {
+const HookHarness: React.FC<{ enabled: boolean; onRender?: (label: string) => void }> = ({ enabled, onRender }) => {
   const action = useForceUpdateAction(enabled);
-  return <span data-testid="hook-action">{action ? `${action.platform}:${action.labelKey}` : 'none'}</span>;
+  const label = action ? `${action.platform}:${action.labelKey}` : 'none';
+  onRender?.(label);
+  return <span data-testid="hook-action">{label}</span>;
 };
 
 describe('resolveForceUpdateAction', () => {
@@ -145,13 +147,49 @@ describe('resolveForceUpdateAction', () => {
   });
 
   it('returns null on non-Chrome extensions and desktop/web', async () => {
+    storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
     mockIsExtension.mockReturnValue(true);
     process.env.TARGET_BROWSER = 'firefox';
     await expect(resolveForceUpdateAction()).resolves.toBeNull();
+    expect(mockGetSelf).not.toHaveBeenCalled();
+    expect(mockReload).not.toHaveBeenCalled();
 
     mockIsExtension.mockReturnValue(false);
     process.env.TARGET_BROWSER = undefined;
     await expect(resolveForceUpdateAction()).resolves.toBeNull();
+    expect(mockGetSelf).not.toHaveBeenCalled();
+    expect(mockReload).not.toHaveBeenCalled();
+  });
+
+  it('resolves Android, iOS, and E2E actions synchronously on the first committed enabled render', () => {
+    const rendered: string[] = [];
+
+    mockIsAndroid.mockReturnValue(true);
+    const androidView = render(<HookHarness enabled={false} onRender={label => rendered.push(label)} />);
+    rendered.length = 0;
+    androidView.rerender(<HookHarness enabled={true} onRender={label => rendered.push(label)} />);
+    expect(rendered).toEqual(['android:forceUpdateActionAndroid']);
+    androidView.unmount();
+
+    mockIsAndroid.mockReturnValue(false);
+    mockIsIOS.mockReturnValue(true);
+    const iosView = render(<HookHarness enabled={false} onRender={label => rendered.push(label)} />);
+    rendered.length = 0;
+    iosView.rerender(<HookHarness enabled={true} onRender={label => rendered.push(label)} />);
+    expect(rendered).toEqual(['ios:updateNotificationActionIos']);
+    iosView.unmount();
+
+    mockIsIOS.mockReturnValue(false);
+    process.env.MIDEN_E2E_TEST = 'true';
+    window.__MIDEN_E2E_UPDATE__ = {
+      platform: 'chrome',
+      currentVersion: '1.15.0',
+      availableVersion: '1.19.0'
+    };
+    const e2eView = render(<HookHarness enabled={false} onRender={label => rendered.push(label)} />);
+    rendered.length = 0;
+    e2eView.rerender(<HookHarness enabled={true} onRender={label => rendered.push(label)} />);
+    expect(rendered).toEqual(['chrome:updateNotificationActionChrome']);
   });
 
   it('uses E2E action injection when MIDEN_E2E_TEST is true', async () => {

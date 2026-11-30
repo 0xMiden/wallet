@@ -5,7 +5,6 @@ import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-a
 import { fetchBoundedJson, type JsonFetch, readTimestampedEntry } from 'lib/remote-json';
 
 import { UpdateController } from './controller';
-import { CHROME_UPDATE_AVAILABLE_MESSAGE } from './events';
 import { getE2EUpdateInjection } from './guards';
 import { parseUpdateManifest } from './manifest';
 import { UpdateDismissalStore } from './storage';
@@ -203,18 +202,8 @@ export async function subscribeToRuntimeUpdates(listener: (reason: UpdateRefresh
 
   if (isExtension() && process.env.TARGET_BROWSER === 'chrome') {
     try {
-      const browser = await import('webextension-polyfill').then(module => module.default);
-      const onMessage = (message: unknown) => {
-        if (
-          typeof message === 'object' &&
-          message !== null &&
-          (message as { type?: unknown }).type === CHROME_UPDATE_AVAILABLE_MESSAGE
-        ) {
-          listener('platform');
-        }
-      };
-      browser.runtime.onMessage.addListener(onMessage);
-      cleanups.push(() => browser.runtime.onMessage.removeListener(onMessage));
+      const { subscribeChromeUpdateEvents } = await import('./chrome');
+      cleanups.push(subscribeChromeUpdateEvents(() => listener('platform')));
     } catch {
       // A closed extension surface needs no notification listener.
     }

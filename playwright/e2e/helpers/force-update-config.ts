@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { type BridgeConfigDocument, FakeBridgeConfig } from './fake-bridge-config';
+import type { TestStepRunner } from '../harness/test-step';
+import type { ScreenshotCapable } from '../harness/types';
 
 const PACKAGE_VERSION = (
   JSON.parse(readFileSync(resolve(__dirname, '../../../package.json'), 'utf8')) as { version: string }
@@ -16,19 +18,11 @@ export const BRIDGE_CONFIG_STORAGE_KEYS = [
   'bridge_config_floor_v1'
 ] as const;
 
-export interface MobileForceUpdateTarget {
+export interface MobileForceUpdateTarget extends ScreenshotCapable {
   evalJs<T = unknown>(js: string): Promise<T>;
   locatorText(selector: string): Promise<string | null>;
   click(selector: string): Promise<void>;
   waitFor(selector: string, opts?: { timeoutMs?: number }): Promise<void>;
-}
-
-export interface MobileForceUpdateSteps {
-  step<T>(
-    name: string,
-    fn: () => Promise<T>,
-    opts?: { screenshotWallets?: Array<{ target: MobileForceUpdateTarget; label: string }> }
-  ): Promise<T>;
 }
 
 /**
@@ -104,6 +98,57 @@ export async function clearBridgeStorageAndReload(
   throw new Error('Timed out waiting for mobile wallet WebView reload');
 }
 
+async function waitForMobileBridgeConfigVersion(
+  wallet: MobileForceUpdateTarget,
+  expectedVersion: number
+): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let attempt = 0;
+  while (Date.now() < deadline) {
+    const token = ++attempt;
+    await wallet.evalJs(`
+      window.__FORCE_UPDATE_CONFIG_VERSION_OK__ = false;
+      window.__FORCE_UPDATE_CONFIG_PROBE_DONE__ = 0;
+      var prefs = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences;
+      if (!prefs || typeof prefs.get !== 'function') {
+        window.__FORCE_UPDATE_CONFIG_PROBE_DONE__ = ${token};
+        return null;
+      }
+      Promise.all([
+        prefs.get({ key: 'bridge_config_v1:testnet' }),
+        prefs.get({ key: 'bridge_config_derived_v2:testnet' })
+      ])
+        .then(function (results) {
+          var cacheRaw = results[0] && results[0].value;
+          var derivedRaw = results[1] && results[1].value;
+          if (!cacheRaw || !derivedRaw) return;
+          var cache = JSON.parse(cacheRaw);
+          var derived = JSON.parse(derivedRaw);
+          window.__FORCE_UPDATE_CONFIG_VERSION_OK__ =
+            Boolean(cache && cache.body && cache.body.version === ${expectedVersion}) &&
+            Boolean(derived && derived.version === ${expectedVersion});
+        })
+        .catch(function () {
+          window.__FORCE_UPDATE_CONFIG_VERSION_OK__ = false;
+        })
+        .finally(function () {
+          window.__FORCE_UPDATE_CONFIG_PROBE_DONE__ = ${token};
+        });
+      return null;
+    `);
+    const probeExpr = `return window.__FORCE_UPDATE_CONFIG_PROBE_DONE__ === ${token} ? (window.__FORCE_UPDATE_CONFIG_VERSION_OK__ === true ? "ok" : "retry") : "pending";`;
+    const probeDeadline = Date.now() + 5_000;
+    while (Date.now() < probeDeadline) {
+      const status = await wallet.evalJs<'ok' | 'retry' | 'pending'>(probeExpr).catch(() => 'pending' as const);
+      if (status === 'ok') return;
+      if (status === 'retry') break;
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 100));
+    }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 200));
+  }
+  throw new Error(`Timed out waiting for Capacitor Preferences to store bridge config v${expectedVersion}`);
+}
+
 /**
  * Shared mobile force-update verification sequence run on both headless Android
  * emulator and headless iOS simulator WebViews.
@@ -111,7 +156,7 @@ export async function clearBridgeStorageAndReload(
 export async function verifyMobileForceUpdateFlow(
   bridgeServer: FakeBridgeConfig,
   walletA: MobileForceUpdateTarget,
-  steps: MobileForceUpdateSteps,
+  steps: TestStepRunner,
   options: { platform: 'android' | 'ios'; actionLabel: string }
 ): Promise<void> {
   bridgeServer.setDocument(forceUpdateDocument(9999, ['99.0.0']));
@@ -145,7 +190,10 @@ export async function verifyMobileForceUpdateFlow(
     { screenshotWallets: [{ target: walletA, label: 'A' }] }
   );
 
-  // Persist E2E injection across reload without clearing Preferences so startup also proves persisted-cache gating.
+  // Confirm v9999 is persisted, then remove the remote document so only cached Preferences can block startup.
+  await waitForMobileBridgeConfigVersion(walletA, 9999);
+  bridgeServer.removeDocument('testnet');
+
   const injected = {
     platform: options.platform,
     currentVersion: FORCE_UPDATE_CURRENT_VERSION,
@@ -173,9 +221,11 @@ export async function verifyMobileForceUpdateFlow(
   await walletA.click('[data-testid="force-update-action"]');
 
   await expect
-    .poll(() => walletA.evalJs<Array<{ platform: string; forced?: boolean }>>('return window.__FORCE_UPDATE_ACTIONS__ || [];'), {
-      timeout: 15_000
-    })
+    .poll(
+      () =>
+        walletA.evalJs<Array<{ platform: string; forced?: boolean }>>('return window.__FORCE_UPDATE_ACTIONS__ || [];'),
+      { timeout: 15_000 }
+    )
     .toEqual([{ platform: options.platform, forced: true }]);
 
   await walletA.evalJs(`
@@ -185,6 +235,7 @@ export async function verifyMobileForceUpdateFlow(
   `);
   bridgeServer.setDocument(forceUpdateDocument(10000, [FORCE_UPDATE_CURRENT_VERSION]));
   await clearBridgeStorageAndReload(walletA, { clearBridgeStorage: true });
+  await waitForMobileBridgeConfigVersion(walletA, 10000);
 
   await walletA.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 30_000 });
   expect(

@@ -321,6 +321,60 @@ describe('ForceUpdateGate', () => {
     expect(mockOpenPlayStore).toHaveBeenCalledTimes(3);
   });
 
+  it('preserves settled gate state across unhydrated network-switch frames and clears failure when Chrome action clears', async () => {
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.18.0'], true));
+    const view = render(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
+
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(undefined, false));
+    view.rerender(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('force-update-gate')).not.toBeInTheDocument();
+
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
+    mockGetCurrentWalletVersion.mockReturnValue('1.18.0');
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
+    mockReload.mockImplementationOnce(() => {
+      throw new Error('reload blocked');
+    });
+
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.19.0'], true));
+    view.rerender(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    expect(screen.queryByTestId('wallet-shell')).not.toBeInTheDocument();
+    const reloadButton = await screen.findByRole('button', { name: 'updateNotificationActionChrome' });
+
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(undefined, false));
+    view.rerender(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    expect(screen.getByTestId('force-update-gate')).toHaveAttribute('data-required-version', '1.19.0');
+
+    fireEvent.click(reloadButton);
+    expect(await screen.findByText('Visible updateNotificationActionFailed')).toBeInTheDocument();
+
+    delete chromeStorage[CHROME_UPDATE_STORAGE_KEY];
+    await act(async () => {
+      chromeStorageListeners.forEach(listener => listener({ [CHROME_UPDATE_STORAGE_KEY]: {} }, 'local'));
+    });
+    await waitFor(() => expect(screen.queryByTestId('force-update-action')).not.toBeInTheDocument());
+    expect(screen.queryByText('Visible updateNotificationActionFailed')).not.toBeInTheDocument();
+  });
+
   it('shows manual update instructions without an action button on desktop/web', () => {
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.19.0']));
 

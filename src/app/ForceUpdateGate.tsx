@@ -1,4 +1,4 @@
-import React, { FC, PropsWithChildren, useEffect } from 'react';
+import React, { FC, PropsWithChildren, useEffect, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -10,7 +10,11 @@ import {
   isChromeForceUpdatePlatform,
   useForceUpdateAction
 } from 'lib/update/force-update-action';
-import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
+import {
+  evaluateHardUpdateBreakpoint,
+  getCurrentWalletVersion,
+  type HardUpdateRequirement
+} from 'lib/update/hard-breakpoint';
 import { useUpdateActionState } from 'lib/update/use-update-action-state';
 
 export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
@@ -19,15 +23,32 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
   const hydrated = snapshot.hydrated !== false;
 
   const resolvedVersion = getCurrentWalletVersion();
-  const requirement = hydrated
+  const liveRequirement = hydrated
     ? evaluateHardUpdateBreakpoint(resolvedVersion, snapshot.config?.updates?.hardBreakpoints)
     : null;
+  const [settledGate, setSettledGate] = useState<HardUpdateRequirement | null | undefined>(() =>
+    hydrated ? liveRequirement : undefined
+  );
+
+  const liveCurrentVersion = liveRequirement?.currentVersion ?? null;
+  const liveRequiredVersion = liveRequirement?.requiredVersion ?? null;
+
+  useEffect(() => {
+    if (!hydrated) return;
+    setSettledGate(
+      liveCurrentVersion !== null && liveRequiredVersion !== null
+        ? { currentVersion: liveCurrentVersion, requiredVersion: liveRequiredVersion }
+        : null
+    );
+  }, [hydrated, liveCurrentVersion, liveRequiredVersion]);
+
+  const requirement = hydrated ? liveRequirement : (settledGate ?? null);
   const blocked = requirement !== null;
   const resolvedAction = useForceUpdateAction(blocked);
   const shouldHintChrome = blocked && isChromeForceUpdatePlatform();
 
   const { isLoading, isFailure, buttonLabel, runAction } = useUpdateActionState({
-    active: blocked,
+    active: blocked && resolvedAction !== null,
     actionLabelKey: resolvedAction?.labelKey
   });
 
@@ -37,7 +58,7 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
     }
   }, [shouldHintChrome]);
 
-  if (!hydrated) return null;
+  if (!hydrated && settledGate === undefined) return null;
   if (!requirement) return <>{children}</>;
 
   return (

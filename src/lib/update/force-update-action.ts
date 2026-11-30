@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { isAndroid, isExtension, isIOS } from 'lib/platform';
 
-import { CHROME_UPDATE_AVAILABLE_MESSAGE } from './events';
-import { getE2EUpdateInjection, isRecord } from './guards';
+import { getE2EUpdateInjection } from './guards';
 import { getNativeUpdateAvailabilityPlugin } from './native-plugin';
 
 export type ForceUpdatePlatform = 'android' | 'ios' | 'chrome';
@@ -93,21 +92,15 @@ export async function resolveForceUpdateAction(): Promise<ForceUpdateAction | nu
 }
 
 export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null {
-  const [action, setAction] = useState<ForceUpdateAction | null>(() =>
-    enabled ? resolveSyncForceUpdateAction().action : null
-  );
+  const sync = enabled ? resolveSyncForceUpdateAction() : { handled: true, action: null };
+  const shouldResolveChrome = enabled && !sync.handled;
+  const [asyncAction, setAsyncAction] = useState<ForceUpdateAction | null>(null);
   const checkIdRef = useRef(0);
 
   useEffect(() => {
     const checkId = ++checkIdRef.current;
-    if (!enabled) {
-      setAction(null);
-      return;
-    }
-
-    const sync = resolveSyncForceUpdateAction();
-    if (sync.handled) {
-      setAction(sync.action);
+    if (!shouldResolveChrome) {
+      setAsyncAction(null);
       return;
     }
 
@@ -119,42 +112,27 @@ export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null
       void resolveForceUpdateAction()
         .then(next => {
           if (!cancelled && checkIdRef.current === runId) {
-            setAction(next);
+            setAsyncAction(next);
           }
         })
         .catch(() => {
           if (!cancelled && checkIdRef.current === runId) {
-            setAction(null);
+            setAsyncAction(null);
           }
         });
     };
 
     void (async () => {
-      const [{ default: browser }, { CHROME_UPDATE_STORAGE_KEY }] = await Promise.all([
-        import('webextension-polyfill'),
-        import('./chrome')
-      ]);
-      if (cancelled || checkIdRef.current !== checkId) return;
-
-      const onMessage = (message: unknown) => {
-        if (isRecord(message) && message.type === CHROME_UPDATE_AVAILABLE_MESSAGE) {
-          refresh();
+      try {
+        const { subscribeChromeUpdateEvents } = await import('./chrome');
+        if (cancelled || checkIdRef.current !== checkId) return;
+        removeListeners = subscribeChromeUpdateEvents(refresh, { includeStorageChanges: true });
+        refresh();
+      } catch {
+        if (!cancelled && checkIdRef.current === checkId) {
+          setAsyncAction(null);
         }
-      };
-      const onStorageChanged = (changes: Record<string, unknown>, areaName: string) => {
-        if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, CHROME_UPDATE_STORAGE_KEY)) {
-          refresh();
-        }
-      };
-
-      browser.runtime?.onMessage?.addListener?.(onMessage);
-      browser.storage?.onChanged?.addListener?.(onStorageChanged);
-      removeListeners = () => {
-        browser.runtime?.onMessage?.removeListener?.(onMessage);
-        browser.storage?.onChanged?.removeListener?.(onStorageChanged);
-      };
-
-      refresh();
+      }
     })();
 
     return () => {
@@ -162,9 +140,9 @@ export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null
       checkIdRef.current += 1;
       removeListeners?.();
     };
-  }, [enabled]);
+  }, [shouldResolveChrome]);
 
-  return action;
+  return sync.handled ? sync.action : asyncAction;
 }
 
 /**
@@ -173,15 +151,6 @@ export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null
  */
 export async function hintChromeForceUpdate(): Promise<void> {
   if (!isChromeForceUpdatePlatform()) return;
-  try {
-    const [{ default: browser }, { isChromeNormalInstall }] = await Promise.all([
-      import('webextension-polyfill'),
-      import('./chrome')
-    ]);
-    if (!(await isChromeNormalInstall())) return;
-    const runtime = browser.runtime as unknown as { requestUpdateCheck?: () => Promise<unknown> };
-    await runtime.requestUpdateCheck?.();
-  } catch {
-    // Chrome throttling or extension teardown leaves availability unchanged.
-  }
+  const { requestChromeUpdateCheck } = await import('./chrome');
+  await requestChromeUpdateCheck();
 }

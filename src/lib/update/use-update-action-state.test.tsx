@@ -21,7 +21,7 @@ const Harness: React.FC<{
   active?: boolean;
   actionLabelKey?: string;
   execute: () => Promise<void>;
-}> = ({ active = true, actionLabelKey = 'updateNotificationActionChrome', execute }) => {
+}> = ({ active = true, actionLabelKey, execute }) => {
   const { actionState, isLoading, isFailure, buttonLabel, runAction } = useUpdateActionState({
     active,
     actionLabelKey
@@ -50,7 +50,7 @@ describe('useUpdateActionState', () => {
   it('tracks idle -> loading -> idle transitions cleanly', async () => {
     let finish!: () => void;
     const execute = jest.fn(() => new Promise<void>(resolve => (finish = resolve)));
-    render(<Harness execute={execute} />);
+    render(<Harness actionLabelKey="updateNotificationActionChrome" execute={execute} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionChrome' }));
     expect(screen.getByTestId('state')).toHaveTextContent('loading');
@@ -66,7 +66,7 @@ describe('useUpdateActionState', () => {
 
   it('reports dwell-gated failure and recovers to idle after retry', async () => {
     const execute = jest.fn().mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce(undefined);
-    render(<Harness execute={execute} />);
+    render(<Harness actionLabelKey="updateNotificationActionChrome" execute={execute} />);
 
     jest.useFakeTimers();
     fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionChrome' }));
@@ -88,12 +88,12 @@ describe('useUpdateActionState', () => {
   it('resets state and ignores stale rejections when deactivated mid-flight', async () => {
     let rejectRun!: (reason?: unknown) => void;
     const execute = jest.fn(() => new Promise<void>((_resolve, reject) => (rejectRun = reject)));
-    const view = render(<Harness active={true} execute={execute} />);
+    const view = render(<Harness active={true} actionLabelKey="updateNotificationActionChrome" execute={execute} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionChrome' }));
     expect(screen.getByTestId('state')).toHaveTextContent('loading');
 
-    view.rerender(<Harness active={false} execute={execute} />);
+    view.rerender(<Harness active={false} actionLabelKey="updateNotificationActionChrome" execute={execute} />);
     expect(screen.getByTestId('state')).toHaveTextContent('idle');
 
     jest.useFakeTimers();
@@ -101,8 +101,26 @@ describe('useUpdateActionState', () => {
       rejectRun(new Error('stale rejection'));
     });
 
-    view.rerender(<Harness active={true} execute={execute} />);
+    view.rerender(<Harness active={true} actionLabelKey="updateNotificationActionChrome" execute={execute} />);
     expect(screen.getByTestId('state')).toHaveTextContent('idle');
+    act(() => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(jest.mocked(reportUserVisibleError)).not.toHaveBeenCalled();
+  });
+
+  it('resets failure state and stops error reporting when actionLabelKey becomes undefined', async () => {
+    const execute = jest.fn().mockRejectedValueOnce(new Error('failed'));
+    const view = render(<Harness active={true} actionLabelKey="updateNotificationActionChrome" execute={execute} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionChrome' }));
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('failure'));
+
+    jest.useFakeTimers();
+    view.rerender(<Harness active={true} actionLabelKey={undefined} execute={execute} />);
+    expect(screen.getByTestId('state')).toHaveTextContent('idle');
+    expect(screen.getByTestId('failure')).toHaveTextContent('false');
+
     act(() => {
       jest.advanceTimersByTime(1500);
     });

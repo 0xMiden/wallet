@@ -32,7 +32,9 @@ export function useUpdateActionState({
   const mountedRef = useRef(true);
   const runGenerationRef = useRef(0);
 
-  useUserVisibleError(active && actionState === 'failure' ? 'updateNotificationActionFailed' : null, 'inline');
+  const isActive = active && Boolean(actionLabelKey);
+
+  useUserVisibleError(isActive && actionState === 'failure' ? 'updateNotificationActionFailed' : null, 'inline');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -43,11 +45,11 @@ export function useUpdateActionState({
   }, []);
 
   useEffect(() => {
-    if (!active) {
+    if (!isActive) {
       runGenerationRef.current += 1;
       setActionState('idle');
     }
-  }, [active]);
+  }, [isActive]);
 
   const runAction = useCallback(async (execute: () => Promise<void>) => {
     const generation = ++runGenerationRef.current;
