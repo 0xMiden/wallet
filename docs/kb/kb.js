@@ -170,6 +170,8 @@
   var railSub = d.createElement('ol'),
     heroOnScreen = false,
     scrolled = false,
+    seen = new Map(),
+    seq = 0,
     hashTimer,
     active;
   // Only a reader's own scroll rewrites the hash, never the arrival jump.
@@ -194,6 +196,9 @@
     pillLabel.textContent = 'Contents';
     detach(railSub);
     d.documentElement.removeAttribute('data-part');
+    $('.progress span').style.removeProperty('--p');
+    d.title = baseTitle;
+    clearTimeout(hashTimer);
   }
   function setActive(sec) {
     if (sec === active) return;
@@ -233,6 +238,8 @@
     var io = new IntersectionObserver(
       function (es) {
         es.forEach(function (e) {
+          // Kept while the hero is current, so leaving the hero can mark the chapter already in the band.
+          seen.set(e.target, e.isIntersecting ? ++seq : 0);
           if (e.isIntersecting && !heroOnScreen) setActive(e.target);
         });
       },
@@ -278,6 +285,13 @@
       function (es) {
         heroOnScreen = es[0].isIntersecting;
         if (heroOnScreen) clearActive();
+        else {
+          var last = null;
+          seen.forEach(function (n, s) {
+            if (n && (!last || n > seen.get(last))) last = s;
+          });
+          if (last) setActive(last);
+        }
         pauseHero();
       },
       { rootMargin: '-35% 0px -60% 0px' }

@@ -344,6 +344,41 @@ describe('knowledge base page script', () => {
     expect(addr.querySelector('.addr-sample')!.textContent).toBe(plain);
     expect(addr.querySelector('[data-status]')!.textContent).toBe('Checksum matches');
   });
+  it('clears title, progress, and the pending hash when the hero returns', async () => {
+    const hero = document.querySelector('.hero')!;
+    window.dispatchEvent(new KeyboardEvent('keydown'));
+    intersect(hero, false);
+    intersect(byId('privacy'));
+    window.history.replaceState(null, '', '#top');
+    intersect(hero, true);
+    expect(document.title).toBe('How Bread works');
+    expect(document.documentElement.hasAttribute('data-part')).toBe(false);
+    expect(document.querySelector<HTMLElement>('.progress span')!.style.getPropertyValue('--p')).toBe('');
+    expect(document.querySelector('[data-pill-label]')!.textContent).toBe('Contents');
+    await tick(350);
+    expect(window.location.hash).toBe('#top');
+  });
+
+  it('activates the chapter that was in the band when the hero leaves', () => {
+    const hero = document.querySelector('.hero')!;
+    intersect(hero, true);
+    intersect(byId('notes'));
+    expect(document.querySelectorAll('[data-nav][aria-current]')).toHaveLength(0);
+    intersect(hero, false);
+    expect(document.querySelector('.rail [data-nav="notes"]')!.getAttribute('aria-current')).toBe('true');
+    expect(document.title).toBe('Notes · How Bread works');
+  });
+
+  it('ignores a chapter that left the band before the hero leaves', () => {
+    const hero = document.querySelector('.hero')!;
+    intersect(hero, true);
+    intersect(byId('notes'));
+    intersect(byId('privacy'));
+    intersect(byId('privacy'), false);
+    intersect(hero, false);
+    expect(document.querySelector('.rail [data-nav="notes"]')!.getAttribute('aria-current')).toBe('true');
+    expect(document.querySelector('.rail [data-nav="privacy"]')!.hasAttribute('aria-current')).toBe(false);
+  });
 });
 
 // The rule that starts at the first `{` at or after `from`, braces balanced.
