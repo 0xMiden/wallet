@@ -40,8 +40,8 @@ describe('knowledge base page (docs/kb)', () => {
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<svg[\s\S]*?<\/svg>/g, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&#39;|&rsquo;/g, "'")
+    .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ');
 
   it.each(KB_FILES)('publishes %s', file => {
