@@ -2405,7 +2405,7 @@ it.each([
 });
 
 it('the privacy policy states the Guardian HTTP status range and its fallback', () => {
-  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(crashReportPolicy())?.[0] ?? '';
+  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(policyText('A guardian refusal'))?.[0] ?? '';
   expect(sentence).toMatch(/\b100\b[^.]*\b599\b/);
   expect(sentence).toContain('`other`');
 });

@@ -10,6 +10,7 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { NearIntentsForm } from './NearIntentsForm';
 import { previewRefundAddress } from './preview-refund';
@@ -42,6 +43,8 @@ const mockRequestQuote = jest.fn<
 >();
 const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
 jest.mock('lib/one-click/client', () => ({
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
   requestOneClickQuote: (
     config: NearIntentsConfig,
     request: OneClickQuoteRequest,
@@ -267,11 +270,19 @@ describe('NearIntentsForm', () => {
     typeAmount('46');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('nearIntentsNoLiquidity');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'no_liquidity'
+    });
 
     mockRequestQuote.mockRejectedValue(new Error('1Click request failed (400)'));
     typeAmount('47');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'other'
+    });
   });
 
   it('shows a dry quote from the amount alone with a placeholder refund address, and keeps the button disabled', async () => {
@@ -550,6 +561,27 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-submit-error')).toBeInTheDocument();
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('reports a closed 1Click dry quote failure category', async () => {
+    const failures = [
+      ['46', new OneClickHttpError(503), 'upstream'],
+      ['47', new OneClickHttpError(429), 'http_refused'],
+      ['48', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient']
+    ] as const;
+    renderForm();
+
+    for (const [amount, error, category] of failures) {
+      mockRequestQuote.mockRejectedValue(error);
+      typeAmount(amount);
+      await flushQuote();
+
+      expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+      expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: category
+      });
+    }
   });
 
   it('reports an unavailable quote inline', async () => {
