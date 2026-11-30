@@ -11,6 +11,21 @@
   ascent-override: 90%;
 }
 @font-face {
+  font-family: Fraunces;
+  src: url(fonts/Fraunces.woff2) format('woff2');
+  font-weight: 600 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fraunces Fallback';
+  src: local('Georgia Bold'), local('Georgia-Bold'), local('Georgia');
+  font-weight: 600 800;
+  size-adjust: 90.6%;
+  ascent-override: 108%;
+  descent-override: 28.1%;
+  line-gap-override: 0%;
+}
+@font-face {
   font-family: 'Geist Mono';
   src: url(fonts/GeistMono.woff2) format('woff2');
   font-weight: 400;
@@ -46,6 +61,7 @@
   --d5: 900ms;
   --sans: Inter, 'Inter Fallback', system-ui, sans-serif;
   --mono: 'Geist Mono', ui-monospace, Menlo, monospace;
+  --display: Fraunces, 'Fraunces Fallback', Georgia, serif;
   --accent: var(--part-1);
   color-scheme: light;
 }
@@ -1900,8 +1916,8 @@ body {
   align-items: center;
 }
 .hero h1 {
-  font: 800 clamp(46px, 7vw, 88px) / 1 var(--sans);
-  letter-spacing: -0.035em;
+  font: 800 clamp(46px, 7vw, 88px) / 1 var(--display);
+  letter-spacing: -0.02em;
   margin: 8px 0 16px;
 }
 .hero .kicker {
@@ -2232,14 +2248,14 @@ body {
 }
 .plate-num {
   margin: 0;
-  font: 800 72px/0.9 var(--sans);
-  letter-spacing: -0.04em;
+  font: 800 72px/0.9 var(--display);
+  letter-spacing: -0.02em;
   color: var(--pc);
 }
 .plate-title {
   margin: 4px 0 10px;
-  font: 800 clamp(30px, 5vw, 44px) / 1.05 var(--sans);
-  letter-spacing: -0.02em;
+  font: 800 clamp(30px, 5vw, 44px) / 1.05 var(--display);
+  letter-spacing: -0.01em;
 }
 .plate-links {
   list-style: none;
@@ -2315,9 +2331,10 @@ body {
   color: var(--pc);
 }
 h2 {
-  font-weight: 800;
+  font-family: var(--display);
+  font-weight: 650;
   font-size: 32px;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.015em;
 }
 h2::after {
   background: var(--pc);

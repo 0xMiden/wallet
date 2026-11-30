@@ -30,7 +30,15 @@ const ANCHORS = [
 
 const kbPath = (file: string) => join(__dirname, '..', '..', '..', 'docs', 'kb', file);
 const readKb = (file: string) => (existsSync(kbPath(file)) ? readFileSync(kbPath(file)) : Buffer.alloc(0));
-const KB_FILES = ['index.html', 'kb.css', 'kb.js', 'fonts/Inter-latin.woff2', 'fonts/GeistMono.woff2'];
+const KB_FILES = [
+  'index.html',
+  'kb.css',
+  'kb.js',
+  'fonts/Inter-latin.woff2',
+  'fonts/GeistMono.woff2',
+  'fonts/Fraunces.woff2',
+  'fonts/OFL-Fraunces.txt'
+];
 
 describe('knowledge base page (docs/kb)', () => {
   const bytes = readKb('index.html');
