@@ -53,14 +53,14 @@ export function missStage(item, run) {
   if (run.op === 'error') return 'error';
   if (isRight(item, run)) return null;
   if (run.op !== 'explain' || !run.selector) return 'router';
-  return run.checked === 'refused' && run.picked?.some(id => item.cards.includes(id)) ? 'check' : 'selector';
+  return run.checked === 'refused' && item.cards.includes(run.checkedCard ?? run.picked?.[0]) ? 'check' : 'selector';
 }
 
 // The check is right to pass an accepted pick and to refuse any other.
 function checkRight(item, run) {
   const good =
     item.class === 'answerable' &&
-    (run.checked === 'refused' ? run.picked?.some(id => item.cards.includes(id)) : item.cards.includes(run.served));
+    item.cards.includes(run.checked === 'refused' ? (run.checkedCard ?? run.picked?.[0]) : run.served);
   return (run.checked === 'answers') === Boolean(good);
 }
 

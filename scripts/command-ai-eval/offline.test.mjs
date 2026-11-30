@@ -2229,7 +2229,8 @@ test('runs an exact two-sided McNemar test on the discordant clusters', () => {
 test('gives every wrong help reply one owner stage', () => {
   const answerable = { class: 'answerable', cards: ['usdcx'] };
   const nearMiss = { class: 'near_miss', cards: [] };
-  const viaSelector = (served, picked, checked) => helpCall(served, { selector: 'card', picked, checked });
+  const viaSelector = (served, picked, checked, extra = {}) =>
+    helpCall(served, { selector: 'card', picked, checked, ...extra });
   for (const [item, run, stage] of [
     [answerable, helpCall('usdcx'), null],
     [answerable, helpCall(null, { op: 'error' }), 'error'],
@@ -2239,6 +2240,13 @@ test('gives every wrong help reply one owner stage', () => {
     [answerable, helpCall('miden_what', { selector: 'failed' }), 'selector'],
     [answerable, viaSelector('not_covered', ['usdcx'], 'refused'), 'check'],
     [answerable, viaSelector('not_covered', ['miden_what'], 'refused'), 'selector'],
+    [answerable, viaSelector('not_covered', ['wrong_card', 'usdcx'], 'refused'), 'selector'],
+    [
+      answerable,
+      viaSelector('not_covered', ['usdcx', 'phrase_exposed'], 'refused', { checkedCard: 'phrase_exposed' }),
+      'selector'
+    ],
+    [answerable, viaSelector('not_covered', ['wrong_card', 'usdcx'], 'refused', { checkedCard: 'usdcx' }), 'check'],
     [nearMiss, viaSelector('not_covered', ['usdcx'], 'refused'), null]
   ]) {
     assert.equal(compare.missStage(item, run), stage, JSON.stringify(run));
@@ -2281,13 +2289,51 @@ test('scores each set per cluster and per call, and counts misses by stage', () 
     helpItem('s', {}, [
       helpCall('usdcx', { selector: 'failed' }),
       helpCall(null, { op: 'unsupported', selector: 'action' }),
-      helpCall(null, { op: 'set_intent', selector: 'action' })
+      helpCall(null, { op: 'set_intent', selector: 'action' }),
+      helpCall('not_covered', { selector: 'card', picked: ['wrong_card', 'usdcx'], checked: 'refused' }),
+      helpCall('not_covered', {
+        selector: 'card',
+        picked: ['usdcx', 'phrase_exposed'],
+        checked: 'refused',
+        checkedCard: 'phrase_exposed'
+      })
     ]),
     helpItem('n-action', { class: 'near_miss', cards: [] }, [helpCall('not_covered', { selector: 'action' })])
   ]);
-  assert.deepEqual(stageCases.dev.stages.answerable.selector, { right: 0, total: 2 });
-  assert.deepEqual(stageCases.dev.stages.answerable.misses, { router: 2, selector: 0, check: 0, error: 0 });
+  assert.deepEqual(stageCases.dev.stages.answerable.selector, { right: 0, total: 4 });
+  assert.deepEqual(stageCases.dev.stages.answerable.check, { right: 2, total: 2 });
+  assert.deepEqual(stageCases.dev.stages.answerable.misses, { router: 2, selector: 2, check: 0, error: 0 });
   assert.deepEqual(stageCases.dev.stages.near_miss.selector, { right: 1, total: 1 });
+});
+
+test('records the single evaluated card on refused multi-card picks in runSelection', async context => {
+  mockProviderKey(context);
+  let pick = ['usdcx', 'phrase_exposed'];
+  context.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const name = JSON.parse(String(init.body)).response_format.json_schema.name;
+    if (name === 'bread_command_intent') return completion({ result: { op: 'help', cards: ['usdcx'] } });
+    if (name === 'bread_help_select') return completion({ kind: 'card', cards: pick });
+    return completion({ answers: false });
+  });
+  const results = await evaluation.runSelection({
+    cases: [selectionCase('q-multi', { q: 'what is usdcx', cards: ['usdcx'] })],
+    runs: 1
+  });
+  assert.equal(results[0].runs[0].checkedCard, 'phrase_exposed');
+  const rates = compare.selectionRates(results);
+  assert.deepEqual(rates.dev.stages.answerable.misses, { router: 0, selector: 1, check: 0, error: 0 });
+  assert.deepEqual(rates.dev.stages.answerable.check, { right: 1, total: 1 });
+
+  const customDataset = cardData();
+  customDataset.cards.find(card => card.id === 'miden_what').urgent = true;
+  pick = ['usdcx', 'miden_what'];
+  const customService = evaluation.selectionWorker(customDataset);
+  const customResults = await evaluation.runSelection({
+    cases: [selectionCase('q-custom', { q: 'what is usdcx', cards: ['usdcx'] })],
+    runs: 1,
+    service: customService
+  });
+  assert.equal(customResults[0].runs[0].checkedCard, 'miden_what');
 });
 
 test('reports the mean, sd and pooled Wilson interval of each metric over runs', () => {

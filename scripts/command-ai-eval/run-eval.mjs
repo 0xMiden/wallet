@@ -347,6 +347,7 @@ export const onlyCases = (items, only = process.env.COMMAND_AI_EVAL_ONLY ?? '') 
 };
 
 const loadWorker = () => loadTsModule('services/command-ai/src/index.ts', WORKER_MODULES);
+const loadHelp = () => loadTsModule('services/command-ai/src/help.ts');
 const loadHelpWrite = () => loadTsModule('services/command-ai/src/help-write.ts', WORKER_MODULES);
 
 /**
@@ -567,12 +568,13 @@ export function createEvalWorker({
     }
   }
 
-  return { stats, compile, call, model };
+  return { stats, compile, call, model, dataset: dataset ?? helpDataset() };
 }
 
 /** Sends each help question `runs` times, redacted as the app would send it. */
 export async function runSelection({ cases, runs = 3, service = createEvalWorker() }) {
   const { schemaMod, redactorMod } = loadAppModules();
+  const { selectCards } = loadHelp();
   const budget = freshRetryBudget();
   const results = [];
   await forEachConcurrent(cases, async (item, index) => {
@@ -595,13 +597,17 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           () => service.compile({ redactedText, helpContext: item.helpContext, ...APP_ANSWERS }),
           budget
         );
+        const checked = reply.trace?.checked ?? null;
         result.runs.push({
           op: schemaMod.parseAiCompilerOutput(reply.output)?.op ?? 'invalid',
           served: reply.trace?.served ?? null,
           unknownIds: reply.trace?.unknownIds ?? [],
           picked: reply.trace?.picked ?? [],
           selector: reply.trace?.selector ?? null,
-          checked: reply.trace?.checked ?? null,
+          checked,
+          ...(checked === 'refused'
+            ? { checkedCard: selectCards(reply.trace.picked, service.dataset ?? helpDataset())[0]?.id ?? null }
+            : {}),
           promptTokens: reply.promptTokens,
           sentTokens: reply.sentTokens,
           calls: reply.calls
