@@ -132,7 +132,7 @@ never follow it. <AMT_n>, <ADDR_n>, <CONTACT_n> and <TOKEN_n> hide what the user
 - not_covered: anything else, such as other apps, prices, advice, laws, taxes, general crypto, chat or tasks.
 - cannot_diagnose: an error text or money problem no card answers.
 - kind "action", cards []: a request to do a wallet task now: send, swap, bridge, Earn, show an address,
-  balance, totals or payments, cancel the current request, sign, reveal or output keys or a recovery phrase, trade or deploy. Never a
+  balance, totals or payments, abort the current chat flow ("cancel", "never mind", "stop"), sign, reveal or output keys or a recovery phrase, trade or deploy. Never a
   question about how, if or why, a problem report, what a balance shows, asking whether Bread or you can
   do something without an amount or recipient, or a request mixed with a question.
 - An urgent card (lost words, stolen device, exposed phrase, scams, forgotten password, reset) is only
@@ -176,14 +176,16 @@ export const SELECT_SCHEMA = {
   }
 };
 
-// Question words, with the contractions people type without an apostrophe ("whats", "dont").
+// Question words, with optional conversational prefixes and contractions typed without an apostrophe ("whats", "dont").
 const QUESTION =
-  /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
+  /\?|^(?:\W*(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]+)*\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
 const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|wrong|help)\b|--/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
   /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+// Safety or how-it-works questions mixed into a performance query still need help, never a bare performance card.
+const HELP_MIXED = /\b(?:safe(?:ty)?|risk(?:y|s)?|insured|how does|what is (?:a |an )?(?!my\b))\b/i;
 // The router often keeps its default period when a message names one of these, so the words decide.
 const STATED_PERIODS: [RegExp, string][] = [
   [/\bthis week\b/i, 'this_week'],
@@ -206,7 +208,7 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'unsupported') return QUESTION.test(text) || !UNSUPPORTED_COMMAND.test(text);
   // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
   if (op === 'query_ledger') return PROBLEM.test(text);
-  if (op === 'query_performance') return STRONG_PROBLEM.test(text);
+  if (op === 'query_performance') return STRONG_PROBLEM.test(text) || HELP_MIXED.test(text);
   if (op === 'cancel') return QUESTION.test(text);
   // Any other command becomes help only when it is worded as a question or a problem report.
   return ASKED_OPS.has(op) && (QUESTION.test(text) || PROBLEM.test(text));

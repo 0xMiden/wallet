@@ -1040,13 +1040,38 @@ describe('card selector', () => {
 
   it.each([
     ['query_ledger', 'updated app and my balance is zero'],
+    ['query_ledger', 'restored wallet shows <AMT_1> balance'],
+    ['query_ledger', 'where my money??????'],
+    ['query_ledger', 'where did my money go, balance is way lower'],
     ['query_ledger', 'balance show -- only'],
     ['set_intent', 'how withdraw to ethereum'],
+    ['set_intent', 'ok and how do i go the other way, back to ethereum'],
     ['set_intent', 'cant withdraw from earn'],
+    ['query_performance', 'is earn safe? how much i make'],
     ['unsupported', 'what is the weather in Warsaw today?'],
     ['unsupported', 'my transaction failed with an error']
   ])('asks the selector about a question or a problem: %s %j', (op, text) => {
     expect(needsSelection(op, text)).toBe(true);
+  });
+
+  it('keeps cancel and query_performance command cases out of the selector', () => {
+    const all = commandCases as { id: string; expectedRedacted: string; expected: { op: string | string[] } }[];
+    const withOp = (target: string) =>
+      all.filter(item =>
+        Array.isArray(item.expected.op) ? item.expected.op.includes(target) : item.expected.op === target
+      );
+    const cancels = withOp('cancel').filter(item => item.id.startsWith('cancel'));
+    const cmdCancels = withOp('cancel').filter(item => item.id.startsWith('cmd_') || item.id.startsWith('cancel'));
+    expect(cancels.length).toBeGreaterThan(0);
+    expect(cmdCancels.length).toBe(5);
+    for (const item of cmdCancels) {
+      expect(needsSelection('cancel', item.expectedRedacted)).toBe(false);
+    }
+    const perfs = all.filter(item => item.expected.op === 'query_performance');
+    expect(perfs.length).toBe(27);
+    for (const item of perfs) {
+      expect(needsSelection('query_performance', item.expectedRedacted)).toBe(false);
+    }
   });
 
   it.each([
