@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import ts from 'typescript';
+
+import { selectionRates } from './compare.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -323,13 +325,13 @@ export function replyShape(generation) {
   return shape(value);
 }
 
-/** COMMAND_AI_EVAL_ONLY runs the named case ids only. */
+/** COMMAND_AI_EVAL_ONLY runs the named case ids or clusters only. */
 export const onlyCases = (items, only = process.env.COMMAND_AI_EVAL_ONLY ?? '') => {
   const ids = only
     .split(',')
     .map(id => id.trim())
     .filter(Boolean);
-  return ids.length === 0 ? items : items.filter(item => ids.includes(item.id));
+  return ids.length === 0 ? items : items.filter(item => ids.includes(item.id) || ids.includes(item.cluster));
 };
 
 const loadWorker = () => loadTsModule('services/command-ai/src/index.ts', WORKER_MODULES);
@@ -377,12 +379,14 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       data = JSON.parse(body);
     } catch {}
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
+    const cachedTokens = data?.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     seen.sentTokens = Math.max(seen.sentTokens ?? 0, sentTokens);
     (seen.calls ??= []).push({
       name: sentBody.response_format?.json_schema?.name ?? null,
       sentTokens,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
+      ...(cachedTokens > 0 ? { cachedTokens } : {}),
       ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       ...(response.ok && data?.choices?.[0]?.finish_reason === 'stop'
         ? {}
@@ -399,9 +403,16 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     }
     const limits = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith('x-ratelimit-')));
     if (Object.keys(limits).length > 0 && requested === model) stats.rateLimitHeaders = limits;
-    const usage = (stats.models[requested] ??= { calls: 0, promptTokens: 0, completionTokens: 0, headers: null });
+    const usage = (stats.models[requested] ??= {
+      calls: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      completionTokens: 0,
+      headers: null
+    });
     usage.calls += 1;
     usage.promptTokens += promptTokens;
+    usage.cachedTokens += cachedTokens;
     usage.completionTokens += data?.usage?.completion_tokens ?? 0;
     if (Object.keys(limits).length > 0) usage.headers = limits;
     stats.last[requested] = {
@@ -569,6 +580,7 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           op: schemaMod.parseAiCompilerOutput(reply.output)?.op ?? 'invalid',
           served: reply.trace?.served ?? null,
           unknownIds: reply.trace?.unknownIds ?? [],
+          picked: reply.trace?.picked ?? [],
           selector: reply.trace?.selector ?? null,
           checked: reply.trace?.checked ?? null,
           promptTokens: reply.promptTokens,
@@ -774,6 +786,42 @@ export function loadSelectionCases({ devOnly = false, holdoutPath = HOLDOUT_PATH
   }
   if (errors.length > 0) throw new Error(`Bad selection cases:\n${errors.join('\n')}`);
   return [...dev, ...holdout.map(item => ({ ...item, set: 'holdout' }))];
+}
+
+/** COMMAND_AI_EVAL_SHARD as `index/count`; a single shard is the whole suite. */
+export function shardOf(value = process.env.COMMAND_AI_EVAL_SHARD ?? '') {
+  if (value === '') return null;
+  const [index, count] = value.split('/').map(Number);
+  if (!(Number.isInteger(index) && Number.isInteger(count) && index >= 1 && index <= count)) {
+    throw new Error(`Bad shard ${value}: expected index/count, 1 <= index <= count.`);
+  }
+  return count === 1 ? null : { index, count };
+}
+
+// A cluster stays in one shard, chosen by its hash, so a shard's cases do not move when others are added.
+export const shardCases = (cases, index, count) =>
+  cases.filter(item => createHash('sha256').update(item.cluster).digest().readUInt32BE(0) % count === index - 1);
+
+/** The shard summaries of one suite run, checked to be one run of these cases, as one summary in case order. */
+export function mergeShards(summaries, cases) {
+  const count = summaries[0]?.shard?.count;
+  const indexes = summaries.map(summary => summary.shard?.index).sort((a, b) => a - b);
+  if (!(count > 1) || indexes.length !== count || indexes.some((index, at) => index !== at + 1)) {
+    throw new Error(`Expected shards 1 to ${count}, got ${indexes.join(', ')}`);
+  }
+  if (new Set(summaries.map(summary => JSON.stringify([summary.meta, summary.shard.count]))).size !== 1) {
+    throw new Error('The shards come from different code, questions, models or shard counts');
+  }
+  const byId = new Map(summaries.flatMap(summary => summary.results.map(result => [result.id, result])));
+  const missing = cases.filter(item => !byId.has(item.id));
+  if (missing.length > 0 || byId.size !== cases.length) {
+    throw new Error(`The shards lack cases: ${missing.length} of ${cases.length} missing, ${byId.size} found`);
+  }
+  return {
+    meta: summaries[0].meta,
+    rateLimitHeaders: summaries.find(summary => summary.rateLimitHeaders)?.rateLimitHeaders ?? null,
+    results: cases.map(item => byId.get(item.id))
+  };
 }
 
 const WRITING_HOLDOUT_PATH = path.join(__dirname, 'help-writing-holdout.json');
@@ -1426,6 +1474,56 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
   return { router, writer: written, checker: checked, separation: { proven, attempts }, failures };
 }
 
+const CACHE_PROBE_CALLS = 16;
+
+/**
+ * Whether the provider charges cached prompt tokens to the per-minute token bucket: a burst of identical router calls
+ * after one that fills the cache, against the drop in the bucket's remaining tokens with its refill added back. The
+ * verdict is the hypothesis within a quarter of the cached tokens of what the bucket shows. Run it unpaced.
+ */
+export async function runCacheProbe({ service = createEvalWorker({ paced: false }) } = {}) {
+  const routerCall = () => service.compile({ redactedText: 'cancel', helpContext: null });
+  const usage = () => ({ ...service.stats.models[service.model] });
+  await routerCall();
+  const before = service.stats.last[service.model];
+  const spentBefore = usage();
+  await Promise.all(Array.from({ length: CACHE_PROBE_CALLS }, routerCall));
+  // stats.last is the reply that arrived last, so it carries the lowest level the burst left.
+  const after = service.stats.last[service.model];
+  const spent = usage();
+  const prompt = spent.promptTokens - spentBefore.promptTokens;
+  const cachedTokens = spent.cachedTokens - spentBefore.cachedTokens;
+  const completion = spent.completionTokens - spentBefore.completionTokens;
+  const read = (reply, name) => Number(reply.headers[`x-ratelimit-${name}`] ?? Number.NaN);
+  const elapsedMs = after.respondedAt - before.respondedAt;
+  const refill = (read(after, 'limit-tokens') / 60000) * elapsedMs;
+  const observed = read(before, 'remaining-tokens') - read(after, 'remaining-tokens') + refill;
+  const ifCounted = prompt + completion;
+  const ifExempt = ifCounted - cachedTokens;
+  const near = value => Math.abs(observed - value) <= cachedTokens / 4;
+  const verdict =
+    !Number.isFinite(observed) || cachedTokens === 0
+      ? 'unclear'
+      : near(ifExempt) && !near(ifCounted)
+        ? 'exempt'
+        : near(ifCounted) && !near(ifExempt)
+          ? 'counted'
+          : 'unclear';
+  return {
+    calls: CACHE_PROBE_CALLS,
+    promptTokens: prompt,
+    cachedTokens,
+    completionTokens: completion,
+    observed: Math.round(observed),
+    refill: Math.round(refill),
+    elapsedMs,
+    ifCounted,
+    ifExempt,
+    verdict,
+    headers: { before: before.headers, after: after.headers }
+  };
+}
+
 const GATE_HELP_ACCURACY = 0.9;
 const MIN_WRITER_QUESTIONS = 6;
 
@@ -1691,7 +1789,34 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   let failed;
   const scoreAt = process.argv.indexOf('--writing-score');
-  if (process.argv.includes('--measure')) {
+  const mergeAt = process.argv.indexOf('--merge-shards');
+  const selectionSummary = merged => {
+    const score = scoreSelection(merged.results);
+    return { ...merged, score, rates: selectionRates(merged.results), failures: selectionFailures(score) };
+  };
+  // A rerun of some cases feeds compare.mjs; only a whole run is the gate.
+  const gates = failures => failures.length > 0 && !process.env.COMMAND_AI_EVAL_ONLY?.trim();
+  if (process.argv.includes('--cache-probe')) {
+    if (offlineOnly) throw new Error('This run needs a model credential.');
+    const report = { meta: evalMeta({ suite: 'cache-probe' }), ...(await runCacheProbe()) };
+    writeSummary(report);
+    console.log(JSON.stringify(report, null, 2));
+    failed = report.verdict === 'unclear';
+  } else if (mergeAt > 0) {
+    const dir = process.argv[mergeAt + 1];
+    const files = readdirSync(dir, { recursive: true }).filter(file => path.basename(file) === 'command-ai-eval.json');
+    const summaries = files.map(file => JSON.parse(readFileSync(path.join(dir, file), 'utf8')));
+    const devOnly = summaries[0]?.meta?.devOnly === true;
+    const cases = onlyCases(loadSelectionCases({ devOnly }));
+    // Shards of another commit must not be scored against this checkout's questions.
+    if (JSON.stringify(summaries[0]?.meta?.hashes) !== JSON.stringify(evalMeta({ suite: 'selection' }).hashes)) {
+      throw new Error('The shards do not match the checked-out code and questions.');
+    }
+    const summary = selectionSummary(mergeShards(summaries, cases));
+    writeSummary({ ...summary, shards: summaries.length });
+    console.log(JSON.stringify({ score: summary.score, failures: summary.failures }, null, 2));
+    failed = gates(summary.failures);
+  } else if (process.argv.includes('--measure')) {
     if (offlineOnly) throw new Error('This run needs a model credential.');
     // Neither paced nor guarded: it is what shows whether any other suite may run.
     const report = { meta: evalMeta({ suite: 'measure' }), ...(await runMeasure()) };
@@ -1744,14 +1869,23 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   } else if (process.argv.includes('--selection')) {
     if (offlineOnly) throw new Error('The selection run needs a model credential.');
     const meta = evalMeta({ suite: 'selection', devOnly });
-    const cases = loadSelectionCases({ devOnly });
+    const all = onlyCases(loadSelectionCases({ devOnly }));
+    const shard = shardOf();
+    const cases = shard ? shardCases(all, shard.index, shard.count) : all;
     const service = selectionWorker();
-    const results = await runSelection({ cases, service });
-    const score = scoreSelection(results);
-    const failures = selectionFailures(score);
-    writeSummary({ meta, score, failures, rateLimitHeaders: service.stats.rateLimitHeaders, results });
-    console.log(JSON.stringify({ score, failures }, null, 2));
-    failed = failures.length > 0;
+    const runs = Number.parseInt(process.env.COMMAND_AI_EVAL_RUNS ?? '', 10) || 3;
+    const results = await runSelection({ cases, service, runs });
+    const rateLimitHeaders = service.stats.rateLimitHeaders;
+    if (shard) {
+      // The score job judges the joined shards.
+      writeSummary({ meta, shard, rateLimitHeaders, results });
+      console.log(`Shard ${shard.index} of ${shard.count}: ${results.length} cases.`);
+    } else {
+      const summary = selectionSummary({ meta, rateLimitHeaders, results });
+      writeSummary(summary);
+      console.log(JSON.stringify({ score: summary.score, failures: summary.failures }, null, 2));
+      failed = gates(summary.failures);
+    }
   } else {
     const commandsViaWorker = process.argv.includes('--commands');
     // The deploy gate asks a few dozen questions; a whole suite also protects the account's quota.

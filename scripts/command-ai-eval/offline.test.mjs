@@ -637,7 +637,10 @@ test('stops a live run that hangs within minutes, not hours', () => {
 test('runs the live model job only from a manual dispatch that picks a suite', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/command-ai.yml', import.meta.url), 'utf8');
   const [before, live = ''] = workflow.split('\n  live:\n');
-  assert.ok(live.includes("if: github.event_name == 'workflow_dispatch' && inputs.suite != 'none'\n"));
+  // The plan job gates the live and score jobs, which need it.
+  const plan = before.split('\n  plan:\n')[1] ?? '';
+  assert.ok(plan.includes("if: github.event_name == 'workflow_dispatch' && inputs.suite != 'none'\n"));
+  assert.ok(live.includes('needs: plan\n'));
   assert.ok(live.includes('environment: command-ai-eval\n'));
   assert.ok(live.includes('GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}\n'));
   assert.ok(!workflow.includes('GROQ_API_KEY_EVAL'));
@@ -656,6 +659,7 @@ test('runs the live model job only from a manual dispatch that picks a suite', (
   assert.ok(live.includes('path: |\n            command-ai-eval.json\n            grading.json\n'));
   assert.ok(live.includes('--require-live'));
   assert.ok(!before.includes('secrets.') && !before.includes('--require-live'));
+  assert.ok(!plan.includes('environment:'));
   assert.ok(/\n {6}suite:\n(?: {8}.*\n)*? {8}default: none\n/.test(before));
   assert.ok(!workflow.includes('pull_request_target'));
 });
@@ -2094,7 +2098,8 @@ test('compares two groups of runs cluster by cluster, paired', () => {
   assert.deepEqual(answered.worse, ['a']);
   assert.equal(answered.pairs, 3);
   assert.equal(answered.p, 1);
-  assert.deepEqual(answered.calls, { base: 0.5, candidate: 5 / 7 });
+  // Per-call rates over the paired clusters only: d is not in the baseline.
+  assert.deepEqual(answered.calls, { base: 0.5, candidate: 4 / 6 });
 });
 
 const shardMeta = { suite: 'selection', devOnly: true, gitSha: 'abc', hashes: { a: '1' }, models: { router: 'm' } };
