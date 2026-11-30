@@ -1,6 +1,15 @@
 /** @jest-environment node */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,7 +18,7 @@ import { saveMainnetSwapCheckpoint } from '../playwright/e2e/helpers/mainnet-swa
 import { readLiveSwapLeg } from '../playwright/e2e/helpers/mainnet-swap-ui';
 import { MainnetWalletCanaryLedger } from '../playwright/e2e/helpers/mainnet-wallet-canary-ledger';
 import { planCanarySwap } from '../playwright/e2e/helpers/mainnet-wallet-canary-plan';
-import { runCanary, type CanaryBrowser } from '../playwright/e2e/helpers/mainnet-wallet-canary';
+import { openCanaryWallet, runCanary, type CanaryBrowser } from '../playwright/e2e/helpers/mainnet-wallet-canary';
 import type { GuardianAwareWalletPage } from '../playwright/e2e/fixtures/two-wallets';
 import type { MainnetSwapCheckpoint } from '../playwright/e2e/helpers/mainnet-swap-checkpoint';
 import { TEST_SEND_AUTHORIZATION_KEY } from '../src/lib/miden/sdk/test-send-authorization';
@@ -48,6 +57,46 @@ const planInput = {
 };
 
 afterEach(() => jest.restoreAllMocks());
+
+it('blocks a locked profile before account access if its private credential is unavailable or rejected', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'wallet-canary-private-unlock-'));
+  const file = join(directory, 'profile-unlock-password');
+  const fixturePassword = 'synthetic locked-profile input';
+  const locator = { or: () => locator, first: () => locator, waitFor: async () => {}, isVisible: async () => true };
+  const wallet = {
+    page: { getByTestId: () => locator, evaluate: async () => {} },
+    unlockWallet: jest.fn(async (value: string) => {
+      throw new Error('fixture browser rejected ' + value);
+    }),
+    getAccountAddress: jest.fn()
+  };
+  const attempt = () => openCanaryWallet(wallet as unknown as GuardianAwareWalletPage, directory, account);
+  const failure = new Error('Could not unlock the wallet canary profile with its private password file');
+  try {
+    await expect(attempt()).rejects.toEqual(failure);
+    const target = join(directory, 'synthetic-only');
+    writeFileSync(target, fixturePassword, { mode: 0o600 });
+    symlinkSync(target, file);
+    await expect(attempt()).rejects.toEqual(failure);
+    unlinkSync(file);
+    writeFileSync(file, fixturePassword, { mode: 0o600 });
+    chmodSync(file, 0o644);
+    await expect(attempt()).rejects.toEqual(failure);
+    chmodSync(file, 0o600);
+    for (const contents of ['', '\n', 'line one\nline two', 'contains\0nul']) {
+      writeFileSync(file, contents);
+      await expect(attempt()).rejects.toEqual(failure);
+    }
+    expect(wallet.unlockWallet).not.toHaveBeenCalled();
+    writeFileSync(file, fixturePassword);
+    chmodSync(file, 0o400);
+    await expect(attempt()).rejects.toEqual(failure);
+    expect(wallet.unlockWallet.mock.calls).toEqual([[fixturePassword]]);
+    expect(wallet.getAccountAddress).not.toHaveBeenCalled();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 function fixtureQuotes() {
   return jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -159,12 +208,21 @@ it('reconciles an included unpaid order and submits one distinct order in each s
   const globals = { chrome, localStorage: { setItem: jest.fn() } };
   const saved = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   Object.assign(globalThis, globals);
-  const locator = { or: () => locator, first: () => locator, waitFor: async () => {}, isVisible: async () => false };
+  const credential = join(directory, 'profile-unlock-password');
+  const fixturePassword = '  synthetic profile password  ';
+  writeFileSync(credential, fixturePassword + '\r\n', { mode: 0o600 });
+  let locked = true;
+  const locator = { or: () => locator, first: () => locator, waitFor: async () => {}, isVisible: async () => locked };
+  const unlockWallet = jest.fn(async (password: string) => {
+    if (password !== fixturePassword) throw new Error('Incorrect synthetic profile password');
+    locked = false;
+  });
   const wallet = {
     page: {
       getByTestId: () => locator,
       evaluate: async (callback: (arg: unknown) => unknown, arg: unknown) => callback(arg)
     },
+    unlockWallet,
     getAccountAddress: async () => account,
     triggerSync: async () => {}
   } as unknown as GuardianAwareWalletPage;
@@ -218,7 +276,8 @@ it('reconciles an included unpaid order and submits one distinct order in each s
         requestCanonicalSha256: '0'.repeat(64),
         nonce: '22222222-2222-4222-8222-' + state.sourceRunId.padStart(12, '0'),
         expiresAt: Date.now() + 240_000,
-        amount: state.principal
+        amount: state.principal,
+        walletRowId: '33333333-3333-4333-8333-' + state.sourceRunId.padStart(12, '0')
       };
       state.forwardClaimAuthority = claim;
       state.paidFees = '1';
@@ -246,6 +305,7 @@ it('reconciles an included unpaid order and submits one distinct order in each s
   };
   try {
     await expect(runCanary(wallet, 'canary', browser)).rejects.toThrow(/included, unpaid/);
+    expect(unlockWallet).toHaveBeenCalledTimes(1);
     const first = readReport();
     expect(first.slot.status).toBe('submitted');
     expect(first.observations.map(({ stage }: { stage: string }) => stage)).toEqual(
@@ -260,8 +320,12 @@ it('reconciles an included unpaid order and submits one distinct order in each s
 
     clock.mockReturnValue(start + 301_000);
     process.env.MAINNET_CANARY_REPORT_DIR = join(directory, 'recover');
+    locked = true;
     await runCanary(wallet, 'canary-recover', browser);
+    expect(unlockWallet).toHaveBeenCalledTimes(2);
     const recovered = readReport();
+    expect(JSON.stringify([first, recovered])).not.toContain(fixturePassword.trim());
+    unlinkSync(credential);
     expect(recovered.original).toEqual(first.original);
     expect(recovered.source.runId).toBe('900002');
     expect(recovered.slot).toMatchObject({ status: 'usable_receipt', submittedAt: first.slot.submittedAt });
@@ -293,6 +357,21 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     }
     expect(submit).toHaveBeenCalledTimes(13);
     expect(orders.size).toBe(13);
+    expect(unlockWallet).toHaveBeenCalledTimes(2);
+
+    locked = true;
+    const incorrect = 'synthetic rejected input';
+    writeFileSync(credential, incorrect, { mode: 0o600 });
+    const nextSlot = healthyHour + 12 * 300_000;
+    clock.mockReturnValue(nextSlot + 1_000);
+    process.env.GITHUB_RUN_ID = '901012';
+    process.env.MAINNET_CANARY_SLOT = new Date(nextSlot).toISOString().replace('.000Z', 'Z');
+    process.env.MAINNET_CANARY_REPORT_DIR = join(directory, 'locked');
+    await expect(runCanary(wallet, 'canary', browser)).rejects.toThrow('Could not unlock the wallet canary profile');
+    const blocked = readReport();
+    expect(blocked.slot).toMatchObject({ status: 'blocked', submittedAt: null });
+    expect(JSON.stringify(blocked)).not.toContain(incorrect);
+    expect(submit).toHaveBeenCalledTimes(13);
   } finally {
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

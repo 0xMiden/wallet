@@ -1,3 +1,4 @@
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Page } from '@playwright/test';
 
@@ -208,12 +209,45 @@ export async function closeCanaryWalletGates(page: Pick<Page, 'evaluate'>, state
   );
 }
 
-async function openCanaryWallet(wallet: GuardianAwareWalletPage, account: string, state?: MainnetSwapCheckpoint) {
+function readCanaryProfilePassword(directory: string): string {
+  const file = openSync(
+    join(directory, 'profile-unlock-password'),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  );
+  try {
+    const stat = fstatSync(file);
+    const mode = stat.mode & 0o7777;
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.geteuid?.() || (mode !== 0o400 && mode !== 0o600))
+      throw new Error('Require a private runner-owned canary password file');
+    const password = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      .decode(readFileSync(file))
+      .replace(/\r?\n$/, '');
+    if (!password || password.includes('\0') || /[\r\n]/.test(password))
+      throw new Error('Require a single nonempty password line');
+    return password;
+  } finally {
+    closeSync(file);
+  }
+}
+
+export async function openCanaryWallet(
+  wallet: GuardianAwareWalletPage,
+  directory: string,
+  account: string,
+  state?: MainnetSwapCheckpoint
+) {
   await closeCanaryWalletGates(wallet.page, state);
   const unlock = wallet.page.getByTestId('unlock-password');
   const home = wallet.page.getByTestId('command-shell');
   await home.or(unlock).first().waitFor({ timeout: 90_000 });
-  if (await unlock.isVisible()) await wallet.unlockWallet();
+  if (await unlock.isVisible()) {
+    try {
+      await wallet.unlockWallet(readCanaryProfilePassword(directory));
+    } catch {
+      // Playwright errors can contain the value passed to a failed fill.
+      throw new Error('Could not unlock the wallet canary profile with its private password file');
+    }
+  }
   if ((await wallet.getAccountAddress()) !== account) throw new Error('Unexpected wallet canary account');
   await setAutoConsume(wallet, false);
   await wallet.triggerSync(true);
@@ -291,7 +325,7 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
       }
       if (!prior.checkpoint?.forwardRequestAuthority) throw new Error('Missing exact original canary authorization');
       state = prior.checkpoint;
-      await openCanaryWallet(wallet, account, state);
+      await openCanaryWallet(wallet, directory, account, state);
     } else {
       if (prior || Date.now() < slotEnd - 300_000 || Date.now() >= slotEnd) return;
       if (ledger.active()) {
@@ -304,7 +338,7 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
         if (!offerFaucet || !requestFaucet || offerFaucet === requestFaucet)
           throw new Error('Canary requires one explicit direction');
         const principal = canaryInteger(env.MAINNET_CANARY_PRINCIPAL_BASE_UNITS, 'canary principal');
-        await openCanaryWallet(wallet, account);
+        await openCanaryWallet(wallet, directory, account);
         const live = await swap.registry(wallet);
         const offer = live.tokens.find(token => token.hex === offerFaucet);
         const request = live.tokens.find(token => token.hex === requestFaucet);

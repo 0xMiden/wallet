@@ -201,6 +201,34 @@ test('verifies the actual SDK full payback using protocol order serial[1] and th
   assert.equal(inspectMainnetSwapPayback(original, payback, scope), 1010890n);
 });
 
+test('reopens the exact completed Guardian claim without retained signed request bytes', () => {
+  const { payback, scope } = fixture();
+  const walletRowId = '11111111-1111-4111-8111-111111111111';
+  const noteId = payback.id().toString();
+  const amount = payback.assets().fungibleAssets()[0].amount();
+  const claim = { walletRowId, noteId, amount: amount.toString() };
+  const payout = { noteId, amount, claimedAtBlock: 125 };
+  const row = {
+    id: walletRowId,
+    type: 'consume',
+    accountId: scope.accountId,
+    noteIds: [noteId],
+    status: 2,
+    transactionId: '0x' + 'b'.repeat(64),
+    feeAmount: '1'
+  };
+  const requireRow = (authority, evidence, rows) =>
+    claims.requireRecoveredCanaryClaimRow(authority, evidence, [scope.accountId], rows);
+  assert.equal(row.requestBytes, undefined);
+  assert.equal(requireRow(claim, payout, [row]), row);
+  assert.throws(() => requireRow({ ...claim, walletRowId: undefined }, payout, [row]), /unresolved/);
+  assert.throws(() => requireRow(claim, { ...payout, claimedAtBlock: undefined }, [row]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, id: 'replacement' }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, accountId: 'wrong-wallet' }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, noteIds: [noteId, 'extra-note'] }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [row, row]), /unresolved/);
+});
+
 test('observes an exact canonical first partial fill without granting a full claim', async () => {
   const { original, payback, scope } = fixture({ amount: 501_000n });
   const record = (note, height) => ({

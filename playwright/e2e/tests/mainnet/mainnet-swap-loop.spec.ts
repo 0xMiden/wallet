@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { Address } from '@miden-sdk/miden-sdk';
 
@@ -60,6 +59,7 @@ import {
   prepareMainnetSwapClaimRecovery,
   readMainnetSwapReturnAbsence,
   readMainnetSwapPayback,
+  requireRecoveredCanaryClaimRow,
   type MainnetSwapBalances,
   type MainnetSwapPaybackEvidence,
   type MainnetSwapPaybackScope
@@ -665,25 +665,17 @@ async function settle(
   observe({ outcome: payback.claimedAtBlock === undefined ? 'payment_unclaimed' : 'claimed' });
   claimStage = 'portfolio-reserve';
   const before = await balances(wallet, state);
-  const existing = (await readTransactionRowsWithBytes(wallet.page, 'consume')).filter(row =>
-    row.noteIds?.includes(payback.noteId)
+  const existing = (await readTransactionRows(wallet.page)).filter(
+    row => row.type === 'consume' && row.noteIds?.includes(payback.noteId)
   );
   if (canary && state.forwardClaimAuthority) {
-    // A released claim is reconciled from exact evidence and never released again.
-    const claim = state.forwardClaimAuthority;
-    const receipt = existing[0];
-    if (
-      leg !== 'forward' ||
-      payback.claimedAtBlock === undefined ||
-      claim.noteId !== payback.noteId ||
-      BigInt(claim.amount) !== payback.amount ||
-      existing.length !== 1 ||
-      !receipt?.requestBytes ||
-      receipt.noteIds?.length !== 1 ||
-      createHash('sha256').update(Buffer.from(receipt.requestBytes)).digest('hex') !== claim.sha256
-    ) {
-      throw new Error('Original canary claim outcome is unresolved');
-    }
+    if (leg !== 'forward') throw new Error('Canary recovery uses only its original forward claim');
+    const receipt = requireRecoveredCanaryClaimRow(
+      state.forwardClaimAuthority,
+      payback,
+      [state.account, scope.accountId],
+      existing
+    );
     const claimFee = await exactClaimFee(wallet, state, receipt);
     const creationDebits = BigInt(state.paidFees);
     if (creationDebits <= 0n || creationDebits + claimFee > BigInt(state.feeBudget))
@@ -754,6 +746,9 @@ async function settle(
       )
       .toBeTruthy();
     if (!queued || queued.noteIds?.length !== 1) throw new Error('Claim includes unrelated notes');
+    if (canary && queued.accountId !== state.account && queued.accountId !== scope.accountId)
+      throw new Error('Canary claim belongs to a different wallet account');
+    const queuedId = queued.id;
     claimStage = 'signed-claim-gate';
     await releaseMainnetConsumeAuthorization(wallet.page, handle, {
       checkpointPath: canary?.checkpointPath ?? STATE_PATH,
@@ -769,7 +764,8 @@ async function settle(
           requestCanonicalSha256: captured.requestCanonicalSha256,
           expiresAt: captured.expiresAt,
           noteId: payback.noteId,
-          amount: payback.amount.toString()
+          amount: payback.amount.toString(),
+          ...(canary ? { walletRowId: queuedId } : {})
         };
         if (leg === 'forward') state.forwardClaimAuthority = claim;
         else state.reverseClaimAuthority = claim;
@@ -783,7 +779,7 @@ async function settle(
     const claimTiming = nightlyDuration();
     const receipt = await waitForTransactionRow(
       wallet.page,
-      queued.id,
+      queuedId,
       row => row?.status === TxStatus.Completed || row?.status === TxStatus.Failed,
       { what: 'the exact recovered swap claim', timeoutMs: phaseTimeout(300_000) }
     );

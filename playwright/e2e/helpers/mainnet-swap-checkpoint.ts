@@ -86,6 +86,7 @@ export interface MainnetSwapClaimAuthority {
   canonicalSha256: string;
   requestCanonicalSha256: string;
   expiresAt: number;
+  walletRowId?: string;
 }
 export interface MainnetSwapCheckpoint {
   version: 1;
@@ -209,8 +210,19 @@ function claimAuthority(value: unknown): value is MainnetSwapClaimAuthority {
     ) &&
     typeof value.expiresAt === 'number' &&
     Number.isSafeInteger(value.expiresAt) &&
+    (value.walletRowId === undefined ||
+      (typeof value.walletRowId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value.walletRowId))) &&
     Object.keys(value).every(key =>
-      ['nonce', 'noteId', 'amount', 'sha256', 'canonicalSha256', 'requestCanonicalSha256', 'expiresAt'].includes(key)
+      [
+        'nonce',
+        'noteId',
+        'amount',
+        'sha256',
+        'canonicalSha256',
+        'requestCanonicalSha256',
+        'expiresAt',
+        'walletRowId'
+      ].includes(key)
     )
   );
 }

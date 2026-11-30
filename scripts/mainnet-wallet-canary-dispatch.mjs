@@ -7,6 +7,7 @@ const WORKFLOW_PATH = '.github/workflows/e2e-mainnet-wallet-canary.yml';
 const BRANCH = 'main';
 const REF = 'refs/heads/main';
 const JOB = 'wallet-canary';
+const RUNNER_GROUP = 'wallet-canary-protected';
 const SLOT_MS = 5 * 60_000;
 const SHA = /^[a-f0-9]{40}$/;
 
@@ -98,6 +99,7 @@ export async function verifyCanaryDispatch(env, event, readMetadata, now = Date.
     job.head_sha !== sha ||
     job.status !== 'in_progress' ||
     job.runner_name !== env.RUNNER_NAME ||
+    job.runner_group_name !== RUNNER_GROUP ||
     !Array.isArray(job.labels) ||
     !job.labels.includes(JOB)
   )

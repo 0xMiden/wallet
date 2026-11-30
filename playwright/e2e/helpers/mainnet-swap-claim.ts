@@ -22,10 +22,12 @@ import {
 } from '@miden-sdk/miden-sdk';
 import { inspectTestMainnetSwapRequest, type TestMainnetSwapScope } from '../../../src/lib/miden/sdk/test-send-request';
 import { withRpcTimeout } from '../../../src/lib/miden-chain/rpc-timeout';
+import type { TransactionRowSnapshot } from './history';
 import { verifyMainnetMidenNoteInclusion } from './mainnet-miden-read';
 import {
   minimumFirstSwapRecoveryReturn,
   SWAP_RECOVERY_WALLET_SHORTFALL_MICROS,
+  type MainnetSwapClaimAuthority,
   type MainnetSwapCheckpoint
 } from './mainnet-swap-checkpoint';
 import {
@@ -104,6 +106,31 @@ export interface MainnetSwapBalances {
   offer: bigint;
   request: bigint;
   native: bigint;
+}
+
+export function requireRecoveredCanaryClaimRow(
+  claim: MainnetSwapClaimAuthority,
+  payback: Pick<MainnetSwapPaybackEvidence, 'noteId' | 'amount' | 'claimedAtBlock'>,
+  walletAddresses: readonly string[],
+  rows: readonly TransactionRowSnapshot[]
+): TransactionRowSnapshot {
+  const [receipt] = rows;
+  if (
+    payback.claimedAtBlock === undefined ||
+    claim.noteId !== payback.noteId ||
+    BigInt(claim.amount) !== payback.amount ||
+    rows.length !== 1 ||
+    !claim.walletRowId ||
+    receipt?.id !== claim.walletRowId ||
+    receipt.type !== 'consume' ||
+    !receipt.accountId ||
+    !walletAddresses.includes(receipt.accountId) ||
+    receipt.noteIds?.length !== 1 ||
+    receipt.noteIds[0] !== payback.noteId
+  ) {
+    throw new Error('Original canary claim outcome is unresolved');
+  }
+  return receipt;
 }
 
 // The wallet UI refuses to offer under 1 USD at the live price; refuse here, before a one-shot grant is spent on it.

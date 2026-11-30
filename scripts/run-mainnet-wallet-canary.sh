@@ -63,4 +63,6 @@ fi
 # Browser descendants inherit the lock, so a dead launcher cannot permit another claim.
 export MAINNET_CANARY_LOCK_HELD=true
 export E2E_WALLET_B_PROFILE="$profile"
+# Playwright API and protocol debug logs can include form input.
+export DEBUG= DEBUG_FILE= PWDEBUG=
 exec xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --workers=1 --retries=0

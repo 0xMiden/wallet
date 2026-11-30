@@ -38,7 +38,9 @@ jobs:
       ((vars.MAINNET_CANARY_POLICY == 'active' && inputs.mode == 'canary') ||
       ((vars.MAINNET_CANARY_POLICY == 'active' || vars.MAINNET_CANARY_POLICY == 'recovery-only') &&
       inputs.mode == 'canary-recover'))
-    runs-on: [self-hosted, linux, wallet-canary]
+    runs-on:
+      group: wallet-canary-protected
+      labels: [self-hosted, linux, wallet-canary]
     environment: mainnet-wallet-canary
     timeout-minutes: 32
     env:

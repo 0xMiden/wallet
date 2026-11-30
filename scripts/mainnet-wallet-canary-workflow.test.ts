@@ -226,7 +226,10 @@ describe('dedicated wallet canary workflow', () => {
     expect(job.if).toContain("github.run_attempt == '1'");
     expect(job.if).toContain("vars.MAINNET_CANARY_POLICY == 'active' && inputs.mode == 'canary'");
     expect(job.if).toContain("vars.MAINNET_CANARY_POLICY == 'recovery-only') && inputs.mode == 'canary-recover'");
-    expect(job['runs-on']).toEqual(['self-hosted', 'linux', 'wallet-canary']);
+    expect(job['runs-on']).toEqual({
+      group: 'wallet-canary-protected',
+      labels: ['self-hosted', 'linux', 'wallet-canary']
+    });
     expect(job.environment).toBe('mainnet-wallet-canary');
     expect(workflow['run-name']).toBe('Wallet canary ${{ inputs.mode }} ${{ inputs.slot_start }}');
   });
@@ -259,6 +262,7 @@ describe('dedicated wallet canary workflow', () => {
     expect(launcher).toContain('flock --exclusive --nonblock 9');
     expect(launcher).toContain('export MAINNET_CANARY_LOCK_HELD=true');
     expect(launcher).toContain('export E2E_WALLET_B_PROFILE="$profile"');
+    expect(launcher).toContain('export DEBUG= DEBUG_FILE= PWDEBUG=\nexec xvfb-run');
     expect(launcher).toContain('--workers=1 --retries=0');
   });
 });
@@ -299,6 +303,7 @@ function dispatch(mode = 'canary', policy: string | undefined = 'active') {
     head_sha: PROTECTED_ENV.GITHUB_SHA,
     status: 'in_progress',
     runner_name: env.RUNNER_NAME,
+    runner_group_name: 'wallet-canary-protected',
     labels: ['self-hosted', 'Linux', 'wallet-canary']
   };
   const jobs = { total_count: 1, jobs: [job] };
@@ -403,6 +408,9 @@ describe('wallet canary dispatch provenance', () => {
       },
       (fixture: ReturnType<typeof dispatch>) => {
         fixture.job.runner_name = 'other-runner';
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.job.runner_group_name = 'Default';
       },
       (fixture: ReturnType<typeof dispatch>) => {
         fixture.job.labels = ['self-hosted', 'Linux'];
