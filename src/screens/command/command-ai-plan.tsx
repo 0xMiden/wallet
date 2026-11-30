@@ -6,9 +6,9 @@ import { Icon, IconName } from 'app/icons/v2';
 import {
   applyChipSelection,
   carryForwardAmount,
-  formatPlanStepSummary,
   isMidenChain,
   resolveDraftToAction,
+  shortAddr,
   type ClarificationChip,
   type CommandPrefillHandoff,
   type HydratedIntentDraft,
@@ -127,7 +127,7 @@ export function stepDisplayLabels(
       return {
         actionLabel,
         summary: t('commandAiPlanStepSend', { asset }),
-        detail: formatPlanStepSummary(draft).detail
+        detail: draft.recipientLabel ?? (draft.recipient ? shortAddr(draft.recipient) : '')
       };
     case 'receive':
       return {

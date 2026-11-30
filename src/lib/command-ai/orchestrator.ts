@@ -486,7 +486,7 @@ function makeReviewId(ctx: OrchestratorWalletContext): string {
   return `ai-${Date.now()}`;
 }
 
-function shortAddr(addr: string): string {
+export function shortAddr(addr: string): string {
   return addr.length > 14 ? `${addr.slice(0, 7)}…${addr.slice(-4)}` : addr;
 }
 
@@ -1207,65 +1207,6 @@ export function carryForwardAmount(
   if (prevDraft.amount) return { ...rest, amount: prevDraft.amount };
   if (prevDraft.fiatUsdAmount) return { ...rest, fiatUsdAmount: prevDraft.fiatUsdAmount };
   return rest;
-}
-
-export function formatPlanStepSummary(draft: HydratedIntentDraft): {
-  action: CommandAiAction;
-  title: string;
-  detail: string;
-} {
-  const amt = draft.amount
-    ? draft.amount
-    : draft.fiatUsdAmount
-      ? `$${draft.fiatUsdAmount}`
-      : draft.amountIsMax
-        ? 'Max'
-        : '';
-  const asset = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
-  const qty = [amt, asset].filter(Boolean).join(' ');
-
-  switch (draft.action) {
-    case 'bridge': {
-      const targetChain = draft.toChain ?? (draft.fromChain ? 'Miden' : '');
-      const dirLabel =
-        draft.fromChain && !isMidenChain(draft.fromChain)
-          ? `${draft.fromChain} → Miden`
-          : targetChain
-            ? `→ ${targetChain}`
-            : '';
-      return {
-        action: 'bridge',
-        title: `Bridge ${qty || 'tokens'}`.trim(),
-        detail: [dirLabel, draft.provider].filter(Boolean).join(' · ')
-      };
-    }
-    case 'swap': {
-      const toAsset = draft.toAssetQuery ? draft.toAssetQuery.toUpperCase() : '';
-      return {
-        action: 'swap',
-        title: `Swap ${qty || asset || 'tokens'}${toAsset ? ` → ${toAsset}` : ''}`.trim(),
-        detail: draft.provider ?? ''
-      };
-    }
-    case 'send':
-      return {
-        action: 'send',
-        title: `Send ${qty || 'tokens'}`.trim(),
-        detail: draft.recipientLabel ?? (draft.recipient ? shortAddr(draft.recipient) : '')
-      };
-    case 'earn':
-      return {
-        action: 'earn',
-        title: `${draft.earnOp === 'withdraw' ? 'Withdraw' : 'Deposit'} ${qty || 'Earn'}`.trim(),
-        detail: ''
-      };
-    case 'receive':
-      return {
-        action: 'receive',
-        title: `Receive ${asset || 'tokens'}`.trim(),
-        detail: ''
-      };
-  }
 }
 
 export function compileOutputToResolution(
