@@ -2,6 +2,7 @@ import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { PortfolioObservation } from 'lib/miden/portfolio-observations';
 
+import * as localQuery from './local-query';
 import {
   computePerformance,
   loadPerformance,
@@ -9,7 +10,6 @@ import {
   type PerformanceQuery,
   type PerformanceToken
 } from './performance';
-import * as localQuery from './local-query';
 import { redactPrompt } from './redactor';
 
 const mockListed = new Map<string, { decimals: number; symbol: string }>();
