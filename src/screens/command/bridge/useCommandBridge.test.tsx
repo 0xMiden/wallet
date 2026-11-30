@@ -876,7 +876,7 @@ it('an xReserve send card and the sheet label the Circle fee the same: USDC, not
       item.destination.network === 'ethereum' &&
       item.destination.symbol === 'USDC'
   );
-  if (!epochSend) throw new Error('Missing mainnet Epoch Ethereum USDC send fixture');
+  if (epochSend?.source.kind !== 'miden') throw new Error('Missing mainnet Epoch Ethereum USDC send fixture');
   mockNativeFaucetId = epochSend.source.faucetId;
   jest.mocked(quoteBridgeTransfer).mockImplementation(async request =>
     bindTransferQuote(request, {
