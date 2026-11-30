@@ -1236,6 +1236,11 @@ describe('card selector', () => {
     expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(true);
   });
 
+  it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+  });
+
   it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['assistant_limits'] } },

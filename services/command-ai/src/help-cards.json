@@ -2391,7 +2391,7 @@
     {
       "id": "guardian_what",
       "pick": "what is a Guardian; a person I pick?",
-      "use": "what a Guardian is; is it a person or friend I picked",
+      "use": "what a Guardian is; is it a person or friend I picked. Not: asking for a human or support person: support_contact",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2526,7 +2526,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device",
+      "use": "what the 12 words are; are they enough; storing them. Not: lost or never got 12 words: lost_phrase. Not: choosing, splitting, longer words, or removing or deleting them from a device",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2536,7 +2536,7 @@
       "limit": ["r.ph.others", "r.ph.notenough", "r.ph.noreplace", "r.rm.partial"],
       "required": ["r.ph.others", "r.ph.notenough", "r.ph.noreplace", "r.rm.partial"],
       "forbid": [],
-      "answer": "Your recovery phrase is 12 words that give access to your wallet. With them and an online Guardian with a current copy of your account, you can restore on a new device. Keep them written on paper, in order, private and away from your device. Never share your recovery phrase, private keys, password, passcode or wallet file with anyone, including support. Anyone who gets your words may be able to take your money. The 12 words alone do not bring back a private account's data. A lost recovery phrase cannot currently be replaced. A restore may not bring back every incoming payment or history entry."
+      "answer": "Your recovery phrase is 12 words that give access to your wallet. Having only the 12 words is not enough to restore a private account: you also need an online Guardian with a current copy of your account. Keep them written on paper, in order, private and away from your device, and never share them with anyone, including support. Anyone who gets your words may be able to take your money. The 12 words alone do not bring back a private account's data. A lost recovery phrase cannot currently be replaced. A restore may not bring back every incoming payment or history entry."
     },
     {
       "id": "keys_explained",
@@ -2556,7 +2556,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
-      "use": "lost my written words, a device still works. Not: insurance",
+      "use": "lost, missing or never got/saved my 12 words while a device still works. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -3090,7 +3090,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "balance zero, low or showing only \"--\"; money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet. Not: incoming payment shown in Activity waiting to be accepted: accept_why",
+      "use": "balance zero, low, blank or showing dashes (\"--\"); money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet. Not: incoming payment shown in Activity waiting to be accepted: accept_why",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting without asking or what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting without asking or what it receives: assistant_sees. Not: teaching or training the assistant new commands",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
