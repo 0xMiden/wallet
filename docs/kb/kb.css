@@ -1668,7 +1668,6 @@ mark {
   .note-card {
     transition: none !important;
   }
-  .packet,
   .fchip {
     transition: opacity 120ms !important;
     transform: none !important;
@@ -2005,11 +2004,13 @@ body {
   transform: translate(490px, 92px);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .js .scene .slip {
-    offset-path: path('M70 150C150 60 220 60 280 110S410 220 490 150');
-    offset-rotate: 0deg;
-    transform: none;
-    animation: kbx-pay 2.6s var(--ease-io) 250ms both;
+  @supports (offset-path: path('M0 0 L1 1')) {
+    .js .scene .slip {
+      offset-path: path('M70 150C150 60 220 60 280 110S410 220 490 150');
+      offset-rotate: 0deg;
+      transform: none;
+      animation: kbx-pay 2.6s var(--ease-io) 250ms both;
+    }
   }
   .js .scene .stamp {
     animation: kbx-stamp 2.6s 250ms both;

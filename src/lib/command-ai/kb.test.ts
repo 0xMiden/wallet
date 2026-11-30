@@ -345,3 +345,32 @@ describe('knowledge base page script', () => {
     expect(addr.querySelector('[data-status]')!.textContent).toBe('Checksum matches');
   });
 });
+
+// The rule that starts at the first `{` at or after `from`, braces balanced.
+const blockAt = (css: string, from: number) => {
+  const open = css.indexOf('{', from);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) return css.slice(from, i + 1);
+  }
+  return css.slice(from);
+};
+
+describe('knowledge base motion, drawings and header', () => {
+  const css = readKb('kb.css').toString('utf8');
+
+  it('keeps motion end frames when the effect cannot run', () => {
+    const hero = css.slice(css.indexOf('Default: the final frame'), css.indexOf('@keyframes kbx-pay'));
+    expect(hero).toContain('translate(490px, 92px)');
+    const at = hero.indexOf('@supports (offset-path:');
+    expect(at).toBeGreaterThan(-1);
+    const supports = blockAt(hero, at);
+    expect(supports).toMatch(/\.js \.scene \.slip\s*\{[^}]*transform: none;[^}]*animation: kbx-pay/);
+    expect(hero.replace(supports, '')).not.toContain('transform: none');
+    const reduce = blockAt(css, css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    const rules = [...reduce.slice(reduce.indexOf('{') + 1).matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    const stillFlat = rules.filter(([, sel, body]) => body.includes('transform: none') && /\.packet\b/.test(sel));
+    expect(stillFlat).toEqual([]);
+  });
+});
