@@ -150,6 +150,20 @@ const snapshot = (hardBreakpoints?: string[], hydrated = true): BridgeConfigSnap
   lastFetch: null
 });
 
+// Chrome resolution starts asynchronously after await import('lib/update/chrome') inside useEffect.
+const flushChromeResolution = () =>
+  act(async () => {
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+  });
+
+const expectNoChromeResolution = async () => {
+  await flushChromeResolution();
+  expect(mockGetSelf).not.toHaveBeenCalled();
+  expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
+  expect(chromeMessageListeners.size).toBe(0);
+  expect(chromeStorageListeners.size).toBe(0);
+};
+
 describe('ForceUpdateGate', () => {
   const originalTargetBrowser = process.env.TARGET_BROWSER;
 
@@ -173,7 +187,7 @@ describe('ForceUpdateGate', () => {
     process.env.TARGET_BROWSER = originalTargetBrowser;
   });
 
-  it('mounts nothing before storage hydration settles and renders children once hydrated unblocked', () => {
+  it('mounts nothing before storage hydration settles and renders children once hydrated unblocked', async () => {
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(undefined, false));
     const view = render(
       <ForceUpdateGate>
@@ -214,11 +228,41 @@ describe('ForceUpdateGate', () => {
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
+    await expectNoChromeResolution();
     expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
-    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
+    view.unmount();
+
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
+
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.19.0'], false));
+    const unhydratedView = render(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    await expectNoChromeResolution();
+    expect(screen.queryByTestId('wallet-shell')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('force-update-gate')).not.toBeInTheDocument();
+    unhydratedView.unmount();
+
+    mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.17.0', '1.18.3'], true));
+    const unblockedView = render(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    await expectNoChromeResolution();
+    expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('force-update-gate')).not.toBeInTheDocument();
+    unblockedView.unmount();
   });
 
-  it('blocks children without a dismiss control on Android when behind a hard breakpoint', () => {
+  it('blocks children without a dismiss control on Android when behind a hard breakpoint', async () => {
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
     mockIsAndroid.mockReturnValue(true);
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.18.5', '1.20.0']));
 
@@ -236,7 +280,7 @@ describe('ForceUpdateGate', () => {
     expect(screen.getByText('forceUpdateBody:1.18.3:1.20.0')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'forceUpdateActionAndroid' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /dismiss/i })).not.toBeInTheDocument();
-    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
+    await expectNoChromeResolution();
   });
 
   it('hints Chrome, falls back to manual instructions until staged, and reveals reload CTA on update events', async () => {
@@ -315,12 +359,16 @@ describe('ForceUpdateGate', () => {
   });
 
   it('preserves settled gate state across unhydrated network-switch frames and clears failure when Chrome action clears', async () => {
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.18.0'], true));
     const view = render(
       <ForceUpdateGate>
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
+    await expectNoChromeResolution();
     expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
 
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(undefined, false));
@@ -329,13 +377,11 @@ describe('ForceUpdateGate', () => {
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
+    await expectNoChromeResolution();
     expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
     expect(screen.queryByTestId('force-update-gate')).not.toBeInTheDocument();
 
-    mockIsExtension.mockReturnValue(true);
-    process.env.TARGET_BROWSER = 'chrome';
     mockGetCurrentWalletVersion.mockReturnValue('1.18.0');
-    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
     mockReload.mockImplementationOnce(() => {
       throw new Error('reload blocked');
     });
@@ -368,20 +414,37 @@ describe('ForceUpdateGate', () => {
     expect(screen.queryByText('Visible updateNotificationActionFailed')).not.toBeInTheDocument();
   });
 
-  it('shows manual update instructions without an action button on desktop/web', () => {
+  it('shows manual update instructions without an action button on desktop/web', async () => {
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.19.0']));
 
-    render(
+    delete process.env.TARGET_BROWSER;
+    const unsetTargetView = render(
       <ForceUpdateGate>
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
-
+    await expectNoChromeResolution();
     expect(screen.getByText('forceUpdateBodyManual:1.18.3:1.19.0')).toBeInTheDocument();
     expect(screen.queryByTestId('force-update-action')).not.toBeInTheDocument();
+    unsetTargetView.unmount();
+
+    process.env.TARGET_BROWSER = 'chrome';
+    const chromeTargetView = render(
+      <ForceUpdateGate>
+        <div data-testid="wallet-shell" />
+      </ForceUpdateGate>
+    );
+    await expectNoChromeResolution();
+    expect(screen.getByText('forceUpdateBodyManual:1.18.3:1.19.0')).toBeInTheDocument();
+    expect(screen.queryByTestId('force-update-action')).not.toBeInTheDocument();
+    chromeTargetView.unmount();
   });
 
   it('reactively toggles blocking and resets prior failure state when config changes', async () => {
+    chromeStorage[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.0', availableVersion: '1.19.0' };
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
     mockIsIOS.mockReturnValue(true);
     mockOpenAppStore.mockRejectedValueOnce(new Error('store failed')).mockResolvedValueOnce(undefined);
     mockUseBridgeConfigSnapshot.mockReturnValue(snapshot(['1.18.0']));
@@ -399,6 +462,7 @@ describe('ForceUpdateGate', () => {
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
+    await expectNoChromeResolution();
     expect(screen.queryByTestId('wallet-shell')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'updateNotificationActionIos' }));
@@ -418,6 +482,7 @@ describe('ForceUpdateGate', () => {
         <div data-testid="wallet-shell" />
       </ForceUpdateGate>
     );
+    await expectNoChromeResolution();
     expect(screen.queryByText('Visible updateNotificationActionFailed')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'updateNotificationActionIos' })).toBeInTheDocument();
   });

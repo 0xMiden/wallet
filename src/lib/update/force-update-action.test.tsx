@@ -85,6 +85,20 @@ const HookHarness: React.FC<{ enabled: boolean; onRender?: (label: string) => vo
   );
 };
 
+// Chrome resolution runs after an async dynamic import inside useEffect, so a macrotask inside act is needed to settle.
+const flushChromeResolution = () =>
+  act(async () => {
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+  });
+
+const assertNoChromeSideEffects = () => {
+  expect(mockGetSelf).not.toHaveBeenCalled();
+  expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
+  expect(mockReload).not.toHaveBeenCalled();
+  expect(messageListeners.size).toBe(0);
+  expect(storageListeners.size).toBe(0);
+};
+
 describe('useForceUpdateAction', () => {
   const originalTargetBrowser = process.env.TARGET_BROWSER;
   const originalE2E = process.env.MIDEN_E2E_TEST;
@@ -112,6 +126,9 @@ describe('useForceUpdateAction', () => {
 
   it('resolves Android and iOS store actions synchronously on the first committed enabled render', async () => {
     const rendered: string[] = [];
+    storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
 
     mockIsAndroid.mockReturnValue(true);
     const androidView = render(<HookHarness enabled={false} onRender={label => rendered.push(label)} />);
@@ -120,6 +137,8 @@ describe('useForceUpdateAction', () => {
     expect(rendered).toEqual(['android:forceUpdateActionAndroid']);
     fireEvent.click(screen.getByTestId('hook-action'));
     await waitFor(() => expect(mockOpenPlayStore).toHaveBeenCalledTimes(1));
+    await flushChromeResolution();
+    assertNoChromeSideEffects();
     androidView.unmount();
 
     mockIsAndroid.mockReturnValue(false);
@@ -130,20 +149,28 @@ describe('useForceUpdateAction', () => {
     expect(rendered).toEqual(['ios:updateNotificationActionIos']);
     fireEvent.click(screen.getByTestId('hook-action'));
     await waitFor(() => expect(mockOpenAppStore).toHaveBeenCalledTimes(1));
+    await flushChromeResolution();
+    assertNoChromeSideEffects();
+    iosView.unmount();
   });
 
   it('hints Chrome on normal blocked installs, reacts to staged updates, and cleans up on disable', async () => {
     mockIsExtension.mockReturnValue(true);
     process.env.TARGET_BROWSER = 'chrome';
+    storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
 
     const view = render(<HookHarness enabled={false} />);
+    await flushChromeResolution();
     expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
-    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
-    expect(messageListeners.size).toBe(0);
+    assertNoChromeSideEffects();
 
+    delete storageState[CHROME_UPDATE_STORAGE_KEY];
     view.rerender(<HookHarness enabled={true} />);
-    await waitFor(() => expect(mockRequestUpdateCheck).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(messageListeners.size).toBe(1));
+    await flushChromeResolution();
+    expect(messageListeners.size).toBe(1);
+    expect(storageListeners.size).toBe(1);
+    expect(mockGetSelf).toHaveBeenCalledTimes(2);
+    expect(mockRequestUpdateCheck).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
 
     storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.18.3' };
@@ -152,6 +179,7 @@ describe('useForceUpdateAction', () => {
         listener({ type: CHROME_UPDATE_AVAILABLE_MESSAGE, availableVersion: '1.18.3' })
       );
     });
+    await flushChromeResolution();
     expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
 
     storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
@@ -185,7 +213,10 @@ describe('useForceUpdateAction', () => {
 
     mockGetSelf.mockResolvedValue({ installType: 'development' });
     const view = render(<HookHarness enabled={true} />);
-    await waitFor(() => expect(mockGetSelf).toHaveBeenCalled());
+    await flushChromeResolution();
+    expect(messageListeners.size).toBe(1);
+    expect(storageListeners.size).toBe(1);
+    expect(mockGetSelf).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
     expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
 
@@ -195,6 +226,8 @@ describe('useForceUpdateAction', () => {
         listener({ type: CHROME_UPDATE_AVAILABLE_MESSAGE, availableVersion: '1.19.0' })
       );
     });
+    await flushChromeResolution();
+    expect(mockGetSelf).toHaveBeenCalledTimes(3);
     expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
     expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
     view.unmount();
@@ -202,31 +235,45 @@ describe('useForceUpdateAction', () => {
     mockGetSelf.mockResolvedValue({ installType: 'normal' });
     mockRequestUpdateCheck.mockRejectedValueOnce(new Error('throttled'));
     render(<HookHarness enabled={true} />);
-    await waitFor(() => expect(mockRequestUpdateCheck).toHaveBeenCalledTimes(1));
+    await flushChromeResolution();
+    expect(mockRequestUpdateCheck).toHaveBeenCalledTimes(1);
+    expect(mockGetSelf).toHaveBeenCalledTimes(5);
+    expect(screen.getByTestId('hook-action')).toHaveTextContent('chrome:updateNotificationActionChrome');
   });
 
   it('returns none on non-Chrome extensions and desktop/web even with staged Chrome availability', async () => {
     storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
 
-    mockIsExtension.mockReturnValue(true);
-    process.env.TARGET_BROWSER = 'firefox';
-    const view = render(<HookHarness enabled={true} />);
-    expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
-    expect(mockGetSelf).not.toHaveBeenCalled();
-    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
+    const setups = [
+      () => {
+        mockIsExtension.mockReturnValue(true);
+        process.env.TARGET_BROWSER = 'firefox';
+      },
+      () => {
+        mockIsExtension.mockReturnValue(false);
+        process.env.TARGET_BROWSER = 'chrome';
+      },
+      () => {
+        mockIsExtension.mockReturnValue(false);
+        delete process.env.TARGET_BROWSER;
+      }
+    ];
 
-    mockIsExtension.mockReturnValue(false);
-    process.env.TARGET_BROWSER = undefined;
-    view.rerender(<HookHarness enabled={true} />);
-    expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
-    expect(mockGetSelf).not.toHaveBeenCalled();
-    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
+    for (const setup of setups) {
+      setup();
+      const view = render(<HookHarness enabled={true} />);
+      await flushChromeResolution();
+      expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
+      assertNoChromeSideEffects();
+      view.unmount();
+    }
   });
 
   it('uses synchronous E2E injection when MIDEN_E2E_TEST is true and treats desktop injection as manual', async () => {
     process.env.MIDEN_E2E_TEST = 'true';
+    mockIsExtension.mockReturnValue(true);
+    process.env.TARGET_BROWSER = 'chrome';
+    storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
     window.__MIDEN_E2E_UPDATE__ = {
       platform: 'ios',
       currentVersion: '1.15.0',
@@ -246,19 +293,24 @@ describe('useForceUpdateAction', () => {
       fireEvent.click(screen.getByTestId('hook-action'));
       expect(events).toHaveLength(1);
       expect(events[0]?.detail).toEqual({ platform: 'ios', forced: true });
+      await flushChromeResolution();
+      assertNoChromeSideEffects();
 
-      mockIsExtension.mockReturnValue(true);
-      process.env.TARGET_BROWSER = 'chrome';
-      storageState[CHROME_UPDATE_STORAGE_KEY] = { currentVersion: '1.18.3', availableVersion: '1.19.0' };
       window.__MIDEN_E2E_UPDATE__ = {
         platform: 'desktop',
         currentVersion: '1.15.0',
         availableVersion: '1.19.0'
       };
       view.rerender(<HookHarness enabled={true} />);
+      await flushChromeResolution();
       expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
-      expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
-      expect(mockReload).not.toHaveBeenCalled();
+      assertNoChromeSideEffects();
+      view.unmount();
+
+      render(<HookHarness enabled={true} />);
+      await flushChromeResolution();
+      expect(screen.getByTestId('hook-action')).toHaveTextContent('none');
+      assertNoChromeSideEffects();
     } finally {
       window.removeEventListener('miden:e2e-update-action', listener);
     }
