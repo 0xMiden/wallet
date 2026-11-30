@@ -46,6 +46,7 @@ export interface CompileCommandRequest {
 }
 
 const REQUEST_TIMEOUT_MS = 12_000;
+const COMMAND_AI_ANSWERS = ['performance'];
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
 export function resolveCommandAiEndpoint(override?: string): string | null {
@@ -73,6 +74,14 @@ export function resolveCommandAiEndpoint(override?: string): string | null {
   return null;
 }
 
+async function refusesAnswers(response: Response): Promise<boolean> {
+  if (response.status !== 400) return false;
+  const body: unknown = await response.json().catch(() => null);
+  return (
+    typeof body === 'object' && body !== null && 'message' in body && body.message === 'Unexpected field: answers.'
+  );
+}
+
 export async function compileCommandPrompt(req: CompileCommandRequest): Promise<AiCompilerOutput> {
   const endpoint = resolveCommandAiEndpoint(req.endpoint);
   if (!endpoint) {
@@ -87,13 +96,22 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
   try {
     const context =
       req.helpContext !== undefined ? { helpContext: req.helpContext } : req.snapshot ? { snapshot: req.snapshot } : {};
-    const response = await fetch(`${endpoint}/v1/compile`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      body: JSON.stringify({ redactedText: req.redactedText, ...context }),
-      signal: controller.signal
-    });
+    const send = (answers: boolean) =>
+      fetch(`${endpoint}/v1/compile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'omit',
+        body: JSON.stringify({
+          redactedText: req.redactedText,
+          ...context,
+          ...(answers ? { answers: COMMAND_AI_ANSWERS } : {})
+        }),
+        signal: controller.signal
+      });
+    // A first message may get an answer the app renders itself. A Worker deployed before that refuses the flag, so the
+    // message is asked again without it until the Worker is updated.
+    let response = await send(req.helpContext !== undefined);
+    if (req.helpContext !== undefined && (await refusesAnswers(response))) response = await send(false);
 
     if (response.status === 429) {
       throw new CommandAiClientError('rate_limited', 'AI command service rate limited');

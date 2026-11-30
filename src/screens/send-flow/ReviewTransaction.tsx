@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react';
 
 import { addDays, addSeconds, format, formatDistanceToNow } from 'date-fns';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -10,6 +19,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { formatNetworkFeeEstimate, useNetworkFeeEstimateDetails } from 'app/hooks/useNetworkFeeEstimate';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
@@ -59,6 +69,7 @@ import {
   getEffectiveRpcUrl,
   subscribeEffectiveEndpoints
 } from 'lib/miden-chain/effective-endpoints';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
@@ -83,7 +94,7 @@ import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
 import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
 import { isUsdcxWithdrawalAvailable, UsdcxBurnError, usdcxMinimumBurnShortfall } from 'lib/usdcx/withdrawal';
-import { goBack, HistoryAction, navigate, Redirect, useLocation } from 'lib/woozie';
+import { createLocationState, HistoryAction, navigate, Redirect, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
 import { detectAddressChain, isValidRecipientAddress } from 'utils/miden';
@@ -105,8 +116,30 @@ import {
   SECONDS_PER_BLOCK
 } from './RecallCalendarDrawer';
 import { NearIntentsQuoteMessage } from './Route';
-import { clearSendDraft } from './send-draft';
-import { enterSendFlow, reportSendStep, settleSendFlow } from './send-telemetry';
+import {
+  clearSendDraft,
+  type CompactSendAdmission,
+  compactSendAdmissionKey,
+  hasOtherCompactSendAdmission,
+  readCompactSendAdmission,
+  releaseSendDraftReview,
+  retainSendDraftForReview,
+  subscribeCompactSendAdmissions,
+  writeCompactSendAdmission
+} from './send-draft';
+import {
+  beginSendSubmitting,
+  enterSendFlow,
+  getSendSessionToken,
+  hasOpenSendFlow,
+  recordSendActionWithoutProgress,
+  reportSendStep,
+  restoreSendReviewIfSubmittingForSession,
+  settleSendFlow,
+  settleSendFlowForSession,
+  transitionSendStep,
+  transitionSendStepForSession
+} from './send-telemetry';
 import { SendStepLayout } from './SendStepLayout';
 import { TransferType, TransferTypeDrawer } from './TransferTypeDrawer';
 import { BridgeRoute, UIToken } from './types';
@@ -124,6 +157,26 @@ const ReviewErrorMessage: React.FC<{ message?: string; errorId?: UserErrorId }> 
     </p>
   );
 };
+
+function isReturningToSendRoute(): boolean {
+  const loc = createLocationState();
+  return typeof loc.pathname === 'string' && loc.pathname === '/send';
+}
+
+function isViewingSendRoute(): boolean {
+  const { pathname } = createLocationState();
+  return pathname === '/send/review' || pathname === '/send';
+}
+
+interface RowAdmission {
+  sessionToken: number;
+  abortable: boolean;
+  isScopeCurrent: () => boolean;
+  departure?: 'back' | 'close' | 'leave';
+  txId?: string;
+  navigated?: boolean;
+  compact?: { key: string; entry: string; owner: CompactSendAdmission };
+}
 
 /** The route of the review URL, or undefined for a value that is not a route. */
 function parseBridgeRoute(value: string | null): BridgeRoute | undefined {
@@ -232,13 +285,42 @@ export const ReviewTransaction: React.FC = () => {
   const networkFeeDetails = useNetworkFeeEstimateDetails();
   const networkFee = formatNetworkFeeEstimate(networkFeeDetails);
   const { search } = useLocation();
+  const searchParams = useMemo(() => new URLSearchParams(search), [search]);
   const { fullPage } = useAppEnv();
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
   const networkName = getEffectiveNetworkName();
   const rpcUrl = getEffectiveRpcUrl();
+  const reviewEntry = command ? undefined : (searchParams.get('reviewEntry') ?? undefined);
+  const compactKey =
+    reviewEntry && publicKey
+      ? compactSendAdmissionKey(reviewEntry, { accountId: publicKey, network: networkName, rpcUrl })
+      : undefined;
+  const getCompactAdmission = useCallback(() => readCompactSendAdmission(compactKey), [compactKey]);
+  const compactAdmission = useSyncExternalStore(subscribeCompactSendAdmissions, getCompactAdmission);
+  const pageActive = usePageActive();
+  const pageActiveRef = useRef(pageActive);
+  pageActiveRef.current = pageActive;
+  const wasPageActiveRef = useRef(pageActive);
   const mounted = useRef(false);
+  const ownedSessionRef = useRef(0);
+  const hadOwnedSessionBeforeCoverRef = useRef(false);
+  const departedRef = useRef(false);
+  const submissionAttemptRef = useRef(0);
+  // The producer owns a pending insert even if its review becomes hidden.
+  const rowAdmissionRef = useRef<RowAdmission>();
+  // A compact handoff that has navigated to progress keeps this review from bouncing back to
+  // `/send` on the admission-deletion render that lands before the location commit.
+  const compactHandoffRef = useRef<string>();
+  const currentRowAdmission = useCallback(() => {
+    const admission = rowAdmissionRef.current;
+    return admission?.isScopeCurrent() ? admission : undefined;
+  }, []);
+  const compactHandoffHeld = useCallback(
+    () => typeof compactKey === 'string' && compactHandoffRef.current === compactKey,
+    [compactKey]
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -246,26 +328,38 @@ export const ReviewTransaction: React.FC = () => {
     };
   }, []);
   const isCurrentSubmission = useCallback(
-    () =>
+    (expectedAttemptId?: number) =>
       mounted.current &&
+      pageActiveRef.current &&
+      !departedRef.current &&
       activeAccount.current === publicKey &&
       getEffectiveNetworkName() === networkName &&
-      getEffectiveRpcUrl() === rpcUrl,
+      getEffectiveRpcUrl() === rpcUrl &&
+      (expectedAttemptId === undefined || submissionAttemptRef.current === expectedAttemptId),
     [publicKey, networkName, rpcUrl]
   );
-  // One controller per submission. It aborts on unmount and when the account, network or RPC changes,
+  // One controller per submission. It aborts on unmount, departure, and when the account, network or RPC changes,
   // and a context change clears any in-flight loading flags from the previous submission.
   const submissionAbort = useRef<AbortController | undefined>(undefined);
   const submittingRef = useRef(false);
+  const hasFailedAttemptRef = useRef(false);
   useEffect(() => {
+    submissionAttemptRef.current += 1;
+    if (rowAdmissionRef.current && !rowAdmissionRef.current.isScopeCurrent()) {
+      rowAdmissionRef.current = undefined;
+    }
+    restoreSendReviewIfSubmittingForSession(ownedSessionRef.current);
+    departedRef.current = false;
+    hasFailedAttemptRef.current = false;
     submittingRef.current = false;
     setIsSubmitting(false);
     setRequestingDepositAddress(false);
     return () => {
+      submissionAttemptRef.current += 1;
       submissionAbort.current?.abort();
       submissionAbort.current = undefined;
     };
-  }, [publicKey, networkName, rpcUrl]);
+  }, [publicKey, networkName, rpcUrl, compactKey]);
 
   const { signTransaction } = useMidenContext();
 
@@ -279,19 +373,60 @@ export const ReviewTransaction: React.FC = () => {
     nameParam: string;
     commandReviewId?: string;
   }>(() => {
-    const params = new URLSearchParams(search);
     return {
-      amount: params.get('amount') ?? '',
-      to: params.get('to') ?? '',
-      tokenId: params.get('tokenId') ?? '',
-      commandReviewId: params.get('commandReviewId') ?? undefined,
-      network: params.get('network') ?? undefined,
-      route: parseBridgeRoute(params.get('route')),
-      nameParam: params.get('name') ?? ''
+      amount: searchParams.get('amount') ?? '',
+      to: searchParams.get('to') ?? '',
+      tokenId: searchParams.get('tokenId') ?? '',
+      commandReviewId: searchParams.get('commandReviewId') ?? undefined,
+      network: searchParams.get('network') ?? undefined,
+      route: parseBridgeRoute(searchParams.get('route')),
+      nameParam: searchParams.get('name') ?? ''
     };
-  }, [search]);
+  }, [searchParams]);
   const sendIntent = JSON.stringify([commandReviewId ?? null, amount, to, tokenId, network, route]);
   const sendAdmission = command ? commandDrafts?.readSendAdmission() : undefined;
+  const armCompactAdmission = useCallback(
+    (admission: RowAdmission) => {
+      if (!compactKey || !reviewEntry || admission.compact) return;
+      const owner = { sessionToken: admission.sessionToken };
+      admission.compact = { key: compactKey, entry: reviewEntry, owner };
+      retainSendDraftForReview(reviewEntry, {
+        amount,
+        recipientAddress: to,
+        tokenId,
+        bridgeNetwork: network,
+        bridgeRoute: route
+      });
+      writeCompactSendAdmission(compactKey, owner);
+    },
+    [amount, compactKey, network, reviewEntry, route, to, tokenId]
+  );
+  const beginRowAdmission = useCallback(
+    (sessionToken: number, abortable: boolean): RowAdmission => {
+      const admission = {
+        sessionToken,
+        abortable,
+        isScopeCurrent: () =>
+          activeAccount.current === publicKey &&
+          getEffectiveNetworkName() === networkName &&
+          getEffectiveRpcUrl() === rpcUrl
+      };
+      rowAdmissionRef.current = admission;
+      if (!abortable) armCompactAdmission(admission);
+      return admission;
+    },
+    [armCompactAdmission, networkName, publicKey, rpcUrl]
+  );
+  const beginSubmissionSession = useCallback(
+    (isRetry: boolean): number => {
+      if (hasOtherCompactSendAdmission(compactKey, getSendSessionToken())) {
+        settleSendFlow(flow => flow.cancel());
+      }
+      beginSendSubmitting(isRetry);
+      return getSendSessionToken();
+    },
+    [compactKey]
+  );
 
   // The Miden Name of the recipient, for display only. The URL is not trusted:
   // the name shows only when the network has a Miden Name deployment and a new
@@ -459,6 +594,8 @@ export const ReviewTransaction: React.FC = () => {
   const [sharePrivately, setSharePrivately] = useState(restoredDraft?.privacy !== 'public');
   const transferType: TransferType = sharePrivately ? 'private' : 'public';
   const [showTransferType, setShowTransferType] = useState(false);
+  const transferTypeRowRef = useRef<HTMLElement>(null);
+  const expirationRowRef = useRef<HTMLElement>(null);
   // Collapsed by default: the rows under it are the choices most sends never touch, and the
   // header's summary keeps the current choice in view while it is closed.
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -653,22 +790,67 @@ export const ReviewTransaction: React.FC = () => {
   // next send would adopt it, inheriting a duration that is not its own.
   // Already-settled flows are untouched, so a completed submit is not
   // re-reported by the navigation away from this page.
+  const handleReviewDeparture = useCallback(() => {
+    if (departedRef.current) return;
+    const admission = currentRowAdmission();
+    if (!command && (admission?.abortable === false || getCompactAdmission())) return;
+    departedRef.current = true;
+    submissionAttemptRef.current += 1;
+    submissionAbort.current?.abort();
+    submissionAbort.current = undefined;
+    submittingRef.current = false;
+    hasFailedAttemptRef.current = false;
+    const ownedToken = ownedSessionRef.current;
+    ownedSessionRef.current = 0;
+    hadOwnedSessionBeforeCoverRef.current = ownedToken !== 0;
+    if (admission) {
+      admission.departure ??= isReturningToSendRoute() ? 'back' : 'leave';
+      if (!command && (mounted.current || admission.departure === 'back')) return;
+    }
+    if (ownedToken === 0) return;
+    if (isReturningToSendRoute()) {
+      transitionSendStepForSession(ownedToken, 'back');
+      return;
+    }
+    settleSendFlowForSession(ownedToken, flow => flow.cancel());
+  }, [command, currentRowAdmission, getCompactAdmission]);
   useEffect(() => {
     // Reaching review is the most informative single fact about an abandoned
     // send: the user had chosen a recipient, a token and an amount, and stopped
     // at the last screen before committing. That is a very different problem
     // from giving up on the amount field, and only `step` distinguishes them.
-    reportSendStep('review');
+    const cached = getCompactAdmission();
+    if (cached) {
+      ownedSessionRef.current = cached.sessionToken;
+    } else if (!hasOtherCompactSendAdmission(compactKey, getSendSessionToken())) {
+      reportSendStep('review');
+      ownedSessionRef.current = getSendSessionToken();
+    }
     return () => {
-      settleSendFlow(flow => flow.cancel());
+      handleReviewDeparture();
     };
-  }, []);
+  }, [compactKey, getCompactAdmission, handleReviewDeparture]);
 
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const [submitErrorId, setSubmitErrorId] = useState<UserErrorId>();
   const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<
     Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & { reviewedCalendarTarget?: string }
   >();
+  const handleBack = useCallback(() => {
+    if (departedRef.current) return;
+    const admission = currentRowAdmission();
+    if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
+    if (admission) admission.departure = 'back';
+    submissionAttemptRef.current += 1;
+    submissionAbort.current?.abort();
+    submissionAbort.current = undefined;
+    backToComposer();
+  }, [backToComposer, command, currentRowAdmission, getCompactAdmission, compactHandoffHeld]);
+  useMobileBackHandler(() => {
+    if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
+    handleBack();
+    return true;
+  }, [handleBack, showCalendar, showTransferType, spendingLimitChallenge]);
   const assessSpendingLimit = useWalletStore(state => state.assessSpendingLimit);
   const readSpendingLimit = useWalletStore(state => state.readSpendingLimit);
   // The account's spending-limit revision never crosses the intercom port - `serializeInternalError`
@@ -676,10 +858,10 @@ export const ReviewTransaction: React.FC = () => {
   // - so the unpriced challenge reads the account's current revision fresh, the same value
   // `authorizationMatches` re-reads server-side at redemption.
   const openUnpricedChallenge = useCallback(
-    async (spends: readonly IConsumedAssetTotal[]): Promise<boolean> => {
+    async (spends: readonly IConsumedAssetTotal[], expectedAttemptId?: number): Promise<boolean> => {
       if (!publicKey) return false;
       const configuration = await readSpendingLimit(publicKey);
-      if (configuration === undefined || !isCurrentSubmission()) return false;
+      if (configuration === undefined || !isCurrentSubmission(expectedAttemptId)) return false;
       setSpendingLimitChallenge({
         unpriced: { accountId: publicKey, spends: [...spends], revision: configuration.revision },
         reviewedCalendarTarget: calendarTarget
@@ -691,19 +873,11 @@ export const ReviewTransaction: React.FC = () => {
   // The initial USDCx balance can be a placeholder with unverified metadata.
   const scaleIsUnknown = !burnBalancesLoading && token !== undefined && !token.scaleIsKnown;
 
-  // Hand off to the full-screen in-progress page. GeneratingTransactionPage is
-  // self-driving: it runs the tx loop on SW-less platforms, polls per-stage
-  // progress for `txId`, stashes the Midenscan hash and flips to the success
-  // receipt on completion — failure UX also lives there. Replace, not push, so
-  // back from the progress page skips the now-stale review params.
   const goToGeneratingTransaction = useCallback(
-    (txId: string) => {
-      // The single success funnel for all three submit paths (Miden, Agglayer,
-      // Epoch): a transaction row now exists, which is what "the user sent"
-      // means here. Its later on-chain fate belongs to the progress screen.
-      if (command) commandDrafts?.finishSendAdmission(sendIntent, txId);
-      settleSendFlow(flow => flow.complete());
-      if (!isCurrentSubmission()) return;
+    (admission: RowAdmission) => {
+      if (!mounted.current || !pageActiveRef.current || currentRowAdmission() !== admission) return;
+      if (admission.txId === undefined || admission.navigated || !isViewingSendRoute()) return;
+      admission.navigated = true;
       if (!command) clearSendDraft();
       else if (
         commandDrafts?.readDraft('send') &&
@@ -712,16 +886,129 @@ export const ReviewTransaction: React.FC = () => {
       )
         commandDrafts.clearDraft('send');
       navigate(
-        `${fullPage ? '/generating-transaction-full' : '/generating-transaction'}/${encodeURIComponent(txId)}`,
+        `${fullPage ? '/generating-transaction-full' : '/generating-transaction'}/${encodeURIComponent(admission.txId)}`,
         HistoryAction.Replace
       );
     },
-    [fullPage, command, commandDrafts, isCurrentSubmission, reviewRevision, sendIntent]
+    [fullPage, command, commandDrafts, currentRowAdmission, reviewRevision, sendIntent]
   );
 
+  useEffect(() => {
+    if (!compactAdmission?.txId || !compactKey || !reviewEntry || !pageActive || !mounted.current) return;
+    const liveLocation = createLocationState();
+    if (
+      liveLocation.pathname !== '/send/review' ||
+      new URLSearchParams(liveLocation.search).get('reviewEntry') !== reviewEntry ||
+      activeAccount.current !== publicKey ||
+      useWalletStore.getState().currentAccount?.publicKey !== publicKey ||
+      getEffectiveNetworkName() !== networkName ||
+      getEffectiveRpcUrl() !== rpcUrl ||
+      getCompactAdmission() !== compactAdmission
+    )
+      return;
+    compactHandoffRef.current = compactKey;
+    clearSendDraft(reviewEntry);
+    writeCompactSendAdmission(compactKey);
+    navigate(
+      `${fullPage ? '/generating-transaction-full' : '/generating-transaction'}/${encodeURIComponent(compactAdmission.txId)}`,
+      HistoryAction.Replace
+    );
+  }, [
+    compactAdmission,
+    compactKey,
+    fullPage,
+    getCompactAdmission,
+    networkName,
+    pageActive,
+    publicKey,
+    reviewEntry,
+    rpcUrl
+  ]);
+
+  const recordRowAdmission = useCallback(
+    (admission: RowAdmission, txId: string) => {
+      if (admission.txId !== undefined) return;
+      admission.txId = txId;
+      const compact = admission.compact;
+      if (compact) {
+        if (readCompactSendAdmission(compact.key) !== compact.owner) return;
+        transitionSendStepForSession(admission.sessionToken, 'continue');
+        settleSendFlowForSession(admission.sessionToken, flow => flow.complete());
+        writeCompactSendAdmission(compact.key, { ...compact.owner, txId });
+        return;
+      }
+      if (currentRowAdmission() !== admission) {
+        if (command) commandDrafts?.abortSendAdmission(sendIntent);
+        return;
+      }
+      if (command) commandDrafts?.finishSendAdmission(sendIntent, txId);
+      if (command && admission.departure) return;
+      transitionSendStepForSession(admission.sessionToken, 'continue');
+      settleSendFlowForSession(admission.sessionToken, flow => flow.complete());
+      goToGeneratingTransaction(admission);
+    },
+    [command, commandDrafts, currentRowAdmission, goToGeneratingTransaction, sendIntent]
+  );
+
+  const releaseRowAdmission = useCallback(
+    (admission: RowAdmission) => {
+      const compact = admission.compact;
+      if (compact && admission.txId === undefined && readCompactSendAdmission(compact.key) === compact.owner) {
+        releaseSendDraftReview(compact.entry);
+        writeCompactSendAdmission(compact.key);
+      }
+      if (currentRowAdmission() !== admission || admission.txId !== undefined) return;
+      rowAdmissionRef.current = undefined;
+      if (command) return;
+      if (admission.departure === 'back') {
+        transitionSendStepForSession(admission.sessionToken, 'back');
+      } else if (admission.departure) {
+        if (admission.departure === 'close') transitionSendStepForSession(admission.sessionToken, 'close');
+        settleSendFlowForSession(admission.sessionToken, flow => flow.cancel());
+      }
+      if (admission.departure && mounted.current && pageActiveRef.current && isViewingSendRoute()) {
+        departedRef.current = false;
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        setRequestingDepositAddress(false);
+      }
+    },
+    [command, currentRowAdmission]
+  );
+
+  useLayoutEffect(() => {
+    const prevActive = wasPageActiveRef.current;
+    wasPageActiveRef.current = pageActive;
+    if (!pageActive) {
+      handleReviewDeparture();
+      return;
+    }
+    if (prevActive) return;
+    if (getCompactAdmission()) return;
+    const admission = currentRowAdmission();
+    if (admission) {
+      goToGeneratingTransaction(admission);
+      return;
+    }
+    departedRef.current = false;
+    submittingRef.current = false;
+    hasFailedAttemptRef.current = false;
+    setIsSubmitting(false);
+    setRequestingDepositAddress(false);
+    setSpendingLimitChallenge(undefined);
+    setSubmitError(undefined);
+    setSubmitErrorId(undefined);
+    const reopenSession = hadOwnedSessionBeforeCoverRef.current;
+    hadOwnedSessionBeforeCoverRef.current = false;
+    if (reopenSession && !hasOpenSendFlow()) enterSendFlow();
+    reportSendStep('review');
+    ownedSessionRef.current = getSendSessionToken();
+  }, [currentRowAdmission, getCompactAdmission, goToGeneratingTransaction, handleReviewDeparture, pageActive]);
+
   const runSameChainSend = useCallback(
-    async (authorization?: SpendingLimitAuthorization, reviewedCalendarTarget?: string) => {
-      if (!token || !publicKey || amountBaseUnits === undefined || !isCurrentSubmission()) return;
+    async (authorization?: SpendingLimitAuthorization, reviewedCalendarTarget?: string, existingAttemptId?: number) => {
+      if (!token || !publicKey || amountBaseUnits === undefined || !isCurrentSubmission(existingAttemptId)) return;
+      if (currentRowAdmission() || getCompactAdmission()) return;
       const approvedCalendarTarget = authorization === undefined ? calendarTarget : reviewedCalendarTarget;
       if (authorization !== undefined && authorization.accountId !== publicKey) {
         setSpendingLimitChallenge(undefined);
@@ -780,14 +1067,18 @@ export const ReviewTransaction: React.FC = () => {
         }
       }
       if (command && commandDrafts && !commandDrafts.beginSendAdmission(sendIntent)) return;
+      const attemptId = existingAttemptId ?? ++submissionAttemptRef.current;
       setIsSubmitting(true);
       setSubmitError(undefined);
       setSubmitErrorId(undefined);
       setSpendingLimitChallenge(undefined);
       // Biometrics already passed, or this is the spending-limit authorization
       // that actually submits. Re-open a flow a previous error already settled.
-      enterSendFlow();
-      reportSendStep('submitting');
+      const isRetry = hasFailedAttemptRef.current;
+      hasFailedAttemptRef.current = false;
+      const submitSessionToken = beginSubmissionSession(isRetry);
+      ownedSessionRef.current = submitSessionToken;
+      const admission = beginRowAdmission(submitSessionToken, false);
       let txId: string | undefined;
       try {
         useWalletStore.getState().setLastCompletedTxHash(null);
@@ -818,7 +1109,6 @@ export const ReviewTransaction: React.FC = () => {
               ? await initiateSendTransaction(...commonArguments)
               : await initiateSendTransaction(...commonArguments, authorization);
         }
-        if (command) commandDrafts?.finishSendAdmission(sendIntent, txId);
         if (isExtension()) {
           try {
             requestSWTransactionProcessing();
@@ -826,14 +1116,21 @@ export const ReviewTransaction: React.FC = () => {
             console.error(error);
           }
         }
-        goToGeneratingTransaction(txId);
+        recordRowAdmission(admission, txId);
       } catch (error) {
         if (txId !== undefined) return;
         if (command) commandDrafts?.abortSendAdmission(sendIntent);
+        if (!isCurrentSubmission(attemptId)) {
+          if ((admission.compact || currentRowAdmission() === admission) && !admission.departure) {
+            settleSendFlowForSession(submitSessionToken, flow => flow.fail(classifyError(error)));
+          }
+          return;
+        }
         console.error(error);
         const spends = [{ faucetId: token.id, amount: amountBaseUnits }];
         const assessment = spendingLimitAssessmentFromError(error);
         if (assessment !== undefined) {
+          transitionSendStepForSession(submitSessionToken, 'back', 'review');
           setSpendingLimitChallenge({ assessment, spends, reviewedCalendarTarget: approvedCalendarTarget });
           setIsSubmitting(false);
           return;
@@ -843,15 +1140,18 @@ export const ReviewTransaction: React.FC = () => {
         // rather than skipping past both `setIsSubmitting(false)` calls and freezing the CTA.
         let opened = false;
         try {
-          opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends));
+          opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends, attemptId));
         } catch (challengeError) {
           console.error(challengeError);
         }
+        if (!isCurrentSubmission(attemptId)) return;
         if (opened) {
+          transitionSendStepForSession(submitSessionToken, 'back', 'review');
           setIsSubmitting(false);
           return;
         }
-        settleSendFlow(flow => flow.fail(classifyError(error)));
+        hasFailedAttemptRef.current = true;
+        settleSendFlowForSession(submitSessionToken, flow => flow.fail(classifyError(error)));
         setSubmitError(
           error instanceof CalendarRecallReviewRequiredError
             ? t('recallReviewChanged')
@@ -861,17 +1161,24 @@ export const ReviewTransaction: React.FC = () => {
         );
         setSubmitErrorId('raw_send_submit_failed');
         setIsSubmitting(false);
+      } finally {
+        releaseRowAdmission(admission);
       }
     },
     [
       amountBaseUnits,
+      beginRowAdmission,
+      beginSubmissionSession,
       calendarTarget,
       command,
       commandDrafts,
-      goToGeneratingTransaction,
+      currentRowAdmission,
+      getCompactAdmission,
       openUnpricedChallenge,
       publicKey,
       recallBlocks,
+      recordRowAdmission,
+      releaseRowAdmission,
       reviewRevision,
       sharePrivately,
       verifiedName,
@@ -884,14 +1191,22 @@ export const ReviewTransaction: React.FC = () => {
   );
 
   const runBridgeSend = useCallback(
-    async (authorization?: SpendingLimitAuthorization) => {
-      if (!token || !publicKey || amountBaseUnits === undefined || epochQuoteUnavailable || !isCurrentSubmission())
+    async (authorization?: SpendingLimitAuthorization, existingAttemptId?: number) => {
+      if (
+        !token ||
+        !publicKey ||
+        amountBaseUnits === undefined ||
+        epochQuoteUnavailable ||
+        !isCurrentSubmission(existingAttemptId)
+      )
         return;
+      if (currentRowAdmission() || getCompactAdmission()) return;
       if (authorization !== undefined && authorization.accountId !== publicKey) {
         setSpendingLimitChallenge(undefined);
         return;
       }
       if (command && commandDrafts && !commandDrafts.beginSendAdmission(sendIntent)) return;
+      const attemptId = existingAttemptId ?? ++submissionAttemptRef.current;
       setIsSubmitting(true);
       setSubmitError(undefined);
       setSubmitErrorId(undefined);
@@ -899,12 +1214,17 @@ export const ReviewTransaction: React.FC = () => {
       submissionAbort.current?.abort();
       const submission = new AbortController();
       submissionAbort.current = submission;
+      const isRetry = hasFailedAttemptRef.current;
+      hasFailedAttemptRef.current = false;
+      const submitSessionToken = beginSubmissionSession(isRetry);
+      ownedSessionRef.current = submitSessionToken;
       // Once the owner returns a row, a worker wake-up or receipt view failure cannot rearm Send.
+      let admission: RowAdmission | undefined;
       let admittedId: string | undefined;
       const recordAdmission = (txId: string) => {
         if (admittedId !== undefined) return;
         admittedId = txId;
-        goToGeneratingTransaction(txId);
+        if (admission) recordRowAdmission(admission, txId);
       };
       const wakeWorker = () => {
         if (isExtension()) {
@@ -915,8 +1235,6 @@ export const ReviewTransaction: React.FC = () => {
           }
         }
       };
-      enterSendFlow();
-      reportSendStep('submitting');
       let failureId: UserErrorId = 'raw_send_submit_failed';
       try {
         useWalletStore.getState().setLastCompletedTxHash(null);
@@ -931,6 +1249,8 @@ export const ReviewTransaction: React.FC = () => {
             // The deposit quote is asked for here, before the row exists, so this page names that wait. The
             // refund address and the account address are the Miden address of this account.
             setRequestingDepositAddress(true);
+            const nearAdmission = beginRowAdmission(submitSessionToken, true);
+            admission = nearAdmission;
             let txId: string;
             try {
               txId = await startNearIntentsSend({
@@ -946,12 +1266,18 @@ export const ReviewTransaction: React.FC = () => {
                 reviewedMinAmountOut: BigInt(reviewed.quote.minAmountOut),
                 authorization,
                 signal: submission.signal,
-                isCurrent: isCurrentSubmission
+                isCurrent: () => {
+                  if (!isCurrentSubmission(attemptId)) return false;
+                  // NEAR checks this just before inserting the row, beyond the abortable quote request.
+                  nearAdmission.abortable = false;
+                  armCompactAdmission(nearAdmission);
+                  return true;
+                }
               });
             } finally {
-              if (isCurrentSubmission()) setRequestingDepositAddress(false);
+              if (isCurrentSubmission(attemptId)) setRequestingDepositAddress(false);
             }
-            if (isCurrentSubmission()) recordAdmission(txId);
+            recordAdmission(txId);
             wakeWorker();
             break;
           }
@@ -962,6 +1288,7 @@ export const ReviewTransaction: React.FC = () => {
             if (!burnNetworkFeeBudget || !isCurrentUsdcxFeeBudget(burnNetworkFeeBudget)) {
               throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
             }
+            admission = beginRowAdmission(submitSessionToken, false);
             const txId = await initiateUsdcxBurn({
               senderPublicKey: publicKey,
               faucetId: token.id,
@@ -981,10 +1308,11 @@ export const ReviewTransaction: React.FC = () => {
               failureId = 'agglayerTokenUnsupported';
               throw new Error(t('agglayerTokenUnsupported'));
             }
-            if (!isCurrentSubmission()) {
+            if (!isCurrentSubmission(attemptId)) {
               if (command) commandDrafts?.abortSendAdmission(sendIntent);
               return;
             }
+            admission = beginRowAdmission(submitSessionToken, false);
             const txId = await initiateB2AggBridge({
               destinationChainId: bridgeNetworkObj?.chainId,
               amount: amountBaseUnits,
@@ -1001,9 +1329,12 @@ export const ReviewTransaction: React.FC = () => {
           default: {
             if (!epochQuote.address || epochQuote.decimals === undefined || !epochQuote.validity) {
               if (command) commandDrafts?.abortSendAdmission(sendIntent);
+              if (!isCurrentSubmission(attemptId)) return;
+              restoreSendReviewIfSubmittingForSession(submitSessionToken);
               setIsSubmitting(false);
               return;
             }
+            admission = beginRowAdmission(submitSessionToken, false);
             const { txId } = await bridgeEpochSend({
               minimumOutputBaseUnits: epochMinimumOutput,
               reviewedQuote: {
@@ -1023,6 +1354,9 @@ export const ReviewTransaction: React.FC = () => {
             if (txId !== undefined) recordAdmission(txId);
             else if (admittedId === undefined) {
               if (command) commandDrafts?.abortSendAdmission(sendIntent);
+              const current = isCurrentSubmission(attemptId);
+              if (admission.compact || current) restoreSendReviewIfSubmittingForSession(submitSessionToken);
+              if (!current) return;
               setIsSubmitting(false);
             }
           }
@@ -1033,15 +1367,24 @@ export const ReviewTransaction: React.FC = () => {
         if (command) commandDrafts?.abortSendAdmission(sendIntent);
         // A send that the page or account left behind shows nothing: no error and no state update.
         if (
+          !isCurrentSubmission(attemptId) ||
           error instanceof NearIntentsSendSupersededError ||
           (route === 'near-intents' && submission.signal.aborted)
         ) {
+          if (
+            admission &&
+            !admission.departure &&
+            (admission.compact || (currentRowAdmission() === admission && !submission.signal.aborted))
+          ) {
+            settleSendFlowForSession(submitSessionToken, flow => flow.fail(classifyError(error)));
+          }
           return;
         }
         console.error(error);
         const spends = [{ faucetId: token.id, amount: amountBaseUnits }];
         const assessment = spendingLimitAssessmentFromError(error);
         if (assessment !== undefined) {
+          transitionSendStepForSession(submitSessionToken, 'back', 'review');
           setSpendingLimitChallenge({ assessment, spends });
           setIsSubmitting(false);
           return;
@@ -1050,15 +1393,18 @@ export const ReviewTransaction: React.FC = () => {
         // storage read failure here leaves the CTA disabled forever with no visible error.
         let opened = false;
         try {
-          opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends));
+          opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends, attemptId));
         } catch (challengeError) {
           console.error(challengeError);
         }
+        if (!isCurrentSubmission(attemptId)) return;
         if (opened) {
+          transitionSendStepForSession(submitSessionToken, 'back', 'review');
           setIsSubmitting(false);
           return;
         }
-        settleSendFlow(flow => flow.fail(classifyError(error)));
+        hasFailedAttemptRef.current = true;
+        settleSendFlowForSession(submitSessionToken, flow => flow.fail(classifyError(error)));
         if (route === 'near-intents') {
           // A NEAR Intents failure has a known message; the raw text of a 1Click error is not for the user.
           const nearIntentsFailure = ((): UserErrorId => {
@@ -1087,10 +1433,15 @@ export const ReviewTransaction: React.FC = () => {
                 : String(error)
         );
         setIsSubmitting(false);
+      } finally {
+        if (admission) releaseRowAdmission(admission);
       }
     },
     [
       amountBaseUnits,
+      armCompactAdmission,
+      beginRowAdmission,
+      beginSubmissionSession,
       bridgeNetworkObj,
       burnNetworkFeeBudget,
       command,
@@ -1100,13 +1451,16 @@ export const ReviewTransaction: React.FC = () => {
       epochQuote.decimals,
       epochQuote.validity,
       epochQuoteUnavailable,
-      goToGeneratingTransaction,
+      currentRowAdmission,
+      getCompactAdmission,
       nearIntentsConfig,
       nearIntentsQuote.pair,
       nearIntentsQuote.quote,
       nearIntentsRecipient,
       openUnpricedChallenge,
       publicKey,
+      recordRowAdmission,
+      releaseRowAdmission,
       route,
       sendIntent,
       signTransaction,
@@ -1138,63 +1492,75 @@ export const ReviewTransaction: React.FC = () => {
   const onSubmit = useCallback(async () => {
     if (
       submittingRef.current ||
+      currentRowAdmission() ||
+      getCompactAdmission() ||
+      compactHandoffHeld() ||
       bridgeBlocked ||
       tokenHeld ||
       epochQuoteUnavailable ||
       recallInvalid ||
       (command && sendAdmission?.status === 'pending')
-    )
+    ) {
+      recordSendActionWithoutProgress();
       return;
-    if (isSubmitting || burnBalancesLoading || !token || !publicKey || amountBaseUnits === undefined) return;
+    }
+    if (isSubmitting || burnBalancesLoading || !token || !publicKey || amountBaseUnits === undefined) {
+      recordSendActionWithoutProgress();
+      return;
+    }
     if (!token.scaleIsKnown) {
       setSubmitError(t('unknownTokenScale'));
       setSubmitErrorId('unknownTokenScale');
+      recordSendActionWithoutProgress();
       return;
     }
     const spends = [{ faucetId: token.id, amount: amountBaseUnits }];
+    const attemptId = ++submissionAttemptRef.current;
     submittingRef.current = true;
     setIsSubmitting(true);
     setSubmitError(undefined);
     setSubmitErrorId(undefined);
     try {
       const assessment = await assessSpendingLimit(publicKey, spends);
-      if (!isCurrentSubmission()) {
-        setIsSubmitting(false);
-        return;
-      }
+      if (!isCurrentSubmission(attemptId)) return;
       if (assessment !== undefined && assessment.breach !== undefined) {
         setSpendingLimitChallenge({ assessment, spends, reviewedCalendarTarget: calendarTarget });
         setIsSubmitting(false);
         return;
       }
-      if (!(await confirmSensitiveAction(t('confirmSendReason'), probeHardwareProtector)) || !isCurrentSubmission()) {
+      const confirmed = await confirmSensitiveAction(t('confirmSendReason'), probeHardwareProtector);
+      if (!isCurrentSubmission(attemptId)) return;
+      if (!confirmed) {
         setIsSubmitting(false);
         return;
       }
       if (isBridge) {
-        await runBridgeSend();
+        await runBridgeSend(undefined, attemptId);
       } else {
-        await runSameChainSend();
+        await runSameChainSend(undefined, undefined, attemptId);
       }
     } catch (error) {
       console.error(error);
+      if (!isCurrentSubmission(attemptId)) return;
       // See `runSameChainSend`: guard against `openUnpricedChallenge` itself throwing, or a
       // storage read failure here leaves the CTA disabled forever with no visible error.
       let opened = false;
       try {
-        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends));
+        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(spends, attemptId));
       } catch (challengeError) {
         console.error(challengeError);
       }
+      if (!isCurrentSubmission(attemptId)) return;
       if (opened) {
         setIsSubmitting(false);
         return;
       }
+      recordSendActionWithoutProgress();
       setSubmitError(error instanceof Error ? error.message : String(error));
       setSubmitErrorId('raw_send_submit_failed');
       setIsSubmitting(false);
     } finally {
-      if (isCurrentSubmission()) submittingRef.current = false;
+      if (isCurrentSubmission(attemptId)) submittingRef.current = false;
     }
   }, [
     bridgeBlocked,
@@ -1203,6 +1569,9 @@ export const ReviewTransaction: React.FC = () => {
     recallInvalid,
     calendarTarget,
     command,
+    currentRowAdmission,
+    getCompactAdmission,
+    compactHandoffHeld,
     sendAdmission,
     amountBaseUnits,
     assessSpendingLimit,
@@ -1328,11 +1697,14 @@ export const ReviewTransaction: React.FC = () => {
         />
       );
     }
+    // A parked admission already owns its row handoff, even if the token balance changed during lock.
     if (
-      paramsInvalid ||
-      bridgeParamsInvalid ||
-      tokenInvalid ||
-      (command && commandReviewId !== undefined && (!commandReviewId || restoredDraft?.reviewId !== commandReviewId))
+      !compactAdmission &&
+      !compactHandoffHeld() &&
+      (paramsInvalid ||
+        bridgeParamsInvalid ||
+        tokenInvalid ||
+        (command && commandReviewId !== undefined && (!commandReviewId || restoredDraft?.reviewId !== commandReviewId)))
     ) {
       return <Redirect to="/send" />;
     }
@@ -1426,6 +1798,8 @@ export const ReviewTransaction: React.FC = () => {
       tokenHeld ||
       epochQuoteUnavailable ||
       isSubmitting ||
+      compactAdmission !== undefined ||
+      compactHandoffHeld() ||
       (command && sendAdmission?.status === 'pending') ||
       scaleIsUnknown ||
       amountExceedsPrecision ||
@@ -1438,13 +1812,33 @@ export const ReviewTransaction: React.FC = () => {
         <NetworkModeBanner />
         <ReviewLayout
           title={t('reviewDetails')}
-          onBack={command ? backToComposer : goBack}
+          onBack={handleBack}
           formId={command ? formId : undefined}
           onFormSubmit={() => {
-            if (!submitDisabled) void onSubmit();
+            if (submitDisabled) {
+              recordSendActionWithoutProgress();
+              return;
+            }
+            void onSubmit();
           }}
           // Abandons the send: without the draft the next Send opens empty. Back keeps it to restore the form.
           onClose={() => {
+            if (departedRef.current) return;
+            const admission = currentRowAdmission();
+            if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
+            departedRef.current = true;
+            submissionAttemptRef.current += 1;
+            submissionAbort.current?.abort();
+            submissionAbort.current = undefined;
+            if (admission) {
+              admission.departure = 'close';
+            } else if (ownedSessionRef.current !== 0) {
+              transitionSendStepForSession(ownedSessionRef.current, 'close');
+              settleSendFlowForSession(ownedSessionRef.current, flow => flow.cancel());
+            } else {
+              transitionSendStep('close');
+              settleSendFlow(flow => flow.cancel());
+            }
             if (!command) clearSendDraft();
             else commandDrafts?.clearDraft('send');
             navigate('/');
@@ -1679,6 +2073,7 @@ export const ReviewTransaction: React.FC = () => {
                 data-testid="review-advanced-options"
               >
                 <DetailRow
+                  ref={transferTypeRowRef}
                   label={t('transferType')}
                   onClick={() => setShowTransferType(true)}
                   aria-haspopup="dialog"
@@ -1688,6 +2083,7 @@ export const ReviewTransaction: React.FC = () => {
                   {t(transferType)}
                 </DetailRow>
                 <DetailRow
+                  ref={expirationRowRef}
                   label={t('expires')}
                   action={{
                     label: t('edit'),
@@ -1748,6 +2144,7 @@ export const ReviewTransaction: React.FC = () => {
         {!isBridge && (
           <TransferTypeDrawer
             open={showTransferType && !isSubmitting}
+            anchorRef={transferTypeRowRef}
             onOpenChange={setShowTransferType}
             value={transferType}
             onChange={next => {
@@ -1759,6 +2156,7 @@ export const ReviewTransaction: React.FC = () => {
         {!isBridge && (
           <RecallCalendarDrawer
             open={showCalendar && !isSubmitting}
+            anchorRef={expirationRowRef}
             onOpenChange={setShowCalendar}
             recallDate={recallDate}
             recallTime={recallTime}

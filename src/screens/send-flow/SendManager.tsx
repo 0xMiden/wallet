@@ -10,6 +10,7 @@ import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
+import { usePageActive } from 'app/layouts/page-active';
 import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
@@ -42,6 +43,7 @@ import { isNewTransferTokenHeld, isRetiredTransferToken } from 'lib/remote-confi
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectAgglayerRegistryToken } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
+import type { TelemetryStep } from 'lib/telemetry/types';
 import {
   snapshotRecipientValidation,
   validateUiEvidence,
@@ -77,9 +79,25 @@ import { CommandSendComposer } from './CommandSendComposer';
 import { ScanQrDrawer } from './ScanQrDrawer';
 import { SelectRecipient, type SelectRecipientProps } from './SelectRecipient';
 import { SelectTokenDrawer } from './SelectToken';
-import { consumeSendDraft, setSendDraft } from './send-draft';
+import {
+  compactSendAdmissionKey,
+  consumeSendDraft,
+  hasOtherCompactSendAdmission,
+  readCompactSendAdmission,
+  sameSendDraft,
+  setSendDraft
+} from './send-draft';
 import { sendNetworkKind } from './send-network-kind';
-import { enterSendFlow, reportSendStep, settleSendFlow } from './send-telemetry';
+import {
+  enterSendFlow,
+  getSendSessionToken,
+  hasActiveSendSession,
+  hasOpenSendFlow,
+  recordSendActionWithoutProgress,
+  reportSendStep,
+  settleSendFlow,
+  transitionSendStep
+} from './send-telemetry';
 import { canSendTokenToNetwork, sendTokenRoutes } from './send-token-routes';
 import { SendAmount, type SendAmountProps } from './SendAmount';
 import { SendRoute, type SendRouteProps } from './SendRoute';
@@ -196,6 +214,24 @@ const validations = {
 
 const validationSchema = yup.object().shape(validations).required();
 
+const SEND_STEP_TELEMETRY: Readonly<Partial<Record<SendFlowStep, TelemetryStep>>> = {
+  [SendFlowStep.SelectRecipient]: 'select_recipient',
+  [SendFlowStep.SelectAmount]: 'select_amount',
+  [SendFlowStep.Route]: 'select_route'
+};
+
+function stepForNavigatorRoute(routeName: unknown): TelemetryStep | undefined {
+  return SEND_STEP_TELEMETRY[routeName as SendFlowStep];
+}
+
+function ensureSendFlowAtStep(step: unknown): void {
+  if (!hasOpenSendFlow()) {
+    enterSendFlow();
+    const activeStep = stepForNavigatorRoute(step);
+    if (activeStep) reportSendStep(activeStep);
+  }
+}
+
 export interface SendManagerProps {
   isLoading: boolean;
   preselectedTokenId?: string | null;
@@ -236,6 +272,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Token picker is a bottom sheet over the Amount step, not a Navigator step.
   const [showTokenDrawer, setShowTokenDrawer] = useState(false);
   const tokenAnchorRef = useRef<HTMLButtonElement>(null);
+  // Each recipient dropdown hangs from its own pill, so Escape returns focus to the control
+  // that opened it rather than to the first pill in the shared row.
+  const addressBookAnchorRef = useRef<HTMLElement>(null);
+  const addContactAnchorRef = useRef<HTMLElement>(null);
+  const scanAnchorRef = useRef<HTMLElement>(null);
   // Contact picker is likewise a bottom sheet over the recipient step.
   const [showContactsDrawer, setShowContactsDrawer] = useState(false);
   // EVM destination networks are selected in a bottom sheet from the recipient step.
@@ -280,6 +321,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
   }, [allAccounts, addressBookContacts, publicKey]);
 
   const onClose = useCallback(() => {
+    transitionSendStep('close');
     navigate('/');
   }, []);
 
@@ -290,11 +332,12 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // back below: pop a step, or close the flow if a step somehow is the root.
   const onStepBack = useCallback(() => {
     if (cardStack.length > 1) {
+      transitionSendStep('back', stepForNavigatorRoute(cardStack[cardStack.length - 2]?.name));
       goBack();
       return;
     }
     onClose();
-  }, [cardStack.length, goBack, onClose]);
+  }, [cardStack, goBack, onClose]);
 
   // Handle mobile back button/gesture. Open bottom sheets close first;
   // otherwise back pops the Navigator step or exits the flow.
@@ -315,6 +358,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       return true;
     }
     if (cardStack.length > 1) {
+      transitionSendStep('back', stepForNavigatorRoute(cardStack[cardStack.length - 2]?.name));
       goBack(); // Go to previous step
       return true;
     }
@@ -323,7 +367,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     return true;
     // `addContactSaving` must stay in this list: the hook registers only when a dep changes, so a
     // handler reading it without it here keeps the closure captured while the save had not started.
-  }, [showAddContactDrawer, addContactSaving, showContactsDrawer, showTokenDrawer, cardStack.length, goBack, onClose]);
+  }, [showAddContactDrawer, addContactSaving, showContactsDrawer, showTokenDrawer, cardStack, goBack, onClose]);
 
   // Reset the leftover completion state on send-flow entry.
   //
@@ -362,7 +406,16 @@ export const SendManager: React.FC<SendManagerProps> = ({
   //
   // Dwelled on rather than merely current, because quick taps or back pops
   // through Send commit /send on the way past (see `useRouteDwell`).
-  const onSendRoute = useRouteDwell(pathname === '/send' || pathname.startsWith('/send/'));
+  const pageActive = usePageActive();
+  const onSendForm = pathname === '/send' && pageActive;
+  const dwelledOnSend = useRouteDwell(onSendForm);
+  const [adoptingReturn, setAdoptingReturn] = useState(() => onSendForm && hasActiveSendSession());
+  const onSendRoute = onSendForm && (dwelledOnSend || adoptingReturn);
+  useEffect(() => {
+    if (adoptingReturn && (!onSendForm || dwelledOnSend)) {
+      setAdoptingReturn(false);
+    }
+  }, [adoptingReturn, dwelledOnSend, onSendForm]);
   // Set when this screen navigates to review. That unmount is the handoff, not
   // the user leaving, so the review page still owns the terminal call.
   const reviewHandoffRef = useRef(false);
@@ -374,6 +427,22 @@ export const SendManager: React.FC<SendManagerProps> = ({
       settleSendFlow(flow => flow.cancel());
     };
   }, [onSendRoute]);
+
+  // Returning from `/send/review` on a retained layer (mobile slide) flips
+  // `onSendForm` false -> true without remounting `SendManager`: clear the
+  // handoff guard (so leaving `/send` later cancels cleanly) and adopt/reopen
+  // the flow when a send session exists.
+  const wasOnSendFormRef = useRef(onSendForm);
+  useEffect(() => {
+    const returnedToForm = onSendForm && !wasOnSendFormRef.current;
+    wasOnSendFormRef.current = onSendForm;
+    if (!returnedToForm) return;
+    reviewHandoffRef.current = false;
+    if (hasActiveSendSession()) {
+      setAdoptingReturn(true);
+      enterSendFlow();
+    }
+  }, [onSendForm]);
 
   // Report the step the user reached, so an abandoned send says WHERE it was
   // abandoned. Without it every drop-out arrives as one bare `send_started` and
@@ -387,19 +456,10 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // stack. Without `onSendRoute` here, the first step would be reported into
   // a flow that did not exist yet and every send would arrive stepless.
   useEffect(() => {
-    if (!onSendRoute) return;
-    switch (currentStep) {
-      case SendFlowStep.SelectRecipient:
-        reportSendStep('select_recipient');
-        break;
-      case SendFlowStep.SelectAmount:
-        reportSendStep('select_amount');
-        break;
-      case SendFlowStep.Route:
-        reportSendStep('select_route');
-        break;
-    }
-  }, [currentStep, onSendRoute]);
+    if (!onSendRoute || !onSendForm) return;
+    const step = stepForNavigatorRoute(currentStep);
+    if (step) reportSendStep(step);
+  }, [currentStep, onSendForm, onSendRoute]);
 
   const registryScope = useSyncExternalStore(subscribeEffectiveEndpoints, getNameRegistryScope);
   const draftName = draft?.midenName;
@@ -1085,17 +1145,28 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // the name (`name`). The raw name is never the `to` value, because review
   // signs `to`. An unresolved name cannot go to review.
   const goToReview = useCallback(() => {
-    if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) return;
+    if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) {
+      recordSendActionWithoutProgress();
+      return;
+    }
     if (reviewHandoffRef.current) return;
     const admission = commandDrafts?.readSendAdmission();
     if (command && admission?.status === 'admitted' && admission.intent === restoredSendIntent && admission.txId) {
+      ensureSendFlowAtStep(currentStep);
+      transitionSendStep('continue');
+      settleSendFlow(flow => flow.complete());
       reviewHandoffRef.current = true;
       navigate(`/generating-transaction-full/${encodeURIComponent(admission.txId)}`);
       return;
     }
     if (commandDrafts && admission?.status === 'pending') {
       const original = commandDrafts.readDraft('send');
-      if (!original?.reviewId) return;
+      if (!original?.reviewId) {
+        recordSendActionWithoutProgress();
+        return;
+      }
+      ensureSendFlowAtStep(currentStep);
+      transitionSendStep('continue');
       reviewHandoffRef.current = true;
       const params = new URLSearchParams({
         amount: original.amount,
@@ -1135,15 +1206,21 @@ export const SendManager: React.FC<SendManagerProps> = ({
           (bridgeRoute === 'near-intents' ? nearIntents === undefined : destinationChainId === undefined) ||
           routeEligibility.blocked)) ||
       (requiresEpochQuote && !isQuoteReviewable(epochReviewQuote, Date.now()))
-    )
+    ) {
+      recordSendActionWithoutProgress();
       return;
+    }
     if (isBridge && destinationChainId !== undefined && bridgeRoute !== 'near-intents') {
       const routes = sendTokenRoutes(bridgeConfig, token.id, destinationChainId);
-      if (!routes[bridgeRoute ?? 'epoch']) return;
+      if (!routes[bridgeRoute ?? 'epoch']) {
+        recordSendActionWithoutProgress();
+        return;
+      }
     }
     // Precision is decided before the balance comparison, and the typed string is left unchanged.
     if (amountExceedsTokenDecimals(amount, token.decimals)) {
       setError('amount', { type: 'manual', message: 'amountExceedsTokenDecimals' });
+      recordSendActionWithoutProgress();
       return;
     }
     // The one way into review, so the burn's cap is checked here too: an amount accepted on the Amount step
@@ -1152,10 +1229,14 @@ export const SendManager: React.FC<SendManagerProps> = ({
       const reserveHoldsWholeBalance = spendableBalance <= 0 && token.balance > 0;
       const overCapMessage = reserveHoldsWholeBalance ? 'feeReserveBlocksSend' : 'amountMustBeLessThanBalance';
       setError('amount', { type: 'manual', message: burnFeeUnmeasured ? burnFeeMessage : overCapMessage });
-      if (currentStep === SendFlowStep.Route) goBack();
+      if (currentStep === SendFlowStep.Route) {
+        transitionSendStep('back', 'select_amount');
+        goBack();
+      } else {
+        recordSendActionWithoutProgress();
+      }
       return;
     }
-    reviewHandoffRef.current = true;
     // A route the user confirmed is theirs: a later Epoch recovery no longer moves it, as for a restored draft.
     routeMovedOffEpochRef.current = false;
     const resolvedTo = resolvedMidenName?.address ?? recipientAddress;
@@ -1167,17 +1248,41 @@ export const SendManager: React.FC<SendManagerProps> = ({
       bridgeRoute: isBridge ? bridgeRoute : undefined,
       ...(resolvedMidenName ? { midenName: resolvedMidenName } : {})
     };
+    const scope = publicKey
+      ? { accountId: publicKey, network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
+      : undefined;
+    const restoredEntry = !command && scope && draft?.reviewEntry ? draft.reviewEntry : undefined;
+    const retainedEntry =
+      restoredEntry &&
+      scope &&
+      draft &&
+      sameSendDraft(draft, reviewDraft) &&
+      readCompactSendAdmission(compactSendAdmissionKey(restoredEntry, scope))
+        ? restoredEntry
+        : undefined;
+    const compactReviewEntry = command ? undefined : (retainedEntry ?? uuid());
+    const compactKey = scope && compactReviewEntry ? compactSendAdmissionKey(compactReviewEntry, scope) : undefined;
+    if (!command && hasOtherCompactSendAdmission(compactKey, getSendSessionToken())) {
+      settleSendFlow(flow => flow.cancel());
+    }
+    if (!retainedEntry) {
+      ensureSendFlowAtStep(currentStep);
+      transitionSendStep('continue');
+    }
+    reviewHandoffRef.current = true;
     const commandReviewId = command ? uuid() : undefined;
     if (command) saveCommandDraft({ ...reviewDraft, recipientAddress: resolvedTo, reviewId: commandReviewId });
-    else setSendDraft(reviewDraft);
+    else setSendDraft(retainedEntry ? { ...reviewDraft, reviewEntry: retainedEntry } : reviewDraft);
     const params = new URLSearchParams({ amount, to: resolvedTo, tokenId: token.id });
     if (resolvedMidenName) params.set('name', formatMidenName(resolvedMidenName.label));
     if (commandReviewId) params.set('commandReviewId', commandReviewId);
+    if (compactReviewEntry) params.set('reviewEntry', compactReviewEntry);
     if (isBridge && bridgeNetwork) params.set('network', bridgeNetwork);
     if (isBridge && bridgeRoute) params.set('route', bridgeRoute);
     navigate(`/send/review?${params.toString()}`);
   }, [
     amount,
+    draft,
     recipientAddress,
     resolvedMidenName,
     publicKey,
@@ -1213,6 +1318,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Miden send goes straight to review.
   const onConfirmAmount = useCallback(() => {
     if (isBridge) {
+      transitionSendStep('continue', 'select_route');
       navigateTo(SendFlowStep.Route);
       return;
     }
@@ -1616,8 +1722,15 @@ export const SendManager: React.FC<SendManagerProps> = ({
     onSelectNetwork,
     onScan: isScanAvailable() ? onScan : undefined,
     onPaste: isMobile() ? onPaste : undefined,
+    addressBookAnchorRef,
+    addContactAnchorRef,
+    scanAnchorRef,
     onConfirm: () => {
-      if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) return;
+      if (isSelfNameResolution(nameResolutionRef.current, recipientAddress, publicKey)) {
+        recordSendActionWithoutProgress();
+        return;
+      }
+      transitionSendStep('continue', 'select_amount');
       goToStep(SendFlowStep.SelectAmount);
     }
   };
@@ -1723,6 +1836,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         recipientAccountId={recipientAddress}
         accounts={allContactsList}
         onSelectContact={onSelectContact}
+        anchorRef={addressBookAnchorRef}
       />
 
       <AddContactDrawer
@@ -1732,6 +1846,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         address={effectiveRecipientAddress ?? ''}
         initialName={resolvedMidenName ? formatMidenName(resolvedMidenName.label) : undefined}
         network={chain === 'ethereum' ? bridgeNetwork : undefined}
+        anchorRef={addContactAnchorRef}
       />
 
       <ScanQrDrawer
@@ -1739,6 +1854,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         onOpenChange={setShowScanDrawer}
         onDetected={applyScannedAddress}
         onError={applyScanError}
+        anchorRef={scanAnchorRef}
       />
     </>
   );

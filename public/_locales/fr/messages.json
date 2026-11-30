@@ -132,6 +132,18 @@
     "message": "Impossible d’activer le déverrouillage par mot de passe. Vérifiez le mot de passe de votre portefeuille et utilisez un fournisseur prenant en charge cette fonctionnalité.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Impossible d’activer le déverrouillage par mot de passe. Vous pouvez le configurer ultérieurement dans les Paramètres.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Activer la clé d’accès",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Déverrouillez votre portefeuille à l’aide de votre identifiant de connexion.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Impossible de supprimer le déverrouillage par mot de passe. Veuillez réessayer. Le mot de passe de votre portefeuille fonctionne toujours.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -3841,6 +3853,22 @@
   "commandBridgeProvider_xreserve": {
     "message": "Circle",
     "englishSource": "Circle"
+  },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Généralement de $min$ à $max$ min",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Pas de frais de pont",
+    "englishSource": "No bridge fee"
   },
   "commandBridgeFrom": {
     "message": "Extrait de",
@@ -7676,8 +7704,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "Indiquez-nous les écrans que vous ouvrez et la durée pendant laquelle chacun reste visible, comment vous y êtes parvenu, les commandes de fonctionnalités que vous voyez ou sélectionnez, la fenêtre que vous utilisez, les endroits où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme, afin que nous puissions corriger ce qui ne fonctionne pas. Jamais vos clés, votre phrase de récupération, votre mot de passe, vos adresses, vos soldes, vos montants ou le contenu de vos transactions. Aucun suivi sur d’autres applications ou sites, aucune utilisation à des fins publicitaires, et aucune vente ou partage avec des courtiers en données. Les rapports d’erreur sont envoyés dans tous les cas : l’erreur et son emplacement dans le code, expurgés pour supprimer les données sensibles, sans aucun identifiant vous concernant ou concernant votre appareil. Vous pouvez modifier ces paramètres à tout moment.",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "Indiquez-nous les écrans que vous ouvrez et la durée pendant laquelle chacun reste visible, comment vous y êtes parvenu, les commandes de fonctionnalités que vous voyez ou sélectionnez, les étapes « Envoyer » et « Approvisionnement » auxquelles vous accédez et la durée pendant laquelle chacune reste visible, la fenêtre que vous utilisez, les endroits où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme, afin que nous puissions corriger ce qui ne fonctionne pas. Jamais vos clés, votre phrase de récupération, votre mot de passe, vos adresses, vos soldes, vos montants ou le contenu de vos transactions. Aucun suivi sur d’autres applications ou sites, aucune utilisation à des fins publicitaires, et aucune vente ou partage avec des courtiers en données. Les rapports d’erreur sont envoyés dans tous les cas : l’erreur et son emplacement dans le code, expurgés pour supprimer les données sensibles, sans aucun identifiant vous concernant ou concernant votre appareil. Vous pouvez modifier ces paramètres à tout moment.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "Partager les données d’utilisation",
@@ -7696,8 +7724,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "Quels écrans vous ouvrez et combien de temps chacun reste visible, comment vous y êtes parvenu, quelles commandes de fonctionnalités vous voyez ou sélectionnez, quelle fenêtre vous utilisez, où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme.",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "Quels écrans vous ouvrez et combien de temps chacun reste visible, comment vous y êtes parvenu, quelles commandes de fonctionnalités vous voyez ou sélectionnez, quelles étapes d’envoi et d’approvisionnement vous atteignez et combien de temps chacune reste visible, quelle fenêtre vous utilisez, où vous vous retrouvez bloqué, les grandes catégories d’erreurs, la version de l’application et votre plateforme.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -10481,6 +10509,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Performance du portefeuille",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "Performance de $symbol$",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ à $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Variation des prix",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Modification de la valeur enregistrée",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Valeur initiale",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Valeur à la clôture",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Argent ajouté",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Sommes envoyées",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Frais payés",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Élevé",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Faible",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Par jeton",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "prix $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Aucune somme d’argent n’a été ajoutée ni envoyée ; ce sont donc les cours qui ont tout déterminé.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Rien à comparer pour l’instant.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Valeur du portefeuille sur la période",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ à $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "Pas de prix en USD, omis : $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Pas d’historique des cours, omis : $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "L'historique de cet appareil commence le $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Certaines activités antérieures manquent, les chiffres peuvent donc être erronés.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "L’historique des cours ne couvre que l’année écoulée.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Aucun historique des prix n’ayant été chargé, ce système utilise les valeurs enregistrées, qui incluent les sommes ajoutées ou envoyées.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Ces tokens n’ont pas de prix en USD ; ce sont donc des montants qui sont affichés à la place.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Formulaire ouvert",
     "englishSource": "Open form"
@@ -10718,10 +10887,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Politique de confidentialité de Bridge",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Plan d’action",
     "englishSource": "Action plan"
@@ -10794,6 +10959,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Sortie précédente",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "jetons",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Transférer $asset$ vers $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Bridge $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Échanger $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Échanger $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Placez $asset$ dans Earn",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Retirer $asset$ de la section « Earn »",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Envoyer $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Recevoir $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Étape ouverte $num$ : $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Envoyer 10 USDCx à John",

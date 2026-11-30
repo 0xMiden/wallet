@@ -132,6 +132,18 @@
     "message": "패스키 잠금 해제를 활성화할 수 없습니다. 지갑 비밀번호를 확인하고 이 기능을 지원하는 제공업체를 사용하십시오.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "패스키 잠금 해제를 활성화할 수 없습니다. 나중에 설정에서 설정할 수 있습니다.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "패스키 활성화",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "기기 로그인을 통해 지갑 잠금을 해제하세요.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "패스키 잠금 해제를 제거할 수 없습니다. 다시 시도해 주십시오. 지갑 비밀번호는 여전히 유효합니다.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -3841,6 +3853,22 @@
   "commandBridgeProvider_xreserve": {
     "message": "Circle",
     "englishSource": "Circle"
+  },
+  "commandBridgeRouteTypicalTime": {
+    "message": "일반적으로 $min$에서 $max$ 분",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "브리지 수수료 없음",
+    "englishSource": "No bridge fee"
   },
   "commandBridgeFrom": {
     "message": "출처:",
@@ -7672,8 +7700,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "어떤 화면을 열었는지, 각 화면이 얼마나 오래 표시되었는지, 해당 화면에 어떻게 도달했는지, 어떤 기능 제어 항목을 보거나 선택했는지, 어떤 창을 사용했는지, 어디서 막혔는지, 광범위한 오류 범주, 앱 버전 및 사용 중인 플랫폼 등을 알려주시면, 문제가 발생하는 부분을 수정할 수 있습니다. 사용자의 키, 복구 문구, 비밀번호, 주소, 잔액, 금액 또는 거래 내용은 절대 수집하지 않습니다. 다른 앱이나 사이트에 대한 추적은 없으며, 광고 목적으로 사용되는 정보도 없고, 데이터 브로커에게 판매되거나 공유되는 정보도 없습니다. 충돌 보고서는 오류 내용과 코드 내 발생 위치만 포함되어 전송되며, 민감한 데이터는 제거되고 귀하 또는 귀하의 기기를 식별할 수 있는 정보는 포함되지 않습니다. 이 설정은 언제든지 변경할 수 있습니다.",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "어떤 화면을 열었는지, 각 화면이 얼마나 오래 표시되었는지, 해당 화면에 어떻게 도달했는지, 어떤 기능 제어 항목을 보거나 선택했는지, 어떤 ‘보내기’ 및 ‘입금’ 단계에 도달했는지, 각 단계가 얼마나 오래 표시되었는지, 어떤 창을 사용했는지, 어디서 막혔는지, 광범위한 오류 범주, 앱 버전 및 사용 중인 플랫폼 등을 알려주시면, 문제가 발생하는 부분을 수정할 수 있습니다. 사용자의 키, 복구 문구, 비밀번호, 주소, 잔액, 금액 또는 거래 내용은 절대 수집하지 않습니다. 다른 앱이나 사이트에 걸친 추적은 없으며, 광고 목적으로 사용되는 정보도 없고, 데이터 중개업체에 판매되거나 공유되는 정보도 없습니다. 크래시 보고서는 오류 내용과 코드 내 발생 위치만 포함되어 전송되며, 민감한 데이터는 제거되고 사용자나 기기를 식별할 수 있는 정보는 포함되지 않습니다. 이 설정은 언제든지 변경할 수 있습니다.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "사용 현황 데이터 공유",
@@ -7692,8 +7720,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "어떤 화면을 열었는지, 각 화면이 얼마나 오래 표시되었는지, 해당 화면으로 어떻게 이동했는지, 어떤 기능 제어 항목을 보거나 선택했는지, 어떤 창을 사용했는지, 어디서 막혔는지, 광범위한 오류 범주, 앱 버전 및 사용 중인 플랫폼.",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "어떤 화면을 열었는지, 각 화면이 얼마나 오래 표시되었는지, 해당 화면에 어떻게 도달했는지, 어떤 기능 제어 항목을 보거나 선택했는지, 어떤 ‘보내기’ 및 ‘입금’ 단계에 도달했는지, 각 단계가 얼마나 오래 표시되었는지, 어떤 창을 사용했는지, 어디서 막혔는지, 광범위한 오류 범주, 앱 버전, 그리고 사용 중인 플랫폼 등을 알려주십시오.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -10477,6 +10505,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "포트폴리오 성과",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$의 성과",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$부터 $end$까지",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "가격 변동",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "기록된 가치의 변경",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "시작 시점의 가치",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "종료 시점의 가치",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "추가된 금액",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "송금된 금액",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "지불된 수수료",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "High",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "낮음",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "토큰별로",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "가격 $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "돈이 추가되거나 송금된 것이 아니므로, 가격 변동만이 모든 변화를 가져왔습니다.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "아직 비교할 만한 내용은 없습니다.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "해당 기간 동안의 포트폴리오 가치",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$부터 $end$까지",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "USD 가격 미기재: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "생략된 가격 이력: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "이 기기의 기록은 $date$부터 시작됩니다.",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "일부 초기 활동 기록이 누락되어 있어 수치가 정확하지 않을 수 있습니다.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "가격 이력은 지난 1년 동안의 기록만을 포함합니다.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "가격 내역이 불러오지 않았으므로, 추가되거나 송금된 금액을 포함한 기록된 값을 사용합니다.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "이 토큰들은 USD 가격이 없으므로, 대신 금액이 표시됩니다.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "양식 열기",
     "englishSource": "Open form"
@@ -10714,10 +10883,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge 개인정보 처리방침",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "실행 계획",
     "englishSource": "Action plan"
@@ -10790,6 +10955,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "이전 출력",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "토큰",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "$asset$을 $chain$으로 브리지하기",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "브리지 $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "스왑 $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "스왑 $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "$asset$를 'Earn'에 넣으세요",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Earn에서 $asset$을 인출합니다",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "$asset$ 전송",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "$asset$ 수령",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "$num$ 단계 열기: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "John에게 USDCx 10을 보내세요",

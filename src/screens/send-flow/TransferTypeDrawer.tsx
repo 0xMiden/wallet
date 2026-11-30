@@ -21,6 +21,8 @@ export interface TransferTypeDrawerProps {
   onOpenChange: (open: boolean) => void;
   value: TransferType;
   onChange: (value: TransferType) => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 /**
@@ -29,7 +31,13 @@ export interface TransferTypeDrawerProps {
  * what a public note reveals is spelled out under the group while Public is the choice, since that
  * is the one consequence worth reading before sending.
  */
-export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({ open, onOpenChange, value, onChange }) => {
+export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({
+  open,
+  onOpenChange,
+  value,
+  onChange,
+  anchorRef
+}) => {
   const { t } = useTranslation();
   const reveal = usePreset('reveal');
   const rowsRef = useRef<Array<HTMLButtonElement | null>>([]);
@@ -58,7 +66,7 @@ export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({ open, on
   );
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} screenKey="transfer-type">
+    <Drawer open={open} onOpenChange={onOpenChange} screenKey="transfer-type" anchorRef={anchorRef}>
       <DrawerContent className="pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 flex-1 flex-col" data-testid="transfer-type-drawer">
           <div className="min-h-0 flex-1 overflow-y-auto">

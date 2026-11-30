@@ -22,8 +22,22 @@ import { CommandShell } from 'screens/command/CommandShell';
 import { MidenAddressError } from 'utils/miden';
 
 import type { SendNetwork } from './bridge-networks';
-import { clearSendDraft, consumeSendDraft, setSendDraft } from './send-draft';
-import { settleSendFlow } from './send-telemetry';
+import {
+  clearSendDraft,
+  compactSendAdmissionKey,
+  consumeSendDraft,
+  setSendDraft,
+  writeCompactSendAdmission
+} from './send-draft';
+import {
+  beginSendSubmitting,
+  enterSendFlow,
+  hasActiveSendSession,
+  hasOpenSendFlow,
+  reportSendStep,
+  settleSendFlow,
+  transitionSendStep
+} from './send-telemetry';
 import { RECIPIENT_VALIDATION_DEBOUNCE_MS, SendFlow } from './SendManager';
 import { SendFlowStep, UIToken } from './types';
 import type { EpochQuoteState } from './useEpochQuote';
@@ -72,6 +86,10 @@ let mockCardStack: { name: string }[] = [{ name: SendFlowStep.SelectRecipient }]
 let mockRenderRouteName: string | undefined;
 let mockRealNavigator = false;
 let mockLastAmountChange: ((value: string) => void) | undefined;
+// The anchorRef each recipient dropdown opens from, recorded so a test can prove it is that pill.
+let mockAccountsAnchor: React.RefObject<HTMLElement> | undefined;
+let mockAddContactAnchor: React.RefObject<HTMLElement> | undefined;
+let mockScanAnchor: React.RefObject<HTMLElement> | undefined;
 
 let mockSelectedToken: any = { id: 'T1', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 };
 let mockSelectedContact: any = { id: '0xcontact', name: 'Alice', isOwned: false, contactType: 'external' };
@@ -148,14 +166,29 @@ jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: () => clipboardRea
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: jest.fn(() => false) }));
 const mockedHasUnquotedDefaultPrice = jest.mocked(hasUnquotedDefaultPrice);
 
-type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock; step: jest.Mock };
+type TelemetryHandle = {
+  flowId?: string;
+  runId?: string;
+  complete: jest.Mock;
+  cancel: jest.Mock;
+  fail: jest.Mock;
+  step: jest.Mock;
+};
 const telemetryHandles: TelemetryHandle[] = [];
 const beginFlowMock = jest.fn((_flow: string) => {
-  const handle: TelemetryHandle = { complete: jest.fn(), cancel: jest.fn(), fail: jest.fn(), step: jest.fn() };
+  const handle: TelemetryHandle = {
+    flowId: `flow-sm-${telemetryHandles.length + 1}`,
+    runId: 'run-sm-123456789012',
+    complete: jest.fn(),
+    cancel: jest.fn(),
+    fail: jest.fn(),
+    step: jest.fn()
+  };
   telemetryHandles.push(handle);
   return handle;
 });
 const classifyErrorMock = jest.fn((_error: unknown) => 'unknown');
+const reportTelemetryEventMock = jest.fn();
 
 const closeTransactionModalMock = jest.fn();
 const setLastCompletedTxHashMock = jest.fn();
@@ -241,10 +274,10 @@ jest.mock('./SelectRecipient', () => ({
         <span data-testid="sr-canadd">{String(props.canAddContact)}</span>
         <span data-testid="sr-recents">{JSON.stringify(props.recents)}</span>
         <span data-testid="sr-networks">{JSON.stringify(props.networks.map((n: any) => n.id))}</span>
-        <button data-testid="sr-addressbook" onClick={props.onAddressBook} />
-        <button data-testid="sr-addcontact" onClick={props.onAddContact} />
+        <button data-testid="sr-addressbook" ref={props.addressBookAnchorRef} onClick={props.onAddressBook} />
+        <button data-testid="sr-addcontact" ref={props.addContactAnchorRef} onClick={props.onAddContact} />
         <button data-testid="sr-selectrecent" onClick={() => props.onSelectRecent(props.recents[0])} />
-        {props.onScan && <button data-testid="sr-scan" onClick={props.onScan} />}
+        {props.onScan && <button data-testid="sr-scan" ref={props.scanAnchorRef} onClick={props.onScan} />}
         {props.onPaste && <button data-testid="sr-paste" onClick={props.onPaste} />}
         {props.networks.map((network: { id: string }) => (
           <button
@@ -259,17 +292,20 @@ jest.mock('./SelectRecipient', () => ({
 }));
 
 jest.mock('./ScanQrDrawer', () => ({
-  ScanQrDrawer: (props: any) => (
-    <div data-testid="scan-qr-drawer">
-      <span data-testid="scan-open">{String(props.open)}</span>
-      <button
-        data-testid="scan-detected"
-        onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
-      />
-      <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
-      <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  ScanQrDrawer: (props: any) => {
+    mockScanAnchor = props.anchorRef;
+    return (
+      <div data-testid="scan-qr-drawer">
+        <span data-testid="scan-open">{String(props.open)}</span>
+        <button
+          data-testid="scan-detected"
+          onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
+        />
+        <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
+        <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 jest.mock('./SendAmount', () => ({
@@ -325,29 +361,35 @@ jest.mock('./SelectToken', () => ({
 }));
 
 jest.mock('./AccountsList', () => ({
-  AccountsListDrawer: (props: any) => (
-    <div data-testid="accounts-drawer">
-      <span data-testid="ad-open">{String(props.open)}</span>
-      <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
-      <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
-      <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
-      <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  AccountsListDrawer: (props: any) => {
+    mockAccountsAnchor = props.anchorRef;
+    return (
+      <div data-testid="accounts-drawer">
+        <span data-testid="ad-open">{String(props.open)}</span>
+        <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
+        <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
+        <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
+        <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 // The add-contact sheet has its own tests; stub it to its observable props.
 jest.mock('./AddContactDrawer', () => ({
-  AddContactDrawer: (props: any) => (
-    <div data-testid="add-contact-drawer">
-      <span data-testid="acd-open">{String(props.open)}</span>
-      <span data-testid="acd-address">{props.address ?? ''}</span>
-      <span data-testid="acd-network">{props.network ?? ''}</span>
-      <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
-      {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
-      <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
-    </div>
-  )
+  AddContactDrawer: (props: any) => {
+    mockAddContactAnchor = props.anchorRef;
+    return (
+      <div data-testid="add-contact-drawer">
+        <span data-testid="acd-open">{String(props.open)}</span>
+        <span data-testid="acd-address">{props.address ?? ''}</span>
+        <span data-testid="acd-network">{props.network ?? ''}</span>
+        <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
+        {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
+        <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
+      </div>
+    );
+  }
 }));
 
 // Recents come from Dexie; drive them from the test instead of the real DB.
@@ -633,6 +675,9 @@ jest.mock('lib/miden/name/resolver', () => ({
 jest.mock('lib/telemetry', () => ({
   beginFlow: (flow: string) => beginFlowMock(flow),
   classifyError: (error: unknown) => classifyErrorMock(error)
+}));
+jest.mock('lib/telemetry/report-flow', () => ({
+  reportTelemetryEvent: (event: unknown) => reportTelemetryEventMock(event)
 }));
 
 // ---------------------------------------------------------------------------
@@ -1840,6 +1885,15 @@ describe('recipient address entry', () => {
     expect(screen.getByTestId('sr-error')).toHaveTextContent(expectedError);
   });
 
+  it('hangs each recipient dropdown from its own pill, not the shared pill row', () => {
+    isScanAvailableMock.mockReturnValue(true);
+    renderFlow();
+
+    expect(mockAccountsAnchor?.current).toBe(screen.getByTestId('sr-addressbook'));
+    expect(mockAddContactAnchor?.current).toBe(screen.getByTestId('sr-addcontact'));
+    expect(mockScanAnchor?.current).toBe(screen.getByTestId('sr-scan'));
+  });
+
   it('surfaces a QR scanner error other than cancellation', async () => {
     isScanAvailableMock.mockReturnValue(true);
     scanQRCodeMock.mockResolvedValue({ success: false, errorKey: 'cameraDenied' });
@@ -2837,6 +2891,7 @@ describe('send telemetry', () => {
     settleSendFlow(flow => flow.cancel());
     beginFlowMock.mockClear();
     classifyErrorMock.mockClear();
+    reportTelemetryEventMock.mockClear();
     telemetryHandles.length = 0;
   });
 
@@ -2905,6 +2960,44 @@ describe('send telemetry', () => {
     expect(handleAt(0).complete).not.toHaveBeenCalled();
   });
 
+  const latestReviewEntry = () => {
+    const url: string = navigateMock.mock.calls.at(-1)?.[0];
+    return new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('reviewEntry');
+  };
+
+  it('compact continue to review puts an opaque reviewEntry on the review location', () => {
+    reachReview('5', 'mtst1recipient');
+    expect(latestReviewEntry()).toMatch(/^[a-f0-9-]{36}$/i);
+  });
+
+  it('a second compact handoff mints a different reviewEntry for the same amount recipient and token', () => {
+    const firstReview = reachReview('5', 'mtst1recipient');
+    const first = latestReviewEntry();
+    firstReview.unmount();
+    consumeSendDraft();
+    reachReview('5', 'mtst1recipient');
+
+    expect(latestReviewEntry()).not.toBe(first);
+  });
+
+  it('reopens the pending review entry from its restored draft after the lock', () => {
+    const reviewEntry = 'parked-draft-review-entry';
+    const key = compactSendAdmissionKey(reviewEntry, {
+      accountId: 'me-pk',
+      network: getEffectiveNetworkName(),
+      rpcUrl: mockRpcUrl
+    });
+    writeCompactSendAdmission(key, { sessionToken: 0 });
+    setSendDraft({ amount: '5', recipientAddress: 'mtst1recipient', tokenId: 'T1', reviewEntry });
+    try {
+      reachReview('5', 'mtst1recipient');
+
+      expect(latestReviewEntry()).toBe(reviewEntry);
+    } finally {
+      writeCompactSendAdmission(key);
+    }
+  });
+
   it('keeps the flow open across the handoff to the review page', () => {
     const { unmount } = reachReview('5', 'mtst1recipient');
     expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining('/send/review'));
@@ -2965,6 +3058,157 @@ describe('send telemetry', () => {
     expect(beginFlowMock.mock.calls.length).toBeGreaterThan(0);
     expect(telemetryPayload()).not.toContain('mtst1recipientaddress');
     expect(telemetryPayload()).not.toContain('4200');
+  });
+
+  it('completes and clears the open send flow on Command admitted-send shortcut', async () => {
+    mockTokenRoutes = { epoch: true, agglayer: true };
+    useAllBalancesMock.mockReturnValue({
+      data: [
+        { tokenId: 'T1', metadata: { symbol: 'TKN', decimals: 6 }, balance: 500 },
+        { tokenId: 'MIDEN-ID', metadata: { symbol: 'MIDEN', decimals: 6 }, balance: 10 }
+      ]
+    });
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 6, scaleIsKnown: true, balance: 500, fiatPrice: 1 };
+    const intent = JSON.stringify(['original-handoff', '2', '0xrecipient', 'T1', 'sepolia', 'agglayer']);
+    function Session() {
+      const drafts = useCommandDrafts();
+      const [ready, setReady] = React.useState(false);
+      return ready ? (
+        <>
+          <SendFlow isLoading={false} />
+          <button onClick={() => drafts.finishSendAdmission(intent, 'tx-admitted-1')}>Queue completed</button>
+        </>
+      ) : (
+        <button
+          onClick={() => {
+            drafts.writeDraft('send', {
+              reviewId: 'original-handoff',
+              amount: '2',
+              recipientAddress: '0xrecipient',
+              tokenId: 'T1',
+              bridgeNetwork: 'sepolia',
+              bridgeRoute: 'agglayer'
+            });
+            drafts.beginSendAdmission(intent);
+            setReady(true);
+          }}
+        >
+          Seed pending
+        </button>
+      );
+    }
+
+    const view = render(
+      <CommandShell
+        scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <Session />
+      </CommandShell>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Seed pending' }));
+    dwell();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('command-send-review')).toBeEnabled();
+    expect(hasOpenSendFlow()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queue completed' }));
+    fireEvent.click(screen.getByTestId('command-send-review'));
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction-full/tx-admitted-1');
+    expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+    expect(hasOpenSendFlow()).toBe(false);
+
+    view.unmount();
+    expect(handleAt(0).cancel).not.toHaveBeenCalled();
+
+    renderSend();
+    expect(beginFlowMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('adopts returning active send session immediately on remount and cancels if left before 600ms while preserving dwell gate for fresh swipes', () => {
+    enterSendFlow();
+    reportSendStep('review');
+    transitionSendStep('back');
+    expect(hasActiveSendSession()).toBe(true);
+
+    mockPathname = '/send';
+    const returning = renderFlow();
+    act(() => void jest.advanceTimersByTime(100));
+    returning.unmount();
+
+    expect(beginFlowMock).toHaveBeenCalledTimes(1);
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+    expect(hasActiveSendSession()).toBe(false);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-sm-1',
+        step: 'select_recipient',
+        stepAction: 'leave',
+        complete: true
+      })
+    );
+
+    // Fresh swipe past /send without an active session still enforces the 600ms dwell gate.
+    mockPathname = '/';
+    const swipe = renderFlow();
+    mockPathname = '/send';
+    swipe.rerender(<SendFlow isLoading={false} />);
+    act(() => void jest.advanceTimersByTime(100));
+    swipe.unmount();
+    expect(beginFlowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears handoff guard and re-enters step on retained mobile slide return, including after submit failure', () => {
+    const first = reachReview('5', 'mtst1recipient');
+    mockPathname = '/send/review';
+    first.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      reportSendStep('review');
+      transitionSendStep('back');
+    });
+
+    mockPathname = '/send';
+    first.rerender(<SendFlow isLoading={false} />);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    mockPathname = '/';
+    first.rerender(<SendFlow isLoading={false} />);
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-sm-1',
+        step: 'select_amount',
+        stepAction: 'leave',
+        complete: true
+      })
+    );
+    first.unmount();
+
+    // Returning to retained SendManager after a failed Review submit opens a fresh flow.
+    mockPathname = '/send';
+    const second = reachReview('5', 'mtst1recipient');
+    mockPathname = '/send/review';
+    second.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      beginSendSubmitting(false);
+      settleSendFlow(flow => flow.fail('rpc'));
+      transitionSendStep('back');
+    });
+
+    mockPathname = '/send';
+    second.rerender(<SendFlow isLoading={false} />);
+    expect(beginFlowMock).toHaveBeenCalledTimes(3);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    mockPathname = '/';
+    second.rerender(<SendFlow isLoading={false} />);
+    expect(handleAt(2).cancel).toHaveBeenCalledTimes(1);
   });
 });
 

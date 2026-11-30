@@ -132,6 +132,18 @@
     "message": "パスキーによるロック解除を有効にできませんでした。ウォレットのパスワードを確認し、この機能をサポートしているプロバイダーをご利用ください。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "パスキーによるロック解除を有効にできませんでした。後で「設定」から設定できます。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "パスキーを有効にする",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "デバイスでのサインインにより、ウォレットのロックを解除してください。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "パスキーによるロック解除を解除できませんでした。もう一度お試しください。ウォレットのパスワードは引き続き有効です。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -3841,6 +3853,22 @@
   "commandBridgeProvider_xreserve": {
     "message": "Circle",
     "englishSource": "Circle"
+  },
+  "commandBridgeRouteTypicalTime": {
+    "message": "通常、$min$～$max$分",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "ブリッジ手数料なし",
+    "englishSource": "No bridge fee"
   },
   "commandBridgeFrom": {
     "message": "出典：",
@@ -7672,8 +7700,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示または選択されたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、およびご利用のプラットフォームなどをお知らせください。そうすることで、不具合の原因を特定し修正することができます。 鍵、リカバリーフレーズ、パスワード、アドレス、残高、金額、取引内容などは一切収集しません。 他のアプリやサイトでの追跡は一切行わず、広告目的での利用も一切ありません。また、データブローカーへの販売や共有も一切行いません。クラッシュレポートは、エラー内容とコード内の発生箇所を、機密データを削除し、ユーザーやデバイスの識別情報を含まない状態で送信されます。この設定はいつでも変更可能です。",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示されたかまたは選択されたか、どの「送信」および「入金」の手順に進み、各手順がどのくらいの時間表示されていたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、およびご利用のプラットフォームについてお知らせください。そうすることで、不具合の原因を特定し修正することができます。 鍵、リカバリーフレーズ、パスワード、アドレス、残高、金額、取引内容などは一切収集しません。 他のアプリやサイトでの追跡は一切行わず、広告目的での利用も一切ありません。また、データブローカーへの販売や共有も一切行いません。クラッシュレポートは、エラー内容とコード内の発生箇所を、機密データを削除して匿名化した状態で送信されます。ユーザーやデバイスを特定できる識別子は含まれません。設定はいつでも変更可能です。",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "利用状況データの共有",
@@ -7692,8 +7720,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示されたかまたは選択されたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、および使用しているプラットフォーム。",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示または選択されたか、どの「送信」および「入金」の手順に進み、各手順がどのくらいの時間表示されていたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、および使用しているプラットフォーム。",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -10477,6 +10505,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "ポートフォリオのパフォーマンス",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$のパフォーマンス",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$～$end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "価格の変更",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "記録された価値の変更",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "開始時の価値",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "終了時の価値",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "追加された資金",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "送金された資金",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "支払われた手数料",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "High",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Low",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "トークンごとに",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "価格 $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "資金の追加や送金は一切行われていないため、価格変動がすべてを決定づけました。",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "現時点では比較対象となるものはありません。",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "当該期間におけるポートフォリオ価値",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$～$end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "USD価格が記載されていないもの：$symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "価格履歴なし、除外：$symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "このデバイスの履歴は$date$から始まります",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "以前の取引記録の一部が欠落しているため、数値に誤差がある可能性があります。",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "価格履歴は過去1年間のみを対象としています。",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "価格履歴が読み込まれていないため、ここでは記録された値が使用されており、これには追加または送金された金額が含まれます。",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "これらのトークンには米ドル建ての価格がないため、代わりに数量が表示されます。",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "オープンフォーム",
     "englishSource": "Open form"
@@ -10714,10 +10883,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridgeのプライバシーポリシー",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "行動計画",
     "englishSource": "Action plan"
@@ -10790,6 +10955,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "前の出力",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "トークン",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "$asset$を$chain$にブリッジする",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "ブリッジ$asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "スワップ $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "スワップ$asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "$asset$を「Earn」に入れる",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Earnから$asset$を引き出す",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "$asset$を送信",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "$asset$を受信する",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "オープンステップ $num$：$step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Johnに10 USDCxを送金する",

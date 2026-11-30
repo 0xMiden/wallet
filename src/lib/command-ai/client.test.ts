@@ -112,6 +112,59 @@ describe('command-ai client', () => {
 
     await expect(compileCommandPrompt(request)).rejects.toMatchObject({ code: 'unavailable' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ redactedText: 'cancel', helpContext: 'Privacy' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      redactedText: 'cancel',
+      helpContext: 'Privacy',
+      answers: ['performance']
+    });
+  });
+
+  it('tells the Worker the app can show performance answers on every first message', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          output: {
+            result: {
+              op: 'query_ledger',
+              query: 'performance',
+              asset: null,
+              counterparty_ref: null,
+              direction: 'all',
+              window: 'prev_month'
+            }
+          }
+        })
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const out = await compileCommandPrompt({
+      redactedText: 'how did my portfolio perform last month',
+      helpContext: null,
+      endpoint: 'http://127.0.0.1:8787'
+    });
+    expect(out.op).toBe('query_performance');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      redactedText: 'how did my portfolio perform last month',
+      helpContext: null,
+      answers: ['performance']
+    });
+  });
+
+  it('asks a Worker from before performance answers again without the flag', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+      })
+      .mockResolvedValueOnce({ status: 200, ok: true, text: async () => '{"output":{"op":"cancel"}}' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const request = { redactedText: 'cancel', helpContext: null, endpoint: 'http://127.0.0.1:8787' } as const;
+
+    await expect(compileCommandPrompt(request)).resolves.toEqual({ op: 'cancel' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ redactedText: 'cancel', helpContext: null });
   });
 });

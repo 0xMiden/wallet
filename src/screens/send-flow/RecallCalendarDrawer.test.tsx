@@ -43,21 +43,27 @@ jest.mock('components/ui/Button', () => ({
 // Drawer — the real component renders through `vaul` portals; a passthrough
 // stub keeps the children (and their handlers) directly in the DOM and exposes
 // the `open` prop plus a way to fire `onOpenChange`.
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    anchorRef?: unknown;
     children: React.ReactNode;
-  }) => (
-    <div data-testid="drawer" data-open={String(open)}>
-      <button data-testid="drawer-onOpenChange-false" onClick={() => onOpenChange(false)} />
-      {children}
-    </div>
-  ),
+  }) => {
+    mockDrawerAnchor = anchorRef;
+    return (
+      <div data-testid="drawer" data-open={String(open)}>
+        <button data-testid="drawer-onOpenChange-false" onClick={() => onOpenChange(false)} />
+        {children}
+      </div>
+    );
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-content">{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-header">{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-title">{children}</div>
@@ -552,4 +558,10 @@ describe('RecallCalendarDrawer user-visible errors', () => {
     await act(async () => jest.advanceTimersByTimeAsync(1000));
     expect(reportUserVisibleError).toHaveBeenCalledTimes(1);
   });
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(<RecallCalendarDrawer {...makeProps()} anchorRef={anchorRef} />);
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });
