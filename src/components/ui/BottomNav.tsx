@@ -70,8 +70,11 @@ const BAR_GLASS_CLASS_NAME = [
 
 const BAR_CLASS_NAME = cn('relative flex items-center justify-center rounded-full', BAR_GLASS_CLASS_NAME);
 
-/** The bubble sits this far inside its tab: 56 x 40 in a 64 x 48 tab. */
-const BUBBLE_INSET_PX = 4;
+/**
+ * The bubble fills its tab (64 x 48), so its ends are concentric with the bar's and the label sits inside
+ * it. Inset by 4 it was a 56 x 40 pill whose bottom edge ran through the label.
+ */
+const BUBBLE_INSET_PX = 0;
 /** On-screen and layout sizes differ by rounding; a smaller difference is no resize. */
 const SIZE_TOLERANCE_PX = 1;
 
