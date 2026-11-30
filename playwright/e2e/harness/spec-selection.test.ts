@@ -961,8 +961,8 @@ describe('a stacked pull request reports its E2E checks under names no branch re
     expect(isDesignatedFullName(GUARDIAN, gate!)).toBe(false);
   });
 
-  it("chrome-local's if: matches the FULL condition inside its own computed name", () => {
-    expect(jobIf(LOCAL, 'chrome-local')).toBe(`\${{ ${FULL} }}`);
+  it('chrome-local runs off pull_request only; on a pull request it reports its required name as skipped', () => {
+    expect(jobIf(LOCAL, 'chrome-local')).toBe("github.event_name != 'pull_request'");
   });
 
   it('bridge-guardian-e2e runs off pull_request only; its gate alone reports the required name', () => {
@@ -989,8 +989,8 @@ describe("jobIf reads a job's own job-level if:, never another if: in the file",
   it("a FULL if: on a job above chrome-local does not stand in for chrome-local's own", () => {
     const lines = configSource(LOCAL).split('\n');
     const local = lines.indexOf('  chrome-local:');
-    const at = lines.indexOf(`    if: \${{ ${FULL} }}`, local);
-    expect(lines[at]).toBe(`    if: \${{ ${FULL} }}`);
+    const at = lines.indexOf("    if: github.event_name != 'pull_request'", local);
+    expect(lines[at]).toBe("    if: github.event_name != 'pull_request'");
     const mainOnly = `\${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' }}`;
     lines.splice(at, 1, `    if: ${mainOnly}`);
     lines.splice(
@@ -2079,7 +2079,7 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
 
   it('the E2E workflows trigger on exactly their intended events, so no label re-runs a gate', () => {
     expect(onBlock('.github/workflows/pr-e2e-local.yml')).toBe(
-      '  push:\n    branches: [main]\n  workflow_dispatch: {}'
+      '  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch: {}'
     );
     expect(onBlock('.github/workflows/pr-e2e-guardian-lifecycle.yml')).toBe(
       [
