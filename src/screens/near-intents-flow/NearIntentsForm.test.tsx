@@ -228,20 +228,37 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-receive-token-pill')).toHaveTextContent('USDCx');
   });
 
-  it('shows an origin token with the logo of the faucet it arrives in', () => {
-    renderForm();
+  it('keeps the send logo tied to the origin token', () => {
+    const originFaucetId = 'mm1originusdc';
+    const originCatalog: NearIntentsCatalog = {
+      chains: catalog.chains.map(chain => ({
+        ...chain,
+        tokens: chain.tokens.map(token =>
+          token.asset.assetId === usdc.assetId ? { ...token, asset: { ...usdc, faucetId: originFaucetId } } : token
+        )
+      }))
+    };
+    render(<NearIntentsForm config={config} catalog={originCatalog} />);
     const sendLogo = () => within(screen.getByTestId('near-intents-send-card')).getByTestId('token-logo');
-    expect(sendLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetusdcx');
+    const receiveLogo = () => within(screen.getByTestId('near-intents-receive-card')).getByTestId('token-logo');
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
 
-    // Another output of the same token moves the logo to the faucet of that output.
     fireEvent.click(screen.getByTestId('near-intents-receive-token-pill'));
     fireEvent.click(screen.getByTestId('near-intents-output-miden:other'));
-    expect(sendLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
 
-    // A row of the token drawer shows the first faucet that its token can arrive in.
     fireEvent.click(screen.getByTestId('near-intents-send-token-pill'));
+    const usdcRow = screen.getByTestId('near-intents-token-nep141:eth-usdc');
     const usdtRow = screen.getByTestId('near-intents-token-nep141:eth-usdt');
-    expect(within(usdtRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'mm1faucetusdcx');
+    expect(within(usdcRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(within(usdtRow).getByTestId('token-logo')).not.toHaveAttribute('data-faucet-id');
+
+    fireEvent.click(screen.getByTestId('near-intents-network-filter'));
+    fireEvent.click(screen.getByTestId('near-intents-network-sol'));
+    fireEvent.click(screen.getByTestId('near-intents-token-nep141:sol'));
+    expect(sendLogo()).not.toHaveAttribute('data-faucet-id');
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
   });
 
   it('names a missing-liquidity refusal and shows the general text for any other quote failure', async () => {
