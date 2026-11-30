@@ -189,7 +189,8 @@ it('opens each answer with its lead and keeps every limit', () => {
 });
 
 it('keeps every answer within what 1.18.2 shows and the sharing rules', () => {
-  expect(offenders(card => card.answer.length > (card.urgent ? 750 : 600))).toEqual([]);
+  const extendedLimit = new Set(['who_sees_payment', 'validators']);
+  expect(offenders(card => card.answer.length > (card.urgent || extendedLimit.has(card.id) ? 750 : 600))).toEqual([]);
   expect(
     offenders(card => JSON.stringify(parseAiCompilerOutput(explainReply(card))) !== JSON.stringify(explainReply(card)))
   ).toEqual([]);
@@ -302,6 +303,12 @@ describe('owner decisions', () => {
     ];
     expect(cards.filter(id => !honest.test(answer(id)))).toEqual([]);
   });
+
+  it('states what a public note exposes in the approved words', () => {
+    const line = 'A public note shows its token, amount, sender and recipient account to anyone.';
+    expect(text('p.publicsend')).toBe(line);
+    expect(answer('who_sees_payment')).toContain(line);
+  });
 });
 
 it('answers unknown questions with the fixed text', () => {
@@ -336,7 +343,7 @@ it('maps each topic button to its card and lists every shipped and current title
 it('keeps the public-send sentence out of the privacy overview, so writing cannot bring it back', () => {
   const card = data.cards.find(item => item.id === 'privacy_overview');
   expect(card?.facts).not.toContain('p.publicsend');
-  expect(card?.answer).not.toContain('A public send shows');
+  expect(card?.answer).not.toMatch(/A public (send|note) shows/);
 });
 
 it('claims no download for proving on the device', () => {

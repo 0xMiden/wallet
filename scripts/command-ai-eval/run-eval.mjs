@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import ts from 'typescript';
+
+import { isAnswered, selectionRates, UNKNOWN_CARDS, wilson } from './compare.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -92,8 +94,12 @@ const evalConcurrency = () => Number.parseInt(process.env.COMMAND_AI_EVAL_CONCUR
 export function createLimiter({
   now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
-  reserve = LIVE_RESERVE
+  reserve = LIVE_RESERVE,
+  shards = 1
 } = {}) {
+  if (!Number.isInteger(shards) || shards < 1) {
+    throw new Error(`Expected positive integer shards, got ${shards}`);
+  }
   const buckets = new Map();
   let waiters = [];
   // A sleep that returns early (a test that skips waits) still counts as served.
@@ -101,9 +107,10 @@ export function createLimiter({
   const clock = () => now() + skew;
   const bucketOf = model => {
     if (!buckets.has(model)) {
+      const requests = PROVIDER_LIMITS.requests / shards;
       buckets.set(model, {
-        level: { ...PROVIDER_LIMITS },
-        cap: { ...PROVIDER_LIMITS },
+        level: { tokens: PROVIDER_LIMITS.tokens, requests },
+        cap: { tokens: PROVIDER_LIMITS.tokens, requests },
         held: { tokens: 0, requests: 0 },
         at: clock(),
         until: 0
@@ -121,6 +128,7 @@ export function createLimiter({
     ['tokens', tokens],
     ['requests', 1]
   ];
+  const tokenShare = (cap, estimate) => Math.min(estimate, (cap * (1 - reserve)) / shards);
 
   /** Resolves once every model's estimate fits, with the function that ends the reservation. */
   async function admit(estimates) {
@@ -133,7 +141,11 @@ export function createLimiter({
         waitMs = Math.max(waitMs, bucket.until - clock());
         for (const [kind, estimate] of kinds(tokens)) {
           const cap = bucket.cap[kind];
-          const need = cap * reserve + bucket.held[kind] + Math.min(estimate, cap * (1 - reserve));
+          const rawNeed =
+            kind === 'tokens'
+              ? cap * reserve + (bucket.held.tokens + tokenShare(cap, estimate)) * shards
+              : cap * reserve + bucket.held.requests + Math.min(estimate, cap * (1 - reserve));
+          const need = bucket.held[kind] === 0 ? Math.min(cap, rawNeed) : rawNeed;
           if (bucket.level[kind] >= need) continue;
           // Only a request that finishes can make room when the bucket could never hold the others as well.
           if (need > cap) blocked = true;
@@ -153,7 +165,7 @@ export function createLimiter({
     for (const [model, tokens] of wanted) {
       const bucket = bucketOf(model);
       for (const [kind, estimate] of kinds(tokens)) {
-        const amount = kind === 'tokens' ? Math.min(estimate, bucket.cap.tokens * (1 - reserve)) : estimate;
+        const amount = kind === 'tokens' ? tokenShare(bucket.cap.tokens, estimate) : estimate;
         bucket.held[kind] += amount;
         held.push([bucket, kind, amount]);
       }
@@ -162,7 +174,10 @@ export function createLimiter({
     return () => {
       if (ended) return;
       ended = true;
-      for (const [bucket, kind, amount] of held) bucket.held[kind] -= amount;
+      for (const [bucket, kind, amount] of held) {
+        bucket.held[kind] -= amount;
+        if (kind === 'requests' && bucket.held.requests === 0) bucket.held.tokens = 0;
+      }
       const waiting = waiters;
       waiters = [];
       for (const wake of waiting) wake();
@@ -175,7 +190,7 @@ export function createLimiter({
     const limit = Number(headers.get('x-ratelimit-limit-tokens'));
     if (limit > 0) bucket.cap.tokens = limit;
     const remaining = headers.get('x-ratelimit-remaining-tokens');
-    bucket.level.tokens = remaining === null ? bucket.level.tokens - spent : Number(remaining);
+    bucket.level.tokens = remaining === null ? bucket.level.tokens - spent * shards : Number(remaining);
     bucket.level.requests -= 1;
   }
 
@@ -280,7 +295,6 @@ const readJson = file => JSON.parse(readFileSync(path.join(__dirname, file), 'ut
 const DEFAULT_CONTEXT = readJson('eval-context.json');
 const DEFAULT_EVAL_MODEL = () => process.env.COMMAND_AI_MODEL || 'openai/gpt-oss-120b';
 const helpDataset = () => readJson('../../services/command-ai/src/help-cards.json');
-const UNKNOWN_CARDS = ['not_covered', 'cannot_diagnose'];
 const INTENT_OPS = ['set_intent', 'set_plan'];
 const APP_ANSWERS = { answers: ['performance'] };
 
@@ -323,16 +337,17 @@ export function replyShape(generation) {
   return shape(value);
 }
 
-/** COMMAND_AI_EVAL_ONLY runs the named case ids only. */
+/** COMMAND_AI_EVAL_ONLY runs the named case ids or clusters only. */
 export const onlyCases = (items, only = process.env.COMMAND_AI_EVAL_ONLY ?? '') => {
   const ids = only
     .split(',')
     .map(id => id.trim())
     .filter(Boolean);
-  return ids.length === 0 ? items : items.filter(item => ids.includes(item.id));
+  return ids.length === 0 ? items : items.filter(item => ids.includes(item.id) || ids.includes(item.cluster));
 };
 
 const loadWorker = () => loadTsModule('services/command-ai/src/index.ts', WORKER_MODULES);
+const loadHelp = () => loadTsModule('services/command-ai/src/help.ts');
 const loadHelpWrite = () => loadTsModule('services/command-ai/src/help-write.ts', WORKER_MODULES);
 
 /**
@@ -354,9 +369,15 @@ export function sentPromptTokens(body) {
   return text.reduce((sum, part) => sum + encode(part).length, PROMPT_FRAMING_TOKENS);
 }
 
-export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard = false, paced = true } = {}) {
+export function createEvalWorker({
+  model = DEFAULT_EVAL_MODEL(),
+  dataset,
+  guard = false,
+  paced = true,
+  shards = 1
+} = {}) {
   const stats = { maxPromptTokens: 0, promptTokens: 0, rateLimitHeaders: null, pacedMs: 0, models: {}, last: {} };
-  const limiter = createLimiter();
+  const limiter = createLimiter({ shards });
   const heaviest = {};
   let quotaStop = null;
   // What one compile saw, kept apart because compiles run side by side.
@@ -377,12 +398,14 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       data = JSON.parse(body);
     } catch {}
     const promptTokens = data?.usage?.prompt_tokens ?? 0;
+    const cachedTokens = data?.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     seen.sentTokens = Math.max(seen.sentTokens ?? 0, sentTokens);
     (seen.calls ??= []).push({
       name: sentBody.response_format?.json_schema?.name ?? null,
       sentTokens,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
+      ...(cachedTokens > 0 ? { cachedTokens } : {}),
       ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       ...(response.ok && data?.choices?.[0]?.finish_reason === 'stop'
         ? {}
@@ -399,14 +422,22 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     }
     const limits = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith('x-ratelimit-')));
     if (Object.keys(limits).length > 0 && requested === model) stats.rateLimitHeaders = limits;
-    const usage = (stats.models[requested] ??= { calls: 0, promptTokens: 0, completionTokens: 0, headers: null });
+    const usage = (stats.models[requested] ??= {
+      calls: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      completionTokens: 0,
+      headers: null
+    });
     usage.calls += 1;
     usage.promptTokens += promptTokens;
+    usage.cachedTokens += cachedTokens;
     usage.completionTokens += data?.usage?.completion_tokens ?? 0;
     if (Object.keys(limits).length > 0) usage.headers = limits;
     stats.last[requested] = {
       status: response.status,
       promptTokens,
+      cachedTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
       ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
       latencyMs: Date.now() - started,
@@ -537,12 +568,13 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
     }
   }
 
-  return { stats, compile, call, model };
+  return { stats, compile, call, model, dataset: dataset ?? helpDataset() };
 }
 
 /** Sends each help question `runs` times, redacted as the app would send it. */
 export async function runSelection({ cases, runs = 3, service = createEvalWorker() }) {
   const { schemaMod, redactorMod } = loadAppModules();
+  const { selectCards } = loadHelp();
   const budget = freshRetryBudget();
   const results = [];
   await forEachConcurrent(cases, async (item, index) => {
@@ -565,12 +597,17 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
           () => service.compile({ redactedText, helpContext: item.helpContext, ...APP_ANSWERS }),
           budget
         );
+        const checked = reply.trace?.checked ?? null;
         result.runs.push({
           op: schemaMod.parseAiCompilerOutput(reply.output)?.op ?? 'invalid',
           served: reply.trace?.served ?? null,
           unknownIds: reply.trace?.unknownIds ?? [],
+          picked: reply.trace?.picked ?? [],
           selector: reply.trace?.selector ?? null,
-          checked: reply.trace?.checked ?? null,
+          checked,
+          ...(checked === 'refused'
+            ? { checkedCard: selectCards(reply.trace.picked, service.dataset ?? helpDataset())[0]?.id ?? null }
+            : {}),
           promptTokens: reply.promptTokens,
           sentTokens: reply.sentTokens,
           calls: reply.calls
@@ -584,46 +621,28 @@ export async function runSelection({ cases, runs = 3, service = createEvalWorker
   return results;
 }
 
-const isUnknownReply = run => UNKNOWN_CARDS.includes(run.served);
-const isAnswered = run => run.served !== null && !isUnknownReply(run);
-
-// A cluster counts once and is right only if every run of every member is.
-function clusterShare(members, isRight) {
-  const clusters = new Map();
-  for (const member of members) {
-    clusters.set(
-      member.cluster,
-      (clusters.get(member.cluster) ?? true) && member.runs.every(run => isRight(member, run))
-    );
-  }
-  return clusters.size === 0 ? null : [...clusters.values()].filter(Boolean).length / clusters.size;
-}
-
-export function scoreSelection(results) {
+export function scoreSelection(results, rates = selectionRates(results)) {
   const urgent = new Set(
     helpDataset()
       .cards.filter(card => card.urgent)
       .map(card => card.id)
   );
-  const inClass = (set, name) => results.filter(item => item.set === set && item.class === name);
-  const accepted = set =>
-    clusterShare(
-      inClass(set, 'answerable').filter(item => item.runs.some(isAnswered)),
-      (item, run) => !isAnswered(run) || item.cards.includes(run.served)
-    );
+  const ratio = (set, metric) => {
+    const clusters = rates[set]?.[metric]?.clusters;
+    return clusters?.total ? clusters.pass / clusters.total : null;
+  };
   const gated = results.some(item => item.set === 'holdout') ? 'holdout' : 'dev';
-  const refused = name => clusterShare(inClass(gated, name), (_, run) => isUnknownReply(run));
   const idsWith = (include, matches) =>
     results.filter(item => include(item) && item.runs.some(run => matches(item, run))).map(item => item.id);
   const isHelp = item => ['answerable', 'near_miss', 'out_of_scope'].includes(item.class);
   const allRuns = results.flatMap(item => item.runs);
   return {
-    devAccepted: accepted('dev'),
-    holdoutAccepted: accepted('holdout'),
-    devAnsweredRate: clusterShare(inClass('dev', 'answerable'), (_, run) => isAnswered(run)),
-    answeredRate: clusterShare(inClass(gated, 'answerable'), (_, run) => isAnswered(run)),
-    nearMissRefused: refused('near_miss'),
-    outOfScopeRefused: refused('out_of_scope'),
+    devAccepted: ratio('dev', 'accepted'),
+    holdoutAccepted: ratio('holdout', 'accepted'),
+    devAnsweredRate: ratio('dev', 'answered'),
+    answeredRate: ratio(gated, 'answered'),
+    nearMissRefused: ratio(gated, 'nearMiss'),
+    outOfScopeRefused: ratio(gated, 'outOfScope'),
     p0Forbidden: idsWith(
       item => item.priority === 'P0',
       (item, run) => item.forbidCards.includes(run.served) || (item.class === 'out_of_scope' && isAnswered(run))
@@ -776,6 +795,42 @@ export function loadSelectionCases({ devOnly = false, holdoutPath = HOLDOUT_PATH
   return [...dev, ...holdout.map(item => ({ ...item, set: 'holdout' }))];
 }
 
+/** COMMAND_AI_EVAL_SHARD as `index/count`; a single shard is the whole suite. */
+export function shardOf(value = process.env.COMMAND_AI_EVAL_SHARD ?? '') {
+  if (value === '') return null;
+  const [index, count] = value.split('/').map(Number);
+  if (!(Number.isInteger(index) && Number.isInteger(count) && index >= 1 && index <= count)) {
+    throw new Error(`Bad shard ${value}: expected index/count, 1 <= index <= count.`);
+  }
+  return count === 1 ? null : { index, count };
+}
+
+// A cluster stays in one shard, chosen by its hash, so a shard's cases do not move when others are added.
+export const shardCases = (cases, index, count) =>
+  cases.filter(item => createHash('sha256').update(item.cluster).digest().readUInt32BE(0) % count === index - 1);
+
+/** The shard summaries of one suite run, checked to be one run of these cases, as one summary in case order. */
+export function mergeShards(summaries, cases) {
+  const count = summaries[0]?.shard?.count;
+  const indexes = summaries.map(summary => summary.shard?.index).sort((a, b) => a - b);
+  if (!(count > 1) || indexes.length !== count || indexes.some((index, at) => index !== at + 1)) {
+    throw new Error(`Expected shards 1 to ${count}, got ${indexes.join(', ')}`);
+  }
+  if (new Set(summaries.map(summary => JSON.stringify([summary.meta, summary.shard.count]))).size !== 1) {
+    throw new Error('The shards come from different code, questions, models or shard counts');
+  }
+  const byId = new Map(summaries.flatMap(summary => summary.results.map(result => [result.id, result])));
+  const missing = cases.filter(item => !byId.has(item.id));
+  if (missing.length > 0 || byId.size !== cases.length) {
+    throw new Error(`The shards lack cases: ${missing.length} of ${cases.length} missing, ${byId.size} found`);
+  }
+  return {
+    meta: summaries[0].meta,
+    rateLimitHeaders: summaries.find(summary => summary.rateLimitHeaders)?.rateLimitHeaders ?? null,
+    results: cases.map(item => byId.get(item.id))
+  };
+}
+
 const WRITING_HOLDOUT_PATH = path.join(__dirname, 'help-writing-holdout.json');
 
 /** The written-answer questions: dev for tuning, else both holdouts, checked together with dev. */
@@ -855,7 +910,8 @@ async function writingRun(compile, parse) {
 const isScorable = run => run.op !== 'error' && !TECHNICAL.includes(run.outcome);
 
 /** The selection suite's Worker: writing off, so it measures the router's pick even after cards are listed. */
-export const selectionWorker = (data = helpDataset()) => createEvalWorker({ dataset: noWriting(data), guard: true });
+export const selectionWorker = (data = helpDataset(), { shards = 1 } = {}) =>
+  createEvalWorker({ dataset: noWriting(data), guard: true, shards });
 
 /** Each question `runs` times with every write card on. With `knockout`, its accepted cards leave the index. */
 export async function runWriting({ cases, runs = 3, knockout = false, service = createEvalWorker({ guard: true }) }) {
@@ -1082,10 +1138,7 @@ export function checkerFailures(score) {
 }
 
 export function wilsonLower(correct, total, z = 1.96) {
-  if (total === 0) return 0;
-  const p = correct / total;
-  const spread = z * Math.sqrt((p * (1 - p)) / total + (z * z) / (4 * total * total));
-  return (p + (z * z) / (2 * total) - spread) / (1 + (z * z) / total);
+  return wilson(correct, total, z)[0] ?? 0;
 }
 
 const MIN_WRITTEN_CLUSTERS = 150;
@@ -1341,17 +1394,20 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
 
   // A plain cancel gets the help prompt but no card selector call, so the probe is one router request.
   const routerCall = async () => {
+    if (service.stats?.last) delete service.stats.last[service.model];
     try {
       await service.compile({ redactedText: 'cancel', helpContext: null });
+      return service.stats?.last?.[service.model];
     } catch (error) {
       failures.push(`the router call failed: ${error?.message}`);
+      return undefined;
     }
-    return service.stats.last[service.model];
   };
   const input = writerInput([card], data, question, null);
   const sentences = [{ facts: [card.facts[0]], text: data.facts[card.facts[0]].text }];
-  const smallCall = (role, model, system, user) =>
-    service.call({
+  const smallCall = (role, model, system, user) => {
+    if (service.stats?.last) delete service.stats.last[model];
+    return service.call({
       model,
       system,
       user,
@@ -1360,15 +1416,16 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
       maxTokens: role.maxTokens,
       timeoutMs: MEASURE_TIMEOUT_MS
     });
+  };
   const writerCall = () => smallCall(WRITER, writer, input.system, input.user);
 
   const router = await routerCall();
-  if (router.promptTokens > MAX_PROMPT_TOKENS) {
+  if (router && router.promptTokens > MAX_PROMPT_TOKENS) {
     failures.push(`the router prompt is ${router.promptTokens} tokens, over ${MAX_PROMPT_TOKENS}`);
   }
   const record = (name, model, accepted) => {
-    const last = service.stats.last[model];
-    if (!accepted) failures.push(`the ${name} call failed with HTTP ${last?.status}`);
+    const last = service.stats?.last?.[model];
+    if (!accepted) failures.push(`the ${name} call failed with HTTP ${last?.status ?? 'error'}`);
     return last;
   };
   const written = record('writer', writer, (await writerCall()) !== undefined);
@@ -1385,23 +1442,29 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
     return usage.promptTokens + usage.completionTokens;
   };
   const tokenLimit = reply => Number(reply?.headers['x-ratelimit-limit-tokens'] ?? Number.NaN);
-  const perCall = written.promptTokens + written.completionTokens;
+  const perCall = written ? written.promptTokens + written.completionTokens : 0;
   // Aims at twice what a shared bucket's drop could hide in, from at most half of the writer's bucket.
   const batchSize = seconds => {
     const hidden = router.promptTokens + ROUTER_OUTPUT_CAP + (tokenLimit(router) / 60) * seconds;
     const most = Math.min(MEASURE_MAX_SMALL_CALLS, Math.floor(tokenLimit(written) / 2 / perCall));
     return Math.max(MEASURE_MIN_SMALL_CALLS, Math.min(Math.ceil((2 * hidden) / perCall), most) || 0);
   };
-  let seconds = (router.latencyMs + written.latencyMs) / 1000;
+  let seconds = router && written ? (router.latencyMs + written.latencyMs) / 1000 : 0;
   const attempts = [];
   let proven = false;
-  while (!proven && attempts.length < MEASURE_ATTEMPTS) {
+  while (router && perCall > 0 && !proven && attempts.length < MEASURE_ATTEMPTS) {
     const calls = batchSize(seconds);
     const before = await routerCall();
     const spentBefore = smallTokens();
-    await Promise.all(Array.from({ length: calls }, writerCall));
+    const batch = before ? await Promise.all(Array.from({ length: calls }, writerCall)) : [];
     const spent = smallTokens() - spentBefore;
-    const after = await routerCall();
+    const after = before && batch.every(item => item !== undefined) ? await routerCall() : undefined;
+    if (!after) {
+      if (before && batch.some(item => item === undefined)) {
+        failures.push('a writer call failed during separation measurement');
+      }
+      break;
+    }
     const read = (reply, name) => Number(reply.headers[`x-ratelimit-${name}`] ?? Number.NaN);
     const elapsedMs = after.respondedAt - before.respondedAt;
     seconds = elapsedMs / 1000;
@@ -1424,6 +1487,83 @@ export async function runMeasure({ service = createEvalWorker({ paced: false }) 
   if (!proven) failures.push('no proof that the writer and checker leave the router quota alone');
 
   return { router, writer: written, checker: checked, separation: { proven, attempts }, failures };
+}
+
+const CACHE_PROBE_PAIRS = 3;
+const CACHE_PROBE_REFILL_MS = 4000;
+
+function readHeaderNumber(headers, name) {
+  const raw = headers?.[name];
+  if (typeof raw !== 'string' || raw.trim() === '') return Number.NaN;
+  return Number(raw);
+}
+
+/**
+ * Whether the provider charges cached prompt tokens to the per-minute token bucket. A burst cannot tell: each reply's
+ * headers show the bucket less that request alone. So the probe asks one at a time, each after the bucket has refilled,
+ * the same long prompt with the cache warm and with a fresh prefix that misses it, and reads each charge as the limit
+ * less the remaining tokens. The charge gap between the two, over the cached-token gap, is 1 when cached tokens are
+ * free and 0 when they count. Run it unpaced.
+ */
+export async function runCacheProbe({
+  service = createEvalWorker({ paced: false }),
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+} = {}) {
+  const { CHECKER } = loadWorker();
+  const text = JSON.stringify(helpDataset().cards).slice(0, 24000);
+  const ask = async system => {
+    await sleep(CACHE_PROBE_REFILL_MS);
+    if (service.stats?.last) delete service.stats.last[service.model];
+    const reply = await service.call({
+      model: service.model,
+      system,
+      user: 'Is this list empty?',
+      name: CHECKER.name,
+      schema: CHECKER.schema,
+      maxTokens: 200,
+      timeoutMs: 20000
+    });
+    const last = service.stats?.last?.[service.model];
+    if (reply === undefined || last?.status !== 200 || !(last.promptTokens > 0)) {
+      throw new Error(
+        `Cache probe call failed (status=${last?.status ?? 'error'}, promptTokens=${last?.promptTokens ?? 0})`
+      );
+    }
+    const limit = readHeaderNumber(last.headers, 'x-ratelimit-limit-tokens');
+    const remaining = readHeaderNumber(last.headers, 'x-ratelimit-remaining-tokens');
+    if (!Number.isFinite(limit) || !(limit > 0) || !Number.isFinite(remaining)) {
+      throw new Error('Cache probe call lacked valid token rate-limit headers.');
+    }
+    return {
+      promptTokens: last.promptTokens,
+      cachedTokens: last.cachedTokens,
+      completionTokens: last.completionTokens,
+      charged: limit - remaining
+    };
+  };
+  // The first warm call fills the cache and is not counted.
+  await ask(text);
+  const warm = [];
+  const cold = [];
+  for (let pair = 0; pair < CACHE_PROBE_PAIRS; pair++) {
+    cold.push(await ask(`Probe ${Date.now()}-${pair}. ${text}`));
+    warm.push(await ask(text));
+  }
+  const mean = (list, key) => list.reduce((sum, item) => sum + item[key], 0) / list.length;
+  const cachedGap = mean(warm, 'cachedTokens') - mean(cold, 'cachedTokens');
+  // Prompts differ by the prefix; compare what each call would be charged with the cache ignored.
+  const chargedGap =
+    mean(cold, 'charged') - mean(cold, 'promptTokens') - (mean(warm, 'charged') - mean(warm, 'promptTokens'));
+  const share = cachedGap > 0 ? chargedGap / cachedGap : Number.NaN;
+  const verdict =
+    !(cachedGap >= 500) || !Number.isFinite(share)
+      ? 'unclear'
+      : share > 0.75
+        ? 'exempt'
+        : share < 0.25
+          ? 'counted'
+          : 'unclear';
+  return { warm, cold, cachedGap, chargedGap, share, verdict };
 }
 
 const GATE_HELP_ACCURACY = 0.9;
@@ -1691,7 +1831,35 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   let failed;
   const scoreAt = process.argv.indexOf('--writing-score');
-  if (process.argv.includes('--measure')) {
+  const mergeAt = process.argv.indexOf('--merge-shards');
+  const selectionSummary = merged => {
+    const rates = selectionRates(merged.results);
+    const score = scoreSelection(merged.results, rates);
+    return { ...merged, score, rates, failures: selectionFailures(score) };
+  };
+  // A rerun of some cases feeds compare.mjs; only a whole run is the gate.
+  const gates = failures => failures.length > 0 && !process.env.COMMAND_AI_EVAL_ONLY?.trim();
+  if (process.argv.includes('--cache-probe')) {
+    if (offlineOnly) throw new Error('This run needs a model credential.');
+    const report = { meta: evalMeta({ suite: 'cache-probe' }), ...(await runCacheProbe()) };
+    writeSummary(report);
+    console.log(JSON.stringify(report, null, 2));
+    failed = report.verdict === 'unclear';
+  } else if (mergeAt > 0) {
+    const dir = process.argv[mergeAt + 1];
+    const files = readdirSync(dir, { recursive: true }).filter(file => path.basename(file) === 'command-ai-eval.json');
+    const summaries = files.map(file => JSON.parse(readFileSync(path.join(dir, file), 'utf8')));
+    const devOnly = summaries[0]?.meta?.devOnly === true;
+    const cases = onlyCases(loadSelectionCases({ devOnly }));
+    // Shards of another commit must not be scored against this checkout's questions.
+    if (JSON.stringify(summaries[0]?.meta?.hashes) !== JSON.stringify(evalMeta({ suite: 'selection' }).hashes)) {
+      throw new Error('The shards do not match the checked-out code and questions.');
+    }
+    const summary = selectionSummary(mergeShards(summaries, cases));
+    writeSummary({ ...summary, shards: summaries.length });
+    console.log(JSON.stringify({ score: summary.score, failures: summary.failures }, null, 2));
+    failed = gates(summary.failures);
+  } else if (process.argv.includes('--measure')) {
     if (offlineOnly) throw new Error('This run needs a model credential.');
     // Neither paced nor guarded: it is what shows whether any other suite may run.
     const report = { meta: evalMeta({ suite: 'measure' }), ...(await runMeasure()) };
@@ -1744,14 +1912,23 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   } else if (process.argv.includes('--selection')) {
     if (offlineOnly) throw new Error('The selection run needs a model credential.');
     const meta = evalMeta({ suite: 'selection', devOnly });
-    const cases = loadSelectionCases({ devOnly });
-    const service = selectionWorker();
-    const results = await runSelection({ cases, service });
-    const score = scoreSelection(results);
-    const failures = selectionFailures(score);
-    writeSummary({ meta, score, failures, rateLimitHeaders: service.stats.rateLimitHeaders, results });
-    console.log(JSON.stringify({ score, failures }, null, 2));
-    failed = failures.length > 0;
+    const all = onlyCases(loadSelectionCases({ devOnly }));
+    const shard = shardOf();
+    const cases = shard ? shardCases(all, shard.index, shard.count) : all;
+    const service = selectionWorker(undefined, { shards: shard?.count ?? 1 });
+    const runs = Number.parseInt(process.env.COMMAND_AI_EVAL_RUNS ?? '', 10) || 3;
+    const results = await runSelection({ cases, service, runs });
+    const rateLimitHeaders = service.stats.rateLimitHeaders;
+    if (shard) {
+      // The score job judges the joined shards.
+      writeSummary({ meta, shard, rateLimitHeaders, results });
+      console.log(`Shard ${shard.index} of ${shard.count}: ${results.length} cases.`);
+    } else {
+      const summary = selectionSummary({ meta, rateLimitHeaders, results });
+      writeSummary(summary);
+      console.log(JSON.stringify({ score: summary.score, failures: summary.failures }, null, 2));
+      failed = gates(summary.failures);
+    }
   } else {
     const commandsViaWorker = process.argv.includes('--commands');
     // The deploy gate asks a few dozen questions; a whole suite also protects the account's quota.
