@@ -1024,6 +1024,47 @@ describe('card selector', () => {
     expect(run.traces[0]).toMatchObject({ path: 'command', served: null });
   });
 
+  it('keeps a bare single-word action as set_intent and still treats swap? as help', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['swap_how'] } },
+      { kind: 'card', cards: ['swap_how'] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'swap',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({
+      output: {
+        result: {
+          op: 'set_intent',
+          action: 'swap',
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: null,
+          note_type: null,
+          earn_op: null
+        }
+      }
+    });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    expect(run.traces[0]).toMatchObject({ path: 'command', served: null });
+
+    const helpRun = setupPair(
+      { result: { op: 'help', cards: ['swap_how'] } },
+      { kind: 'card', cards: ['swap_how'] }
+    );
+    const { body: helpOut } = await compile(helpRun.service, {
+      redactedText: 'swap?',
+      helpContext: null
+    });
+    expect(helpOut).toEqual({ output: explainReply(card('swap_how')) });
+    expect(helpRun.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
     ['the selector says it is an action without a question word', 'Nonce has already been used', 2],

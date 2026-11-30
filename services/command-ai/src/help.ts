@@ -254,6 +254,29 @@ const UNSUPPORTED_COMMAND =
 /** Whether a message is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedCommand = (text: string): boolean => !QUESTION.test(text) && UNSUPPORTED_COMMAND.test(text);
 
+const BARE_ACTIONS = new Set(['send', 'swap', 'bridge', 'earn', 'receive']);
+
+/** A bare single-word wallet action ("send", "swap", ...) stays a set_intent, never a help card. */
+export function bareActionIntent(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.normalize('NFKC').trim();
+  if (trimmed.includes('?')) return undefined;
+  const word = trimmed.toLowerCase();
+  if (!BARE_ACTIONS.has(word)) return undefined;
+  return {
+    op: 'set_intent',
+    action: word,
+    amount: null,
+    asset: null,
+    to_asset: null,
+    from_chain: null,
+    to_chain: null,
+    recipient_ref: null,
+    provider: null,
+    note_type: null,
+    earn_op: null
+  };
+}
+
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'help' || op === 'explain') return true;

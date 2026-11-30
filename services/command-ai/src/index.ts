@@ -20,6 +20,7 @@ import {
   selectorPick,
   SELECT_SCHEMA,
   actsAloneCards,
+  bareActionIntent,
   isLedgerProblem,
   isUnsupportedCommand,
   takeBackCards,
@@ -813,18 +814,28 @@ async function handleCompile(
     if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
     const routed = isPerformance ? { op: 'query_performance' } : reply;
     const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
+    const bareAction =
+      routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
-    let picked: Record<string, unknown> = unsupportedHelp
-      ? NO_COMMAND
-      : takeBack
-        ? { result: { op: 'help', cards: takeBack } }
-        : output;
+    let picked: Record<string, unknown> = bareAction
+      ? { result: bareAction }
+      : unsupportedHelp
+        ? NO_COMMAND
+        : takeBack
+          ? { result: { op: 'help', cards: takeBack } }
+          : output;
     let selector: HelpTrace['selector'];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
-    if (!unsupportedHelp && !takeBack && !isTypedReply(redactedText) && needsSelection(routed.op, redactedText)) {
+    if (
+      !bareAction &&
+      !unsupportedHelp &&
+      !takeBack &&
+      !isTypedReply(redactedText) &&
+      needsSelection(routed.op, redactedText)
+    ) {
       const reply = await askModel({
         fetchImpl,
         apiKey,
