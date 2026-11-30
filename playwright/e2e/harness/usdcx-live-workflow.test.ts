@@ -1,7 +1,9 @@
 /**
  * @jest-environment node
  */
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 import { L2_BRIDGE_IN_SOURCES } from '../helpers/usdcx-constants';
@@ -77,18 +79,73 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
   it('reuses the Arc simulator app from the same attempt and builds when no safe artifact is available', () => {
     const arc = stepsOf(ARC_JOB);
     const executor = stepsOf(EXECUTOR_JOB);
+
+    const expectInOrder = (steps: string, sequence: string[]) => {
+      let previous = -1;
+      for (const step of sequence) {
+        const index = steps.indexOf(step);
+        expect(index).toBeGreaterThan(previous);
+        previous = index;
+      }
+    };
+    expectInOrder(arc, [
+      '- name: Build iOS app',
+      'yarn test:e2e:mobile:build',
+      '- name: Archive simulator app',
+      'run: bash scripts/ios-e2e-app-archive.sh pack',
+      '- name: Upload simulator app',
+      'uses: actions/upload-artifact@',
+      `path: \${{ runner.temp }}/ios-e2e-app.tar.gz`,
+      '- name: Run USDCx bridge-IN E2E (mobile, live testnets)'
+    ]);
+    expectInOrder(executor, [
+      '- name: Download simulator app',
+      'uses: actions/download-artifact@',
+      `path: \${{ runner.temp }}`,
+      '- name: Restore simulator app',
+      "if: steps.download-simulator-app.outcome == 'success'",
+      'run: bash scripts/ios-e2e-app-archive.sh restore',
+      "if: steps.restore-simulator-app.outcome != 'success'",
+      'yarn test:e2e:mobile:build'
+    ]);
+
     expect(jobBlock(ARC_JOB)).toContain('simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id');
-    expect(arc.indexOf('- name: Build iOS app')).toBeLessThan(arc.indexOf('- name: Upload simulator app'));
-    expect(arc.indexOf('- name: Upload simulator app')).toBeLessThan(
-      arc.indexOf('- name: Run USDCx bridge-IN E2E (mobile, live testnets)')
-    );
-    expect(arc).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
-    expect(executor).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
-    expect(executor).toContain("if: steps.restore-simulator-app.outcome != 'success'");
+    expect(arc).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
+    expect(executor).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
     expect(executor).toContain('needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt');
     for (const steps of [arc, executor]) {
       expect(steps).toContain("steps.inject-web-sdk.outputs.patched == 'false'");
       expect(steps).toContain("steps.inject-guardian.outputs.patched == 'false'");
+    }
+  });
+
+  it('packs a temporary simulator bundle and restores those bytes', () => {
+    const script = resolve(__dirname, '../../../scripts/ios-e2e-app-archive.sh');
+    const root = mkdtempSync(resolve(tmpdir(), 'usdcx-app-archive-'));
+    const runnerTemp = resolve(root, 'runner-temp');
+    const app = resolve(root, 'ios/App/build/Build/Products/Debug-iphonesimulator/App.app');
+    const archive = resolve(runnerTemp, 'ios-e2e-app.tar.gz');
+    const plist = resolve(app, 'Info.plist');
+    const executable = resolve(app, 'App');
+    const options = { cwd: root, env: { ...process.env, RUNNER_TEMP: runnerTemp } };
+
+    try {
+      mkdirSync(runnerTemp);
+      mkdirSync(app, { recursive: true });
+      writeFileSync(plist, 'usdcx-archive-round-trip');
+      writeFileSync(executable, 'usdcx-archive-round-trip-bin', { mode: 0o755 });
+
+      execFileSync('bash', [script, 'pack'], options);
+      expect(existsSync(archive)).toBe(true);
+      const files = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).split('\n');
+      expect(files).toEqual(expect.arrayContaining(['App.app/Info.plist', 'App.app/App']));
+
+      rmSync(app, { recursive: true });
+      execFileSync('bash', [script, 'restore'], options);
+      expect(existsSync(plist) ? readFileSync(plist, 'utf8') : '').toBe('usdcx-archive-round-trip');
+      expect(readFileSync(executable, 'utf8')).toBe('usdcx-archive-round-trip-bin');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
