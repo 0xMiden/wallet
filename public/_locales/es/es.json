@@ -2281,7 +2281,7 @@
   "commandAiPerformanceChart": "Valor de la cartera durante el periodo",
   "commandAiPerformanceAmount": "$start$ a $end$",
   "commandAiPerformanceNoteUnpriced": "No se indica el precio en USD: $symbols$",
-  "commandAiPerformanceNoteNoHistory": "No se ha omitido ningún historial de precios: $symbols$",
+  "commandAiPerformanceNoteNoHistory": "Sin historial de precios, excluido: $symbols$",
   "commandAiPerformanceNoteHistoryStart": "El historial de este dispositivo comienza el $date$",
   "commandAiPerformanceNoteHistoryGap": "Faltan algunos datos de actividades anteriores, por lo que las cifras pueden no ser exactas.",
   "commandAiPerformanceNoteClipped": "El historial de precios abarca únicamente el último año.",

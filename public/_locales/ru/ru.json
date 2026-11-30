@@ -2285,7 +2285,7 @@
   "commandAiPerformanceChart": "Стоимость портфеля за период",
   "commandAiPerformanceAmount": "$start$–$end$",
   "commandAiPerformanceNoteUnpriced": "Цена в долларах США отсутствует: $symbols$",
-  "commandAiPerformanceNoteNoHistory": "История цен не указана: $symbols$",
+  "commandAiPerformanceNoteNoHistory": "Нет истории цен, не учтено: $symbols$",
   "commandAiPerformanceNoteHistoryStart": "История на этом устройстве начинается $date$",
   "commandAiPerformanceNoteHistoryGap": "Некоторые данные о более ранней деятельности отсутствуют, поэтому цифры могут не совпадать.",
   "commandAiPerformanceNoteClipped": "История цен охватывает только последний год.",

@@ -2287,7 +2287,7 @@
   "commandAiPerformanceChart": "Вартість портфеля за період",
   "commandAiPerformanceAmount": "$start$ до $end$",
   "commandAiPerformanceNoteUnpriced": "Ціна в доларах США не вказана: $symbols$",
-  "commandAiPerformanceNoteNoHistory": "Історія цін не вказана: $symbols$",
+  "commandAiPerformanceNoteNoHistory": "Немає історії цін, не враховано: $symbols$",
   "commandAiPerformanceNoteHistoryStart": "Історія на цьому пристрої починається з $date$",
   "commandAiPerformanceNoteHistoryGap": "Деякі попередні операції відсутні, тому цифри можуть бути неточними.",
   "commandAiPerformanceNoteClipped": "Історія цін охоплює лише останній рік.",

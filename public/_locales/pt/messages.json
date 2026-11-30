@@ -10605,7 +10605,7 @@
     }
   },
   "commandAiPerformanceNoteNoHistory": {
-    "message": "Nenhum histórico de preços foi omitido: $symbols$",
+    "message": "Sem histórico de preços, omitido: $symbols$",
     "englishSource": "No price history, left out: $symbols$",
     "placeholders": {
       "symbols": {

@@ -10601,7 +10601,7 @@
     }
   },
   "commandAiPerformanceNoteNoHistory": {
-    "message": "Aucun historique des cours n’a été omis : $symbols$",
+    "message": "Pas d’historique des cours, omis : $symbols$",
     "englishSource": "No price history, left out: $symbols$",
     "placeholders": {
       "symbols": {

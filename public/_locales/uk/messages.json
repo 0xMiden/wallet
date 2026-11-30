@@ -10599,7 +10599,7 @@
     }
   },
   "commandAiPerformanceNoteNoHistory": {
-    "message": "Історія цін не вказана: $symbols$",
+    "message": "Немає історії цін, не враховано: $symbols$",
     "englishSource": "No price history, left out: $symbols$",
     "placeholders": {
       "symbols": {

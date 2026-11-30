@@ -10601,7 +10601,7 @@
     }
   },
   "commandAiPerformanceNoteNoHistory": {
-    "message": "История цен не указана: $symbols$",
+    "message": "Нет истории цен, не учтено: $symbols$",
     "englishSource": "No price history, left out: $symbols$",
     "placeholders": {
       "symbols": {

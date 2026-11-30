@@ -2285,7 +2285,7 @@
   "commandAiPerformanceChart": "Valeur du portefeuille sur la période",
   "commandAiPerformanceAmount": "$start$ à $end$",
   "commandAiPerformanceNoteUnpriced": "Pas de prix en USD, omis : $symbols$",
-  "commandAiPerformanceNoteNoHistory": "Aucun historique des cours n’a été omis : $symbols$",
+  "commandAiPerformanceNoteNoHistory": "Pas d’historique des cours, omis : $symbols$",
   "commandAiPerformanceNoteHistoryStart": "L'historique de cet appareil commence le $date$",
   "commandAiPerformanceNoteHistoryGap": "Certaines activités antérieures manquent, les chiffres peuvent donc être erronés.",
   "commandAiPerformanceNoteClipped": "L’historique des cours ne couvre que l’année écoulée.",
