@@ -399,7 +399,8 @@ test('Bread answers how the portfolio performed over a period from the wallet it
       // The period this answer covers, so a card still showing the previous window fails.
       const label = await performancePeriodLabel(command, window);
       await expect(card).toContainText(label);
-      if (previousLabel !== undefined) await expect(card).not.toContainText(previousLabel);
+      // On 31 January last_30d and this_year share one label, so only a different label can be stale.
+      if (previousLabel !== undefined && previousLabel !== label) await expect(card).not.toContainText(previousLabel);
       previousLabel = label;
       await expect(card).toContainText('Computed privately on this device');
       await expect(command.getByTestId('command-ai-help-answer')).toHaveCount(0);
