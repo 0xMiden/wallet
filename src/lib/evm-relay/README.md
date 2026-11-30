@@ -36,9 +36,10 @@ submitter.resume(job: RelayJobRef): Promise<RelayResult>
 2. Build the batch: the calls, and in `deduct` mode the fee call last (see the fee rule). Refuse more than 8 calls
    (the fee call counts) and a call outside `allowedTargets` (the fee call excepted).
 3. Await `options.beforeSign()`.
-4. Have the backend sign the EIP-7702 authorization when `needsAuthorization`, then the batch with
-   `batchNonceOf(sequence)` and a deadline 30 minutes ahead. Check that the backend signed what the submitter asked
-   for (the authorization of the pinned Calibur, chain and nonce, and the digest that the submitter computed).
+4. Have the backend sign the EIP-7702 authorization when `needsAuthorization` and await `options.beforeSign()` again,
+   then have it sign the batch with `batchNonceOf(sequence)` and a deadline 30 minutes ahead. Check that the backend
+   signed what the submitter asked for (the authorization of the pinned Calibur, chain and nonce, and the digest that
+   the submitter computed).
 5. Await `options.onJob(job)`. `job` is `{ chainId, id, deadline }`: `id` is the batch digest, which is the job id of
    the relay, and `deadline` is in unix seconds.
 6. `POST /v1/relay`, and check that the job id is the digest.
@@ -49,8 +50,9 @@ submitter.resume(job: RelayJobRef): Promise<RelayResult>
 
 ### The hooks
 
-- `beforeSign`: runs before EACH signature request, the first one and each one after a retry. It checks that the
-  user's review (account, route, quote) still holds. A throw ends the submit, and nothing new is signed.
+- `beforeSign`: runs immediately before EACH signature request: before the authorization when an attempt signs one,
+  again before its batch signature, and so in each retry. It checks that the user's review (account, route, quote)
+  still holds. A throw ends the submit, and nothing new is signed.
 - `onJob`: runs after the batch is signed and BEFORE each POST, also before the POST of a retry (its id is new). The
   caller stores the job durably (for example on the transaction row). A throw ends the submit, and nothing is posted.
 - `fee`: `deduct` mode only. The fee that the user reviewed (see the fee rule).

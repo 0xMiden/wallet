@@ -67,8 +67,9 @@ const UINT256_LIMIT = 1n << 256n;
 
 export interface RelaySubmitOptions {
   /**
-   * Runs before EACH signature request: the first one and each one after a retry. It checks that the user's review
-   * (account, route, quote) still holds. A throw ends the submit; nothing new is signed.
+   * Runs immediately before EACH signature request: before the authorization when an attempt signs one, again before
+   * its batch signature, and so in each retry. It checks that the user's review (account, route, quote) still holds.
+   * A throw ends the submit; nothing new is signed.
    */
   beforeSign?: () => Promise<void>;
   /**
@@ -297,6 +298,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     assertTargetsAllowed(calls, account.allowedTargets);
     if (submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
     const authorization = account.needsAuthorization ? await signAuthorization(account.authorizationNonce) : undefined;
+    // The authorization signature is a round trip, so the review is checked again right before the batch signature.
+    if (authorization !== undefined && submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
     const deadline = Math.floor(now() / 1000) + RELAY_DEADLINE_SECONDS;
     const envelope: BatchEnvelope = {
       chainId,

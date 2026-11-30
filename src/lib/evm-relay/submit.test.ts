@@ -270,9 +270,31 @@ describe('submit', () => {
     h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
     const options = hooks(h);
     await h.submitter.submit([CALL], options);
-    expect(h.events).toEqual(['account', 'beforeSign', 'sign:authorization', 'sign:batch', 'onJob', 'post']);
+    expect(h.events).toEqual([
+      'account',
+      'beforeSign',
+      'sign:authorization',
+      'beforeSign',
+      'sign:batch',
+      'onJob',
+      'post'
+    ]);
     expect(options.refs).toEqual([refOf(h)]);
     expect(options.refs[0]?.deadline).toBe(DEADLINE);
+  });
+
+  it('checks the review again after the authorization, and signs no batch when it no longer holds', async () => {
+    const h = harness();
+    h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
+    const stop = new Error('the quote expired');
+    let checks = 0;
+    const beforeSign = async () => {
+      checks += 1;
+      if (checks === 2) throw stop;
+    };
+    expect(await failure(h.submitter.submit([CALL], { beforeSign }))).toBe(stop);
+    expect(h.signRequests.map(request => request.op)).toEqual(['authorization']);
+    expect(h.submissions).toHaveLength(0);
   });
 
   it('signs nothing when beforeSign throws', async () => {
