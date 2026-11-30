@@ -126,7 +126,8 @@ function readMoves(rows: readonly ITransaction[], nowMs: number, startMs: number
     if (row.status !== ITransactionStatus.Completed) continue;
     const at = txTimestampMs(row);
     if (!(at > 0) || at > nowMs) continue;
-    if (AMOUNT_TYPES.has(row.type) && !hasAmount(row)) {
+    // An execute without spentAssetTotals spent something its dry run could not measure.
+    if ((AMOUNT_TYPES.has(row.type) && !hasAmount(row)) || (row.type === 'execute' && !row.spentAssetTotals)) {
       if (at > startMs) gap = true;
       continue;
     }
@@ -427,7 +428,8 @@ function performanceTokens(
     listed.set(key, { ...listed.get(key), symbol });
   }
   for (const row of rows) {
-    for (const faucetId of [row.faucetId, ...(row.assetTotals ?? []).map(total => total.faucetId)]) {
+    const moved = [...(row.assetTotals ?? []), ...(row.spentAssetTotals ?? [])].map(total => total.faucetId);
+    for (const faucetId of [row.faucetId, ...moved]) {
       if (!faucetId) continue;
       const key = normalizedFaucetId(faucetId);
       const known = listed.get(key);
