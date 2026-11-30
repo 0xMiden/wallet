@@ -43,7 +43,8 @@ const mockRequestQuote = jest.fn<
 >();
 const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
 jest.mock('lib/one-click/client', () => ({
-  OneClickHttpError: jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
   requestOneClickQuote: (
     config: NearIntentsConfig,
     request: OneClickQuoteRequest,
