@@ -1543,6 +1543,24 @@ describe('CommandAiBar portfolio performance', () => {
     );
   });
 
+  it('does not claim a priced token has no USD price when only its history is missing', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(
+      performance({
+        mode: 'amounts',
+        amounts: [{ symbol: 'ETH', decimals: 6, start: 1_000_000n, end: 1_000_000n }],
+        movers: [],
+        notes: [{ kind: 'noHistory', symbols: ['ETH'] }]
+      })
+    );
+    renderBar();
+    ask('how did my portfolio perform last month');
+    const card = await screen.findByTestId('command-ai-performance-result');
+    expect(card).toHaveTextContent('commandAiPerformanceNoteNoHistory ETH');
+    expect(card).not.toHaveTextContent('commandAiPerformanceNoteAmounts');
+  });
+
   it('refuses a token reference the message never had', async () => {
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce({ ...question, asset: 'TOKEN_7' });
     renderBar();
