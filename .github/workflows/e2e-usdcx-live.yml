@@ -296,13 +296,13 @@ jobs:
       # Linked dependency heads are resolved per job, so those jobs build their own app.
       - name: Archive simulator app
         id: archive-simulator-app
-        if: inputs.legs != 'arc'
+        if: inputs.legs != 'arc' && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
         continue-on-error: true
         run: bash scripts/ios-e2e-app-archive.sh pack
 
       - name: Upload simulator app
         id: upload-simulator-app
-        if: steps.archive-simulator-app.outcome == 'success' && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
+        if: steps.archive-simulator-app.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -495,10 +495,6 @@ jobs:
 
       - name: Download simulator app
         id: download-simulator-app
-        if: >-
-          needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt
-          && steps.inject-web-sdk.outputs.patched == 'false'
-          && steps.inject-guardian.outputs.patched == 'false'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -507,7 +503,7 @@ jobs:
 
       - name: Restore simulator app
         id: restore-simulator-app
-        if: steps.download-simulator-app.outcome == 'success'
+        if: steps.download-simulator-app.outcome == 'success' && needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
         continue-on-error: true
         run: bash scripts/ios-e2e-app-archive.sh restore
 
