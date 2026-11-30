@@ -366,8 +366,9 @@ function fromObservations(
   base: PerformanceResult,
   observations: readonly PortfolioObservation[]
 ): PerformanceResult | undefined {
+  // A partial observation left out tokens it could not price, so it is no portfolio total.
   const series = observations
-    .filter(row => row.capturedAt >= base.startMs && row.capturedAt <= base.endMs)
+    .filter(row => row.coverage === 'complete' && row.capturedAt >= base.startMs && row.capturedAt <= base.endMs)
     .map(row => ({ at: row.capturedAt, value: Number(row.value) }))
     .filter(point => Number.isFinite(point.value))
     .sort((a, b) => a.at - b.at);
@@ -378,6 +379,8 @@ function fromObservations(
   return {
     ...base,
     mode: 'recorded',
+    startMs: series[0]!.at,
+    endMs: series.at(-1)!.at,
     startValue,
     endValue,
     change,
