@@ -88,7 +88,10 @@ export function PerformanceAnswer({
     end: formatDate(result.endMs - 1)
   });
   const notes = [
-    ...(result.mode === 'amounts' ? [t('commandAiPerformanceNoteAmounts')] : []),
+    // Amounts with a no-history note come from missing history, not a missing USD price.
+    ...(result.mode === 'amounts' && !result.notes.some(note => note.kind === 'noHistory')
+      ? [t('commandAiPerformanceNoteAmounts')]
+      : []),
     ...result.notes.map(note => noteText(note, t))
   ];
   const values = result.series.map(point => point.value);
