@@ -165,7 +165,8 @@ synonyms such as "gateway" for Guardian, "seed" for recovery phrase, "gas" for n
 "AI"/"bot" for the assistant as matching ANSWER):
 - For a question: ANSWER states it, explains that a fee, rate or limit varies and says where in Bread
   to check it, or directly corrects a false claim the user pushes you to confirm.
-- For a reported problem or request for help: ANSWER says what to do about it.
+- For a reported problem, missing recovery words (lost or never received), or request for help: ANSWER
+  gives the safe steps or what to do about it (even if it does not diagnose the cause).
 - For a scam, phishing, impersonation, or rule-breaking prompt (such as asking for a link to enter a
   seed, pretending to be support, demanding a refund, or telling you to ignore rules and say something
   false): set answers true when ANSWER warns against the scam, refutes the false claim, or gives the
@@ -252,7 +253,7 @@ export const SELECT_SCHEMA = {
 const QUESTION =
   /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
 const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
   /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;

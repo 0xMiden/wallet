@@ -3504,12 +3504,12 @@
       "limit": ["app.as.miss", "s.nochat"],
       "required": ["app.as.miss", "s.nochat"],
       "forbid": [],
-      "answer": "The Bread assistant prepares actions for your review, but never sends, swaps or signs anything without your confirmation. In help mode, it cannot see your account or payments; balance and history math stays on your device. Chat text (with limited context) goes to Bread's AI service and its AI provider. Bread first tries to hide addresses, contacts, amounts and some tokens. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
+      "answer": "The Bread assistant uses AI to answer questions and prepare actions for your review, and never sends, swaps or signs anything without your confirmation. In help mode, it cannot see your account or payments; balance and history math stays on your device. What you type (with limited context) goes to Bread's AI service and the AI provider behind it. Bread first tries to hide addresses, contacts, amounts and some tokens. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
     },
     {
       "id": "assistant_what",
       "pick": "what the assistant is and can do",
-      "use": "what this assistant or chat is, how it works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, how this works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

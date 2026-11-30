@@ -1257,6 +1257,11 @@ describe('card selector', () => {
     });
   });
 
+  it('keeps send commands with a negated placeholder address out of help selection', () => {
+    expect(needsSelection('set_intent', 'send <AMT_1> ETH to <ADDR_1> not <ADDR_1>')).toBe(false);
+    expect(needsSelection('set_intent', 'my password is not working')).toBe(true);
+  });
+
   it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['assistant_limits'] } },
