@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import * as compare from './compare.mjs';
 import * as evaluation from './run-eval.mjs';
 
 const { runEval } = evaluation;
@@ -804,6 +805,7 @@ test('sends redacted selection questions and takes the served card from the trac
       op: 'explain',
       served: 'not_covered',
       unknownIds: ['made_up_card'],
+      picked: ['made_up_card'],
       selector: 'action',
       checked: null,
       promptTokens: 3301,
@@ -816,6 +818,7 @@ test('sends redacted selection questions and takes the served card from the trac
       op: 'explain',
       served: 'not_covered',
       unknownIds: ['made_up_card'],
+      picked: ['made_up_card'],
       selector: 'action',
       checked: null,
       promptTokens: 3302,
@@ -1952,9 +1955,10 @@ test('records a refused reply as structure only, never its text', () => {
   assert.deepEqual(evaluation.replyShape(undefined), { generation: 'undefined' });
 });
 
-test('runs only the named cases', () => {
-  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+test('runs only the named cases or clusters', () => {
+  const items = [{ id: 'a' }, { id: 'b', cluster: 'x' }, { id: 'c' }];
   assert.deepEqual(evaluation.onlyCases(items, ' a, c '), [{ id: 'a' }, { id: 'c' }]);
+  assert.deepEqual(evaluation.onlyCases(items, 'x'), [{ id: 'b', cluster: 'x' }]);
   assert.deepEqual(evaluation.onlyCases(items, ''), items);
 });
 
@@ -1977,3 +1981,208 @@ test('finishes every case before it returns, and runs the first one alone', asyn
   assert.equal(firstAlone, true);
   assert.deepEqual([...done].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
 });
+
+const helpCall = (served, fields = {}) => ({
+  op: served ? 'explain' : 'unsupported',
+  served,
+  unknownIds: [],
+  promptTokens: 0,
+  ...fields
+});
+const helpItem = (id, fields, served) => ({
+  id,
+  cluster: id,
+  class: 'answerable',
+  set: 'dev',
+  cards: ['usdcx'],
+  forbidCards: [],
+  ...fields,
+  runs: served.map(value => (typeof value === 'string' || value === null ? helpCall(value) : value))
+});
+
+test('gives a 95 percent Wilson interval clamped to 0 and 1', () => {
+  const fixed = ([low, high]) => [low.toFixed(3), high.toFixed(3)];
+  assert.deepEqual(fixed(compare.wilson(143, 150)), ['0.907', '0.977']);
+  assert.deepEqual(fixed(compare.wilson(0, 10)), ['0.000', '0.278']);
+  assert.deepEqual(fixed(compare.wilson(10, 10)), ['0.722', '1.000']);
+  assert.deepEqual(compare.wilson(0, 0), [null, null]);
+});
+
+test('runs an exact two-sided McNemar test on the discordant clusters', () => {
+  assert.equal(compare.mcnemar(0, 6), 0.03125);
+  assert.equal(compare.mcnemar(6, 0), 0.03125);
+  assert.equal(compare.mcnemar(1, 5), 0.21875);
+  assert.equal(compare.mcnemar(1, 1), 1);
+  assert.equal(compare.mcnemar(0, 0), 1);
+});
+
+test('gives every wrong help reply one owner stage', () => {
+  const answerable = { class: 'answerable', cards: ['usdcx'] };
+  const nearMiss = { class: 'near_miss', cards: [] };
+  const viaSelector = (served, picked, checked) => helpCall(served, { selector: 'card', picked, checked });
+  for (const [item, run, stage] of [
+    [answerable, helpCall('usdcx'), null],
+    [answerable, helpCall(null, { op: 'error' }), 'error'],
+    [answerable, helpCall(null, { selector: 'action' }), 'router'],
+    [nearMiss, helpCall('usdcx'), 'router'],
+    [nearMiss, viaSelector('usdcx', ['usdcx'], 'answers'), 'selector'],
+    [answerable, helpCall('miden_what', { selector: 'failed' }), 'selector'],
+    [answerable, viaSelector('not_covered', ['usdcx'], 'refused'), 'check'],
+    [answerable, viaSelector('not_covered', ['miden_what'], 'refused'), 'selector'],
+    [nearMiss, viaSelector('not_covered', ['usdcx'], 'refused'), null]
+  ]) {
+    assert.equal(compare.missStage(item, run), stage, JSON.stringify(run));
+  }
+});
+
+test('scores each set per cluster and per call, and counts misses by stage', () => {
+  const rates = compare.selectionRates([
+    helpItem('a', { cluster: 'one' }, ['usdcx', 'usdcx', 'usdcx']),
+    helpItem('a2', { cluster: 'one' }, ['usdcx', 'miden_what', 'usdcx']),
+    helpItem('b', {}, ['not_covered', 'usdcx', 'usdcx']),
+    helpItem('n', { class: 'near_miss', cards: [] }, [
+      'not_covered',
+      null,
+      helpCall('usdcx', { selector: 'card', picked: ['usdcx'], checked: 'answers' })
+    ]),
+    helpItem('o', { class: 'out_of_scope', cards: [], set: 'holdout' }, ['not_covered', 'not_covered'])
+  ]);
+  assert.deepEqual(rates.dev.accepted, { clusters: { pass: 1, total: 2 }, calls: { right: 7, total: 8 } });
+  assert.deepEqual(rates.dev.answered, { clusters: { pass: 1, total: 2 }, calls: { right: 8, total: 9 } });
+  assert.deepEqual(rates.dev.nearMiss, { clusters: { pass: 0, total: 1 }, calls: { right: 1, total: 3 } });
+  assert.equal(rates.dev.outOfScope, undefined);
+  assert.deepEqual(rates.holdout.outOfScope, { clusters: { pass: 1, total: 1 }, calls: { right: 2, total: 2 } });
+  assert.deepEqual(rates.dev.stages.answerable, {
+    calls: 9,
+    misses: { router: 2, selector: 0, check: 0, error: 0 },
+    router: { right: 7, total: 9 },
+    selector: { right: 0, total: 0 },
+    check: { right: 0, total: 0 }
+  });
+  assert.deepEqual(rates.dev.stages.near_miss, {
+    calls: 3,
+    misses: { router: 1, selector: 1, check: 0, error: 0 },
+    router: { right: 2, total: 3 },
+    selector: { right: 0, total: 1 },
+    check: { right: 0, total: 1 }
+  });
+});
+
+test('reports the mean, sd and pooled Wilson interval of each metric over runs', () => {
+  const summary = served => ({ results: [helpItem('a', {}, served), helpItem('b', {}, ['usdcx', 'usdcx'])] });
+  const report = compare.aggregate([summary(['usdcx', 'usdcx']), summary(['usdcx', null])]);
+  const { clusters, calls } = report.dev.answered;
+  assert.equal(report.runs, 2);
+  assert.deepEqual(clusters.values, [1, 0.5]);
+  assert.equal(clusters.mean, 0.75);
+  assert.equal(clusters.sd.toFixed(4), '0.3536');
+  assert.deepEqual(clusters.ci, compare.wilson(3, 4));
+  assert.deepEqual(calls.values, [1, 0.75]);
+  assert.deepEqual(calls.ci, compare.wilson(7, 8));
+  assert.deepEqual(report.dev.stages.answerable.misses, { router: 0.5, selector: 0, check: 0, error: 0 });
+  assert.match(compare.formatReport(report), /\| dev \| answered \| 2 \| 0\.750 ± 0\.354 \|/);
+});
+
+test('compares two groups of runs cluster by cluster, paired', () => {
+  const group = map => ({
+    results: Object.entries(map).map(([id, served]) => helpItem(id, {}, served))
+  });
+  const base = [group({ a: ['usdcx', 'usdcx'], b: [null, null], c: ['usdcx', null] })];
+  const candidate = [group({ a: [null, null], b: ['usdcx', 'usdcx'], c: ['usdcx', 'usdcx'], d: ['usdcx'] })];
+  const { answered } = compare.compareRuns(base, candidate).dev;
+  assert.deepEqual(answered.better, ['b', 'c']);
+  assert.deepEqual(answered.worse, ['a']);
+  assert.equal(answered.pairs, 3);
+  assert.equal(answered.p, 1);
+  assert.deepEqual(answered.calls, { base: 0.5, candidate: 5 / 7 });
+});
+
+const shardMeta = { suite: 'selection', devOnly: true, gitSha: 'abc', hashes: { a: '1' }, models: { router: 'm' } };
+
+test('splits selection cases into shards by cluster and joins them back in case order', () => {
+  const cases = evaluation.loadSelectionCases({ devOnly: true });
+  const parts = [1, 2, 3].map(index => evaluation.shardCases(cases, index, 3));
+  assert.equal(parts.flat().length, cases.length);
+  assert.ok(parts.every(part => part.length > 0));
+  const owners = new Map();
+  parts.forEach((part, index) => {
+    for (const item of part) {
+      assert.equal(owners.get(item.cluster) ?? index, index, `${item.cluster} is split across shards`);
+      owners.set(item.cluster, index);
+    }
+  });
+  const summary = index => ({
+    meta: shardMeta,
+    shard: { index, count: 3 },
+    rateLimitHeaders: null,
+    results: parts[index - 1].map(item => ({ id: item.id, runs: [] }))
+  });
+  const merged = evaluation.mergeShards([summary(3), summary(1), summary(2)], cases);
+  assert.deepEqual(
+    merged.results.map(result => result.id),
+    cases.map(item => item.id)
+  );
+  assert.deepEqual(merged.meta, shardMeta);
+  assert.throws(() => evaluation.mergeShards([summary(1), summary(2)], cases), /shards 1 to 3/);
+  assert.throws(() => evaluation.mergeShards([summary(1), summary(1), summary(2)], cases), /shards 1 to 3/);
+  const other = { ...summary(2), meta: { ...shardMeta, gitSha: 'def' } };
+  assert.throws(() => evaluation.mergeShards([summary(1), other, summary(3)], cases), /different code/);
+  const short = { ...summary(2), results: summary(2).results.slice(1) };
+  assert.throws(() => evaluation.mergeShards([summary(1), short, summary(3)], cases), /lack cases/);
+});
+
+test('reads a shard of n from the environment, and none for a single shard', () => {
+  assert.deepEqual(evaluation.shardOf('2/4'), { index: 2, count: 4 });
+  assert.equal(evaluation.shardOf('1/1'), null);
+  assert.equal(evaluation.shardOf(''), null);
+  assert.throws(() => evaluation.shardOf('5/4'), /shard/);
+});
+
+test('shards the selection suites into matrix jobs and scores them in one keyless job', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/command-ai.yml', import.meta.url), 'utf8');
+  const [, afterLive] = workflow.split('\n  live:\n');
+  const [live, score = ''] = afterLive.split('\n  score:\n');
+  assert.ok(live.includes('shard: ${{ fromJSON(needs.plan.outputs.shards) }}\n'));
+  assert.ok(live.includes('COMMAND_AI_EVAL_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.count }}\n'));
+  assert.ok(live.includes('COMMAND_AI_EVAL_RUNS: ${{ inputs.runs }}\n'));
+  assert.ok(score.includes('node scripts/command-ai-eval/run-eval.mjs --merge-shards shards'));
+  assert.ok(score.includes("if: needs.plan.outputs.count != '1'"));
+  assert.ok(!score.includes('secrets.') && !score.includes('environment:'));
+  assert.match(workflow, /\n {10}- cache-probe\n/);
+  assert.ok(live.includes('cache-probe) node scripts/command-ai-eval/run-eval.mjs --cache-probe --require-live ;;'));
+});
+
+/** A router whose bucket drops by `charged` tokens for each call of 4,000 prompt tokens, 3,000 of them cached. */
+function mockCache(context, charged) {
+  let calls = 0;
+  fakeFetch(context, async () => {
+    calls += 1;
+    return completion(
+      { result: { op: 'cancel' } },
+      {
+        headers: {
+          'x-ratelimit-limit-tokens': '250000',
+          'x-ratelimit-remaining-tokens': String(240000 - calls * charged)
+        },
+        usage: { prompt_tokens: 4000, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 3000 } }
+      }
+    );
+  });
+}
+
+for (const [charged, verdict] of [
+  [1040, 'exempt'],
+  [4040, 'counted'],
+  [2500, 'unclear']
+]) {
+  test(`finds cached prompt tokens ${verdict} when the bucket drops ${charged} a call`, async context => {
+    mockProviderKey(context);
+    mockCache(context, charged);
+    const report = await evaluation.runCacheProbe();
+    assert.equal(report.verdict, verdict);
+    assert.equal(report.calls, 16);
+    assert.equal(report.cachedTokens, 48000);
+    assert.equal(report.ifCounted, 16 * 4040);
+    assert.equal(report.ifExempt, 16 * 1040);
+  });
+}
