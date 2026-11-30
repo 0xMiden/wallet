@@ -75,7 +75,9 @@ function stagesOf(items) {
     ),
     router: tally(live.map(([item, run, owner]) => [item, run, owner !== 'router'])),
     selector: tally(
-      live.filter(([, run]) => run.selector).map(([item, run, owner]) => [item, run, owner !== 'selector'])
+      live
+        .filter(([, run]) => ['card', 'action'].includes(run.selector))
+        .map(([item, run, owner]) => [item, run, owner !== 'selector' && run.op === 'explain'])
     ),
     check: tally(
       live

@@ -2070,6 +2070,18 @@ test('scores each set per cluster and per call, and counts misses by stage', () 
     selector: { right: 0, total: 1 },
     check: { right: 0, total: 1 }
   });
+
+  const stageCases = compare.selectionRates([
+    helpItem('s', {}, [
+      helpCall('usdcx', { selector: 'failed' }),
+      helpCall(null, { op: 'unsupported', selector: 'action' }),
+      helpCall(null, { op: 'set_intent', selector: 'action' })
+    ]),
+    helpItem('n-action', { class: 'near_miss', cards: [] }, [helpCall('not_covered', { selector: 'action' })])
+  ]);
+  assert.deepEqual(stageCases.dev.stages.answerable.selector, { right: 0, total: 2 });
+  assert.deepEqual(stageCases.dev.stages.answerable.misses, { router: 2, selector: 0, check: 0, error: 0 });
+  assert.deepEqual(stageCases.dev.stages.near_miss.selector, { right: 1, total: 1 });
 });
 
 test('reports the mean, sd and pooled Wilson interval of each metric over runs', () => {
