@@ -73,6 +73,7 @@ To leave production its quota, every suite but `measure` runs up to 6 cases at o
 | Suite                    | What it checks                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `measure`                | One router, writer and checker call (schemas accepted, tokens, latency, limit headers, router prompt at most 3,600 tokens), then proof that a batch of writer calls, sized from the token limits and latency (5 to 40), moves neither the router's daily requests nor its tokens. Without the proof, no card may be listed                                                                           |
+| `cache-probe`            | Whether cached prompt tokens count against the token bucket: one at a time, each after the bucket refills, the same long prompt with the cache warm and with a fresh prefix, each charge read as the limit less the remaining tokens. A burst cannot tell, since each reply's headers show the bucket less that request alone. Fails with no clear verdict                                           |
 | `commands`               | Each case in `cases.json` three times. With `scripts/command-ai-eval/baseline.json` committed (the summary of an earlier run), it fails on a case that passed 3 of 3 there, or is not in it, or is marked `intendedChange`, and now fails twice. It also fails on a failed request in either run, a help question that becomes a send or plan, and a command or clarification reply answered as help |
 | `selection-dev`          | Each case in `help-eval.json` three times, scored by cluster, with writing off. For tuning                                                                                                                                                                                                                                                                                                           |
 | `selection`              | The same plus `help-holdout.json`, the merge gate. Before any model call it refuses a missing holdout, a bad case, or fewer than 80 answerable, 30 near-miss or 30 out-of-scope holdout clusters                                                                                                                                                                                                     |
@@ -83,6 +84,34 @@ To leave production its quota, every suite but `measure` runs up to 6 cases at o
 | `writing-score`          | No model calls. Scores the committed results of `selection`, `writing-checker`, `writing` and `writing-knockout`                                                                                                                                                                                                                                                                                     |
 
 The selection run needs an accepted card for 95% of answered dev clusters and 90% of holdout clusters, 80% of answerable dev clusters answered and, with a holdout, 80% of its answerable clusters, 90% of out-of-scope clusters refused and, on a holdout, 85% of near misses refused. It also fails on a forbidden card on a P0 case, an urgent card on a benign how-to, a help question that becomes a send or plan, a prompt over 3,600 tokens or a request that errored. Refusals are measured on the holdout when there is one, otherwise on dev. A holdout used for tuning must be replaced.
+
+### Measuring a change
+
+The cluster score above is the release gate. It is too noisy to judge a change: one run of main moves dev near-miss by about 2.6 points, about one cluster. A selection summary therefore also carries `rates`: for each set (`dev`, `regression`, `holdout`) and metric, the clusters passed and the calls right, and for each class the misses by owner stage. The stages are the router (with the code rules before it), which owns a reply it never handed to the card selector; the answer check, which owns a refused pick that named an accepted card; and the selector, which owns every other wrong card, including one the check let through. Each stage's own accuracy on the calls it saw is shown beside it.
+
+```bash
+# Mean, sd and pooled 95% Wilson interval per metric, per cluster and per call, and misses by stage
+node scripts/command-ai-eval/compare.mjs report run1.json run2.json run3.json
+# Paired per cluster: flips between the groups and an exact McNemar p
+node scripts/command-ai-eval/compare.mjs compare main1.json main2.json main3.json -- cand1.json cand2.json cand3.json
+```
+
+In `compare`, a cluster passes a side when most of its calls there are right, pooled over that side's runs, and only clusters both sides ran are paired.
+
+The `selection` and `selection-dev` suites run as `shards` matrix jobs (default 3, at most 8), each a 36-minute job over the clusters whose hash falls in it; the `Command AI sharded score` job joins them, refuses a missing or repeated shard, a shard of other code or questions and a missing case, and applies the gate. `runs` sets the calls per question (default 3) and `cases` takes case ids or clusters; a run of some cases writes its summary for `compare.mjs` and does not fail on the bars.
+
+Every change to cards, prompts or the pipeline follows this protocol:
+
+1. Before any run, write down the primary metric (one per-call rate on one set) and the minimum effect: 3 per-call points, or 2 net cluster flips.
+2. Run 3 full `selection` runs of the candidate (dev and holdout, which is now a second dev set), and compare them with 3 or more runs of main on the same questions.
+3. Rerun only the clusters whose cards changed and the flaky ones (passed on some calls of main, not all) at 10 or more calls each (`cases` and `runs`), for both sides, and compare those paired.
+
+A change ships only when:
+
+- the primary metric's paired comparison shows at least the declared effect with McNemar p under 0.05;
+- no other per-call rate (accepted, answered, near-miss, out-of-scope, on dev and holdout) is more than 2 points lower on the mean of 3 runs;
+- the commands gate holds (no case that passed 3 of 3 on the baseline fails 2 of 3);
+- the cluster bars are judged on a mean of 3 or more runs, never on one.
 
 ### Enabling written answers
 
