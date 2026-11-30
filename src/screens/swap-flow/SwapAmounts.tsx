@@ -13,6 +13,7 @@ import { resolveTransition, tabBarMotion, useTabBarMotion } from 'lib/animation'
 import { amountExceedsTokenDecimals, typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { SwapToken, tokenQuote } from 'lib/miden/swap/tokens';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
@@ -160,6 +161,9 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
         <motion.div {...sideMotion(0, -24)} data-testid="swap-pay-side">
           <SelectAmount
             embedded
+            // The percent shortcuts stay on the extension and desktop. On mobile the row is dropped:
+            // the field is short of room there, above the keyboard.
+            showAmountShortcuts={!isMobile()}
             // The USD value of the amount is the one fiat line on this field; the balance shows its
             // token amount only.
             showBalanceFiat={false}
