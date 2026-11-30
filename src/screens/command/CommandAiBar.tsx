@@ -17,6 +17,7 @@ import {
   type HydratedIntentDraft,
   type OrchestratorResolution
 } from 'lib/command-ai/orchestrator';
+import { loadPerformance, type PerformanceResult } from 'lib/command-ai/performance';
 import {
   mergeRedactionMaps,
   redactPrompt,
@@ -32,19 +33,18 @@ import type { TokenPrices } from 'lib/prices';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { BreadMascot, type BreadMascotMood } from './BreadMascot';
 import { useCommandAiWalletData } from './command-ai-context';
 import { stepDisplayLabels, useOptionalCommandAiPlan } from './command-ai-plan';
 import { useOptionalCommandDrafts } from './command-drafts';
 import type { CommandAction } from './command-routes';
+import { AnswerCardShell } from './CommandAiAnswerCard';
 import { CommandAiChip } from './CommandAiChip';
+import { PerformanceAnswer, performanceSummary, performanceTitle } from './CommandAiPerformance';
 import { COMMAND_DESTINATIONS } from './CommandDock';
+import { useCommandPrivacy } from './useCommandPrivacy';
 
-type BarTurn = {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-};
+// A performance turn renders from its result, so its figures follow the current hide-balances setting.
+type BarTurn = { id: string; role: 'user' | 'assistant' } & ({ text: string } | { performance: PerformanceResult });
 
 type AiBarState =
   | { kind: 'idle' }
@@ -60,6 +60,7 @@ type AiBarState =
       redactedKinds: RedactedKind[];
     }
   | { kind: 'query_result'; result: LocalQueryResult; redactedKinds: RedactedKind[] }
+  | { kind: 'performance_result'; result: PerformanceResult; redactedKinds: RedactedKind[] }
   | {
       kind: 'error';
       messageKey: string;
@@ -79,90 +80,6 @@ function clientErrorToMessageKey(code: CommandAiErrorCode): string {
     default:
       return 'commandAiServiceUnavailable';
   }
-}
-
-function AnswerCardShell({
-  testId,
-  role,
-  ariaLabel,
-  mood,
-  eyebrow,
-  title,
-  redactedKinds,
-  onDismiss,
-  dismissDisabled,
-  tone = 'default',
-  children
-}: {
-  testId: string;
-  role: 'region' | 'status' | 'alert';
-  ariaLabel?: string;
-  mood: BreadMascotMood;
-  eyebrow: string;
-  title: string;
-  redactedKinds?: RedactedKind[];
-  onDismiss: () => void;
-  dismissDisabled?: boolean;
-  tone?: 'default' | 'accent' | 'error';
-  children: React.ReactNode;
-}): React.ReactElement {
-  const { t } = useTranslation();
-  const borderClass =
-    tone === 'error'
-      ? 'border-negative-tint-ink/35'
-      : tone === 'accent'
-        ? 'border-accent-tint-ink/35'
-        : 'border-hairline';
-
-  return (
-    <div
-      data-testid={testId}
-      role={role}
-      aria-label={ariaLabel}
-      className={`relative mt-3 overflow-hidden rounded-3xl border ${borderClass} bg-linear-to-b from-fill/95 via-fill/85 to-page p-5 shadow-lg`}
-    >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(251,146,60,0.12),transparent_58%)]"
-      />
-      <div className="relative flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="grid size-13 shrink-0 place-items-center rounded-2xl border border-hairline bg-page/70 shadow-xs">
-              <BreadMascot mood={mood} size="md" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-caption font-semibold uppercase tracking-wider text-accent-tint-ink">{eyebrow}</p>
-              <h3 className="text-body-lg font-semibold leading-snug text-ink">{title}</h3>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {redactedKinds && redactedKinds.length > 0 && (
-              <span
-                data-testid="command-ai-answer-privacy"
-                className="hidden items-center gap-1 rounded-xl border border-hairline bg-page/75 px-2.5 py-1 text-caption text-muted sm:inline-flex"
-              >
-                <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
-                {t('commandAiRedactedBadge', { kinds: redactedKinds.join(', ') })}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onDismiss}
-              disabled={dismissDisabled}
-              aria-label={t('close')}
-              className="grid size-8 shrink-0 place-items-center rounded-full border border-hairline bg-page/70 text-muted transition-colors hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-primary"
-            >
-              <Icon name={IconName.Close} size="xs" fill="currentColor" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {children}
-      </div>
-    </div>
-  );
 }
 
 type TypingPhase = 'typing' | 'holding' | 'erasing' | 'pausing';
@@ -246,6 +163,7 @@ export function CommandAiBar({
     tokenPrices
   );
 
+  const [hidden] = useCommandPrivacy();
   const [input, setInput] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -473,6 +391,27 @@ export function CommandAiBar({
           return;
         }
 
+        if (output.op === 'query_performance') {
+          if (!verifyProvenance(output, redaction.map)) {
+            setHelpAnswer(null);
+            setState({ kind: 'error', messageKey: 'commandAiInvalidModelOutput', redactedKinds });
+            return;
+          }
+          const result = await loadPerformance(output, {
+            scope,
+            balances: assets,
+            tokenPrices,
+            map: redaction.map
+          });
+          if (controller.signal.aborted) return;
+          planCtx?.dismissPlan();
+          setHelpAnswer(null);
+          setTurns(prev => [...prev.slice(-7), { id: `p-${Date.now()}`, role: 'assistant', performance: result }]);
+          setState({ kind: 'performance_result', result, redactedKinds });
+          setInput('');
+          return;
+        }
+
         const isEarnWithdraw =
           (output.op === 'set_intent' && output.action === 'earn' && output.earn_op === 'withdraw') ||
           (output.op === 'set_plan' && output.steps.some(s => s.action === 'earn' && s.earn_op === 'withdraw')) ||
@@ -516,7 +455,7 @@ export function CommandAiBar({
       helpAnswer,
       contacts,
       heldNicheTickers,
-      scope.accountId,
+      scope,
       assets,
       tokenPrices,
       loadEarnPositions,
@@ -565,7 +504,7 @@ export function CommandAiBar({
                     : 'self-start rounded-xl border border-hairline bg-page px-3.5 py-2 text-muted'
                 }
               >
-                {turn.text}
+                {'performance' in turn ? performanceSummary(turn.performance, t, hidden === true) : turn.text}
               </div>
             ))}
           </div>
@@ -935,6 +874,24 @@ export function CommandAiBar({
               ))}
             </ul>
           )}
+          <div className="flex items-center gap-1.5 text-caption text-muted">
+            <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
+            <span>{t('commandAiLocalOnlyNote')}</span>
+          </div>
+        </AnswerCardShell>
+      )}
+
+      {state.kind === 'performance_result' && (
+        <AnswerCardShell
+          testId="command-ai-performance-result"
+          role="status"
+          mood="happy"
+          eyebrow={t('commandAiAssistantName')}
+          title={performanceTitle(state.result, t)}
+          redactedKinds={state.redactedKinds}
+          onDismiss={dismiss}
+        >
+          <PerformanceAnswer result={state.result} hidden={hidden === true} />
           <div className="flex items-center gap-1.5 text-caption text-muted">
             <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
             <span>{t('commandAiLocalOnlyNote')}</span>

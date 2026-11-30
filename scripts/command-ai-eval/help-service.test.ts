@@ -15,6 +15,7 @@ import {
   buildSelectPrompt,
   SELECT_SCHEMA,
   explainReply,
+  isLedgerProblem,
   needsSelection
 } from '../../services/command-ai/src/help';
 import { CHECKER_RULES, CHECKER_SCHEMA, WRITER_SCHEMA, writerInput } from '../../services/command-ai/src/help-write';
@@ -1041,6 +1042,20 @@ describe('card selector', () => {
     ['unsupported', 'my transaction failed with an error']
   ])('asks the selector about a question or a problem: %s %j', (op, text) => {
     expect(needsSelection(op, text)).toBe(true);
+  });
+
+  it.each([
+    ['how much have I lost this month', false],
+    ['why is my portfolio down today', false],
+    ['my portfolio is not doing well, how did it do this month?', false],
+    ['which token lost the most', false],
+    ['my portfolio chart is stuck', true],
+    ['portfolio performance shows an error', true],
+    ['my holdings disappeared since march', true],
+    ['my balance is wrong this week', true]
+  ])('sends a performance question to the selector only for a problem report: %j', (text, expected) => {
+    expect(needsSelection('query_performance', text)).toBe(expected);
+    expect(isLedgerProblem('query_performance', text)).toBe(expected);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {

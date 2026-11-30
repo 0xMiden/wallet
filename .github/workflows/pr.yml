@@ -394,6 +394,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Run Command performance answer visual check
+        timeout-minutes: 5
+        run: yarn playwright test --config playwright.command-performance-visual.config.ts
+
+      - name: Upload Command performance answer screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: command-performance-visual
+          path: test-results/command-performance-visual/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run 1Click visual acceptance
         timeout-minutes: 5
         run: yarn playwright test --config playwright.one-click-visual.config.ts

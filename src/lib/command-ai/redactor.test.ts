@@ -185,4 +185,14 @@ describe('command-ai privacy redactor', () => {
     const sentenceEnd = redactPrompt('send 1 usdc to Friend.', { contacts: saved });
     expect(sentenceEnd.redactedText).toBe('send <AMT_1> usdc to <CONTACT_1>.');
   });
+
+  it('checks the token of a performance question', () => {
+    const { map } = redactPrompt('how did ZORK do this week', {
+      contacts,
+      heldNicheTickers: [{ symbol: 'ZORK', tokenId: 'faucet-zork' }]
+    });
+    const query = { op: 'query_performance', asset: 'TOKEN_1', window: 'this_week' } as const;
+    expect(verifyProvenance(query, map)).toBe(true);
+    expect(verifyProvenance({ ...query, asset: 'TOKEN_2' }, map)).toBe(false);
+  });
 });
