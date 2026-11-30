@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching, training or adding new/custom commands. Not: actions it prepares: assistant_what. Not: acting alone or what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching, training or adding new commands. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting alone or what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
