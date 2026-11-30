@@ -11,7 +11,7 @@ import { fetchKlineData } from 'lib/prices/feed';
 import { peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
 
 import { defaultReadAccountTransactions, matchAssetBalance, txTimestampMs } from './local-query';
-import type { RedactionMap } from './redactor';
+import { resolveAssetRef, resolveNicheTokenId, type RedactionMap } from './redactor';
 import type { AiCompilerOutput, PerformanceWindow } from './schema';
 
 export type PerformanceQuery = Extract<AiCompilerOutput, { op: 'query_performance' }>;
@@ -461,6 +461,22 @@ function performanceTokens(
   return [...tokens.values()];
 }
 
+/** The tokens a question names: one still held, or one the history moved and the wallet has since let go. */
+function namedTokenKeys(
+  asset: string,
+  balances: readonly TokenBalanceData[],
+  tokens: readonly PerformanceToken[],
+  map: RedactionMap
+): Set<string> {
+  const keys = new Set(matchAssetBalance(balances, asset, map).map(row => normalizedFaucetId(row.tokenId)));
+  const nicheId = resolveNicheTokenId(asset, map);
+  const name = nicheId ? normalizedFaucetId(nicheId) : resolveAssetRef(asset, map).trim().toLowerCase();
+  for (const token of tokens) {
+    if (token.key === name || (!nicheId && token.symbol.trim().toLowerCase() === name)) keys.add(token.key);
+  }
+  return keys;
+}
+
 export interface PerformanceContext {
   scope: AccountScope;
   balances: readonly TokenBalanceData[];
@@ -485,9 +501,7 @@ export async function loadPerformance(query: PerformanceQuery, ctx: PerformanceC
   const firstActivityMs = times.length > 0 ? Math.min(...times) : undefined;
   const period = resolvePerformancePeriod(query.window, nowMs, firstActivityMs);
   const tokens = performanceTokens(ctx.balances, rows, ctx.tokenPrices);
-  const assetKeys = query.asset
-    ? new Set(matchAssetBalance(ctx.balances, query.asset, ctx.map).map(row => normalizedFaucetId(row.tokenId)))
-    : undefined;
+  const assetKeys = query.asset ? namedTokenKeys(query.asset, ctx.balances, tokens, ctx.map) : undefined;
   const timeframe = timeframeFor(nowMs - period.startMs);
   const readHistory = ctx.readHistory ?? fetchKlineData;
   const symbols = [
