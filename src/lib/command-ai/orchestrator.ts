@@ -776,7 +776,7 @@ function resolveSendFlow(
   };
 }
 
-function isMidenChain(value: string | undefined): boolean {
+export function isMidenChain(value: string | undefined): boolean {
   if (!value) return false;
   const lower = value.trim().toLowerCase();
   return lower === 'miden' || lower.startsWith('miden-');

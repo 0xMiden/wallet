@@ -1408,6 +1408,9 @@ describe('CommandAiBar', () => {
       summary: 'commandAiPlanStepBridge(5|Miden)',
       detail: 'commandBridgeProvider_xreserve'
     });
+    expect(labels({ action: 'bridge', amount: '5', fromChain: 'miden-testnet', provider: 'xreserve' }).summary).toBe(
+      'commandAiPlanStepBridgeAnywhere(5)'
+    );
     const translated = (key: string, values?: Record<string, string>) => (key === 'miden' ? '米登' : t(key, values));
     expect(
       labels(

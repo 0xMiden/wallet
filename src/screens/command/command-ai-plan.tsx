@@ -7,6 +7,7 @@ import {
   applyChipSelection,
   carryForwardAmount,
   formatPlanStepSummary,
+  isMidenChain,
   resolveDraftToAction,
   type ClarificationChip,
   type CommandPrefillHandoff,
@@ -97,7 +98,7 @@ export function stepDisplayLabels(
   const toAsset = draft.toAssetQuery ? draft.toAssetQuery.toUpperCase() : '';
   switch (draft.action) {
     case 'bridge': {
-      const chain = draft.toChain ?? (draft.fromChain ? 'miden' : undefined);
+      const chain = draft.toChain ?? (draft.fromChain && !isMidenChain(draft.fromChain) ? 'miden' : undefined);
       // bridgeNetworkName's literal "Miden" stays as the brand; a translated chain name follows the locale.
       const chainName = chain ? bridgeNetworkName(chain, key => (key === 'miden' ? 'Miden' : t(key))) : '';
       return {
