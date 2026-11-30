@@ -2,6 +2,8 @@
 
 ## 1.18.4 (TBD)
 
+- [FEATURE][all] Block wallet usage behind a non-dismissible forced-update screen when the installed version is behind a hard breakpoint configured in wallet-config, with platform-specific App Store, Google Play, or Chrome restart actions (#2463).
+- [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run on every push to main, and on a pull request's branch through workflow_dispatch (#2461).
 - [CHANGE][all] Distinguish which part of loading the guardian service failed in opt-in crash reports.
 
 - [FIX][all] Route Bread assistant help questions and problem reports through card selection with a 4,500-token router prompt budget, keep imperative unsupported commands and bare single-word actions out of help replies, and verify selected answers against a quoted span and card exclusions.

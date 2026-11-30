@@ -8126,6 +8126,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Wymagana aktualizacja",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Ta wersja portfela ($currentVersion$) nie jest już obsługiwana. Zaktualizuj do wersji $requiredVersion$ lub nowszej, aby nadal korzystać z portfela.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Ta wersja portfela ($currentVersion$) nie jest już obsługiwana. Zainstaluj wersję $requiredVersion$ lub nowszą, aby nadal korzystać z portfela.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Otwórz Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Limity wydatków",
     "englishSource": "Spending limits"
