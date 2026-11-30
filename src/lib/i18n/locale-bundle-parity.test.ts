@@ -389,3 +389,19 @@ it('preserves absence and technical meaning in transaction note translations', (
   }
   expect(loadFlat('pt').noOutputNotes).not.toBe(loadFlat('pt').transactionOutputNotes);
 });
+
+it('says tokens without price history were left out of the performance figures', () => {
+  const notes = [
+    { locale: 'es', expected: 'Sin historial de precios, excluido: $symbols$' },
+    { locale: 'fr', expected: 'Pas d’historique des cours, omis : $symbols$' },
+    { locale: 'pt', expected: 'Sem histórico de preços, omitido: $symbols$' },
+    { locale: 'ru', expected: 'Нет истории цен, не учтено: $symbols$' },
+    { locale: 'uk', expected: 'Немає історії цін, не враховано: $symbols$' }
+  ];
+  for (const { locale, expected } of notes) {
+    expect(loadFlat(locale).commandAiPerformanceNoteNoHistory).toBe(expected);
+    const entry = loadMessages(locale).commandAiPerformanceNoteNoHistory;
+    expect(entry?.message).toBe(expected);
+    expect(entry?.englishSource).toBe(enSource.commandAiPerformanceNoteNoHistory);
+  }
+});

@@ -3854,6 +3854,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Normalmente, de $min$ a $max$ min",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Sin comisión de puente",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "De",
     "englishSource": "From"
@@ -10497,6 +10513,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Rendimiento de la cartera",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "Rendimiento de $symbol$",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ a $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Variación de los precios",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Cambio en el valor registrado",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Valor inicial",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Valor al cierre",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Dinero añadido",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Dinero enviado",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Comisiones pagadas",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Alto",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Bajo",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Por token",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "precio $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "No se añadió ni se envió dinero, por lo que los precios fueron los que provocaron todo el cambio.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "De momento no hay nada que comparar.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Valor de la cartera durante el periodo",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ a $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "No se indica el precio en USD: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Sin historial de precios, excluido: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "El historial de este dispositivo comienza el $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Faltan algunos datos de actividades anteriores, por lo que las cifras pueden no ser exactas.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "El historial de precios abarca únicamente el último año.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "No se ha cargado el historial de precios, por lo que se utilizan los valores registrados, que incluyen el dinero añadido o enviado.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Estos tokens no tienen precio en USD, por lo que se muestran las cantidades en su lugar.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Formulario abierto",
     "englishSource": "Open form"
@@ -10806,6 +10963,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Salida anterior",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "tokens",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Transferir $asset$ a $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Puente $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Intercambio de $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Intercambio de $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Introduce $asset$ en «Earn»",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Retirar $asset$ de Earn",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Enviar $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Recibir $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Paso abierto $num$: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Envía 10 USDCx a John",

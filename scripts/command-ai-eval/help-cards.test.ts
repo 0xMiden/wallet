@@ -84,6 +84,9 @@ const EXPECTED = `
   mainnet_testnet Network B
   bread_overview Wallet B
   assistant_sees Assistant BC
+  assistant_what Assistant C
+  assistant_limits Assistant C
+  assistant_privacy Assistant C
   apps_connect Wallet
   platforms Wallet
   invite_code Wallet
@@ -139,7 +142,7 @@ it('has exactly the listed cards with their topics and flags', () => {
     checked: count('checked'),
     write: count('write'),
     urgent: data.cards.filter(card => card.urgent).length
-  }).toEqual({ cards: 73, ids: 73, fixed: 10, checked: 10, write: 53, urgent: 7 });
+  }).toEqual({ cards: 76, ids: 76, fixed: 10, checked: 13, write: 53, urgent: 7 });
 });
 
 it('resolves every fact reference, uses every fact and cites a public source for each', () => {
@@ -244,6 +247,32 @@ describe('owner decisions', () => {
     }
   });
 
+  it('answers what the assistant is, its limits and its privacy in the approved words', () => {
+    expect(answer('assistant_what')).toBe(
+      "The Bread assistant answers questions and prepares actions, like a send, for you to review. It can prepare a send, swap, bridge, Earn deposit or withdrawal, or show your receive address. It can chain 2 to 4 steps, like bridging in and then swapping. It can answer questions about your balance, totals and past payments. Balance and history answers are worked out on your device. It answers questions about Bread and Miden using Bread's own help answers. It never sends or signs by itself: it fills in Bread's normal screen, and nothing moves until you confirm there."
+    );
+    expect(answer('assistant_limits')).toBe(
+      "The Bread assistant only does Bread tasks; a request like minting an NFT is not supported. In help answers, the assistant cannot see your account or check a payment. When no help answer fits, it says it does not know. Help answers are in English only. It is only in the Chrome extension, in the full-page view, and needs an internet connection. It can misread a request, so check the token, amount and recipient on Bread's screen before you confirm. This chat cannot contact support for you or open a ticket. For help, contact Bread support at support.miden.xyz."
+    );
+    expect(answer('assistant_privacy')).toBe(
+      "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
+    );
+  });
+
+  it('never names the AI provider in a card or fact', () => {
+    const named = /\bgroq\b/i;
+    expect(offenders(card => named.test(`${card.pick} ${card.use} ${card.answer}`))).toEqual([]);
+    expect(Object.keys(data.facts).filter(id => named.test(text(id)))).toEqual([]);
+  });
+
+  it('routes questions about the assistant away from the Bread overview', () => {
+    const card = (id: string) => data.cards.find(item => item.id === id);
+    expect(card('bread_overview')?.pick).toBe('what is Bread; what Bread does; custody');
+    expect(card('bread_overview')?.use).toContain('Not: what this assistant or chat can do: assistant_what');
+    expect(card('assistant_sees')?.pick).toBe('what the assistant receives or sees');
+    expect(card('assistant_sees')?.use).toContain('assistant_privacy');
+  });
+
   it('never leaves open that support could recover funds', () => {
     const open = (value: string) =>
       value
@@ -322,6 +351,7 @@ const WORD_FOR_WORD = `
   lost_phrase lost_phrase_and_device forgot_password reset_reinstall secrets_scams phrase_exposed
   device_stolen send_stuck_failed not_covered cannot_diagnose guardian_see privacy_overview privacy_check
   who_sees_payment validators delegated_proving swap_bridge_privacy stay_safe unexpected_tokens assistant_sees
+  assistant_what assistant_limits assistant_privacy
 `
   .trim()
   .split(/\s+/);
@@ -329,8 +359,8 @@ const WORD_FOR_WORD = `
 describe('writing switch', () => {
   const QUALIFIED = ['openai/gpt-oss-20b'];
 
-  it('keeps the 20 word-for-word cards out of writing', () => {
-    expect(WORD_FOR_WORD).toHaveLength(20);
+  it('keeps the 23 word-for-word cards out of writing', () => {
+    expect(WORD_FOR_WORD).toHaveLength(23);
     expect(data.cards.filter(card => card.mode !== 'write').map(card => card.id)).toEqual(
       data.cards.filter(card => WORD_FOR_WORD.includes(card.id)).map(card => card.id)
     );

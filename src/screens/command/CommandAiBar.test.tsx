@@ -7,6 +7,7 @@ import type { BridgeRoute } from 'lib/bridge/core/routes';
 import { CommandAiClientError, compileCommandPrompt } from 'lib/command-ai/client';
 import { containsCommandSecret } from 'lib/command-ai/help';
 import { executeLocalLedgerQuery } from 'lib/command-ai/local-query';
+import { loadPerformance, type PerformanceResult } from 'lib/command-ai/performance';
 import type { AiCompilerOutput } from 'lib/command-ai/schema';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
@@ -105,9 +106,14 @@ jest.mock('components/TokenLogo', () => ({
     <span aria-hidden="true" data-testid="token-logo" data-faucet={faucetId} />
   )
 }));
+let mockHidden = true;
 jest.mock('lib/miden/front/storage', () => ({
-  useStorage: () => [true, jest.fn()]
+  useStorage: () => [mockHidden, jest.fn()]
 }));
+jest.mock('lib/command-ai/performance', () => {
+  const actual = jest.requireActual<typeof import('lib/command-ai/performance')>('lib/command-ai/performance');
+  return { ...actual, loadPerformance: jest.fn() };
+});
 // Rows the figure shows from an older proof: no action may resolve an amount from them.
 const mockFigureRows: TokenBalanceData[] = [
   {
@@ -187,6 +193,7 @@ jest.mock('utils/miden', () => {
 });
 
 beforeEach(() => {
+  mockHidden = true;
   mockPortfolioAssets = [];
   mockWalletDataBalances.length = 0;
   jest.clearAllMocks();
@@ -215,12 +222,15 @@ beforeEach(() => {
 });
 
 function renderBar(route: CommandRoute = { kind: 'dashboard' }) {
-  let readDraft!: ReturnType<typeof useCommandDrafts>['readDraft'];
+  let drafts!: ReturnType<typeof useCommandDrafts>;
+  let setRoute!: (next: CommandRoute) => void;
   function Probe() {
-    readDraft = useCommandDrafts().readDraft;
+    drafts = useCommandDrafts();
+    const [current, set] = React.useState(route);
+    setRoute = set;
     return (
       <>
-        <CommandAiPlanBanner scope={scope} route={route} />
+        <CommandAiPlanBanner scope={scope} route={current} />
         <CommandAiBar scope={scope} assets={assets} tokenPrices={{}} />
       </>
     );
@@ -232,7 +242,12 @@ function renderBar(route: CommandRoute = { kind: 'dashboard' }) {
       </CommandAiPlanProvider>
     </CommandDraftProvider>
   );
-  return { ...view, readDraft: () => readDraft };
+  return {
+    ...view,
+    readDraft: () => drafts.readDraft,
+    drafts: () => drafts,
+    setRoute: (next: CommandRoute) => act(() => setRoute(next))
+  };
 }
 
 describe('CommandAiBar', () => {
@@ -648,6 +663,72 @@ describe('CommandAiBar', () => {
 
       fireEvent.click(screen.getByTestId('command-ai-plan-' + button));
       expect(screen.queryByTestId('command-ai-error')).not.toBeInTheDocument();
+    });
+
+    it('reopens the active step prefilled from its row and its chip, and only the active step (#2439)', async () => {
+      const { op: _op, ...bridge } = bridgeIntent;
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'set_plan',
+        steps: [bridge, { ...bridge, amount: { kind: 'previous_output' } }]
+      });
+      const view = renderBar({ kind: 'flow', action: 'bridge' });
+      submit('bridge 500 usdc to miden twice');
+      await screen.findByTestId('command-ai-plan-card');
+      fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
+      expect(navigate).toHaveBeenLastCalledWith('/bridge/deposit');
+      const prefilled = view.readDraft()('bridge');
+      expect(prefilled).toMatchObject({ amount: '500' });
+
+      // The user closed the sheet; the active step opens it again with the plan's values.
+      jest.mocked(navigate).mockClear();
+      within(screen.getByTestId('command-ai-plan-card')).getByTestId('command-ai-plan-step-0-open').click();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toEqual(prefilled);
+
+      jest.mocked(navigate).mockClear();
+      fireEvent.click(within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-0'));
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+
+      // An upcoming step is not a control.
+      expect(screen.queryByTestId('command-ai-plan-step-1-open')).toBeNull();
+      expect(
+        within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-1').tagName
+      ).not.toBe('BUTTON');
+    });
+
+    it('reopens the active step on its live draft without writing the plan values back (#2439)', async () => {
+      const { op: _op, ...bridge } = bridgeIntent;
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'set_plan',
+        steps: [bridge, { ...bridge, amount: { kind: 'previous_output' } }]
+      });
+      const view = renderBar({ kind: 'flow', action: 'bridge' });
+      submit('bridge 500 usdc to miden twice');
+      await screen.findByTestId('command-ai-plan-card');
+      fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
+      const prefilled = view.readDraft()('bridge')!;
+      const reopen = () =>
+        within(screen.getByTestId('command-ai-plan-card')).getByTestId('command-ai-plan-step-0-open').click();
+
+      // An edit the user made before closing the sheet survives the reopen.
+      act(() => view.drafts().writeDraft('bridge', { ...prefilled, amount: '1', autoReview: false }));
+      jest.mocked(navigate).mockClear();
+      reopen();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toMatchObject({ amount: '1', autoReview: false });
+
+      // A submission cleared the draft: reopening does not restore it for another review.
+      act(() => view.drafts().clearDraft('bridge'));
+      jest.mocked(navigate).mockClear();
+      reopen();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toBeUndefined();
+
+      // On the operation view the banner says the step was submitted; its chip is not a control.
+      view.setRoute({ kind: 'operation', id: 'tx1' });
+      expect(
+        within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-0').tagName
+      ).not.toBe('BUTTON');
     });
 
     it('keeps the active plan visible when a ledger query fails', async () => {
@@ -1338,25 +1419,33 @@ describe('CommandAiBar', () => {
   });
 
   it('names networks and providers in bridge plan steps', () => {
-    const t = (key: string) => key;
-    const detail = (draft: Parameters<typeof stepDisplayLabels>[0]) => stepDisplayLabels(draft, t).summary;
+    const t = (key: string, values?: Record<string, string>) =>
+      values ? `${key}(${Object.values(values).join('|')})` : key;
+    const labels = (draft: Parameters<typeof stepDisplayLabels>[0], tr = t) => stepDisplayLabels(draft, tr);
     expect(
-      detail({ action: 'bridge', amount: '5', assetQuery: 'usdc', toChain: 'base-sepolia', provider: 'epoch' })
-    ).toBe('5 USDC (→ Base Sepolia · commandBridgeProvider_epoch)');
-    expect(detail({ action: 'bridge', amount: '5', fromChain: 'ethereum-mainnet', provider: 'xreserve' })).toBe(
-      '5 (Ethereum → Miden · commandBridgeProvider_xreserve)'
+      labels({ action: 'bridge', amount: '5', assetQuery: 'usdc', toChain: 'base-sepolia', provider: 'epoch' })
+    ).toMatchObject({ summary: 'commandAiPlanStepBridge(5 USDC|Base Sepolia)', detail: 'commandBridgeProvider_epoch' });
+    expect(
+      labels({ action: 'bridge', amount: '5', fromChain: 'ethereum-mainnet', provider: 'xreserve' })
+    ).toMatchObject({
+      summary: 'commandAiPlanStepBridge(5|Miden)',
+      detail: 'commandBridgeProvider_xreserve'
+    });
+    expect(labels({ action: 'bridge', amount: '5', fromChain: 'miden-testnet', provider: 'xreserve' }).summary).toBe(
+      'commandAiPlanStepBridgeAnywhere(5)'
     );
-    const translated = (key: string) => (key === 'miden' ? '米登' : key);
+    const translated = (key: string, values?: Record<string, string>) => (key === 'miden' ? '米登' : t(key, values));
     expect(
-      stepDisplayLabels(
+      labels(
         { action: 'bridge', amount: '5', fromChain: 'miden-testnet', toChain: 'sepolia', provider: 'near-intents' },
         translated
-      ).summary
-    ).toBe('5 (→ Sepolia · bridgeRouteNearIntents)');
+      )
+    ).toMatchObject({ summary: 'commandAiPlanStepBridge(5|Sepolia)', detail: 'bridgeRouteNearIntents' });
     // A name the wallet does not know stays as the user stated it.
-    expect(detail({ action: 'bridge', amount: '5', toChain: 'elsewhere', provider: 'someone' })).toBe(
-      '5 (→ elsewhere · someone)'
-    );
+    expect(labels({ action: 'bridge', amount: '5', toChain: 'elsewhere', provider: 'someone' })).toMatchObject({
+      summary: 'commandAiPlanStepBridge(5|elsewhere)',
+      detail: 'someone'
+    });
   });
 
   it('cycles animated sample prompt placeholders while empty and stops when typing', () => {
@@ -1406,5 +1495,159 @@ describe('CommandAiBar', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('CommandAiBar portfolio performance', () => {
+  const OCT_1 = new Date(2026, 9, 1).getTime();
+  const NOV_1 = new Date(2026, 10, 1).getTime();
+  const performance = (changes: Partial<PerformanceResult> = {}): PerformanceResult => ({
+    mode: 'value',
+    assetSymbol: null,
+    startMs: OCT_1,
+    endMs: NOV_1,
+    startValue: 3820,
+    endValue: 4454.5,
+    change: 124.5,
+    changePct: 3.2,
+    deposits: 510,
+    withdrawals: 0,
+    fees: 0.42,
+    series: [
+      { at: OCT_1, value: 3820 },
+      { at: OCT_1 + 1, value: 4500 },
+      { at: NOV_1, value: 4454.5 }
+    ],
+    movers: [
+      { symbol: 'ETH', change: 98, pricePct: 4.1 },
+      { symbol: 'BTC', change: -12, pricePct: -1.5 }
+    ],
+    amounts: [],
+    notes: [{ kind: 'unpriced', symbols: ['FOO'] }],
+    ...changes
+  });
+  const question = { op: 'query_performance', asset: null, window: 'prev_month' } as const;
+
+  function ask(text: string) {
+    const input = screen.getByTestId('command-ai-input');
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.submit(input.closest('form')!);
+  }
+
+  it('answers how the portfolio performed with figures computed on the device', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
+    renderBar();
+    ask('how did my portfolio perform last month');
+
+    const card = await screen.findByTestId('command-ai-performance-result');
+    expect(loadPerformance).toHaveBeenCalledWith(
+      question,
+      expect.objectContaining({ scope, balances: assets, tokenPrices: {} })
+    );
+    expect(card).toHaveTextContent('commandAiPerformanceTitle');
+    // A calendar month ends at the next one's start; the card names its last day.
+    expect(card).toHaveTextContent('commandAiPerformancePeriod Oct 1 Oct 31');
+    expect(within(card).getByTestId('command-ai-performance-change')).toHaveTextContent('+$124.50 (+3.2%)');
+    expect(card).toHaveTextContent('commandAiPerformanceDeposits');
+    expect(card).toHaveTextContent('$510.00');
+    expect(card).toHaveTextContent('commandAiPerformanceFees');
+    expect(card).toHaveTextContent('ETH');
+    expect(card).toHaveTextContent('-$12.00');
+    expect(card).toHaveTextContent('commandAiPerformanceNoteUnpriced FOO');
+    expect(within(card).getByTestId('command-ai-performance-chart').querySelector('path')).not.toBeNull();
+    expect(screen.queryByTestId('command-ai-help-answer')).not.toBeInTheDocument();
+    expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
+  });
+
+  it('masks every figure and the chart while balances are hidden', async () => {
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
+    renderBar();
+    ask('how did my portfolio perform last month');
+    const card = await screen.findByTestId('command-ai-performance-result');
+    expect(within(card).getByTestId('command-ai-performance-change')).toHaveTextContent('commandMaskedBalance');
+    expect(card).not.toHaveTextContent('124.50');
+    expect(card).not.toHaveTextContent('510.00');
+    expect(card).not.toHaveTextContent('12.00');
+    expect(within(card).queryByTestId('command-ai-performance-chart')).not.toBeInTheDocument();
+  });
+
+  it('masks the thread summary when balances are hidden after the answer, and shows it again', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
+    renderBar();
+    ask('how did my portfolio perform last month');
+    await screen.findByTestId('command-ai-performance-result');
+    if (!screen.queryByTestId('command-ai-thread')) fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
+    const input = screen.getByTestId('command-ai-input');
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
+
+    mockHidden = true;
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('commandMaskedBalance');
+    expect(screen.getByTestId('command-ai-thread')).not.toHaveTextContent('124.50');
+
+    mockHidden = false;
+    fireEvent.change(input, { target: { value: 'b' } });
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
+  });
+
+  it('shows token amounts when no token has a USD price, and an empty state with nothing held', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question).mockResolvedValueOnce(question);
+    jest
+      .mocked(loadPerformance)
+      .mockResolvedValueOnce(
+        performance({
+          mode: 'amounts',
+          amounts: [{ symbol: 'MIDEN', decimals: 6, start: 1_200_000_000n, end: 1_450_000_000n }],
+          movers: [],
+          notes: []
+        })
+      )
+      .mockResolvedValueOnce(performance({ mode: 'empty', movers: [], notes: [] }));
+    renderBar();
+    ask('how did my portfolio perform last month');
+    const card = await screen.findByTestId('command-ai-performance-result');
+    expect(card).toHaveTextContent('MIDEN');
+    expect(card).toHaveTextContent('1,200');
+    expect(card).toHaveTextContent('1,450');
+    expect(card).toHaveTextContent('commandAiPerformanceNoteAmounts');
+    // No USD figure, so no change from prices is claimed.
+    expect(card).not.toHaveTextContent('commandAiPerformancePriceChange');
+
+    ask('how did my portfolio perform last month');
+    await waitFor(() =>
+      expect(screen.getByTestId('command-ai-performance-result')).toHaveTextContent('commandAiPerformanceEmpty')
+    );
+  });
+
+  it('does not claim a priced token has no USD price when only its history is missing', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(
+      performance({
+        mode: 'amounts',
+        amounts: [{ symbol: 'ETH', decimals: 6, start: 1_000_000n, end: 1_000_000n }],
+        movers: [],
+        notes: [{ kind: 'noHistory', symbols: ['ETH'] }]
+      })
+    );
+    renderBar();
+    ask('how did my portfolio perform last month');
+    const card = await screen.findByTestId('command-ai-performance-result');
+    expect(card).toHaveTextContent('commandAiPerformanceNoteNoHistory ETH');
+    expect(card).not.toHaveTextContent('commandAiPerformanceNoteAmounts');
+  });
+
+  it('refuses a token reference the message never had', async () => {
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce({ ...question, asset: 'TOKEN_7' });
+    renderBar();
+    ask('how did my portfolio perform last month');
+    expect(await screen.findByTestId('command-ai-error')).toHaveTextContent('commandAiInvalidModelOutput');
+    expect(loadPerformance).not.toHaveBeenCalled();
   });
 });
