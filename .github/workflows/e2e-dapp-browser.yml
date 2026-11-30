@@ -38,6 +38,13 @@ on:
           - presentation-gesture-ios
           - presentation-gestures
         default: all
+      benchmark_ios_runner:
+        description: Runner for iOS timing comparison
+        type: choice
+        options:
+          - macos-26-xlarge
+          - macos-26
+        default: macos-26-xlarge
       baseline_sha:
         description: Exact base commit for the Android presentation comparison
         required: false
@@ -60,7 +67,7 @@ jobs:
   ios-dapp-browser:
     name: dApp Browser (iOS)
     if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || (inputs.suite == 'presentation-gesture-ios' || inputs.suite == 'presentation-gestures')
-    runs-on: macos-26-xlarge
+    runs-on: ${{ inputs.benchmark_ios_runner }}
     # A dispatch may first build a linked web-sdk PR from source (73 min on macos-26, pr-compile-surfaces.yml).
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 135 || 60 }}
     env:
