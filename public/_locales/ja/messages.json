@@ -132,6 +132,18 @@
     "message": "パスキーによるロック解除を有効にできませんでした。ウォレットのパスワードを確認し、この機能をサポートしているプロバイダーをご利用ください。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "パスキーによるロック解除を有効にできませんでした。後で「設定」から設定できます。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "パスキーを有効にする",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "デバイスでのサインインにより、ウォレットのロックを解除してください。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "パスキーによるロック解除を解除できませんでした。もう一度お試しください。ウォレットのパスワードは引き続き有効です。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -10729,10 +10741,6 @@
         "content": "$1"
       }
     }
-  },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridgeのプライバシーポリシー",
-    "englishSource": "Bridge privacy policy"
   },
   "commandAiPlanTitle": {
     "message": "行動計画",
