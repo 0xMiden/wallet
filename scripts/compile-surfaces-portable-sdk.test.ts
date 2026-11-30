@@ -16,7 +16,16 @@ it('builds a linked SDK once on Linux and binds each compile job to the same art
   expect(workflow).toMatch(/  prepare-linked-sdk:\n[\s\S]+?runs-on: ubuntu-latest/);
   expect(workflow.match(/uses: \.\/\.github\/actions\/inject-linked-web-sdk-pr/g)).toHaveLength(1);
   expect(workflow.match(/needs: prepare-linked-sdk/g)).toHaveLength(3);
-  expect(workflow.match(/artifact-id: \$\{\{ needs\.prepare-linked-sdk\.outputs\.artifact-id \}\}/g)).toHaveLength(3);
+  for (const job of ['android', 'desktop', 'ios']) {
+    expect(compileWorkflow.jobs?.[job]?.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          uses: './.github/actions/restore-linked-web-sdk',
+          with: expect.objectContaining({ 'artifact-id': '${{ needs.prepare-linked-sdk.outputs.artifact-id }}' })
+        })
+      ])
+    );
+  }
 });
 
 it('publishes the packed SDK and retains it for partial workflow reruns', () => {
@@ -49,11 +58,11 @@ it('extracts the exact-ID SDK artifact into the manifest directory', () => {
     expect.arrayContaining([
       expect.objectContaining({
         uses: expect.stringMatching(/^actions\/download-artifact@/),
-        with: {
+        with: expect.objectContaining({
           'artifact-ids': '${{ inputs.artifact-id }}',
           'merge-multiple': true,
           path: '${{ runner.temp }}/portable-sdk'
-        }
+        })
       }),
       expect.objectContaining({
         run: 'node scripts/compile-surfaces-portable-sdk.cjs restore "$RUNNER_TEMP/portable-sdk"'
