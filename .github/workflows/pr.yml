@@ -488,15 +488,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Pull requests only, as before this file ran on main and by dispatch: CodeQL reads its head-ref checkout
+  # under a dispatch as cache poisoning in the default branch's context.
   native-toolbar:
     needs: translations
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/native-toolbar.yml
     secrets: inherit
 
   # Required-check name `Test`. Lint/unit and mock Playwright used to run in this
   # one job (~42m sequential). They now run in parallel; this gate keeps the
   # required name and fails if any job failed or was skipped, except mock-e2e,
-  # which a pull request skips.
+  # which a pull request skips, and native-toolbar, which runs only there.
   ci:
     name: Test
     needs: [unit, mock-e2e, native-toolbar]
@@ -506,12 +509,12 @@ jobs:
       - run: |
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
-          mock_expected=success
-          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped; fi
+          mock_expected=success toolbar_expected=skipped
+          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped toolbar_expected=success; fi
           if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
             echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
-          if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
-            echo "native-toolbar ${{ needs.native-toolbar.result }}"; exit 1; fi
+          if [ "${{ needs.native-toolbar.result }}" != "$toolbar_expected" ]; then
+            echo "native-toolbar ${{ needs.native-toolbar.result }}, expected $toolbar_expected"; exit 1; fi
           echo "unit, mock-e2e and native-toolbar ok"
 
   # Run the unit suite under coverage in independent processes and merge their maps.
