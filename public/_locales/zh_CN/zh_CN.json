@@ -1106,7 +1106,6 @@
   "bridgeSpeedSlow": "慢",
   "swapOrderCreated": "掉期订单已创建！",
   "swapReviewHeadline": "将 $offer$ 兑换为约 $request$",
-  "swapOfferForAbout": "$offer$ 兑换约 $request$",
   "swipeToSwap": "滑动以兑换",
   "swapOrderCreatedHeadline": "兑换订单已创建",
   "swapForAbout": "约 $amount$",

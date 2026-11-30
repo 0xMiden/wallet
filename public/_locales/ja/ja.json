@@ -1106,7 +1106,6 @@
   "bridgeSpeedSlow": "遅い",
   "swapOrderCreated": "スワップ注文が作成されました！",
   "swapReviewHeadline": "$offer$ を約 $request$ にスワップ",
-  "swapOfferForAbout": "$offer$ → 約 $request$",
   "swipeToSwap": "スワイプしてスワップ",
   "swapOrderCreatedHeadline": "スワップ注文を作成しました",
   "swapForAbout": "約 $amount$",

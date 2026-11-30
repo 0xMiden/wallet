@@ -695,11 +695,6 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               <h2 className="mt-4 w-full px-1 text-center text-hero-name text-ink">
                 {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
               </h2>
-              {swapSides.offeredText && swapSides.requestedText && (
-                <p className="face-heading mt-1 text-center text-body-sm font-bold text-muted">
-                  {t('swapOfferForAbout', { offer: swapSides.offeredText, request: swapSides.requestedText })}
-                </p>
-              )}
             </>
           ) : (
             <>

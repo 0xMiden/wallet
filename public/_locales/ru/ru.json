@@ -1106,7 +1106,6 @@
   "bridgeSpeedSlow": "Медленно",
   "swapOrderCreated": "Заявка на своп создана!",
   "swapReviewHeadline": "Обменять $offer$ примерно на $request$",
-  "swapOfferForAbout": "$offer$ примерно на $request$",
   "swipeToSwap": "Проведите, чтобы обменять",
   "swapOrderCreatedHeadline": "Ордер на обмен создан",
   "swapForAbout": "примерно за $amount$",

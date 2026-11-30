@@ -1106,7 +1106,6 @@
   "bridgeSpeedSlow": "느림",
   "swapOrderCreated": "스왑 주문이 생성되었습니다!",
   "swapReviewHeadline": "$offer$을(를) 약 $request$(으)로 스왑",
-  "swapOfferForAbout": "$offer$ → 약 $request$",
   "swipeToSwap": "밀어서 스왑",
   "swapOrderCreatedHeadline": "스왑 주문이 생성되었습니다",
   "swapForAbout": "약 $amount$",

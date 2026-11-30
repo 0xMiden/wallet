@@ -5071,18 +5071,6 @@
       }
     }
   },
-  "swapOfferForAbout": {
-    "message": "$offer$ for about $request$",
-    "englishSource": "$offer$ for about $request$",
-    "placeholders": {
-      "offer": {
-        "content": "$1"
-      },
-      "request": {
-        "content": "$2"
-      }
-    }
-  },
   "swipeToSwap": {
     "message": "Swipe to swap",
     "englishSource": "Swipe to swap"

@@ -5071,18 +5071,6 @@
       }
     }
   },
-  "swapOfferForAbout": {
-    "message": "$offer$ → yaklaşık $request$",
-    "englishSource": "$offer$ for about $request$",
-    "placeholders": {
-      "offer": {
-        "content": "$1"
-      },
-      "request": {
-        "content": "$2"
-      }
-    }
-  },
   "swipeToSwap": {
     "message": "Takas için kaydırın",
     "englishSource": "Swipe to swap"
