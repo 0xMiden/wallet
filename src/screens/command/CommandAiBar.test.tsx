@@ -580,6 +580,22 @@ describe('CommandAiBar', () => {
       expect(input).toHaveValue('unfinished action');
     });
 
+    it('links a bridge answer to the knowledge base with the plain Read more label', async () => {
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'explain',
+        topic: 'Bridge',
+        answer: 'Bridge moves funds between networks.'
+      });
+      renderBar();
+      fireEvent.click(screen.getByRole('button', { name: 'commandAiHelpBrowse' }));
+      fireEvent.click(screen.getByRole('button', { name: 'commandAiHelpBridgeTitle' }));
+      await screen.findByTestId('command-ai-help-answer');
+      expect(screen.getByRole('link', { name: 'commandAiHelpSource' })).toHaveAttribute(
+        'href',
+        'https://0xmiden.github.io/wallet/kb/#bridges'
+      );
+    });
+
     it('keeps an edit made while a typed help request is pending', async () => {
       let reply!: (value: AiCompilerOutput) => void;
       jest.mocked(compileCommandPrompt).mockReturnValueOnce(new Promise(resolve => (reply = resolve)));

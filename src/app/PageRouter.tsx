@@ -20,7 +20,7 @@ import Unlock, { useRetireLockoutOnReady } from 'app/pages/Unlock';
 import Welcome from 'app/pages/Welcome';
 import { MainnetCountdownBanner } from 'components/MainnetCountdownBanner';
 import { ARCADE_COINS_PATH } from 'lib/arcade';
-import { OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
+import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { useMidenContext } from 'lib/miden/front';
@@ -53,7 +53,7 @@ import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
 
-import { armHeldOnboardingMark, useOnboardingFinishing } from './onboarding-finish';
+import { armHeldOnboardingMark, clearOnboardingPasskeyPassword, useOnboardingFinishing } from './onboarding-finish';
 import { ACTIVITY_PENDING_PATH } from './pages/activity-paths';
 import { ActivityGroupPage } from './pages/ActivityGroup';
 import AllHistory from './pages/AllHistory';
@@ -622,6 +622,9 @@ const PageRouter: FC = () => {
   const finishingOnboarding = useOnboardingFinishing();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
   const lockPending = backgroundLockPending.useValue();
+  useLayoutEffect(() => {
+    if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
+  }, [miden.locked, lockPending, pathname]);
   const commandRoute = resolveCommandRoute(pathname);
   const commandEnabled =
     isExtension() &&

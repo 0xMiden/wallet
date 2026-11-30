@@ -4312,6 +4312,26 @@ describe('Welcome — side-panel handoff', () => {
     expect(mockFlowProps.current.recoveryError).toBe('boom');
   });
 
+  it('does not hand off a registration that completes after the tab leaves onboarding', async () => {
+    mockCanHandoff = true;
+    let finishRegistration = () => {};
+    mockRegisterWallet.mockReturnValue(
+      new Promise<void>(resolve => {
+        finishRegistration = resolve;
+      })
+    );
+    await renderWelcome();
+    await dispatch({ id: 'setup-passcode-submit', payload: '123456' });
+    await setHash('#confirmation');
+    expect(mockRegisterWallet).toHaveBeenCalledTimes(1);
+    mockNavigateOn.mockClear();
+
+    window.history.replaceState(null, '', '/#/settings');
+    await act(async () => finishRegistration());
+
+    expect(mockNavigateOn).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a create', () => dispatch({ id: 'setup-passcode-submit', payload: '123456' })],
     ['a recovery-phrase import', () => stageSeedRecovery({ walletType: WalletType.OnChain })]

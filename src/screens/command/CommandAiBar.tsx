@@ -684,7 +684,7 @@ export function CommandAiBar({
                     rel="noreferrer"
                     className="text-accent-tint-ink underline underline-offset-2 focus-visible:outline-2"
                   >
-                    {t(answer.topic === 'Bridge' ? 'commandAiHelpBridgeSource' : 'commandAiHelpSource')}
+                    {t('commandAiHelpSource')}
                   </a>
                   {'next' in help && (
                     <button
