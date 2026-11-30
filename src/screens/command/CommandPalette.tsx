@@ -88,10 +88,14 @@ export function CommandPalette({
               }
             }}
             placeholder={t('commandSearch')}
-            className="min-w-0 flex-1 rounded-xl border border-hairline bg-page p-3 text-body text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent-primary"
+            className="min-w-0 flex-1 rounded-xl border border-hairline bg-page p-3 text-body text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
           />
           <Dialog.Close asChild>
-            <IconButton icon={IconName.Close} label={t('close')} />
+            <IconButton
+              icon={IconName.Close}
+              label={t('close')}
+              className="focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+            />
           </Dialog.Close>
         </div>
         <div
@@ -109,9 +113,9 @@ export function CommandPalette({
               key={action}
               type="button"
               onClick={() => choose(action)}
-              className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left text-body text-ink hover:bg-fill aria-selected:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
+              className="group flex w-full items-center gap-3 rounded-xl p-2.5 text-left text-body text-ink hover:bg-fill aria-selected:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-hairline bg-fill text-accent-tint-ink">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-hairline bg-fill text-accent-tint-ink group-aria-selected:border-accent-tint-ink dark:group-aria-selected:border-hairline">
                 <Icon name={icon} size="sm" aria-hidden="true" />
               </span>
               <span>{t(action === 'bridge' ? 'commandBridge' : action)}</span>

@@ -199,7 +199,7 @@ const PopoverNode: React.FC<PopoverProps> = ({
                 className={cn(
                   'z-50 w-72 overflow-y-auto overscroll-contain rounded-2xl bg-page outline-none',
                   'border border-hairline shadow-raised no-scrollbar',
-                  command && 'dark w-88 max-w-[calc(100vw-2rem)] text-ink'
+                  command && 'w-88 max-w-[calc(100vw-2rem)] text-ink'
                 )}
                 {...getFloatingProps()}
               >

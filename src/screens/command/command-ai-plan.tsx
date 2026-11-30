@@ -422,7 +422,7 @@ function ActivePlanBanner({
                 type="button"
                 data-testid="command-ai-plan-banner-next"
                 onClick={() => void runWithCtx(ctx => advanceToNextStep(ctx))}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent-primary px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent-tint-ink px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 <span>{t(isLastStep ? 'commandAiPlanFinish' : 'commandAiPlanNextStep')}</span>
                 <Icon name={IconName.ArrowRight} size="xs" aria-hidden="true" />
@@ -432,7 +432,7 @@ function ActivePlanBanner({
               type="button"
               data-testid="command-ai-plan-banner-stop"
               onClick={stopPlan}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/70 px-4 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-primary"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/70 px-4 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
               <span>{t('commandAiPlanStop')}</span>
             </button>
@@ -458,7 +458,7 @@ function ActivePlanBanner({
                   hapticLight();
                   reopenActiveStep();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink transition-colors hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent-tint-ink bg-accent-tint dark:border-accent-primary/60 px-3 py-1.5 text-body-sm font-medium text-ink transition-colors hover:border-accent-tint-ink dark:hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 {content}
               </button>
@@ -468,7 +468,7 @@ function ActivePlanBanner({
                 data-testid={`command-ai-plan-chip-step-${step.index}`}
                 className={
                   step.status === 'active'
-                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
+                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-tint-ink bg-accent-tint dark:border-accent-primary/60 px-3 py-1.5 text-body-sm font-medium text-ink'
                     : step.status === 'done'
                       ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
                       : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted'
@@ -489,7 +489,7 @@ function ActivePlanBanner({
                 labelClassName="font-medium"
                 data-testid={`command-ai-plan-chip-${chip.id}`}
                 onClick={() => selectPlanChip(chip, getWalletContext())}
-                className="inline-flex items-center gap-2 rounded-xl border border-hairline bg-page px-3.5 py-2 text-body-sm text-ink transition-colors hover:border-accent-primary/60 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex items-center gap-2 rounded-xl border border-hairline bg-page px-3.5 py-2 text-body-sm text-ink transition-colors hover:border-accent-primary/60 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               />
             ))}
           </div>
