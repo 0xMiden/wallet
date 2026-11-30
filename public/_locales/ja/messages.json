@@ -5059,6 +5059,34 @@
     "message": "スワップ注文が作成されました！",
     "englishSource": "Swap Order Created!"
   },
+  "swapReviewHeadline": {
+    "message": "$offer$ を約 $request$ にスワップ",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapOfferForAbout": {
+    "message": "$offer$ → 約 $request$",
+    "englishSource": "$offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "スワイプしてスワップ",
+    "englishSource": "Swipe to swap"
+  },
   "swapOrderCreatedHeadline": {
     "message": "スワップ注文を作成しました",
     "englishSource": "Swap order created"

@@ -5059,6 +5059,34 @@
     "message": "스왑 주문이 생성되었습니다!",
     "englishSource": "Swap Order Created!"
   },
+  "swapReviewHeadline": {
+    "message": "$offer$을(를) 약 $request$(으)로 스왑",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapOfferForAbout": {
+    "message": "$offer$ → 약 $request$",
+    "englishSource": "$offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "밀어서 스왑",
+    "englishSource": "Swipe to swap"
+  },
   "swapOrderCreatedHeadline": {
     "message": "스왑 주문이 생성되었습니다",
     "englishSource": "Swap order created"

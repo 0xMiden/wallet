@@ -5059,6 +5059,34 @@
     "message": "掉期订单已创建！",
     "englishSource": "Swap Order Created!"
   },
+  "swapReviewHeadline": {
+    "message": "将 $offer$ 兑换为约 $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapOfferForAbout": {
+    "message": "$offer$ 兑换约 $request$",
+    "englishSource": "$offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "滑动以兑换",
+    "englishSource": "Swipe to swap"
+  },
   "swapOrderCreatedHeadline": {
     "message": "兑换订单已创建",
     "englishSource": "Swap order created"

@@ -5059,6 +5059,34 @@
     "message": "Заявка на своп создана!",
     "englishSource": "Swap Order Created!"
   },
+  "swapReviewHeadline": {
+    "message": "Обменять $offer$ примерно на $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapOfferForAbout": {
+    "message": "$offer$ примерно на $request$",
+    "englishSource": "$offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Проведите, чтобы обменять",
+    "englishSource": "Swipe to swap"
+  },
   "swapOrderCreatedHeadline": {
     "message": "Ордер на обмен создан",
     "englishSource": "Swap order created"

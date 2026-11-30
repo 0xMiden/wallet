@@ -5059,6 +5059,34 @@
     "message": "Ordre d'échange créé !",
     "englishSource": "Swap Order Created!"
   },
+  "swapReviewHeadline": {
+    "message": "Échanger $offer$ contre environ $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapOfferForAbout": {
+    "message": "$offer$ contre environ $request$",
+    "englishSource": "$offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Glissez pour échanger",
+    "englishSource": "Swipe to swap"
+  },
   "swapOrderCreatedHeadline": {
     "message": "Ordre d’échange créé",
     "englishSource": "Swap order created"
