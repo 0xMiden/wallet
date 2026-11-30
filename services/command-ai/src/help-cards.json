@@ -3509,7 +3509,7 @@
     {
       "id": "assistant_what",
       "pick": "what the assistant is and can do",
-      "use": "what this assistant or chat is, its role, how this works, what I can do here, actions it prepares (send, swap, bridge, chaining several steps at once) and questions it answers. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, how it works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
