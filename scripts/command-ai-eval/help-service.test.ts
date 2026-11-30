@@ -1231,6 +1231,24 @@ describe('card selector', () => {
     expect(needsSelection('set_intent', 'ok\t\thi, how do i withdraw')).toBe(true);
   });
 
+  it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
+  });
+
+  it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['assistant_limits'] } },
+      { kind: 'card', cards: ['assistant_limits'] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'will you send money without asking me',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card('assistant_sees')) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'assistant_sees' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 4,500 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);

@@ -818,7 +818,9 @@ async function handleCompile(
       routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
-      (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
+      (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' || routed.op === 'help'
+        ? actsAloneCards(redactedText)
+        : undefined);
     let picked: Record<string, unknown> = bareAction
       ? { result: bareAction }
       : unsupportedHelp
