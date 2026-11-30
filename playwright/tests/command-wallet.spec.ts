@@ -39,7 +39,10 @@ async function captureCommand(page: Page, info: TestInfo, name: string): Promise
 async function captureCompactSend(page: Page, info: TestInfo, name: string, selectedBackground: string): Promise<void> {
   const actions = page.locator('[data-home-actions="true"]');
   await actions.getByRole('tab', { name: 'Send', exact: true }).click();
-  await expect(page.locator('[data-home-page="send"]:not([inert])')).toBeInViewport({ ratio: 0.95 });
+  const send = page.locator('[data-home-page="send"]:not([inert])');
+  await expect(send).toBeInViewport({ ratio: 0.95 });
+  const network = send.getByTestId('send-network-picker');
+  await expect(network).toHaveText('Miden');
   await expect(page.locator('[data-home-page="overview"]')).toHaveAttribute('inert', '');
   const launcherOutsideHome = page
     .getByRole('button', { name: 'Open fullscreen' })
