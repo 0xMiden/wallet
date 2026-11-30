@@ -101,9 +101,9 @@ export const SendTokenDrawer: React.FC<SendTokenDrawerProps> = ({
                     title={token.symbol}
                     subtitle={filterChain?.name}
                     avatar={
-                      // An origin-chain token has no Miden faucet, so it draws the default mark (#2097).
+                      // The source mark is this origin asset's own faucet. A missing id draws the neutral mark.
                       <TokenLogo
-                        faucetId={undefined}
+                        faucetId={token.asset.faucetId}
                         size="lg"
                         badge={<NetworkLogo kind="ethereum" network={chainLogoNetwork(filterChain?.id ?? '')} />}
                       />

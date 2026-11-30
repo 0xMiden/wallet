@@ -177,7 +177,7 @@ describe('badge workflows', () => {
 
   // The exact count makes a step the line reader misses (and so never checks) fail here instead.
   it.each([
-    ['coverage-badge.yml', 'coverage-badge.yml', null, 5],
+    ['coverage-badge.yml', 'coverage-badge.yml', null, 4],
     ['pr.yml job coverage', 'pr.yml', 'coverage', 3],
     ['pr.yml job coverage-gate', 'pr.yml', 'coverage-gate', 4]
   ])('%s interpolates no expression into its run scripts', (_label, workflow, job, count) => {
@@ -236,10 +236,8 @@ describe('badge workflows', () => {
     expect(close).toBeLessThan(firstGit);
   });
 
-  it.each([
-    ['Find the pull request', 'badge-source-run.mjs "$REPO" "$SHA"'],
-    ['Publish', 'badge-source-run.mjs --check-source "$REPO" "$SHA"']
-  ])('coverage-badge.yml %s step turns an API failure into a warning with no publish', (name, call) => {
+  it('coverage-badge.yml Publish step turns an API failure into a warning with no publish', () => {
+    const call = 'badge-source-run.mjs --check-source "$REPO" "$SHA"';
     const body = runScripts(workflowText('coverage-badge.yml')).find(b => b.includes(call));
     expect(body).toBeDefined();
     const lines = body!.split('\n').map(l => l.trim());
@@ -313,7 +311,7 @@ describe('badge workflows', () => {
     );
   });
 
-  // The artifact comes from the merged PR's own run, so the job that unpacks it holds no token that can push.
+  // The artifact comes from a pr.yml run, so the job that unpacks it holds no token that can push.
   it('coverage-badge.yml reads the artifact without write access and publishes without reading it', () => {
     const text = workflowText('coverage-badge.yml');
     const jobs = [...text.matchAll(/^ {2}([\w-]+):$/gm)].map(m => m[1]!);
@@ -343,7 +341,7 @@ describe('badge workflows', () => {
     }
   });
 
-  it('both workflows name the badge artifact as badge-source-run.mjs looks it up', () => {
+  it('both workflows name the badge artifact as badge-source-run.mjs exports it', () => {
     const upload = stepBlocks(jobText('pr.yml', 'coverage-gate')).find(b => /name: Upload badge data$/m.test(b));
     const download = runScripts(workflowText('coverage-badge.yml')).find(b => b.includes('gh run download'));
 

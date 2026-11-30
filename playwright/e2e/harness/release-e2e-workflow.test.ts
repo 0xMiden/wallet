@@ -143,11 +143,81 @@ describe('Next E2E (devnet)', () => {
   });
 });
 
+describe('Release E2E gate on nightly-e2e', () => {
+  const at = RELEASE.indexOf('\n  nightly-e2e:\n');
+  const job = at === -1 ? '' : RELEASE.slice(at);
+
+  it('dispatches nightly-e2e on the ref for a dispatch or a full release, leaving the nightly to its own cron', () => {
+    expect(at).toBeGreaterThan(-1);
+    expect(listed.map(line => line.split(' ')[0])).not.toContain('nightly-e2e.yml');
+    expect(job).toContain(
+      "if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && github.event.release.prerelease == false)"
+    );
+    expect(job).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
+    expect(job).toContain(
+      'gh workflow run nightly-e2e.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f request="$REQUEST"'
+    );
+    expect(job).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(dispatchInputs(read('nightly-e2e.yml'))).toEqual(['request']);
+    expect(read('nightly-e2e.yml')).toContain(
+      "run-name: ${{ inputs.request && format('nightly-e2e {0}', inputs.request) || 'nightly-e2e' }}"
+    );
+  });
+
+  it('follows the run it started to its end and fails the release gate unless it succeeded', () => {
+    expect(job).toContain('export TITLE="nightly-e2e ${REQUEST}"');
+    expect(job).toContain('select(.displayTitle == env.TITLE)');
+    expect(job).toMatch(/\[ "\$\{state%% \*\}" != completed \] \|\| break/);
+    expect(job).toMatch(/if \[ "\$conclusion" != success \]; then\n[\s\S]*?exit 1\n/);
+    expect(job).toMatch(
+      /::error title=Release E2E::could not dispatch nightly-e2e\.yml on \$\{REF\}"\n[^\n]*\n\s+exit 1/
+    );
+    expect(job).toMatch(/::error title=Release E2E::found no nightly-e2e run[^\n]*\n[^\n]*\n\s+exit 1/);
+    expect(job).toMatch(/^ {4}timeout-minutes: 360$/m);
+  });
+});
+
+describe('nightly-e2e', () => {
+  const NIGHTLY = read('nightly-e2e.yml');
+
+  it('runs nightly at 02:00 UTC and by dispatch, never on push or a pull request', () => {
+    const on = onBlock(NIGHTLY).join('\n');
+    expect(NIGHTLY).toMatch(/^name: nightly-e2e$/m);
+    expect(on).toMatch(/^ {2}schedule:\n {4}- cron: '0 2 \* \* \*'$/m);
+    expect(on).toMatch(/^ {2}workflow_dispatch:$/m);
+    expect(on).not.toMatch(/^ {2}(push|pull_request\w*|release):/m);
+  });
+
+  it('runs one nightly at a time and never cancels a running one', () => {
+    expect(NIGHTLY).toMatch(/^concurrency:\n {2}group: nightly-e2e\n {2}cancel-in-progress: false$/m);
+  });
+
+  it('calls PR Tests and Local E2E, which run only on a pull request (skipped), a dispatch or a call', () => {
+    expect(NIGHTLY).toMatch(/^ {4}uses: \.\/\.github\/workflows\/pr\.yml\n[\s\S]*?^ {4}secrets: inherit$/m);
+    expect(NIGHTLY).toMatch(/^ {4}uses: \.\/\.github\/workflows\/pr-e2e-local\.yml$/m);
+    for (const file of ['pr.yml', 'pr-e2e-local.yml']) {
+      const events = onBlock(read(file))
+        .filter(line => /^ {2}\w/.test(line))
+        .map(line => line.trim().split(':')[0]);
+      expect([file, events]).toEqual([file, ['pull_request', 'workflow_dispatch', 'workflow_call']]);
+    }
+  });
+
+  it('feeds the badges from its runs on main', () => {
+    const badges = read('coverage-badge.yml');
+    expect(badges).toMatch(/^ {4}workflows: \[nightly-e2e\]$/m);
+    expect(badges).toContain(
+      'if: contains(fromJSON(\'["schedule","workflow_dispatch"]\'), github.event.workflow_run.event) && github.event.workflow_run.head_repository.full_name == github.repository'
+    );
+  });
+});
+
 describe('E2E workflows', () => {
-  it('starts no E2E workflow on push', () => {
+  it('starts no E2E workflow on push: the heaviest run in nightly-e2e instead', () => {
     const pushed = readdirSync(DIR)
-      .filter(file => /^(pr-)?e2e-.*\.yml$/.test(file))
+      .filter(file => /^(pr-|nightly-)?e2e[-.].*yml$/.test(file))
       .filter(file => onBlock(read(file)).some(line => /^ {2}push:/.test(line)));
     expect(pushed).toEqual([]);
+    expect(onBlock(read('pr.yml')).some(line => /^ {2}push:/.test(line))).toBe(false);
   });
 });

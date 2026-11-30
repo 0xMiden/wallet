@@ -102,6 +102,8 @@
       s.classList.add('static', 'in');
     });
     if (el.id.indexOf('--') > 0) showStatus(el.id);
+    heroOnScreen = false;
+    setActive(sec);
     var behavior = smooth && !calm() ? 'smooth' : 'instant';
     el.scrollIntoView({ block: 'start', behavior: behavior });
     // Sections rendered on the way can change height; settle on the target once more.
@@ -161,13 +163,15 @@
     if (id) arrive(id, false);
   });
 
-  // Active chapter: rail, pill, title, aside and hash.
+  // Active chapter: rail, header title, progress and hash. None while the hero is in view.
   var navLinks = $$('[data-nav]'),
     pill = $('[data-pill]'),
     pillLabel = $('[data-pill-label]');
-  var aside = $('[data-aside]'),
-    asideSrc = $('[data-aside-src]'),
+  var railSub = d.createElement('ol'),
+    heroOnScreen = false,
     scrolled = false,
+    seen = new Map(),
+    seq = 0,
     hashTimer,
     active;
   // Only a reader's own scroll rewrites the hash, never the arrival jump.
@@ -180,6 +184,22 @@
       { once: true, passive: true }
     );
   });
+  railSub.className = 'rail-sub';
+  function detach(el) {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }
+  function clearActive() {
+    active = null;
+    navLinks.forEach(function (a) {
+      a.removeAttribute('aria-current');
+    });
+    pillLabel.textContent = 'Contents';
+    detach(railSub);
+    d.documentElement.removeAttribute('data-part');
+    $('.progress span').style.removeProperty('--p');
+    d.title = baseTitle;
+    clearTimeout(hashTimer);
+  }
   function setActive(sec) {
     if (sec === active) return;
     active = sec;
@@ -190,25 +210,23 @@
       if (a.getAttribute('data-nav') === id) a.setAttribute('aria-current', 'true');
       else a.removeAttribute('aria-current');
     });
-    var part = sec.className.match(/\bp(\d)\b/)[1],
-      inPart = chapters.filter(function (s) {
-        return s.classList.contains('p' + part);
-      });
-    pillLabel.textContent = $('.kicker', sec).textContent.split(' ')[0] + ' ' + title;
-    pill.style.setProperty('--ring', String(Math.round((100 * (inPart.indexOf(sec) + 1)) / inPart.length)));
+    var part = sec.className.match(/\bp(\d)\b/)[1];
+    pillLabel.textContent = title;
+    d.documentElement.setAttribute('data-part', part);
     $('.progress span').style.setProperty('--p', String((i + 1) / chapters.length));
     d.title = title + ' · ' + baseTitle;
-    aside.innerHTML = '';
+    railSub.innerHTML = '';
     $$('.body > h3', sec).forEach(function (h) {
       var li = d.createElement('li'),
         a = d.createElement('a');
       a.href = '#' + h.id;
       a.textContent = h.textContent;
       li.appendChild(a);
-      aside.appendChild(li);
+      railSub.appendChild(li);
     });
-    var src = $('.sources', sec);
-    asideSrc.innerHTML = src ? src.innerHTML : '';
+    var railLink = $('.rail [data-nav="' + id + '"]');
+    if (railLink && railSub.children.length) railLink.parentNode.appendChild(railSub);
+    else detach(railSub);
     if (scrolled) {
       clearTimeout(hashTimer);
       hashTimer = setTimeout(function () {
@@ -220,10 +238,12 @@
     var io = new IntersectionObserver(
       function (es) {
         es.forEach(function (e) {
-          if (e.isIntersecting) setActive(e.target);
+          // Kept while the hero is current, so leaving the hero can mark the chapter already in the band.
+          seen.set(e.target, e.isIntersecting ? ++seq : 0);
+          if (e.isIntersecting && !heroOnScreen) setActive(e.target);
         });
       },
-      { rootMargin: '-40% 0px -55% 0px' }
+      { rootMargin: '-35% 0px -60% 0px' }
     );
     chapters.forEach(function (s) {
       io.observe(s);
@@ -242,18 +262,39 @@
     chapters.forEach(function (s) {
       reveal.observe(s);
     });
-    var hero = $('.hero'),
-      heroOnScreen = true;
+    var drawer = new IntersectionObserver(
+      function (es) {
+        es.forEach(function (e) {
+          if (e.isIntersecting) {
+            e.target.classList.add('drawn');
+            drawer.unobserve(e.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -15% 0px' }
+    );
+    $$('.plate').forEach(function (pl) {
+      drawer.observe(pl);
+    });
+    root.classList.add('draw');
+    var hero = $('.hero');
     var pauseHero = function () {
       hero.classList.toggle('paused', !heroOnScreen || d.hidden);
     };
     new IntersectionObserver(
       function (es) {
         heroOnScreen = es[0].isIntersecting;
-        pill.classList.toggle('hide', heroOnScreen);
+        if (heroOnScreen) clearActive();
+        else {
+          var last = null;
+          seen.forEach(function (n, s) {
+            if (n && (!last || n > seen.get(last))) last = s;
+          });
+          if (last) setActive(last);
+        }
         pauseHero();
       },
-      { threshold: 0.15 }
+      { rootMargin: '-35% 0px -60% 0px' }
     ).observe(hero);
     d.addEventListener('visibilitychange', pauseHero);
   }
@@ -308,6 +349,19 @@
   function tokens(s) {
     return s.toLowerCase().match(/[a-z0-9]+/g) || [];
   }
+  var SKIP = '[aria-hidden="true"], [hidden], svg, .js-skip-index';
+  // Text nodes joined by a space, so adjacent elements never run together.
+  function readable(el) {
+    var out = [],
+      w = d.createTreeWalker(el, NodeFilter.SHOW_TEXT, null),
+      n;
+    while ((n = w.nextNode())) if (!n.parentNode.closest(SKIP)) out.push(n.nodeValue);
+    return out
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .replace(/ ([.,;:])/g, '$1')
+      .trim();
+  }
   function build() {
     index = [];
     chapters.forEach(function (s) {
@@ -323,9 +377,11 @@
         // A result that opens a subsection is named after it, not after the chapter again.
         add(h.textContent, 4, id, id === s.id ? '' : h.textContent);
       });
-      add($('.lede p:last-child', s).textContent, 2);
+      add(readable($('.lede p:last-child', s)), 2);
       $$('.body p, .body li', s).forEach(function (p) {
-        add(p.textContent, 1);
+        if (p.closest(SKIP)) return;
+        var t = readable(p);
+        if (t) add(t, 1);
       });
     });
   }
@@ -502,13 +558,8 @@
     var ctl = d.createElement('div');
     ctl.className = 'step-ctl';
     ctl.innerHTML =
-      '<button type="button" class="btn" data-b>Back</button><div class="dots">' +
-      items
-        .map(function (_, i) {
-          return '<button type="button" aria-label="Step ' + (i + 1) + '" data-i="' + i + '"></button>';
-        })
-        .join('') +
-      '</div><button type="button" class="btn" data-n>Next</button><button type="button" class="btn" data-all>Show all steps</button>';
+      '<button type="button" class="btn" data-b>Previous</button><span class="count"></span>' +
+      '<button type="button" class="btn" data-n>Next</button><button type="button" class="linkbtn" data-all>Show all steps</button>';
     $('figcaption', fig).appendChild(ctl);
     function go(i) {
       at = Math.max(0, Math.min(items.length - 1, i));
@@ -516,10 +567,7 @@
       items.forEach(function (li, j) {
         li.classList.toggle('on', j === at);
       });
-      $$('.dots button', ctl).forEach(function (b, j) {
-        if (j === at) b.setAttribute('aria-current', 'step');
-        else b.removeAttribute('aria-current');
-      });
+      $('.count', ctl).textContent = 'Step ' + (at + 1) + ' of ' + items.length;
       $('[data-b]', ctl).disabled = at === 0;
       $('[data-n]', ctl).disabled = at === items.length - 1;
     }
@@ -534,7 +582,7 @@
       if (!b) return;
       if (b.hasAttribute('data-all')) return stepping(!fig.classList.contains('stepping'));
       if (!fig.classList.contains('stepping')) stepping(true);
-      go(b.hasAttribute('data-n') ? at + 1 : b.hasAttribute('data-b') ? at - 1 : +b.getAttribute('data-i'));
+      go(b.hasAttribute('data-n') ? at + 1 : at - 1);
     });
     fig.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight') go(at + 1);
@@ -585,7 +633,12 @@
       ],
       DET = [['Some or all details', 1]];
     var common = {
-      'Validators (three today)': [['Private details (stored encrypted; any two validators together can decrypt them)', 1]],
+      'Validators (three today)': [
+        [
+          'Private details (each validator can read what you submit; the stored copy is encrypted so that two of them together can open it)',
+          1
+        ]
+      ],
       'Guardian company': [['Account and payments (assume so)', 1]],
       'Proving service (on by default)': DET
     };
@@ -593,7 +646,10 @@
       {
         sum: 'Private send: your account ID, the sender and that it happened are public. The amount stays off the public chain and the recipient reads it. Validators, your Guardian, the proving service and private-note delivery see some or all details.',
         rows: {
-          'Anyone (public chain)': ANY.concat([['Amount', 0]]),
+          'Anyone (public chain)': ANY.concat([
+            ['Fee', 1],
+            ['Amount: hidden unless either account is public', 0]
+          ]),
           Recipient: [
             ['Amount', 1],
             ['Contents', 1]
@@ -602,12 +658,12 @@
         }
       },
       {
-        sum: 'Public send: anyone sees the token, amount and recipient address, as well as your account ID, the sender and that it happened.',
+        sum: 'Public send: anyone sees the token, amount and recipient account, as well as your account ID, the sender and that it happened.',
         rows: {
           'Anyone (public chain)': ANY.concat([
             ['Token', 1],
             ['Amount', 1],
-            ['Recipient address', 1]
+            ['Recipient account', 1]
           ]),
           Recipient: [
             ['Amount', 1],
@@ -665,24 +721,57 @@
     var eye = $('[data-eye]').innerHTML,
       off = $('[data-eyeoff]').innerHTML,
       rowsEl = $('[data-rows]', lens),
-      sum = $('[data-summary]', lens);
+      sum = $('[data-summary]', lens),
+      narrow = window.matchMedia && window.matchMedia('(max-width: 559px)');
     var proveBtn = $('[data-prove]', lens),
       proveNote = $('[data-prove-note]', lens),
       cur = 0;
+    var ORDER = [
+      'Recipient',
+      'Validators (three today)',
+      'Guardian company',
+      'Private-note delivery',
+      'Proving service (on by default)',
+      'Connected apps',
+      "Bread Assistant's AI service",
+      'Earn provider',
+      'Services',
+      'Anyone (public chain)'
+    ];
     function draw() {
       var sc = S[cur],
-        local = proveBtn.getAttribute('aria-pressed') === 'true';
-      rowsEl.innerHTML = Object.keys(sc.rows)
+        local = proveBtn.getAttribute('aria-pressed') === 'true',
+        seen = 0;
+      rowsEl.innerHTML = ORDER.map(function (p) {
+        if (p !== 'Services') return p;
+        return sc.rows['Trading service']
+          ? 'Trading service'
+          : sc.rows['Bridge services']
+            ? 'Bridge services'
+            : 'Swap and bridge services';
+      })
         .map(function (p) {
+          // A party with no items in this scenario reads as not involved; nothing else is inferred.
+          if (!sc.rows[p])
+            return '<div class="lrow none"><b>' + p + '</b><p class="lnone">Not involved in this scenario</p></div>';
           var prover = local && /Proving/.test(p),
             muted = prover && !sc.remote;
+          if (!muted) seen++;
+          var cap = narrow && narrow.matches && sc.rows[p].length > 3 ? 3 : 99;
           var chips = sc.rows[p]
-            .map(function (f) {
+            .map(function (f, i) {
               return (
+                (i === cap
+                  ? '<button type="button" class="more" aria-expanded="false">+' +
+                    (sc.rows[p].length - cap) +
+                    ' more</button>'
+                  : '') +
                 '<span class="fchip ' +
                 (f[1] ? 'pub' : 'priv') +
-                '">' +
-                (f[1] ? eye + 'Sees: ' : off + 'Hidden: ') +
+                '"' +
+                (i >= cap ? ' hidden' : '') +
+                '>' +
+                (f[1] ? eye + 'Sees: ' : off) +
                 f[0] +
                 '</span>'
               );
@@ -691,6 +780,7 @@
           return (
             '<div class="lrow' +
             (muted ? ' muted' : '') +
+            (local && /Validators|Guardian/.test(p) ? ' pulse' : '') +
             '"><b>' +
             p +
             (muted ? ' (off: proving on your device)' : prover ? ' (still used for ' + sc.remote + ')' : '') +
@@ -708,9 +798,22 @@
           });
         });
       });
-      sum.textContent = sc.sum;
+      sum.textContent = sc.sum + ' ' + seen + ' parties can see details.';
       proveNote.hidden = !local;
     }
+    // Phones show three items per party; the rest expand in place.
+    rowsEl.addEventListener('click', function (e) {
+      var b = e.target.closest('.more');
+      if (!b) return;
+      $$('.fchip[hidden]', b.parentNode).forEach(function (c) {
+        c.hidden = false;
+      });
+      b.setAttribute('aria-expanded', 'true');
+      b.hidden = true;
+      var row = b.closest('.lrow');
+      row.setAttribute('tabindex', '-1');
+      row.focus();
+    });
     $$('input[name="lens"]', lens).forEach(function (r) {
       r.addEventListener('change', function () {
         cur = +r.value;
@@ -752,12 +855,18 @@
       var changed = bodyEl.textContent !== orig;
       if (changed) bodyEl.textContent = orig;
       else {
+        // The changed character gets its own span so it can flip; the text stays the plain address.
         var i = 7,
-          ch = orig[i];
-        bodyEl.textContent = orig.slice(0, i) + (ch === 'q' ? 'p' : 'q') + orig.slice(i + 1);
+          fl = d.createElement('span');
+        fl.className = 'fl';
+        fl.textContent = orig[i] === 'q' ? 'p' : 'q';
+        bodyEl.textContent = orig.slice(0, i);
+        bodyEl.append(fl, orig.slice(i + 1));
       }
       var ok = valid('mm1' + bodyEl.textContent + sumEl.textContent);
       sumEl.classList.toggle('bad', !ok);
+      stat.classList.toggle('bad', !ok);
+      stat.classList.toggle('ok', ok);
       stat.textContent = ok ? 'Checksum matches' : 'Checksum does not match: typing mistake caught';
       e.target.textContent = ok ? 'Change one character' : 'Restore address';
     });
@@ -776,6 +885,8 @@
       keys.classList.toggle('down', dn);
       $('[data-key="guardian"]', keys).disabled = dn;
       keys.classList.toggle('open', own && g && !dn);
+      keys.classList.toggle('k-own', own);
+      keys.classList.toggle('k-grd', g && !dn);
       pay.textContent = dn
         ? 'Guardian is down: payments stop, even accepting money sent to you. Switching needs the list below.'
         : own && g
@@ -803,7 +914,7 @@
       slow.hidden = on;
       cap.textContent = on
         ? 'On: an online service makes each proof, so private details leave your device. Your keys stay on your device.'
-        : 'Off: Bread proves on your device, which is slower. Turning it off does not hide payments from your Guardian or the validators.';
+        : 'Off: Bread proves on your device, which is slower. Turning it off does not hide payments from your Guardian, the validators or private-note delivery.';
     };
     del.addEventListener('click', function () {
       del.setAttribute('aria-pressed', String(del.getAttribute('aria-pressed') !== 'true'));
@@ -812,32 +923,61 @@
     put();
   }
 
-  // Redaction demo, played once when it scrolls into view.
+  // Redaction demo: "Send to the assistant" wipes a bar over each sensitive token.
   var red = $('[data-redact]');
-  if (red && !calm() && 'IntersectionObserver' in window) {
+  if (red) {
     red.classList.add('anim');
     var parts = $$('[data-r]', red),
-      labels = ['<AMT_1>', '<CONTACT_1>', '<ADDR_1>'];
-    var ro = new IntersectionObserver(
-      function (es) {
-        if (!es[0].isIntersecting) return;
-        ro.disconnect();
-        parts.forEach(function (p, i) {
-          setTimeout(
-            function () {
-              p.classList.add('hid');
-              setTimeout(function () {
-                p.textContent = labels[i];
-                p.classList.remove('hid');
-              }, 600);
-            },
-            500 + i * 900
-          );
-        });
-      },
-      { threshold: 0.6 }
-    );
-    ro.observe(red);
+      redOrig = parts.map(function (p) {
+        return p.textContent;
+      }),
+      labels = ['<AMT_1>', '<CONTACT_1>', '<ADDR_1>'],
+      rctl = d.createElement('p'),
+      timers = [];
+    rctl.className = 'red-ctl';
+    rctl.innerHTML =
+      '<button type="button" class="btn" data-send>Send to the assistant</button>' +
+      '<button type="button" class="btn" data-reset hidden>Reset</button>' +
+      '<span class="red-status" aria-live="polite"></span>';
+    $('.redact-pair', red).after(rctl);
+    var sendB = $('[data-send]', rctl),
+      resetB = $('[data-reset]', rctl);
+    var settle = function (sent) {
+      timers.forEach(clearTimeout);
+      timers = [];
+      sendB.hidden = sent;
+      resetB.hidden = !sent;
+      $('.red-status', rctl).textContent = sent
+        ? 'Sent to the AI service: ' + $('.msg-after', red).textContent.replace('Sent to the AI service', '')
+        : '';
+    };
+    var send = function () {
+      var still = calm();
+      settle(true);
+      parts.forEach(function (p, i) {
+        var swap = function () {
+          p.textContent = labels[i];
+          p.classList.add('done');
+        };
+        if (still) return swap();
+        timers.push(
+          setTimeout(function () {
+            p.classList.add('wipe');
+            timers.push(setTimeout(swap, 280));
+          }, i * 120)
+        );
+      });
+      resetB.focus();
+    };
+    sendB.addEventListener('click', send);
+    resetB.addEventListener('click', function () {
+      settle(false);
+      parts.forEach(function (p, i) {
+        p.textContent = redOrig[i];
+        p.classList.remove('wipe', 'done');
+      });
+      sendB.focus();
+    });
   }
 
   // Recovery checklist.

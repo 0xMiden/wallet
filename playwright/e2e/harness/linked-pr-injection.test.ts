@@ -431,6 +431,7 @@ const publishedCheckoutInstall = (file: string, step: Step): boolean =>
 const linkedRuntimeExemptJobs = new Set([
   'command-ai.yml check',
   'command-ai.yml live',
+  'command-ai.yml score',
   'deploy-command-ai.yml deploy',
   'deploy-wallet-api.yml deploy',
   'wallet-api.yml check'
@@ -477,6 +478,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     for (const name of [
       'command-ai.yml check',
       'command-ai.yml live',
+      'command-ai.yml score',
       'deploy-command-ai.yml deploy',
       'deploy-wallet-api.yml deploy',
       'wallet-api.yml check'
@@ -517,13 +519,16 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
         'e2e-usdcx.yml chrome-usdcx-arc',
         'e2e-usdcx.yml chrome-usdcx-l2',
         'pr-compile-surfaces.yml ios',
-        'pr-e2e-local.yml chrome-local'
+        'pr-e2e-local.yml chrome-local',
+        'pr.yml unit',
+        'pr.yml mock-e2e',
+        'pr.yml coverage',
+        'pr.yml i18n-check'
       ])
     );
   });
 
-  it('leaves pull-request-only workflows to pr.yml and reusable ones to their push-only callers', () => {
-    expect(guardedNames).not.toContain('pr.yml unit');
+  it('leaves reusable workflows to their push-only callers', () => {
     expect(guardedNames).not.toContain('ci.yml ci');
     expect(guardedNames).not.toContain('cd.yml cd');
   });
@@ -654,6 +659,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-usdcx.yml chrome-usdcx-arc: push 210, dispatch 240',
       'e2e-usdcx.yml chrome-usdcx-l2: push 325, dispatch 355',
       'pr-e2e-earn.yml earn-e2e: push 120, dispatch 270',
+      'pr-e2e-local.yml chrome-local: push 120, dispatch 270',
       'pr-e2e-swap.yml swap-e2e: push 120, dispatch 270',
       'red-before.yml run: push 30, dispatch 60'
     ]);
