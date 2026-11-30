@@ -255,6 +255,21 @@
     chapters.forEach(function (s) {
       reveal.observe(s);
     });
+    var drawer = new IntersectionObserver(
+      function (es) {
+        es.forEach(function (e) {
+          if (e.isIntersecting) {
+            e.target.classList.add('drawn');
+            drawer.unobserve(e.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -15% 0px' }
+    );
+    $$('.plate').forEach(function (pl) {
+      drawer.observe(pl);
+    });
+    root.classList.add('draw');
     var hero = $('.hero');
     var pauseHero = function () {
       hero.classList.toggle('paused', !heroOnScreen || d.hidden);
@@ -529,13 +544,8 @@
     var ctl = d.createElement('div');
     ctl.className = 'step-ctl';
     ctl.innerHTML =
-      '<button type="button" class="btn" data-b>Back</button><div class="dots">' +
-      items
-        .map(function (_, i) {
-          return '<button type="button" aria-label="Step ' + (i + 1) + '" data-i="' + i + '"></button>';
-        })
-        .join('') +
-      '</div><button type="button" class="btn" data-n>Next</button><button type="button" class="btn" data-all>Show all steps</button>';
+      '<button type="button" class="btn" data-b>Previous</button><span class="count"></span>' +
+      '<button type="button" class="btn" data-n>Next</button><button type="button" class="linkbtn" data-all>Show all steps</button>';
     $('figcaption', fig).appendChild(ctl);
     function go(i) {
       at = Math.max(0, Math.min(items.length - 1, i));
@@ -543,10 +553,7 @@
       items.forEach(function (li, j) {
         li.classList.toggle('on', j === at);
       });
-      $$('.dots button', ctl).forEach(function (b, j) {
-        if (j === at) b.setAttribute('aria-current', 'step');
-        else b.removeAttribute('aria-current');
-      });
+      $('.count', ctl).textContent = 'Step ' + (at + 1) + ' of ' + items.length;
       $('[data-b]', ctl).disabled = at === 0;
       $('[data-n]', ctl).disabled = at === items.length - 1;
     }
@@ -561,7 +568,7 @@
       if (!b) return;
       if (b.hasAttribute('data-all')) return stepping(!fig.classList.contains('stepping'));
       if (!fig.classList.contains('stepping')) stepping(true);
-      go(b.hasAttribute('data-n') ? at + 1 : b.hasAttribute('data-b') ? at - 1 : +b.getAttribute('data-i'));
+      go(b.hasAttribute('data-n') ? at + 1 : at - 1);
     });
     fig.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight') go(at + 1);
@@ -700,7 +707,8 @@
     var eye = $('[data-eye]').innerHTML,
       off = $('[data-eyeoff]').innerHTML,
       rowsEl = $('[data-rows]', lens),
-      sum = $('[data-summary]', lens);
+      sum = $('[data-summary]', lens),
+      narrow = window.matchMedia && window.matchMedia('(max-width: 559px)');
     var proveBtn = $('[data-prove]', lens),
       proveNote = $('[data-prove-note]', lens),
       cur = 0;
@@ -735,12 +743,20 @@
           var prover = local && /Proving/.test(p),
             muted = prover && !sc.remote;
           if (!muted) seen++;
+          var cap = narrow && narrow.matches && sc.rows[p].length > 3 ? 3 : 99;
           var chips = sc.rows[p]
-            .map(function (f) {
+            .map(function (f, i) {
               return (
+                (i === cap
+                  ? '<button type="button" class="more" aria-expanded="false">+' +
+                    (sc.rows[p].length - cap) +
+                    ' more</button>'
+                  : '') +
                 '<span class="fchip ' +
                 (f[1] ? 'pub' : 'priv') +
-                '">' +
+                '"' +
+                (i >= cap ? ' hidden' : '') +
+                '>' +
                 (f[1] ? eye + 'Sees: ' : off) +
                 f[0] +
                 '</span>'
@@ -771,6 +787,19 @@
       sum.textContent = sc.sum + ' ' + seen + ' parties can see details.';
       proveNote.hidden = !local;
     }
+    // Phones show three items per party; the rest expand in place.
+    rowsEl.addEventListener('click', function (e) {
+      var b = e.target.closest('.more');
+      if (!b) return;
+      $$('.fchip[hidden]', b.parentNode).forEach(function (c) {
+        c.hidden = false;
+      });
+      b.setAttribute('aria-expanded', 'true');
+      b.hidden = true;
+      var row = b.closest('.lrow');
+      row.setAttribute('tabindex', '-1');
+      row.focus();
+    });
     $$('input[name="lens"]', lens).forEach(function (r) {
       r.addEventListener('change', function () {
         cur = +r.value;
@@ -812,12 +841,18 @@
       var changed = bodyEl.textContent !== orig;
       if (changed) bodyEl.textContent = orig;
       else {
+        // The changed character gets its own span so it can flip; the text stays the plain address.
         var i = 7,
-          ch = orig[i];
-        bodyEl.textContent = orig.slice(0, i) + (ch === 'q' ? 'p' : 'q') + orig.slice(i + 1);
+          fl = d.createElement('span');
+        fl.className = 'fl';
+        fl.textContent = orig[i] === 'q' ? 'p' : 'q';
+        bodyEl.textContent = orig.slice(0, i);
+        bodyEl.append(fl, orig.slice(i + 1));
       }
       var ok = valid('mm1' + bodyEl.textContent + sumEl.textContent);
       sumEl.classList.toggle('bad', !ok);
+      stat.classList.toggle('bad', !ok);
+      stat.classList.toggle('ok', ok);
       stat.textContent = ok ? 'Checksum matches' : 'Checksum does not match: typing mistake caught';
       e.target.textContent = ok ? 'Change one character' : 'Restore address';
     });
@@ -874,32 +909,61 @@
     put();
   }
 
-  // Redaction demo, played once when it scrolls into view.
+  // Redaction demo: "Send to the assistant" wipes a bar over each sensitive token.
   var red = $('[data-redact]');
-  if (red && !calm() && 'IntersectionObserver' in window) {
+  if (red) {
     red.classList.add('anim');
     var parts = $$('[data-r]', red),
-      labels = ['<AMT_1>', '<CONTACT_1>', '<ADDR_1>'];
-    var ro = new IntersectionObserver(
-      function (es) {
-        if (!es[0].isIntersecting) return;
-        ro.disconnect();
-        parts.forEach(function (p, i) {
-          setTimeout(
-            function () {
-              p.classList.add('hid');
-              setTimeout(function () {
-                p.textContent = labels[i];
-                p.classList.remove('hid');
-              }, 600);
-            },
-            500 + i * 900
-          );
-        });
-      },
-      { threshold: 0.6 }
-    );
-    ro.observe(red);
+      redOrig = parts.map(function (p) {
+        return p.textContent;
+      }),
+      labels = ['<AMT_1>', '<CONTACT_1>', '<ADDR_1>'],
+      rctl = d.createElement('p'),
+      timers = [];
+    rctl.className = 'red-ctl';
+    rctl.innerHTML =
+      '<button type="button" class="btn" data-send>Send to the assistant</button>' +
+      '<button type="button" class="btn" data-reset hidden>Reset</button>' +
+      '<span class="red-status" aria-live="polite"></span>';
+    $('.redact-pair', red).after(rctl);
+    var sendB = $('[data-send]', rctl),
+      resetB = $('[data-reset]', rctl);
+    var settle = function (sent) {
+      timers.forEach(clearTimeout);
+      timers = [];
+      sendB.hidden = sent;
+      resetB.hidden = !sent;
+      $('.red-status', rctl).textContent = sent
+        ? 'Sent to the AI service: ' + $('.msg-after', red).textContent.replace('Sent to the AI service', '')
+        : '';
+    };
+    var send = function () {
+      var still = calm();
+      settle(true);
+      parts.forEach(function (p, i) {
+        var swap = function () {
+          p.textContent = labels[i];
+          p.classList.add('done');
+        };
+        if (still) return swap();
+        timers.push(
+          setTimeout(function () {
+            p.classList.add('wipe');
+            timers.push(setTimeout(swap, 280));
+          }, i * 120)
+        );
+      });
+      resetB.focus();
+    };
+    sendB.addEventListener('click', send);
+    resetB.addEventListener('click', function () {
+      settle(false);
+      parts.forEach(function (p, i) {
+        p.textContent = redOrig[i];
+        p.classList.remove('wipe', 'done');
+      });
+      sendB.focus();
+    });
   }
 
   // Recovery checklist.

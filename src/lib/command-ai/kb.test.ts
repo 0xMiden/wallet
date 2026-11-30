@@ -300,4 +300,48 @@ describe('knowledge base page script', () => {
       expect(proving.textContent).toMatch(remote[value] ?? /off: proving on your device/);
     }
   });
+
+  it('steps a figure with one Previous, counter and Next row', () => {
+    const ctl = document.querySelector('#note-figure .step-ctl')!;
+    expect([...ctl.querySelectorAll('.btn')].map(b => b.textContent)).toEqual(['Previous', 'Next']);
+    ctl.querySelector<HTMLElement>('[data-n]')!.click();
+    expect(ctl.querySelector('.count')!.textContent).toBe('Step 2 of 4');
+    expect(document.querySelector('#note-figure')!.getAttribute('data-at')).toBe('1');
+    expect(ctl.querySelector('[data-all]')!.textContent).toBe('Show all steps');
+  });
+
+  it('collapses a party with more than three lens items behind an expandable button', () => {
+    const radio = document.querySelector<HTMLInputElement>('input[name="lens"][value="1"]')!;
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change'));
+    const more = document.querySelector<HTMLButtonElement>('[data-rows] .more')!;
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(more.parentElement!.querySelectorAll('.fchip[hidden]').length).toBeGreaterThan(0);
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(more.parentElement!.querySelectorAll('.fchip[hidden]')).toHaveLength(0);
+  });
+
+  it('redacts the sample message on Send to the assistant and restores it on Reset', () => {
+    const red = document.querySelector('[data-redact]')!;
+    const msg = () => red.querySelector('.msg-before')!.textContent;
+    red.querySelector<HTMLElement>('[data-send]')!.click();
+    expect(msg()).toMatch(/<AMT_1> USDCx to <CONTACT_1> at <ADDR_1>/);
+    expect(red.querySelector('.red-status')!.textContent).toMatch(/^Sent to the AI service: Send <AMT_1>/);
+    red.querySelector<HTMLElement>('[data-reset]')!.click();
+    expect(msg()).toMatch(/Send 25 USDCx to Maria at mm1ap8/);
+  });
+
+  it('flips one address character and keeps the address plain text', () => {
+    const addr = document.querySelector('[data-address]')!;
+    const plain = addr.querySelector('.addr-sample')!.textContent;
+    const flip = addr.querySelector<HTMLElement>('[data-flip]')!;
+    flip.click();
+    expect(addr.querySelector('.addr-body .fl')).not.toBeNull();
+    expect(addr.querySelector('[data-status]')!.textContent).toMatch(/does not match/);
+    expect(addr.querySelector('.addr-sample')!.textContent).toHaveLength(plain!.length);
+    flip.click();
+    expect(addr.querySelector('.addr-sample')!.textContent).toBe(plain);
+    expect(addr.querySelector('[data-status]')!.textContent).toBe('Checksum matches');
+  });
 });
