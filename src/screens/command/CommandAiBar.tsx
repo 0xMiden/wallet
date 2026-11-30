@@ -42,11 +42,8 @@ import { PerformanceAnswer, performanceSummary, performanceTitle } from './Comma
 import { COMMAND_DESTINATIONS } from './CommandDock';
 import { useCommandPrivacy } from './useCommandPrivacy';
 
-type BarTurn = {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-};
+// A performance turn renders from its result, so its figures follow the current hide-balances setting.
+type BarTurn = { id: string; role: 'user' | 'assistant' } & ({ text: string } | { performance: PerformanceResult });
 
 type AiBarState =
   | { kind: 'idle' }
@@ -408,8 +405,7 @@ export function CommandAiBar({
           if (controller.signal.aborted) return;
           planCtx?.dismissPlan();
           setHelpAnswer(null);
-          const summary = performanceSummary(result, t, hidden === true);
-          setTurns(prev => [...prev.slice(-7), { id: `p-${Date.now()}`, role: 'assistant', text: summary }]);
+          setTurns(prev => [...prev.slice(-7), { id: `p-${Date.now()}`, role: 'assistant', performance: result }]);
           setState({ kind: 'performance_result', result, redactedKinds });
           setInput('');
           return;
@@ -509,7 +505,7 @@ export function CommandAiBar({
                     : 'self-start rounded-xl border border-hairline bg-page px-3.5 py-2 text-muted'
                 }
               >
-                {turn.text}
+                {'performance' in turn ? performanceSummary(turn.performance, t, hidden === true) : turn.text}
               </div>
             ))}
           </div>
