@@ -212,6 +212,35 @@ describe('command-ai standalone Worker', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('takes a performance period the message states over the one the model picked', async () => {
+    const reply = (window: string) => ({
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window
+      }
+    });
+    const { env } = makeEnv();
+    for (const [text, picked, stated] of [
+      ['how did my <TOKEN_1> do this week', 'last_30d', 'this_week'],
+      ['has my portfolio grown since I started', 'last_30d', 'all_time'],
+      ['how much have I made in total', 'last_30d', 'all_time'],
+      ['compare my portfolio now vs a month ago', 'prev_month', 'last_30d'],
+      ['what did I earn from price moves last month', 'last_30d', 'prev_month'],
+      ['how is my portfolio doing', 'last_30d', 'last_30d']
+    ]) {
+      const service = createService({ fetchImpl: groqOkFetch(reply(picked)) });
+      const res = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: text, helpContext: null, answers: ['performance'] }
+      });
+      await expect(res.json()).resolves.toEqual({ output: reply(stated) });
+    }
+  });
+
   it('accepts a successful first-turn null help request without a draft', async () => {
     const output = { result: { op: 'help', cards: ['miden_what'] } };
     const fetchMock = groqOkFetch(output);
