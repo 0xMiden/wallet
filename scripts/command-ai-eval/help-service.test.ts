@@ -748,17 +748,22 @@ describe('card selector', () => {
 
   const validQuote = (id: string) => data.cards.find(c => c.id === id)?.answer.slice(0, 40) ?? '';
 
-  function defaultChecked(selected: Response | unknown) {
-    if (selected instanceof Response || typeof selected !== 'object' || selected === null) {
-      return { answers: true, quote: 'valid answer quote' };
-    }
-    const cards = (selected as { cards?: unknown }).cards;
-    const first = Array.isArray(cards) && typeof cards[0] === 'string' ? cards[0] : undefined;
-    const quote = first ? validQuote(first) : '';
+  function defaultChecked(routed: unknown, selected: Response | unknown) {
+    const pickedIds = (obj: unknown) => {
+      if (obj instanceof Response || typeof obj !== 'object' || obj === null) return [] as string[];
+      const inner = 'result' in obj ? (obj as { result?: { cards?: unknown } }).result : obj;
+      const cards = (inner as { cards?: unknown } | undefined)?.cards;
+      return Array.isArray(cards) ? cards.filter((id): id is string => typeof id === 'string') : [];
+    };
+    const quote = [...pickedIds(selected), ...pickedIds(routed)].map(validQuote).find(Boolean) ?? '';
     return quote ? { answers: true, quote } : { answers: false, quote: '' };
   }
 
-  function setupPair(routed: unknown, selected: Response | unknown, checked: Response | unknown = defaultChecked(selected)) {
+  function setupPair(
+    routed: unknown,
+    selected: Response | unknown,
+    checked: Response | unknown = defaultChecked(routed, selected)
+  ) {
     const fetchMock = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(reply(routed))
@@ -828,6 +833,18 @@ describe('card selector', () => {
     const { body: reply } = await compile(run.service, { redactedText: 'what is usdcx', helpContext: null });
     expect(reply).toEqual({ output: explainReply(card('usdcx')) });
     expect(run.traces[0]).toMatchObject({ served: 'usdcx', selector: 'failed' });
+  });
+
+  it('checks and refuses a router fallback card when the selector returns no valid card', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_what'] } },
+      { kind: 'card', cards: [] },
+      { answers: false, quote: '' }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'is guardian audited', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', selector: 'failed', checked: 'refused' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('makes one call for a plain command, a typed reply, a take-back, or a request without help', async () => {

@@ -867,7 +867,7 @@ async function handleCompile(
     const served = help.selected[0];
     // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
     // so a refused urgent card still gives a safe next step.
-    if (selector === 'card' && served && help.trace.path === 'card') {
+    if ((selector === 'card' || selector === 'failed') && served && help.trace.path === 'card') {
       const verdicts = await Promise.all(
         help.selected.map(async candidate => {
           const verdict = await askModel({
