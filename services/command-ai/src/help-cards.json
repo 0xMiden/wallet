@@ -2526,7 +2526,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting or longer words",
+      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2724,7 +2724,7 @@
       "limit": ["r.ul.notbackup"],
       "required": ["r.ul.notbackup"],
       "forbid": [],
-      "answer": "The extension unlocks with a password and can add Passkey unlock in Security in Settings; phones unlock with a passcode, Face ID or fingerprint set at onboarding (your passcode works if biometrics fail; Android face unlock may need fingerprint or passcode). On phones, set Auto-lock (1, 5, 10 or 30 min) under General in Settings. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. For a forgotten password or passcode, ask here first. Unlocking is not a backup and cannot restore your account on another device."
+      "answer": "The extension unlocks with a password or Passkey (device biometrics or PIN, set under Security in Settings). Phones unlock with passcode, Face ID or fingerprint; if fingerprint or Face ID fails, use your passcode (Android face unlock may need fingerprint or passcode). Set phone Auto-lock (1, 5, 10 or 30 min) under General in Settings. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. Forgot password or passcode? Ask here first. Unlocking is not a backup and cannot restore your account on another device."
     },
     {
       "id": "stay_safe",
@@ -2830,7 +2830,7 @@
     {
       "id": "send_receive",
       "pick": "how to send or receive money, QR",
-      "use": "how to send, receive or get paid; my address or QR. Not: sending to an exchange like Binance: send_addresses. Not: names like alice.miden, payment links, memos, contacts. Not: the assistant acting for me: assistant_sees",
+      "use": "how to send, receive or get paid; my address or QR. Not: sending to an exchange like Binance: send_addresses. Not: names like alice.miden, payment links, memos, contacts. Not: the assistant acting for me: assistant_sees. Not: Bitcoin, BTC or unsupported chains: bridge_routes_limits",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2995,7 +2995,7 @@
     {
       "id": "cancel_take_back",
       "pick": "cancel, take back or expire a payment",
-      "use": "take back a payment already sent; money back from someone; its expiry or the \"Never\" option. Not: pressing cancel on a send in progress: send_stuck_failed",
+      "use": "take back a payment already sent; money back from someone; its expiry or what happens with the \"Never\" expiry option. Not: pressing cancel on a send in progress: send_stuck_failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3162,7 +3162,7 @@
       "limit": [],
       "required": ["p.publicsend", "p.public", "p.validators", "p.services"],
       "forbid": [],
-      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
+      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details. With a private account, the recipient does not see your total balance."
     },
     {
       "id": "validators",
@@ -3275,7 +3275,7 @@
       "limit": ["x.rt.limit"],
       "required": ["x.rt.limit"],
       "forbid": [],
-      "answer": "The bridge and send screens show which routes, networks and coins are active. Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood. Slow (about 30 min, Ethereum only) has no bridge fee aside from Ethereum gas, and withdrawals may show \"Claim Asset\" in Activity requiring a destination wallet fee. Circle bridges USDC/USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit, 5 USDCx min withdrawal). Times are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
+      "answer": "The bridge and send screens show active routes, networks and coins. Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood. Slow (about 30 min, Ethereum only) adds only Ethereum gas and may show \"Claim Asset\" in Activity needing destination gas. Circle bridges USDC/USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit, 5 USDCx min withdrawal). Bitcoin is not supported. Times are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
     },
     {
       "id": "connect_outside_wallet",

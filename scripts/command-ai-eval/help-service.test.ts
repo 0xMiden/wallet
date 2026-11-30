@@ -1233,6 +1233,7 @@ describe('card selector', () => {
 
   it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
     expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
+    expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(true);
   });
 
   it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
