@@ -413,7 +413,9 @@ describe('knowledge base motion, drawings and header', () => {
     expect(hero.replace(supports, '')).not.toContain('transform: none');
     const reduce = blockAt(css, css.indexOf('@media (prefers-reduced-motion: reduce)'));
     const rules = [...reduce.slice(reduce.indexOf('{') + 1).matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    const stillFlat = rules.filter(([, sel, body]) => body.includes('transform: none') && /\.packet\b/.test(sel));
+    const stillFlat = rules.filter(
+      ([, sel = '', body = '']) => body.includes('transform: none') && /\.packet\b/.test(sel)
+    );
     expect(stillFlat).toEqual([]);
   });
 
