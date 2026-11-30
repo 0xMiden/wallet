@@ -895,6 +895,7 @@ describe('TabLayout mobile navbar presentation', () => {
   it('expands on a tab tap and resets its baseline when the route changes', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/history';
+    mockLocation.search = '?filter=all';
     const { rerender } = renderLayout(<div data-testid="activity-content" />);
     const activity = screen.getByTestId('activity-content');
     scrollTo(activity, 0, 80);

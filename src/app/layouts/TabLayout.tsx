@@ -97,9 +97,6 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
   );
 };
 
-/** The Activity location that names the All filter (see `AllHistory`). */
-const ACTIVITY_ALL_SEARCH = '?filter=all';
-
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
   if (segment === 'browser') return 'explore';
@@ -330,12 +327,13 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     }
     // A re-tap on Activity while it is on screen returns its filter to All. The page reads its
     // filter from the location, so naming All there resets it; replaced, so Back is unchanged.
-    if (id === 'activity' && to === pathname && search !== ACTIVITY_ALL_SEARCH) {
+    if (id === 'activity' && to === pathname && new URLSearchParams(search).get('filter') !== 'all') {
       hapticSelection();
-      navigate(
-        ({ pathname: path, hash, state }) => ({ pathname: path, search: ACTIVITY_ALL_SEARCH, hash, state }),
-        HistoryAction.Replace
-      );
+      navigate(({ pathname: path, search: currentSearch, hash, state }) => {
+        const params = new URLSearchParams(currentSearch);
+        params.set('filter', 'all');
+        return { pathname: path, search: `?${params}`, hash, state };
+      }, HistoryAction.Replace);
     }
   };
 
