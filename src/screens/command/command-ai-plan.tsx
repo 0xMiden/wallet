@@ -313,8 +313,10 @@ export function CommandAiPlanProvider({
   );
 
   const reopenActiveStep = useCallback(() => {
-    if (plan?.status === 'executing' && plan.handoff) commitHandoff(plan.handoff);
-  }, [plan, commitHandoff]);
+    // Navigate only; never rewrite the draft, so a user's edit or a form cleared by a submission
+    // survives instead of being replaced by the plan's original prefilled values.
+    if (plan?.status === 'executing' && plan.handoff) navigate(plan.handoff.path);
+  }, [plan]);
 
   const stopPlan = useCallback(() => {
     setPlanState(null);
@@ -445,7 +447,7 @@ function ActivePlanBanner({
                 <span>{labels.summary}</span>
               </>
             );
-            return step.status === 'active' && plan.status === 'executing' && plan.handoff ? (
+            return step.status === 'active' && plan.status === 'executing' && plan.handoff && !isOperationView ? (
               <button
                 key={step.index}
                 type="button"
