@@ -2626,7 +2626,7 @@
       "limit": [],
       "required": ["r.fp.stop", "r.fp.flow", "r.fp.check", "r.fp.nowords", "r.fp.imported", "r.rm.partial"],
       "forbid": ["\\bwallet file (is enough|will restore|always restores)\\b"],
-      "answer": "Do not sign out, reset or uninstall yet. Nobody, including support, can reset your Bread password or passcode. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your recovery phrase, private keys, password or passcode into this chat."
+      "answer": "Do not sign out, reset or uninstall yet. Wrong tries only add a wait and do not delete your wallet. Nobody can reset your password or passcode. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your phrase, keys or password here."
     },
     {
       "id": "reset_reinstall",
@@ -2724,7 +2724,7 @@
       "limit": ["r.ul.notbackup"],
       "required": ["r.ul.notbackup"],
       "forbid": [],
-      "answer": "The browser extension unlocks with a password; phones use a passcode, face or fingerprint. With face or fingerprint unlock, your phone's passcode may also work. On some computers the extension also offers passkey unlock, and your password still works. Phones lock after Bread has been in the background for a time you can set. The extension may stay unlocked while it is open, so lock your computer when you step away. If you forgot your password or passcode, do not sign out or reset yet; ask me about it. Unlocking is not a backup and cannot restore your account on another device."
+      "answer": "The extension unlocks with a password and can add Passkey unlock in Settings > Security; phones unlock with a passcode, Face ID or fingerprint set at onboarding (your passcode works if biometrics fail; Android face unlock may need fingerprint or passcode). On phones, set Auto-lock (1, 5, 10 or 30 min) under Settings > General. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. For a forgotten password or passcode, ask here first. Unlocking is not a backup and cannot restore your account on another device."
     },
     {
       "id": "stay_safe",
@@ -2840,7 +2840,7 @@
       "limit": ["pay.samenet", "pay.testfunds"],
       "required": ["pay.samenet", "pay.testfunds"],
       "forbid": [],
-      "answer": "To send, use Send, enter the recipient's address and check the review screen before you confirm. To get paid, open Receive and share your address or QR code. A normal send starts as Private, which does not make you anonymous, and you can choose Public instead. Sending a note and accepting it are two separate transactions. For a Miden payment, both sides must use the same Miden network. Real money sent to a test network address cannot be recovered."
+      "answer": "To send, open Send, paste or (on mobile) scan the recipient's QR code, and check the review screen before confirming. To get paid, open Receive and share your address or QR code. A normal send starts as Private, which does not make you anonymous, and you can choose Public instead. Sending a note and accepting it are two separate transactions. For a Miden payment, both sides must use the same Miden network. Real money sent to a test network address cannot be recovered."
     },
     {
       "id": "send_addresses",
@@ -2870,7 +2870,7 @@
       "limit": ["n.accept"],
       "required": ["n.accept"],
       "forbid": [],
-      "answer": "On Miden, money moves in a note: a package that holds it, with rules for who can claim it. Sending a note and accepting it are two separate transactions. The recipient takes the money in by accepting the note. This lets sending and accepting happen at different times. Money sent to you is not added to your balance until it is accepted."
+      "answer": "On Miden, money moves in a note: a package with rules for who can claim it. Sending a note and accepting it are two separate transactions, so they happen at different times. A private note's amount stays off the public chain and only the recipient (plus validators, Guardian, prover or delivery) can read it. A public note shows its token, amount, sender and recipient account to anyone. Money sent to you is not added to your balance until it is accepted."
     },
     {
       "id": "accept_why",
@@ -3005,7 +3005,7 @@
       "limit": ["pay.nocancel", "pay.race"],
       "required": ["pay.nocancel", "pay.race"],
       "forbid": [],
-      "answer": "Check the payment in Activity first. Bread sets an expiry on a normal Miden send unless you choose \"Never\", and the expiry time is only an estimate. After expiry, you may be able to take back a payment that has not been accepted; it appears as a transfer for you to accept. If you chose \"Never\", only the recipient can take the payment. Taking it back costs a network fee. Bridges and swaps follow their own rules. You cannot call back a sent payment right away, and the Cancel button does not guarantee a stop. The recipient can still accept until your take-back goes through, even after expiry."
+      "answer": "Check the payment in Activity first. Once sent, you cannot cancel a payment immediately; you can only take back an unclaimed normal Miden send after its expiry (or never, if you chose \"Never\"), which creates a note for you to accept and costs a fee. Accepted payments and bridges or swaps cannot be cancelled here, though bridges and swaps follow their own rules. You cannot call back a sent payment right away, and the Cancel button does not guarantee a stop. The recipient can still accept until your take-back goes through, even after expiry."
     },
     {
       "id": "wrong_address",
@@ -3260,7 +3260,7 @@
       "limit": ["x.out.less", "x.br.check", "x.out.noback"],
       "required": ["x.out.less", "x.br.check", "x.out.noback"],
       "forbid": [],
-      "answer": "To send money to another network, use a recipient address on that network. Arrival time varies by route and network, and delays can happen. If slow, check Activity; do not resend while unsure, or you could pay twice. Some Slow withdrawals show \"Claim Asset\" in Activity, which uses the receiving wallet and may cost a fee there. Anyone may see the destination address and amount. Less can arrive than you send, because of a route fee that may not be known exactly in advance. Check the network, address, fees and amount to receive before you approve. Once sent, you may not be able to get it back."
+      "answer": "Send to an address on that network. Timing varies; if slow, check Activity and do not resend while unsure, or you could pay twice. Slow withdrawals can show \"Claim Asset\" in Activity, using the receiving wallet and gas there. Circle withdrawals require 5+ USDCx and cannot be taken back once sent. Anyone may see the destination address and amount. Less can arrive than you send, because of a route fee that may not be known exactly in advance. Check the network, address, fees and amount to receive before you approve. Once sent, you may not be able to get it back."
     },
     {
       "id": "bridge_routes_limits",
@@ -3275,7 +3275,7 @@
       "limit": ["x.rt.limit"],
       "required": ["x.rt.limit"],
       "forbid": [],
-      "answer": "The bridge and send screens show which routes, networks and coins you can use right now. Routes such as Fast and Slow differ in speed, in fees and in which coins they carry. Times shown are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
+      "answer": "The bridge and send screens show which routes, networks and coins are active. Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood. Slow (about 30 min, Ethereum only) has no bridge fee aside from Ethereum gas, and withdrawals may show \"Claim Asset\" in Activity requiring a destination wallet fee. Circle bridges USDC/USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit, 5 USDCx min withdrawal). Times are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
     },
     {
       "id": "connect_outside_wallet",
@@ -3335,7 +3335,7 @@
       "limit": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "required": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "forbid": [],
-      "answer": "To swap, pick both coins and an amount, then check the review screen. A swap trades one coin on Miden for another through an outside trading service, not Bread. Its fee is in the rate, and a Miden network fee in USDCx is extra. Slippage is how much worse than the current rate you accept: with less, the order may not fill; with more, you can get a worse price. If you set the exact amount to receive, slippage changes what you pay. An order can fill fully, partly or not at all. The swap order is public on Miden. Bridges and swaps disclose details to the services and networks involved."
+      "answer": "Pick both coins and an amount in Swap, then check the review quote. An outside service executes swaps, not Bread; quotes depend on liquidity and aren't guaranteed. Its fee is in the rate, plus a Miden USDCx fee. Slippage caps how much worse a rate you accept: lower may not fill, higher costs more. With exact receive, slippage changes what you pay. Once filled, switching back needs a new swap. An order can fill fully, partly or not at all. The swap order is public on Miden. Bridges and swaps disclose details to the services and networks involved."
     },
     {
       "id": "swap_not_filled",
@@ -3429,7 +3429,7 @@
       "limit": ["p.public", "m.addrnet"],
       "required": ["p.public", "m.addrnet"],
       "forbid": [],
-      "answer": "A Miden account is a small program that holds assets and has rules, such as who must approve a payment. An account ID is the unique code that identifies your account. A Miden address points to your account, so people can send to you. A Mainnet address starts with mm1 and a Testnet address starts with mtst1. An address has a built-in check that helps catch typing mistakes, but it cannot show that it belongs to the right person. Your account ID, a note's sender and the fact that a transaction happened are public. Check that an address is for the network you are using before you send."
+      "answer": "A Miden account holds assets and has rules, like who must approve payments. Your account ID uniquely identifies it, and your address (mm1... Mainnet, mtst1... Testnet) points to it. Open Receive or copy from the top of Home to see your address and account ID. An address has a built-in checksum for typos, but cannot prove who owns it. Your account ID, a note's sender and the fact that a transaction happened are public. Check that an address is for the network you are using before you send."
     },
     {
       "id": "public_private_accounts",
@@ -3474,7 +3474,7 @@
       "limit": ["m.partner", "m.testlost", "m.switch"],
       "required": ["m.partner", "m.testlost", "m.switch"],
       "forbid": [],
-      "answer": "Mainnet is the live network, where assets are real. Testnet is for practice with test tokens that have no money value. A test network can be reset, which clears balances and history. Test balances never carry over to Mainnet. Bread may ask for a Mainnet access code for a new wallet, so follow what the app shows. Mainnet is currently an early, closed partner network run by a single network operator. Anything sent from a real network to a test address is lost. Switching a test wallet to Mainnet clears this wallet, its balances and history from the device, so save your recovery details first."
+      "answer": "Mainnet is the live network with real assets. Testnet uses practice tokens with no value, can reset and clear balances, and never carries balances to Mainnet. Check Receive for your address: Mainnet starts with mm1, Testnet with mtst1. Mainnet may need an invite code. Mainnet is currently an early, closed partner network run by a single network operator. Anything sent from a real network to a test address is lost. Switching a test wallet to Mainnet clears this wallet, its balances and history from the device, so save your recovery details first."
     },
     {
       "id": "bread_overview",
@@ -3504,7 +3504,7 @@
       "limit": ["app.as.miss", "s.nochat"],
       "required": ["app.as.miss", "s.nochat"],
       "forbid": [],
-      "answer": "The Bread assistant answers questions and prepares actions, like a send, for you to review. In help answers, the assistant cannot see your account or check a payment. Balance and history answers are worked out on your device. Your messages go to Bread's AI service and the AI provider behind it. Some context can go too, like the last help topic or an unfinished action. Bread first tries to hide addresses, contact names, amounts and some token names. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
+      "answer": "The Bread assistant prepares actions for your review, but never sends, swaps or signs anything without your confirmation. In help mode, it cannot see your account or payments; balance and history math stays on your device. Chat text (with limited context) goes to Bread's AI service and its AI provider. Bread first tries to hide addresses, contacts, amounts and some tokens. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
     },
     {
       "id": "assistant_what",
