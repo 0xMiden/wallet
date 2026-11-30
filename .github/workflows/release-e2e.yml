@@ -24,7 +24,12 @@ name: Release E2E
 # (05:00 and 03:17 UTC) are main's nightly run; a dispatch or a release runs all
 # eighteen. next's suite has its own nightly, next-e2e-devnet.yml.
 #
-# This job only dispatches: a dispatch that fails fails it, naming the suite and
+# nightly-e2e (#2469), the full unit suite, coverage, mock-e2e and Local E2E, is the
+# one suite the release waits for: its own job dispatches it on the ref, follows
+# that run to its end and fails unless it succeeded. Its own cron (02:00 UTC) is
+# main's nightly run, so the nightly leaves it out too.
+#
+# The dispatch job only dispatches: a dispatch that fails fails it, naming the suite and
 # the ref. Each suite's own run, on its own workflow page, is the test result and
 # records the commit it tested. workflow_dispatch takes a branch or a tag, never
 # a commit, so the summary names a tested commit only for a tag; for a branch it
@@ -130,3 +135,64 @@ jobs:
             exit 1
           fi
           echo "Dispatched the release E2E suites on ${REF} (${sha})."
+
+  nightly-e2e:
+    name: Run and gate on nightly-e2e
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && github.event.release.prerelease == false)
+    runs-on: ubuntu-latest
+    # A dispatched Local E2E may take 270 minutes, and the run can queue behind a running nightly.
+    timeout-minutes: 360
+    steps:
+      - name: Dispatch nightly-e2e and wait for its result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}
+          # nightly-e2e names its run after this, which is how this job finds the run it started.
+          REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### nightly-e2e on \`${REF}\`"
+            echo
+            echo '| Suite | Result |'
+            echo '| --- | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if ! gh workflow run nightly-e2e.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f request="$REQUEST"; then
+            echo "::error title=Release E2E::could not dispatch nightly-e2e.yml on ${REF}"
+            echo "| nightly-e2e.yml | **not dispatched** |" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          export TITLE="nightly-e2e ${REQUEST}"
+          id=''
+          for _ in $(seq 1 30); do
+            sleep 10
+            id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly-e2e.yml --event workflow_dispatch --limit 50 \
+              --json databaseId,displayTitle --jq '[.[] | select(.displayTitle == env.TITLE)][0].databaseId // empty') || id=''
+            [ -z "$id" ] || break
+          done
+          if [ -z "$id" ]; then
+            echo "::error title=Release E2E::found no nightly-e2e run named '${TITLE}' on ${REF}"
+            echo "| nightly-e2e.yml | **run not found** |" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${id}"
+          echo "Following ${url}"
+
+          # An API error is retried on the next poll; the job's timeout bounds the wait.
+          state=''
+          while :; do
+            sleep 60
+            state=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + " " + .conclusion') || continue
+            [ "${state%% *}" != completed ] || break
+          done
+          conclusion=${state#* }
+          if [ "$conclusion" != success ]; then
+            # A newer queued nightly-e2e cancels a waiting one (shared concurrency group); that is no test failure.
+            hint=''
+            [ "$conclusion" != cancelled ] || hint=' (cancelled while queued or by hand; dispatch Release E2E again)'
+            echo "::error title=Release E2E::nightly-e2e ${conclusion} on ${REF}${hint}: ${url}"
+            echo "| [nightly-e2e.yml](${url}) | **${conclusion}** |" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "| [nightly-e2e.yml](${url}) | success |" >> "$GITHUB_STEP_SUMMARY"
