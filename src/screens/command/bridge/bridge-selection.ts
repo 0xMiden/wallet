@@ -115,3 +115,14 @@ export function routeCardFacts(
   const spread = new BigNumber(sourceTotal).minus(received);
   return spread.gte(0) ? { ...facts, fee: spread.toFixed() } : facts;
 }
+
+/** The sheet's fee row and each route card denominate and label a fee the same way. */
+export function routeFeeDisplay(route: BridgeRoute): {
+  labelKey: 'usdcxCircleFee' | 'commandBridgeFee';
+  symbol: string;
+} {
+  return {
+    labelKey: route.provider === 'xreserve' && route.mode === 'send' ? 'usdcxCircleFee' : 'commandBridgeFee',
+    symbol: route.mode === 'send' ? route.destination.symbol : route.source.symbol
+  };
+}

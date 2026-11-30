@@ -32,6 +32,7 @@ import {
   networkChoices,
   pairRoutes,
   routeCardFacts,
+  routeFeeDisplay,
   routeForNetwork,
   tokenChoices,
   type BridgeSide
@@ -86,6 +87,7 @@ export function CommandBridge(): React.ReactElement {
   );
   const quote = bridge.review?.quote ?? bridge.quote;
   const amounts = route && quote ? quoteAmounts(route, quote) : undefined;
+  const feeDisplay = route && routeFeeDisplay(route);
   const locked = bridge.isSubmitting || Boolean(bridge.operationId);
   const { row, loaded, readFailed } = useTransactionRow(bridge.operationId ?? '');
   const stoppedBeforeSource =
@@ -149,16 +151,9 @@ export function CommandBridge(): React.ReactElement {
           )}
         </DetailRow>
       )}
-      {amounts?.fee !== undefined && (
-        <DetailRow
-          label={t(route.provider === 'xreserve' && route.mode === 'send' ? 'usdcxCircleFee' : 'commandBridgeFee')}
-          sub={route.provider === 'xreserve' && route.mode === 'send' ? t('usdcxPayoutFeeVaries') : undefined}
-        >
-          <TokenAmount
-            amount={amounts.fee}
-            symbol={route.mode === 'send' ? route.destination.symbol : route.source.symbol}
-            formatting="exact"
-          />
+      {amounts?.fee !== undefined && feeDisplay && (
+        <DetailRow label={t(feeDisplay.labelKey)} sub={isCircleSend ? t('usdcxPayoutFeeVaries') : undefined}>
+          <TokenAmount amount={amounts.fee} symbol={feeDisplay.symbol} formatting="exact" />
         </DetailRow>
       )}
     </DetailCard>
@@ -316,6 +311,7 @@ export function CommandBridge(): React.ReactElement {
                   aria-label={t('route')}
                   items={pair.map(item => {
                     const facts = routeCardFacts(item, route, quote);
+                    const fee = routeFeeDisplay(item);
                     const parts = [
                       facts.typicalMinutes &&
                         t('commandBridgeRouteTypicalTime', {
@@ -325,8 +321,8 @@ export function CommandBridge(): React.ReactElement {
                       facts.fee === 'none' && t('commandBridgeRouteNoFee'),
                       facts.fee !== undefined && facts.fee !== 'none' && (
                         <span key="fee">
-                          {t('commandBridgeFee')}{' '}
-                          <TokenAmount amount={facts.fee} symbol={item.source.symbol} rounding="up" />
+                          {t(fee.labelKey)}{' '}
+                          <TokenAmount amount={facts.fee} symbol={fee.symbol} rounding="up" />
                         </span>
                       )
                     ].filter(Boolean);
