@@ -84,6 +84,14 @@ describe('Popover placement in Command (#2439)', () => {
     expect(panelTop() + panelMaxHeight()).toBe(400 - 16);
   });
 
+  it('opens above when neither side fits a usable list but above has more room', async () => {
+    // 400 - 16 - 8 - 244 = 132px below, 200 - 8 - 16 = 176px above.
+    setViewportHeight(400);
+    render(<Harness anchorTop={200} />);
+    await waitFor(() => expect(panelMaxHeight()).toBe(176));
+    expect(panelTop()).toBe(16);
+  });
+
   it('leaves menus outside Command below their control', async () => {
     render(<Harness anchorTop={760} command={false} />);
     await waitFor(() => expect(panelMaxHeight()).toBe(72));
