@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { flushSync } from 'react-dom';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
@@ -140,14 +140,17 @@ describe('Drawer', () => {
       expect(held).not.toHaveBeenCalled();
     });
 
-    it('keeps an outer dropdown open while a press lands in one opened from inside it', () => {
+    it('keeps an outer dropdown open when Escape closes one opened from inside it', async () => {
       const outer = jest.fn();
       const Inner: React.FC = () => {
         const innerRef = React.useRef<HTMLButtonElement>(null);
+        const [open, setOpen] = React.useState(false);
         return (
           <>
-            <button ref={innerRef}>Inner anchor</button>
-            <Drawer open anchorRef={innerRef}>
+            <button ref={innerRef} onClick={() => setOpen(true)}>
+              Inner anchor
+            </button>
+            <Drawer open={open} onOpenChange={setOpen} anchorRef={innerRef}>
               <DrawerContent>
                 <DrawerTitle>Inner menu</DrawerTitle>
                 <button>Base</button>
@@ -161,9 +164,9 @@ describe('Drawer', () => {
           <Inner />
         </Anchored>
       );
-      fireEvent.pointerDown(screen.getByText('Base'));
-      fireEvent.mouseDown(screen.getByText('Base'));
-      fireEvent.click(screen.getByText('Base'));
+      fireEvent.click(screen.getByText('Inner anchor'));
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Inner menu' }), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Inner menu' })).toBeNull());
       expect(outer).not.toHaveBeenCalled();
     });
 

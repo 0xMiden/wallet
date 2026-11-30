@@ -64,7 +64,7 @@ const ANCHOR_GAP = 8;
  * the 16px page margin and, if it would run off the bottom, scrolls rather than flipping above a
  * control that is usually already at the top of the screen.
  */
-/** A popover opened from inside another joins its tree, so a press in the inner one is not outside the outer. */
+/** A popover opened from inside another joins its tree, so Escape in the inner one closes only the inner. */
 export const Popover: React.FC<PopoverProps> = props =>
   useFloatingParentNodeId() === null ? (
     <FloatingTree>
