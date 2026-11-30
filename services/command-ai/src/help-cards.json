@@ -2807,7 +2807,7 @@
     {
       "id": "unexpected_tokens",
       "pick": "surprise token, airdrop or odd offer",
-      "use": "a surprise token, airdrop or offer appeared; should I claim it. Not: getting free tokens",
+      "use": "a surprise token, airdrop or offer appeared; should I claim it. Not: how to get or claim free tokens",
       "topic": "Safety",
       "kind": "problem",
       "mode": "checked",

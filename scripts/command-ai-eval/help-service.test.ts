@@ -1262,6 +1262,11 @@ describe('card selector', () => {
     expect(needsSelection('set_intent', 'my password is not working')).toBe(true);
   });
 
+  it('routes shorthand "r ..." questions to help selection without affecting commands', () => {
+    expect(needsSelection('set_intent', 'r my msgs to u private')).toBe(true);
+    expect(needsSelection('set_intent', 'send <AMT_1> USDC to <CONTACT_1>')).toBe(false);
+  });
+
   it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['assistant_limits'] } },
