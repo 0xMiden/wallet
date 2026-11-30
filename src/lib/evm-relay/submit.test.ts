@@ -18,7 +18,8 @@ import {
   RelayRevertedError,
   RelayStillPendingError,
   RelayUnavailableError,
-  RelayUnknownOutcomeError
+  RelayUnknownOutcomeError,
+  relayErrorAction
 } from './errors';
 import type { RelayReviewedFee } from './guards';
 import {
@@ -430,11 +431,14 @@ describe('the answers it does not trust', () => {
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('refuses a read of another job while it waits', async () => {
+  it('refuses a read of another job while it waits, and keeps its own job unknown', async () => {
     const h = harness();
     h.posts = ['pending'];
     h.jobs = [{ id: OTHER_JOB, state: 'succeeded', txHash: hashOf('f1') }];
-    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayMismatchError);
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h) });
+    expect(error instanceof Error ? error.cause : undefined).toBeInstanceOf(RelayMismatchError);
   });
 
   it('refuses a batch signature over another digest and posts nothing', async () => {
@@ -557,11 +561,14 @@ describe('the final states', () => {
     expect(h.sleeps).toEqual([RELAY_POLL_MS, RELAY_POLL_MS, 20_000, RELAY_POLL_MS]);
   });
 
-  it('ends the wait on a read failure that is not passing', async () => {
+  it('ends the wait on a read failure that is not passing, with the job still unknown', async () => {
     const h = harness();
     h.posts = ['pending'];
-    h.jobs = [new RelayApiError('bad_signature', 400, 'no')];
-    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ code: 'bad_signature' });
+    const refused = new RelayApiError('bad_signature', 400, 'no');
+    h.jobs = [refused];
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h), cause: refused });
   });
 
   it('gives the job back as not known when the relay forgets it during the wait', async () => {
@@ -762,12 +769,16 @@ describe('retries', () => {
     expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
   });
 
-  it('passes on a failure of the wait for the open job', async () => {
+  it.each<[string, RelayApiError]>([
+    ['a refusal code', new RelayApiError('bad_signature', 400, 'no')],
+    ['stale_request', new RelayApiError('stale_request', 409, 'stale')]
+  ])('passes on busy and signs no new batch when a read of the open job fails with %s', async (_name, answer) => {
     const h = harness();
     h.posts = [busy];
-    h.jobs = [new RelayApiError('bad_signature', 400, 'no')];
-    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ code: 'bad_signature' });
+    h.jobs = [answer];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(busy);
     expect(h.submissions).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(1);
   });
 
   it('gives up on a second busy', async () => {
@@ -791,7 +802,11 @@ describe('retries', () => {
     const h = harness();
     h.posts = ['pending'];
     h.jobs = [stale];
-    expect(await failure(h.submitter.submit([CALL]))).toBe(stale);
+    const error = await failure(h.submitter.submit([CALL]));
+    // The job is stored, so its outcome is not known: the caller must resume it, never start a new review.
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h), cause: stale });
+    expect(relayErrorAction(error)).toBe('wait');
     expect(h.signRequests).toHaveLength(1);
   });
 });
@@ -831,6 +846,15 @@ describe('resume', () => {
     const h = harness();
     h.jobs = ['pending'];
     expect(await failure(h.submitter.resume(JOB))).toMatchObject({ name: 'RelayStillPendingError', job: JOB });
+  });
+
+  it('keeps a found job unknown when a later read answers a refusal code', async () => {
+    const h = harness();
+    const stale = new RelayApiError('stale_request', 409, 'stale');
+    h.jobs = ['pending', stale];
+    const error = await failure(h.submitter.resume(JOB));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: JOB, cause: stale });
   });
 
   it.each([

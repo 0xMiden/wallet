@@ -62,8 +62,8 @@ and posts. A retry happens only after a POST that the relay refused (the job was
 - `simulation_failed`: sign again only when a fresh account read shows another `sequence` than the signed one
   (another batch of the address landed). Else, or when the read fails, the error goes to the caller.
 - These two share one limit: at most 2 retries for one submit.
-- `busy`: wait once for the open job that the error names to be final or gone, then start again. When that job is
-  still pending after 10 minutes, the `busy` error goes to the caller.
+- `busy`: wait once for the open job that the error names to be final or gone (`not_found`), then start again. When
+  that job is still pending after 10 minutes, or a read of it fails otherwise, the `busy` error goes to the caller.
 
 Every other refusal goes to the caller as it is.
 
@@ -101,7 +101,7 @@ follows the job to its final state as usual. `not_found` or another failed read:
 | `reverted` | `RelayRevertedError` (`id`, `txHash`) |
 | `expired` | `RelayExpiredError` (`id`, `txHash` = the relayer's cancel transaction). The batch never executes |
 | `pending` after 10 minutes | `RelayStillPendingError` (`job`, `txHash`). Not a failure of the job: call `resume(job)` later |
-| The relay no longer knows a job that it answered before | `RelayUnknownOutcomeError` (`job`) |
+| The relay no longer knows a job that it answered before, or a read fails other than in passing | `RelayUnknownOutcomeError` (`job`, `cause` = the read's error) |
 
 ### `resume(job)`
 
