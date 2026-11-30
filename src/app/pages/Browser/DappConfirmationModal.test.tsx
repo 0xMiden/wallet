@@ -17,7 +17,9 @@ import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { DELEGATE_PROOF_STORAGE_KEY } from 'lib/settings/constants';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { WalletType } from 'screens/onboarding/types';
 import { truncateAddress } from 'utils/string';
 
 import { DappConfirmationModal } from './DappConfirmationModal';
@@ -61,7 +63,8 @@ jest.mock('lib/animation', () => ({
 
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
-  hapticMedium: jest.fn()
+  hapticMedium: jest.fn(),
+  hapticSelection: jest.fn()
 }));
 
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
@@ -889,6 +892,60 @@ describe('DappConfirmationModal origin', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('https://evil.io');
     expect(screen.getByRole('dialog')).toHaveAccessibleName(/evil\.io/);
     expect(screen.getByRole('dialog')).not.toHaveAccessibleName(/example\.co\.uk/);
+  });
+});
+
+describe('DappConfirmationModal with a matching account', () => {
+  const account = {
+    publicKey: FULL_ACCOUNT_ID,
+    name: 'Connected account',
+    isPublic: true,
+    type: WalletType.OnChain,
+    hdIndex: 0
+  };
+
+  beforeEach(() => {
+    useWalletStore.setState({ currentAccount: account });
+    mockWalletNetwork = MIDEN_NETWORK_NAME.MAINNET;
+  });
+
+  afterEach(() => {
+    useWalletStore.setState({ currentAccount: null });
+    mockWalletNetwork = undefined;
+  });
+
+  it('shows requested standing categories before a matched account opts in', () => {
+    render(<DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={jest.fn()} />);
+    expect(screen.getByText('connectFactReadPrivateDescription:Assets, Notes')).toBeInTheDocument();
+    expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+  });
+
+  it('requires explicit consent to grant standing access for the matched account', () => {
+    const onResolve = jest.fn();
+    const { unmount } = render(
+      <DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />
+    );
+    fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    expect(onResolve).toHaveBeenLastCalledWith(
+      expect.objectContaining({ privateDataPermission: PrivateDataPermission.UponRequest }),
+      'req-1'
+    );
+    unmount();
+
+    render(<DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+    fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+    fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    expect(onResolve).toHaveBeenLastCalledWith(
+      expect.objectContaining({ privateDataPermission: PrivateDataPermission.Auto }),
+      'req-1'
+    );
+  });
+
+  it('shows the wallet network when the matched claim agrees', () => {
+    const request = buildRequest({ network: 'mainnet' });
+    render(<DappConfirmationModal request={request} accountId={FULL_ACCOUNT_ID} onResolve={jest.fn()} />);
+    expect(screen.getByTestId('dapp-confirmation-network')).toHaveTextContent(/^mainnet$/);
+    expect(screen.queryByTestId('dapp-network-mismatch')).not.toBeInTheDocument();
   });
 });
 

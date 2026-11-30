@@ -2,7 +2,7 @@ import React from 'react';
 
 import { render, screen } from '@testing-library/react';
 
-import { SwapTransaction } from 'lib/miden/db/types';
+import { ITransactionStatus, SwapTransaction } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 
@@ -62,9 +62,15 @@ const swapTx = (faucetId: string): SwapTransaction =>
   ({
     id: 'tx-1',
     type: 'swap',
+    status: ITransactionStatus.Completed,
     faucetId,
     amount: 5n * 10n ** 8n,
-    extraInputs: { requestedFaucetId: TEST_TOKEN_IMIDEN.faucetId, requestedAmount: 3n }
+    extraInputs: {
+      requestedFaucetId: TEST_TOKEN_IMIDEN.faucetId,
+      requestedAmount: 3n,
+      orderId: '1',
+      expiresAt: 120
+    }
   }) as unknown as SwapTransaction;
 
 describe('SwapSuccess', () => {
@@ -78,6 +84,16 @@ describe('SwapSuccess', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
     expect(screen.getByText(/swapOrderReservedNote:5 IMIDEN/)).toBeInTheDocument();
+  });
+
+  it('reads an explicitly settled order as confirmed', () => {
+    const transaction = swapTx(TEST_TOKEN_IMIDEN.faucetId);
+    const onDoneClick = jest.fn();
+    const { rerender } = render(<SwapSuccess transaction={transaction} onDoneClick={onDoneClick} />);
+    const settled = { ...transaction, extraInputs: { ...transaction.extraInputs, settledAt: 100 } };
+    rerender(<SwapSuccess transaction={settled} onDoneClick={onDoneClick} />);
+    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('confirmed');
+    expect(screen.queryByText(/swapFillsInAbout|swapOrderReservedNote/)).not.toBeInTheDocument();
   });
 
   it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {

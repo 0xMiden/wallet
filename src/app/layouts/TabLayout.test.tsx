@@ -25,7 +25,7 @@ import TabLayout from './TabLayout';
 // test can drive platform / env / route / hook branches without re-mocking.
 // (Prefixed `mock*` so the jest hoister lets the factories close over them.)
 // ---------------------------------------------------------------------------
-const mockLocation = { pathname: '/' };
+const mockLocation = { pathname: '/', search: '', hash: '', state: {} };
 const mockPlatform = { isMobile: false, isDesktop: false, isExtension: false, isIOS: false, isAndroid: false };
 const mockEnv = { fullPage: false, popup: false, sidePanel: false, confirmWindow: false };
 const mockReturning = { value: false };
@@ -36,8 +36,9 @@ jest.mock('lib/badges/useWalletBadges', () => ({ useHasUnreadBadges: () => mockU
 // `lib/woozie` pulls in the full location/history/analytics stack. Stub the two
 // symbols the layout uses: `navigate` (a spy) and `useLocation` (reads state).
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Replace: 'replacestate' },
   navigate: jest.fn(),
-  useLocation: () => ({ pathname: mockLocation.pathname })
+  useLocation: () => mockLocation
 }));
 
 // Haptics wrap the native Capacitor plugin; a spy lets us assert the selection
@@ -212,7 +213,7 @@ const getRoot = (container: HTMLElement) => container.firstChild as HTMLElement;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLocation.pathname = '/';
+  Object.assign(mockLocation, { pathname: '/', search: '', hash: '', state: {} });
   mockPlatform.isMobile = false;
   mockPlatform.isDesktop = false;
   mockPlatform.isExtension = false;
@@ -501,6 +502,26 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     mockLocation.pathname = '/';
     renderLayout();
     fireEvent.click(screen.getByTestId('nav-home'));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockHaptic).not.toHaveBeenCalled();
+  });
+
+  it("keeps a list link's other parameters when Activity is tapped again", () => {
+    Object.assign(mockLocation, { pathname: '/history', search: '?filter=pending&view=list', hash: '#kept' });
+    renderLayout();
+
+    fireEvent.click(screen.getByTestId('nav-activity'));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    const [update, action] = mockNavigate.mock.calls[0]!;
+    expect(action).toBe('replacestate');
+    expect(update(mockLocation)).toEqual({ ...mockLocation, search: '?filter=all&view=list' });
+  });
+
+  it('does nothing when the Activity link already names All', () => {
+    Object.assign(mockLocation, { pathname: '/history', search: '?view=list&filter=all' });
+    renderLayout();
+
+    fireEvent.click(screen.getByTestId('nav-activity'));
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockHaptic).not.toHaveBeenCalled();
   });

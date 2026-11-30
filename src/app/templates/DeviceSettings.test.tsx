@@ -66,6 +66,15 @@ it('marks this device and offers revocation only for the other signer', () => {
   expect(screen.getByText('deviceRecoveryStored')).toBeInTheDocument();
 });
 
+it('exposes the canonical commitment on every signer row', () => {
+  render(<DeviceSettings />);
+
+  expect(screen.getAllByTestId('device-signer-commitment').map(row => row.getAttribute('data-commitment'))).toEqual([
+    `0x${'1'.repeat(64)}`,
+    otherDeviceCommitment
+  ]);
+});
+
 it('explains the phrase prompt when the phrase is absent and queues the selected commitment', async () => {
   mockState.seedPhraseStatus = 'removed';
   render(<DeviceSettings />);

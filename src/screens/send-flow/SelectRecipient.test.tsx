@@ -102,6 +102,31 @@ describe('SelectRecipient', () => {
     expect(document.querySelector('span[aria-hidden="true"].bg-accent-send')).toBeInTheDocument();
   });
 
+  it('runs one caret animation for the empty field', () => {
+    const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
+    const animation = { cancel: jest.fn() };
+    const animate = jest.fn(() => animation);
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    try {
+      const props = baseRecipientProps();
+      const { rerender, unmount } = render(<SelectRecipient {...props} />);
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      rerender(<SelectRecipient {...props} error="scanFailed" />);
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      rerender(<SelectRecipient {...props} address={MIDEN_ADDRESS} />);
+      expect(animation.cancel).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      if (originalAnimate) {
+        Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimate);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+      }
+    }
+  });
+
   it('uses the chain-aware address placeholder and leaves unknown recipients plain', () => {
     renderRecipient({ address: ETH_ADDRESS, isValidAddress: true, chain: 'ethereum', onScan: jest.fn() });
 
