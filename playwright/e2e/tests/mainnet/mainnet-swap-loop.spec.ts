@@ -578,6 +578,7 @@ async function settle(
 ): Promise<{ received: bigint; refunded: bigint; fees: bigint; now: Awaited<ReturnType<typeof balances>> }> {
   claimLeg = leg;
   const observe = canary?.observe ?? observeSwap(leg, state);
+  const phaseTimeout = (timeoutMs: number) => canary?.phaseTimeout(timeoutMs) ?? timeoutMs;
   claimStage = 'payback-proof';
   const authority = leg === 'forward' ? state.forwardRequestAuthority : state.reverseRequestAuthority;
   const gate = process.env.MAINNET_SWAP_SDK_GATE;
@@ -608,12 +609,13 @@ async function settle(
           reportedInclusion = true;
         }
       : undefined;
+  const paybackTimeout = phaseTimeout(300_000);
   await observedStage(
     canary ? () => {} : observe,
     {
       key: 'payback',
       origin: 'sdk_read',
-      timeoutMs: 300_000,
+      timeoutMs: paybackTimeout,
       errorCode: 'order_outcome_unconfirmed',
       endpoint: 'miden_mainnet_rpc'
     },
@@ -642,7 +644,7 @@ async function settle(
             }
             return found !== undefined || reclaimed !== undefined;
           },
-          { timeout: 300_000, intervals: [5_000], message: 'Exact original full-fill payback not proved' }
+          { timeout: paybackTimeout, intervals: [5_000], message: 'Exact original full-fill payback not proved' }
         )
         .toBe(true)
         .catch((error: unknown) => {
@@ -724,9 +726,10 @@ async function settle(
   const accept = wallet.page
     .locator(`[data-pending-note-id="${payback.noteId}"]`)
     .getByRole('button', { name: /^Accept Transfer$/ });
-  await expect(accept).toBeVisible({ timeout: 60_000 });
-  await expect(accept).toBeEnabled({ timeout: 60_000 });
+  await expect(accept).toBeVisible({ timeout: phaseTimeout(60_000) });
+  await expect(accept).toBeEnabled({ timeout: phaseTimeout(60_000) });
   claimStage = 'claim-arm';
+  canary?.beforeSpend();
   const handle = await armMainnetConsumeAuthorization(wallet.page, {
     accountId: scope.accountId,
     noteId: payback.noteId,
@@ -736,7 +739,7 @@ async function settle(
   let queued: TransactionRowSnapshot | undefined;
   try {
     claimStage = 'claim-queue';
-    await accept.click();
+    await accept.click(canary ? { timeout: phaseTimeout(60_000) } : undefined);
     await expect
       .poll(
         async () => {
@@ -747,7 +750,7 @@ async function settle(
           queued = rows[0];
           return queued?.id;
         },
-        { timeout: 60_000 }
+        { timeout: phaseTimeout(60_000) }
       )
       .toBeTruthy();
     if (!queued || queued.noteIds?.length !== 1) throw new Error('Claim includes unrelated notes');
@@ -755,7 +758,9 @@ async function settle(
     await releaseMainnetConsumeAuthorization(wallet.page, handle, {
       checkpointPath: canary?.checkpointPath ?? STATE_PATH,
       gatePath: `${gate}.claim`,
-      signal: controller.signal,
+      signal: canary
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(phaseTimeout(240_000))])
+        : controller.signal,
       persist: async captured => {
         if (captured.requestCanonicalSha256 === undefined || captured.expiresAt === undefined)
           throw new Error('Missing actual signed native claim authority');
@@ -780,13 +785,13 @@ async function settle(
       wallet.page,
       queued.id,
       row => row?.status === TxStatus.Completed || row?.status === TxStatus.Failed,
-      { what: 'the exact recovered swap claim', timeoutMs: 300_000 }
+      { what: 'the exact recovered swap claim', timeoutMs: phaseTimeout(300_000) }
     );
     const claimFee = await exactClaimFee(wallet, state, receipt);
     observe({ outcome: 'claimed' }, { key: 'claim', origin: 'wallet_assertion', status: 'passed', ...claimTiming() });
     claimStage = 'vault-reconciliation';
     const receiptTiming = nightlyDuration();
-    await wallet.refreshBalancesLanded(90_000);
+    await wallet.refreshBalancesLanded(phaseTimeout(90_000));
     const now = await balances(wallet, state);
     const fees = creationDebits + claimFee;
     assertClaimBalances(state, leg, before, now, payback.amount, claimFee);
@@ -806,7 +811,7 @@ async function settle(
           claimed = await readMainnetSwapPayback(getEnvironmentConfig().rpcUrl, scope);
           return claimed?.claimedAtBlock !== undefined;
         },
-        { timeout: 90_000 }
+        { timeout: phaseTimeout(90_000) }
       )
       .toBe(true);
     if (!canary) {

@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,7 +61,7 @@ function fixtureQuotes() {
         offeredDecimals: 6,
         requestedDecimals: 6,
         fillPrice: '1',
-        asOf: Math.floor(start / 1000)
+        asOf: Math.floor(Date.now() / 1000)
       });
     expect(url.pathname).toBe('/v2/swap-eta');
     const minimum = url.searchParams.get('requested_amount');
@@ -93,7 +94,7 @@ it('prices one chosen direction and reserves the whole exposed principal and bot
   expect(() => planCanarySwap({ ...planInput, now: start + 300_001 })).toThrow(/valuation/);
 });
 
-it('reports an included unpaid order, reconciles its exact original through restart, and quotes only a new slot', async () => {
+it('reconciles an included unpaid order and submits one distinct order in each slot of a healthy hour', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'wallet-canary-restart-'));
   const readReport = () =>
     JSON.parse(readFileSync(join(process.env.MAINNET_CANARY_REPORT_DIR!, WALLET_CANARY_REPORT_FILENAME), 'utf8'));
@@ -167,21 +168,26 @@ it('reports an included unpaid order, reconciles its exact original through rest
     getAccountAddress: async () => account,
     triggerSync: async () => {}
   } as unknown as GuardianAwareWalletPage;
+  const orders = new Set<string>();
+  const noteId = (purpose: string, state: MainnetSwapCheckpoint) =>
+    '0x' + createHash('sha256').update(purpose).update(state.sourceRunId).digest('hex');
   const submit = jest.fn(
     async (_: GuardianAwareWalletPage, state: MainnetSwapCheckpoint, leg: string, control: CanaryBrowser) => {
       expect(leg).toBe('forward');
       const authority = {
-        noteId: '0x' + 'a'.repeat(64),
+        noteId: noteId('order', state),
         sha256: 'b'.repeat(64),
         canonicalSha256: 'c'.repeat(64),
-        nonce: '11111111-1111-4111-8111-111111111111',
-        orderId: '42',
+        nonce: '11111111-1111-4111-8111-' + state.sourceRunId.padStart(12, '0'),
+        orderId: state.sourceRunId,
         minimumReceive: state.forwardMinimum,
-        expiresAt: start + 300_000
+        expiresAt: control.slotEnd
       };
       state.forwardOrderId = authority.orderId;
       state.forwardRequestAuthority = authority;
       control.beforeRelease(state);
+      expect(orders.has(authority.noteId)).toBe(false);
+      orders.add(authority.noteId);
       storage[TEST_SEND_AUTHORIZATION_KEY] = { ...authority, accountId: account, status: 'spent' };
       storage[`${TEST_SEND_AUTHORIZATION_KEY}_required`] = { accountId: account, nonce: authority.nonce };
       control.observe(
@@ -193,20 +199,24 @@ it('reports an included unpaid order, reconciles its exact original through rest
   const settle = jest.fn(
     async (_: GuardianAwareWalletPage, state: MainnetSwapCheckpoint, leg: string, control: CanaryBrowser) => {
       expect(leg).toBe('forward');
-      expect(state.forwardOrderId).toBe('42');
-      if (process.env.GITHUB_RUN_ID === state.sourceRunId) {
+      expect(state.forwardOrderId).toBe(state.sourceRunId);
+      const reconciling = process.env.GITHUB_RUN_ID !== state.sourceRunId;
+      expect(control.phaseTimeout(300_000)).toBe(reconciling ? 300_000 : 299_000);
+      if (!reconciling) {
         control.observe({ outcome: 'included' }, { key: 'inclusion', origin: 'sdk_read', status: 'passed' });
+      }
+      if (!reconciling && state.sourceRunId === planInput.runId) {
         control.markPaybackTimeout();
         throw new Error('fixture order included, unpaid');
       }
-      expect(storage[TEST_SEND_AUTHORIZATION_KEY]).toBeUndefined();
+      if (reconciling) expect(storage[TEST_SEND_AUTHORIZATION_KEY]).toBeUndefined();
       expect(storage[`${TEST_CONSUME_AUTHORIZATION_KEY}_required`]).toEqual({ status: 'blocked' });
       const claim = {
-        noteId: '0x' + 'd'.repeat(64),
+        noteId: noteId('claim', state),
         sha256: 'e'.repeat(64),
         canonicalSha256: 'f'.repeat(64),
         requestCanonicalSha256: '0'.repeat(64),
-        nonce: '22222222-2222-4222-8222-222222222222',
+        nonce: '22222222-2222-4222-8222-' + state.sourceRunId.padStart(12, '0'),
         expiresAt: Date.now() + 240_000,
         amount: state.principal
       };
@@ -228,7 +238,7 @@ it('reports an included unpaid order, reconciles its exact original through rest
       native,
       baseFee: 1n,
       pairs: [{ faucetIds: [offer.hex, request.hex] }] as never,
-      prices: { pricesUpdatedAt: slotStart }
+      prices: { pricesUpdatedAt: new Date(Date.now()).toISOString() }
     }),
     evidence: async () => ({ orders: [] }),
     submit,
@@ -268,6 +278,21 @@ it('reports an included unpaid order, reconciles its exact original through rest
     await expect(runCanary(wallet, 'canary', browser)).rejects.toThrow();
     expect(readReport().slot).toMatchObject({ status: 'blocked', reason: 'quote_unavailable', submittedAt: null });
     expect(submit).toHaveBeenCalledTimes(1);
+
+    const healthyHour = start + 60 * 60_000;
+    for (let index = 0; index < 12; index++) {
+      const boundary = healthyHour + index * 300_000;
+      clock.mockReturnValue(boundary + 1_000);
+      process.env.GITHUB_RUN_ID = String(901_000 + index);
+      process.env.MAINNET_CANARY_SLOT = new Date(boundary).toISOString().replace('.000Z', 'Z');
+      process.env.MAINNET_CANARY_REPORT_DIR = join(directory, 'healthy', String(index));
+      await runCanary(wallet, 'canary', browser);
+      const { slot } = readReport();
+      expect(slot).toMatchObject({ status: 'usable_receipt', slotStart: process.env.MAINNET_CANARY_SLOT });
+      expect(Date.parse(slot.submittedAt)).toBe(boundary + 1_000);
+    }
+    expect(submit).toHaveBeenCalledTimes(13);
+    expect(orders.size).toBe(13);
   } finally {
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

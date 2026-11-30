@@ -36,7 +36,7 @@ runs:
         node scripts/mainnet-wallet-canary-ack.mjs snapshot "$MAINNET_CANARY_CHECKPOINT_PATH" "$gate" "$MAINNET_CANARY_RUN_DIR/$STAGE"
     - id: upload
       if: steps.snapshot.outputs.path != ''
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: wallet-canary-${{ inputs.stage }}-ack-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.snapshot.outputs.path }}

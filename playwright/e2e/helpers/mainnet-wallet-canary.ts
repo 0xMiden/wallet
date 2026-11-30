@@ -39,6 +39,7 @@ export type CanaryBrowser = {
   save: (state: MainnetSwapCheckpoint) => void;
   beforeRelease: (state: MainnetSwapCheckpoint) => void;
   beforeSpend: () => void;
+  phaseTimeout: (timeoutMs: number) => number;
   observe: ObserveNightly;
   unspent: () => void;
   markPartialFill: () => void;
@@ -256,15 +257,16 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
     slotEnd,
     observe,
     beforeSpend: () => {
-      if (Date.now() >= slotEnd) throw new Error('Canary slot expired before authorization');
+      if (mode === 'canary' && Date.now() >= slotEnd) throw new Error('Canary slot expired before authorization');
     },
+    phaseTimeout: timeoutMs => (mode === 'canary' ? Math.max(1, Math.min(timeoutMs, slotEnd - Date.now())) : timeoutMs),
     save: state => {
-      state.updatedAt = new Date().toISOString();
+      state.updatedAt = new Date(Date.now()).toISOString();
       ledger.saveCheckpoint(slot, state);
       snapshot(state);
     },
     beforeRelease: state => {
-      state.updatedAt = new Date().toISOString();
+      state.updatedAt = new Date(Date.now()).toISOString();
       ledger.armSend(slot, state);
       snapshot(state);
     },

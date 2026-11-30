@@ -27,6 +27,7 @@ export async function armMainnetSendAuthorization(
   fromBlockedCanary = false
 ): Promise<MainnetSendHandle> {
   if (
+    (fromBlockedCanary && (!('kind' in scope) || scope.kind !== 'swap')) ||
     ![scope.accountId, scope.faucetId].every(id => /^0x[0-9a-f]{30}$/.test(id)) ||
     ('kind' in scope
       ? scope.kind === 'epoch'
@@ -53,7 +54,11 @@ export async function armMainnetSendAuthorization(
         throw new Error('Unresolved existing native send authority');
       await chrome.storage.local.set({
         [key]: { ...handle, status: 'armed' },
-        [requiredKey]: { accountId: handle.accountId, nonce: handle.nonce }
+        [requiredKey]: {
+          accountId: handle.accountId,
+          nonce: handle.nonce,
+          ...(fromBlockedCanary ? { canary: true } : {})
+        }
       });
     },
     { key: KEY, handle, fromBlockedCanary }

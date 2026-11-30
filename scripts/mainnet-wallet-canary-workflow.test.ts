@@ -15,6 +15,7 @@ import {
   acknowledgeWalletCanaryAuthorization,
   snapshotWalletCanaryAuthorization
 } from './mainnet-wallet-canary-ack.mjs';
+import { requireCanaryDispatchSlot, verifyCanaryDispatch } from './mainnet-wallet-canary-dispatch.mjs';
 
 const PROTECTED_ENV = {
   GITHUB_REPOSITORY: '0xMiden/wallet',
@@ -32,6 +33,9 @@ const ADMISSION = '2026-11-23T12:00:10Z';
 const RELEASE = '2026-11-23T12:00:30Z';
 const SUBMISSION = '2026-11-23T12:00:40Z';
 const RECEIPT = '2026-11-23T12:12:15Z';
+const WORKFLOW_PATH = '.github/workflows/e2e-mainnet-wallet-canary.yml';
+const REPOSITORY = { id: 853430876, full_name: '0xMiden/wallet' };
+const NOW = Date.parse(ADMISSION);
 let directory: string;
 
 beforeEach(() => {
@@ -210,12 +214,35 @@ describe('wallet canary authorization acknowledgment', () => {
 describe('dedicated wallet canary workflow', () => {
   const workflowText = readFileSync('.github/workflows/e2e-mainnet-wallet-canary.yml', 'utf8');
   const workflow = YAML.parse(workflowText);
+  const job = workflow.jobs['wallet-canary'];
   const actionText = readFileSync('.github/actions/mainnet-wallet-canary-ack/action.yml', 'utf8');
 
-  it('has a disabled manual job and separate runner, identity, lock, and artifact paths', () => {
+  it('gates the dedicated runner on protected dispatch and repository opt-in', () => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.jobs['wallet-canary'].if).toBe('${{ false }}');
-    expect(workflow.jobs['wallet-canary']['runs-on']).toContain('wallet-canary');
+    expect(job.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(job.if).toContain("github.repository_id == '853430876'");
+    expect(job.if).toContain("github.ref == 'refs/heads/main'");
+    expect(job.if).toContain('github.ref_protected &&');
+    expect(job.if).toContain("github.run_attempt == '1'");
+    expect(job.if).toContain("vars.MAINNET_CANARY_POLICY == 'active' && inputs.mode == 'canary'");
+    expect(job.if).toContain("vars.MAINNET_CANARY_POLICY == 'recovery-only') && inputs.mode == 'canary-recover'");
+    expect(job['runs-on']).toEqual(['self-hosted', 'linux', 'wallet-canary']);
+    expect(job.environment).toBe('mainnet-wallet-canary');
+    expect(workflow['run-name']).toBe('Wallet canary ${{ inputs.mode }} ${{ inputs.slot_start }}');
+  });
+
+  it('verifies dispatch metadata before installing or accessing private state', () => {
+    const names = job.steps.map((step: { name?: string }) => step.name);
+    expect(names.indexOf('Verify the protected dispatch')).toBeLessThan(names.indexOf('Install dependencies'));
+    expect(names.indexOf('Verify the protected dispatch')).toBeLessThan(
+      names.indexOf('Use private paths for this run')
+    );
+    expect(workflowText).toContain('node scripts/mainnet-wallet-canary-dispatch.mjs verify');
+    expect(workflowText).toContain('node scripts/mainnet-wallet-canary-dispatch.mjs check-slot');
+    expect(workflowText).toContain('git diff --exit-code HEAD -- package.json yarn.lock');
+  });
+
+  it('uses separate private state, authorization, and slot artifact paths', () => {
     expect(workflowText).not.toContain('E2E_MAINNET_GUARDIAN_KEY_PAIR');
     expect(workflowText).toContain('wallet-canary-v1-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(workflowText).toContain('/wallet-canary-report-v1.json');
@@ -233,5 +260,161 @@ describe('dedicated wallet canary workflow', () => {
     expect(launcher).toContain('export MAINNET_CANARY_LOCK_HELD=true');
     expect(launcher).toContain('export E2E_WALLET_B_PROFILE="$profile"');
     expect(launcher).toContain('--workers=1 --retries=0');
+  });
+});
+
+function dispatch(mode = 'canary', policy: string | undefined = 'active') {
+  const env = {
+    ...PROTECTED_ENV,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_REF_PROTECTED: 'true',
+    GITHUB_WORKFLOW_SHA: PROTECTED_ENV.GITHUB_SHA,
+    RUNNER_ENVIRONMENT: 'self-hosted',
+    RUNNER_OS: 'Linux',
+    RUNNER_NAME: 'wallet-canary-fixture-runner',
+    MAINNET_CANARY_POLICY: policy,
+    MAINNET_SWAP_MODE: mode,
+    MAINNET_CANARY_SLOT: START
+  };
+  const event = { ref: 'main', repository: REPOSITORY, inputs: { mode, slot_start: START } };
+  const branch = { name: 'main', protected: true };
+  const workflow = { id: 123, path: WORKFLOW_PATH, state: 'active' };
+  const run = {
+    id: 100,
+    run_attempt: 1,
+    workflow_id: 123,
+    path: WORKFLOW_PATH,
+    event: 'workflow_dispatch',
+    head_branch: 'main',
+    head_sha: PROTECTED_ENV.GITHUB_SHA,
+    display_title: `Wallet canary ${mode} ${START}`,
+    repository: REPOSITORY,
+    head_repository: REPOSITORY
+  };
+  const job = {
+    name: 'wallet-canary',
+    run_id: 100,
+    run_attempt: 1,
+    head_branch: 'main',
+    head_sha: PROTECTED_ENV.GITHUB_SHA,
+    status: 'in_progress',
+    runner_name: env.RUNNER_NAME,
+    labels: ['self-hosted', 'Linux', 'wallet-canary']
+  };
+  const jobs = { total_count: 1, jobs: [job] };
+  const metadata: Record<string, unknown> = {
+    'repos/0xMiden/wallet/branches/main': branch,
+    'repos/0xMiden/wallet/actions/workflows/123': workflow,
+    'repos/0xMiden/wallet/actions/runs/100/attempts/1': run,
+    'repos/0xMiden/wallet/actions/runs/100/attempts/1/jobs?per_page=2': jobs
+  };
+  const read = jest.fn(async (path: string) => {
+    if (!Object.hasOwn(metadata, path)) throw new Error('Unexpected metadata request');
+    return metadata[path];
+  });
+  return { env, event, branch, workflow, run, job, jobs, read };
+}
+
+describe('wallet canary dispatch provenance', () => {
+  it.each([undefined, '', 'false', 'true', 'Active', 'unknown'])('keeps new orders off for policy %s', async policy => {
+    const { env, event, read } = dispatch();
+    env.MAINNET_CANARY_POLICY = policy;
+    await expect(verifyCanaryDispatch(env, event, read, NOW)).rejects.toThrow('policy');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('admits a current protected dispatch under the active policy', async () => {
+    const { env, event, read } = dispatch();
+    await expect(verifyCanaryDispatch(env, event, read, NOW)).resolves.toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it('permits explicit original-slot recovery while fresh admissions are paused', async () => {
+    const fresh = dispatch('canary', 'recovery-only');
+    await expect(verifyCanaryDispatch(fresh.env, fresh.event, fresh.read, NOW)).rejects.toThrow('policy');
+    const recovery = dispatch('canary-recover', 'recovery-only');
+    await expect(
+      verifyCanaryDispatch(recovery.env, recovery.event, recovery.read, Date.parse(RECEIPT))
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['GITHUB_EVENT_NAME', 'schedule'],
+    ['GITHUB_REPOSITORY', 'fork/wallet'],
+    ['GITHUB_REPOSITORY_ID', '1'],
+    ['GITHUB_REF', 'refs/heads/topic'],
+    ['GITHUB_REF_PROTECTED', 'false'],
+    ['GITHUB_WORKFLOW_REF', '0xMiden/wallet/.github/workflows/e2e-mainnet-nightly.yml@refs/heads/main'],
+    ['GITHUB_WORKFLOW_SHA', '2'.repeat(40)],
+    ['GITHUB_SHA', 'bad-sha'],
+    ['GITHUB_JOB', 'mainnet-nightly'],
+    ['GITHUB_RUN_ID', '../100'],
+    ['GITHUB_RUN_ATTEMPT', '2'],
+    ['RUNNER_ENVIRONMENT', 'github-hosted'],
+    ['MAINNET_CANARY_WORKFLOW_ID', 'demo']
+  ])('rejects an untrusted %s before a metadata read', async (key, value) => {
+    const { env, event, read } = dispatch();
+    await expect(verifyCanaryDispatch({ ...env, [key]: value }, event, read, NOW)).rejects.toThrow('protected');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each(['2026-11-23T12:03:00Z', '2026-02-30T12:00:00Z', '2026-11-23T12:05:00Z'])(
+    'rejects a malformed, noncalendar, or future slot %s',
+    slot => {
+      expect(() => requireCanaryDispatchSlot('canary', slot, NOW)).toThrow('valid');
+    }
+  );
+
+  it('skips an elapsed fresh slot before even reading GitHub metadata', async () => {
+    const { env, event, read } = dispatch();
+    await expect(verifyCanaryDispatch(env, event, read, Date.parse(RECEIPT))).rejects.toThrow('elapsed');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('rejects a slot that differs from the dispatch payload', async () => {
+    const { env, event, read } = dispatch();
+    event.inputs.slot_start = '2026-11-23T11:55:00Z';
+    await expect(verifyCanaryDispatch(env, event, read, NOW)).rejects.toThrow('protected');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('rejects inconsistent authenticated GitHub metadata', async () => {
+    const contexts = [
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.branch.protected = false;
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.workflow.id = 124;
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.workflow.path = '.github/workflows/other.yml';
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.run.workflow_id = 124;
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.run.head_sha = 'b'.repeat(40);
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.run.display_title = 'Wallet canary canary 2026-11-23T12:05:00Z';
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.job.name = 'mainnet-nightly';
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.job.runner_name = 'other-runner';
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.job.labels = ['self-hosted', 'Linux'];
+      },
+      (fixture: ReturnType<typeof dispatch>) => {
+        fixture.jobs.jobs.push({ ...fixture.job });
+      }
+    ];
+    for (const change of contexts) {
+      const fixture = dispatch();
+      change(fixture);
+      await expect(verifyCanaryDispatch(fixture.env, fixture.event, fixture.read, NOW)).rejects.toThrow('GitHub');
+    }
   });
 });
