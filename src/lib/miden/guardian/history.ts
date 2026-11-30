@@ -4,7 +4,8 @@ import { RENAMED_GUARDIAN_ENDPOINTS } from 'lib/miden-chain/networks-config';
 import { canonicalGuardianEndpoint, isValidGuardianUrl, sameGuardianEndpoint } from 'lib/settings/helpers';
 
 import { GuardianHistoryDataError } from './history-errors';
-import type { IConsumedAssetTotal, ITransaction, ITransactionType } from '../db/types';
+import { compareAccountIds } from '../activity/utils';
+import type { HotKeyActivationMode, IConsumedAssetTotal, ITransaction, ITransactionType } from '../db/types';
 import {
   ConsumeTransaction,
   ITransactionStatus,
@@ -81,6 +82,38 @@ export interface GuardianHistoryCheckpoint {
   terminal?: boolean;
 }
 
+/** The proposal description of a replace hot-key rotation (`createReplaceHotKeyProposal`). */
+const REPLACE_HOT_KEY_DESCRIPTION = 'Replace device (hot) signer';
+/** The proposal description of an add hot-key rotation (`createAddHotKeyProposal`). */
+const ADD_HOT_KEY_DESCRIPTION = 'Add device (hot) signer';
+/** The proposal description of a device revocation (`createRevokeDeviceProposal`). */
+const REVOKE_DEVICE_DESCRIPTION = 'Revoke device';
+
+/** True for the wallet's own revocation of another device, which rides the replace-hot-key row type. */
+function isRecoveredRevocation(proposal?: ProposalMetadata): boolean {
+  return proposal?.proposalType === 'remove_signer' && proposal.description === REVOKE_DEVICE_DESCRIPTION;
+}
+
+/** The activation mode a recovered rotation ran with, read from its proposal description. */
+export function recoveredHotKeyMode(proposal?: ProposalMetadata): HotKeyActivationMode {
+  switch (proposal?.description) {
+    case ADD_HOT_KEY_DESCRIPTION:
+      return 'add';
+    default:
+      return 'replace';
+  }
+}
+
+function recoveredHotKeyMessage(proposal?: ProposalMetadata): string {
+  if (isRecoveredRevocation(proposal)) return 'Device revoked';
+  switch (recoveredHotKeyMode(proposal)) {
+    case 'add':
+      return 'Device added';
+    case 'replace':
+      return 'Device key rotated';
+  }
+}
+
 export function recoveredAction(proposal?: ProposalMetadata): ITransactionType {
   switch (proposal?.proposalType) {
     case 'p2id':
@@ -98,7 +131,15 @@ export function recoveredAction(proposal?: ProposalMetadata): ITransactionType {
     case 'switch_guardian':
       return 'switch-guardian';
     case 'add_signer':
-      return proposal.description === 'Replace device (hot) signer' ? 'replace-hot-key' : 'execute';
+      switch (proposal.description) {
+        case REPLACE_HOT_KEY_DESCRIPTION:
+        case ADD_HOT_KEY_DESCRIPTION:
+          return 'replace-hot-key';
+        default:
+          return 'execute';
+      }
+    case 'remove_signer':
+      return isRecoveredRevocation(proposal) ? 'replace-hot-key' : 'execute';
     case 'update_procedure_threshold':
       return 'update-procedure-threshold';
     default:
@@ -166,8 +207,15 @@ export function concreteRecoveredTransaction(inputs: RecoveredTransactionInputs)
     case 'switch-guardian':
       if (!proposal?.newGuardianEndpoint) return undefined;
       return new SwitchGuardianTransaction(accountId, proposal.newGuardianEndpoint, undefined, operator);
-    case 'replace-hot-key':
-      return new ReplaceHotKeyTransaction(accountId);
+    case 'replace-hot-key': {
+      // The mode travels on the row so the history title can tell an add from a replace. A revocation
+      // activates nothing, so it has none; the commitment it removed is not in the retained metadata.
+      const rotation = new ReplaceHotKeyTransaction(accountId);
+      if (!isRecoveredRevocation(proposal)) {
+        rotation.extraInputs = { ...rotation.extraInputs, mode: recoveredHotKeyMode(proposal) };
+      }
+      return rotation;
+    }
     case 'update-procedure-threshold':
       if (!proposal?.targetProcedure || proposal.targetThreshold === undefined) return undefined;
       return new UpdateProcedureThresholdTransaction(accountId, proposal.targetProcedure, proposal.targetThreshold);
@@ -246,11 +294,13 @@ function transferNotes(
 // Every input note is a PSWAP note of one order, sent by this account: the creator taking its own offer back.
 function reclaimsOwnSwapOrder(accountId: string, notes: GuardianHistoryNote[]): boolean {
   const orderId = notes[0]?.swap?.orderId;
-  const sender = accountId.split('_')[0];
   return (
     orderId !== undefined &&
     notes.every(
-      note => note.swap?.orderId === orderId && note.swap?.requestedAsset !== undefined && note.sender === sender
+      note =>
+        note.swap?.orderId === orderId &&
+        note.swap?.requestedAsset !== undefined &&
+        compareAccountIds(note.sender ?? '', accountId)
     )
   );
 }
@@ -337,7 +387,9 @@ export function recoveredHistoryRecord(
   const recipient = recipients.size === 1 ? [...recipients][0] : undefined;
   const noteIds = selectedNotes.map(note => note.id);
   const reclaimed =
-    type === 'consume' && inputNotes.length > 0 && inputNotes.every(note => note.sender === accountId.split('_')[0]);
+    type === 'consume' &&
+    inputNotes.length > 0 &&
+    inputNotes.every(note => compareAccountIds(note.sender ?? '', accountId));
   const secondaryAccountId =
     recipient ?? (type !== 'consume' && outputNotes.length <= 1 ? proposal?.recipientId : undefined);
   const noteType = selectedNotes[0] ? historyNoteVisibility(selectedNotes[0]) : NoteTypeEnum.Public;
@@ -370,7 +422,7 @@ export function recoveredHistoryRecord(
     initiatedAt: timestamp,
     completedAt: timestamp,
     queuedSeq: undefined,
-    displayMessage: type === 'replace-hot-key' ? 'Device key rotated' : undefined,
+    displayMessage: type === 'replace-hot-key' ? recoveredHotKeyMessage(resolvedProposal) : undefined,
     amount: first?.amount,
     faucetId: first?.faucetId,
     assetTotals: totals,
@@ -429,7 +481,7 @@ export function reconcileRecoveredSwaps(rows: ITransaction[]): ITransaction[] {
     const orders = rows.filter(
       row =>
         row.type === 'swap' &&
-        row.accountId === consume.accountId &&
+        compareAccountIds(row.accountId, consume.accountId) &&
         row.recovery?.network === consume.recovery?.network &&
         row.extraInputs?.orderId === first.orderId
     );
@@ -438,7 +490,9 @@ export function reconcileRecoveredSwaps(rows: ITransaction[]): ITransaction[] {
     const faucetId = reclaim ? order.faucetId : order.extraInputs?.requestedFaucetId;
     if (
       !faucetId ||
-      notes.some(note => note.assets.length === 0 || note.assets.some(asset => asset.faucetId !== faucetId))
+      notes.some(
+        note => note.assets.length === 0 || note.assets.some(asset => !compareAccountIds(asset.faucetId, faucetId))
+      )
     )
       continue;
     touch(consume);

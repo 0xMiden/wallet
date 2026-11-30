@@ -2,6 +2,7 @@ import React, {
   FC,
   forwardRef,
   ReactNode,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -14,11 +15,10 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useAppEnv } from 'app/env';
+import { useFeatureDiscovery } from 'app/hooks/useFeatureDiscovery';
 import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
 import { Icon, IconName } from 'app/icons/v2';
-import CommandLauncher from 'app/layouts/CommandLauncher';
-import { useHomePagerPreview } from 'app/layouts/home-pager-preview';
-import HomeSwipeContainer from 'app/layouts/HomeSwipeContainer';
+import HomePanes from 'app/layouts/HomePanes';
 import {
   PageActiveContext,
   TabActiveContext,
@@ -27,7 +27,7 @@ import {
   usePageRevealedByLayer
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
-import { BottomNav, BottomNavItem, SegmentedActionBar, type SegmentedActionBarProps } from 'components/ui';
+import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
 import { usePreset } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
@@ -97,16 +97,6 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
   );
 };
 
-/**
- * The Home action bar. A leaf on purpose: during a swipe it shows the page the pager previews
- * (`useHomePagerPreview`), so the pill moves with the swipe, and only the bar re-renders for it.
- */
-const HomeActionBar: FC<SegmentedActionBarProps> = ({ activeId, ...props }) => {
-  const previewId = useHomePagerPreview();
-  // Keep activeId bound to the route so a previewed segment can still be selected.
-  return <SegmentedActionBar {...props} activeId={activeId} displayId={previewId} />;
-};
-
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
   if (segment === 'browser') return 'explore';
@@ -123,10 +113,9 @@ function activeActionFromPath(pathname: string): string {
   return 'overview';
 }
 
-// Hide-on-scroll (mobile): a downward scroll past this many px hides the bar; it
-// returns once no scroll event has fired for SCROLL_IDLE_MS, or as soon as the scroll reverses.
-const SCROLL_HIDE_THRESHOLD_PX = 4;
-const SCROLL_IDLE_MS = 250;
+const CONDENSE_SCROLL_PX = 32;
+const EXPAND_SCROLL_PX = 24;
+const NEAR_SCROLL_TOP_PX = 8;
 
 export interface FloatingNavBarHandle {
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
@@ -135,55 +124,81 @@ export interface FloatingNavBarHandle {
 interface FloatingNavBarProps {
   items: BottomNavItem[];
   activeId: string;
+  pathname: string;
   onChange: (id: string) => void;
 }
 
-/**
- * The bottom nav plus its own hide-on-scroll state. A leaf on purpose: while this state lived in
- * TabLayout, every hide, show and idle reset re-rendered the whole home carousel and made Framer
- * re-measure the action bar's layout nodes, in the middle of the scroll that triggered it.
- *
- * Scroll events do not bubble, so TabLayout listens in the capture phase and forwards them here
- * through this handle, which keeps the pages unaware of the bar.
- */
-const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(({ items, activeId, onChange }, ref) => {
-  const [scrollHidden, setScrollHidden] = useState(false);
-  const lastScroll = useRef<{ target: EventTarget | null; top: number }>({ target: null, top: 0 });
-  const scrollIdleTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(scrollIdleTimer.current), []);
+// Keep scroll-driven renders in the footer so the Home pages and their action bar never remeasure on a scroll.
+const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
+  ({ items, activeId, pathname, onChange }, ref) => {
+    const [condensed, setCondensed] = useState(false);
+    const scroll = useRef<{ target: HTMLElement; edge: number; condensed: boolean } | null>(null);
+    const reset = useCallback(() => {
+      scroll.current = null;
+      setCondensed(false);
+    }, []);
+    useLayoutEffect(reset, [pathname, reset]);
 
-  useImperativeHandle(ref, () => ({
-    handleScroll: event => {
-      const { target } = event;
-      // The Home pager scrolls sideways on every frame of a swipe; it is never a vertical scroll.
-      if (!(target instanceof HTMLElement) || target.hasAttribute('data-home-pager')) return;
-      const top = target.scrollTop;
-      const previous = lastScroll.current.target === target ? lastScroll.current.top : top;
-      lastScroll.current = { target, top };
-      const delta = top - previous;
-      if (delta > SCROLL_HIDE_THRESHOLD_PX && top > SCROLL_HIDE_THRESHOLD_PX) setScrollHidden(true);
-      else if (delta < -SCROLL_HIDE_THRESHOLD_PX) setScrollHidden(false);
-      window.clearTimeout(scrollIdleTimer.current);
-      scrollIdleTimer.current = window.setTimeout(() => setScrollHidden(false), SCROLL_IDLE_MS);
-    }
-  }));
+    useImperativeHandle(ref, () => ({
+      handleScroll: event => {
+        const { target, currentTarget } = event;
+        if (
+          !(target instanceof HTMLElement) ||
+          !currentTarget.contains(target) ||
+          target.closest('[data-tab-pane]')?.getAttribute('data-tab-pane') !== activeId ||
+          document.body.hasAttribute('data-hide-navbar')
+        ) {
+          return;
+        }
 
-  /* The footer reserves iOS gesture clearance internally while its canvas reaches the screen edge.
-     Other platforms keep the pill's 8px lift. Only the pill takes pointer events; its wrapper keeps
-     adjacent content scrollable and lets a hidden pill move past its shadow and safe-area floor. */
-  return (
-    <div
-      className={classNames(
-        'pointer-events-none flex-1 min-w-0 flex justify-center px-4',
-        !isIOS() && 'pb-2',
-        isMobile() && 'transition-transform duration-300 ease-out motion-reduce:transition-none',
-        scrollHidden && 'translate-y-[calc(100%+2rem+var(--app-safe-bottom,max(16px,env(safe-area-inset-bottom))))]'
-      )}
-    >
-      <BottomNav items={items} activeId={activeId} onChange={onChange} className="pointer-events-auto" />
-    </div>
-  );
-});
+        const max = target.scrollHeight - target.clientHeight;
+        if (max <= 0 && scroll.current?.target !== target) return;
+        const top = Math.max(0, Math.min(max, target.scrollTop));
+        if (scroll.current?.target !== target) {
+          scroll.current = { target, edge: top, condensed: false };
+          setCondensed(false);
+          return;
+        }
+
+        // Measure from the directional extreme so small reversals neither toggle the bar nor hide real travel.
+        const track = scroll.current;
+        track.edge = track.condensed ? Math.max(track.edge, top) : Math.min(track.edge, top);
+        const next =
+          top > NEAR_SCROLL_TOP_PX &&
+          (track.condensed ? track.edge - top < EXPAND_SCROLL_PX : top - track.edge >= CONDENSE_SCROLL_PX);
+        if (next !== track.condensed) {
+          track.condensed = next;
+          track.edge = top;
+          setCondensed(next);
+        }
+      }
+    }));
+
+    const presentation = condensed ? 'condensed' : 'expanded';
+    const mobile = isMobile();
+    return (
+      <div
+        data-navbar-presentation={mobile ? presentation : undefined}
+        className={classNames(
+          'pointer-events-none flex-1 min-w-0 flex justify-center px-4',
+          !isIOS() && 'pb-2',
+          mobile && 'items-end'
+        )}
+      >
+        <BottomNav
+          items={items}
+          activeId={activeId}
+          presentation={mobile ? presentation : undefined}
+          onChange={id => {
+            reset();
+            onChange(id);
+          }}
+          className="pointer-events-auto"
+        />
+      </div>
+    );
+  }
+);
 
 const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const { t } = useTranslation();
@@ -234,6 +249,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   ];
 
   // Each action's icon is its action colour, the same token its flow's accent aliases (main.css).
+  const swapEnabled = isSwapEnabled();
   const actionItems = [
     {
       id: 'overview',
@@ -256,7 +272,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       icon: <Icon name={IconName.Earn} className="w-5 h-5 text-action-earn" />
     },
     // Only the Swap segment is feature-gated (isSwapEnabled); Earn ships unconditionally.
-    ...(isSwapEnabled()
+    ...(swapEnabled
       ? [
           {
             id: 'swap',
@@ -271,6 +287,12 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
+  const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
+  const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
+    'home_actions',
+    onScreen && showActionBar,
+    swapEnabled ? undefined : 'swap'
+  );
 
   // Mobile, Home only: the body paints the status-bar safe area above the
   // app, so the action bar's band is drawn up there by a fixed pseudo-element
@@ -299,15 +321,19 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     const to = TAB_ROUTES[id];
     if (to && to !== pathname) {
       hapticSelection();
+      navDiscovery.select(id === 'home' ? 'overview' : id);
       navigate(to);
     }
   };
 
   // SegmentedActionBar already no-ops re-taps on the active segment and
-  // fires the selection haptic itself; a swipe buzzes in HomeSwipeContainer.
+  // fires the selection haptic itself.
   const handleActionChange = (id: string) => {
     const to = ACTION_ROUTES[id];
-    if (to && to !== pathname) navigate(to);
+    if (to && to !== pathname) {
+      actionDiscovery.select(id);
+      navigate(to);
+    }
   };
 
   // Platform-specific sizing:
@@ -328,12 +354,11 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
   // The action bar lives inside the Home pane. A tab change swaps whole
   // panes in one frame, so the bar can never shift the content below it.
-  // The Home pane holds the swipe carousel for every home-group route.
+  // The Home pane holds the stacked Home pages for every home-group route.
   panesRef.current[activeTab] = showActionBar ? (
     <>
-      {activeAction !== 'overview' && <CommandLauncher />}
-      <div className="shrink-0 relative z-10" data-home-actions="true">
-        <HomeActionBar
+      <div ref={actionDiscovery.ref} className="shrink-0 relative z-10" data-home-actions="true">
+        <SegmentedActionBar
           items={actionItems}
           activeId={activeAction}
           onChange={handleActionChange}
@@ -342,7 +367,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
-        <HomeSwipeContainer />
+        <HomePanes />
       </div>
     </>
   ) : (
@@ -367,7 +392,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         isMobile() ? 'overflow-x-clip' : 'overflow-hidden'
       )}
       style={containerStyles}
-      onScrollCapture={isMobile() ? event => navBar.current?.handleScroll(event) : undefined}
+      onScrollCapture={isMobile() && onScreen ? event => navBar.current?.handleScroll(event) : undefined}
     >
       {/* Every visited tab keeps its pane mounted under the same key, so a tab
           change is one visibility swap with no remount and no animation. */}
@@ -386,16 +411,17 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
       {/* Bottom nav — overlays content as a floating pill on every platform.
           The data attribute lets the dApp peek tray read the footer's top
-          edge, so hiding never moves this box: only the pill inside it slides.
+          edge, which stays stable as the pill condenses.
           Forced `display:flex !important` + `z-[60]` guard against legacy
           CSS or stale compiled bundles that try to hide `[data-tabbar-footer]`
           or stack a higher z-index over it. */}
       <div
         className="absolute bottom-0 left-0 right-0 z-60 pointer-events-none"
+        ref={navDiscovery.ref}
         data-tabbar-footer="true"
         style={{ display: 'flex' }}
       >
-        <FloatingNavBar ref={navBar} items={tabs} activeId={activeTab} onChange={handleTabChange} />
+        <FloatingNavBar ref={navBar} items={tabs} activeId={activeTab} pathname={pathname} onChange={handleTabChange} />
       </div>
     </div>
   );

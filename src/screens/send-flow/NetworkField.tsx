@@ -1,54 +1,72 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkLogo } from 'components/NetworkChip';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
 import { SectionHeader } from 'components/ui/SectionHeader';
+import type { NearIntentsAddressKind } from 'lib/one-click/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, useIsInDrawer } from 'lib/ui/drawer';
 import { AddressChain } from 'utils/miden';
 
 import { BRIDGE_NETWORKS, BridgeNetwork, BridgeNetworkId } from './bridge-networks';
+import { sendNetworkKind } from './send-network-kind';
+
+/** A destination network the field can offer. A network with no `kind` is an EVM network. */
+export type NetworkOption = Pick<BridgeNetwork, 'id' | 'name'> & { kind?: NearIntentsAddressKind };
 
 export interface NetworkFieldProps {
-  networks?: readonly BridgeNetwork[];
-  chain: AddressChain;
+  networks?: readonly NetworkOption[];
+  /** Omit the chain to offer every configured destination before the address is valid. */
+  chain?: AddressChain;
   network?: BridgeNetworkId;
+  requireSelection?: boolean;
   onSelect: (network: BridgeNetworkId) => void;
   testIdPrefix: string;
 }
 
-/** A destination summary opens a full-name network list. The shared sheet owns focus and mobile back. */
 export const NetworkField: React.FC<NetworkFieldProps> = ({
   chain,
   network,
+  requireSelection = false,
   onSelect,
   testIdPrefix,
-  networks = BRIDGE_NETWORKS
+  networks
 }) => {
   const { t } = useTranslation();
   const nested = useIsInDrawer();
+  // Command opens the list as a dropdown, whose rows sit on the panel itself as the bridge pickers' do.
+  const dropdown = useFlowPresentation() === 'command';
   const [open, setOpen] = useState(false);
-  const choosable = chain !== 'miden' && networks.length > 1;
-  const selected = networks.find(option => option.id === network);
-  const single = networks.length === 1 ? networks[0] : undefined;
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const kind = chain === undefined ? undefined : sendNetworkKind(chain);
+  const offered: readonly NetworkOption[] = networks ?? BRIDGE_NETWORKS;
+  const options = chain === undefined ? offered : offered.filter(option => (option.kind ?? 'evm') === kind);
+  const selected = options.find(option => option.id === network);
+  const canPick = chain === undefined || kind === 'evm';
+  const needsSelection = canPick && requireSelection && selected === undefined;
+  const choosable = canPick && (options.length > 1 || (options.length === 1 && needsSelection));
+  const single = options.length === 1 && !needsSelection ? options[0] : undefined;
   const destination = selected ?? single;
+  const isMiden = chain === 'miden';
 
   return (
     <div data-testid={`${testIdPrefix}-network-options`}>
       <SectionHeader>{t('network')}</SectionHeader>
       <ListGroup surface="outline">
         <ListRow
-          title={chain === 'miden' ? t('miden') : (destination?.name ?? t('selectNetwork'))}
-          avatar={<NetworkLogo kind={chain === 'miden' ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
+          ref={rowRef}
+          title={isMiden ? t('miden') : (destination?.name ?? t('selectNetwork'))}
+          avatar={<NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
           onClick={choosable ? () => setOpen(true) : undefined}
           chevron={choosable}
           accent="send"
           data-testid={
             choosable
               ? `${testIdPrefix}-network-picker`
-              : `${testIdPrefix}-network-${chain === 'miden' ? 'miden' : destination?.id}`
+              : `${testIdPrefix}-network-${isMiden ? 'miden' : destination?.id}`
           }
         />
       </ListGroup>
@@ -56,6 +74,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
         nested={nested}
         open={open && choosable}
         onOpenChange={setOpen}
+        anchorRef={rowRef}
         screenKey={`${testIdPrefix}-destination-network`}
       >
         <DrawerContent>
@@ -63,8 +82,8 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
             <DrawerTitle>{t('selectNetwork')}</DrawerTitle>
           </DrawerHeader>
           <div className="min-h-0 overflow-y-auto">
-            <ListGroup className="mx-4 mb-6">
-              {networks.map(option => (
+            <ListGroup surface={dropdown ? 'plain' : 'fill'} className={dropdown ? 'p-2' : 'mx-4 mb-6'}>
+              {options.map(option => (
                 <ListRow
                   variant="choice"
                   key={option.id}
@@ -72,6 +91,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
                   avatar={<NetworkLogo kind="ethereum" network={option.id} size="md" />}
                   checked={network === option.id}
                   accent="send"
+                  className={dropdown ? 'rounded-xl before:hidden' : undefined}
                   onClick={() => {
                     onSelect(option.id);
                     setOpen(false);

@@ -9,6 +9,7 @@ import { useContacts } from 'lib/miden/front';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { isContactAddressChain, useContactBridgeNetworks } from 'screens/contacts/contact-network';
 import { detectAddressChain, isValidRecipientAddress } from 'utils/miden';
 
 import { BridgeNetworkId, defaultBridgeNetwork } from './bridge-networks';
@@ -18,9 +19,13 @@ const NAME_MAX_LENGTH = 50;
 
 export interface AddContactDrawerProps {
   open: boolean;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   /** The recipient address from the send step. It is already known, so the sheet only asks for a name. */
   address: string;
+  /** Suggested label when the recipient was entered as a Miden Name. */
+  initialName?: string;
   /** The destination network chosen for a `0x` recipient; preselected here. */
   network?: BridgeNetworkId;
   /**
@@ -34,18 +39,22 @@ export interface AddContactDrawerProps {
 interface SheetBodyProps {
   open: boolean;
   address: string;
+  initialName?: string;
   initialNetwork?: BridgeNetworkId;
   onSaved: () => void;
   /** Reported upward so the sheet cannot be dismissed out from under an in-flight write. */
   onBusyChange: (busy: boolean) => void;
 }
 
-const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialNetwork, onSaved, onBusyChange }) => {
+const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialName, initialNetwork, onSaved, onBusyChange }) => {
   const { t } = useTranslation();
   const { addContact } = useContacts();
-  const isEvm = detectAddressChain(address) === 'ethereum';
-  const [name, setName] = useState('');
+  const chain = detectAddressChain(address);
+  const isEvm = chain === 'ethereum';
+  const [name, setName] = useState(initialName ?? '');
   const [network, setNetwork] = useState<BridgeNetworkId>(() => initialNetwork ?? defaultBridgeNetwork().id);
+  const networks = useContactBridgeNetworks();
+  const selectedNetwork = networks.find(option => option.id === network)?.id ?? defaultBridgeNetwork().id;
   const [error, setError] = useState<string>();
   const [errorId, setErrorId] = useState<UserErrorId>();
   const [saving, setSaving] = useState(false);
@@ -54,7 +63,8 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialNetwork, on
 
   const save = async () => {
     if (!trimmedName || saving) return;
-    if (!isValidRecipientAddress(address)) {
+    // A Solana, Bitcoin or NEAR address is a send recipient, but not a contact.
+    if (!isValidRecipientAddress(address) || !isContactAddressChain(chain)) {
       setError(t('invalidAddress'));
       setErrorId('invalidAddress');
       return;
@@ -68,7 +78,7 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialNetwork, on
         address,
         name: trimmedName,
         addedAt: Date.now(),
-        ...(isEvm ? { network } : {})
+        ...(isEvm ? { network: selectedNetwork } : {})
       });
       // Raise and lower in the same function. `onSaved` closes the sheet through the raw prop, and
       // the flag lives in the PARENT, which outlives this body and survives close/reopen - so a
@@ -105,7 +115,8 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialNetwork, on
 
       <NetworkField
         chain={isEvm ? 'ethereum' : 'miden'}
-        network={network}
+        network={selectedNetwork}
+        networks={networks}
         onSelect={setNetwork}
         testIdPrefix="add-contact"
       />
@@ -158,7 +169,9 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
   onOpenChange,
   onBusyChange,
   address,
-  network
+  initialName,
+  network,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
@@ -177,6 +190,7 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
     // SendManager's back handler closes this sheet, holding it while a save is in flight.
     <Drawer
       closeOnBack={false}
+      anchorRef={anchorRef}
       open={open}
       onOpenChange={next => {
         if (!next && saving) return;
@@ -193,6 +207,7 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
             key={address}
             open={open}
             address={address}
+            initialName={initialName}
             initialNetwork={network}
             onSaved={() => onOpenChange(false)}
             onBusyChange={setBusy}

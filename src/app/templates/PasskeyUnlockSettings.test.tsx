@@ -86,6 +86,12 @@ it('waits for explicit submission, tracks the returned ID and enables the existi
   await screen.findByText('passkeyUnlockEnabled');
   expect(mockSend.mock.calls.map(([command]) => command.action)).toEqual(['begin', 'track', 'commit']);
   expect(mockSend).toHaveBeenCalledWith({ action: 'track', enrollmentId: 'A'.repeat(43), credential: created });
+  expect(mockSend).toHaveBeenCalledWith({
+    action: 'commit',
+    enrollmentId: 'A'.repeat(43),
+    password: 'fixture password',
+    prfSecret: 'A'.repeat(43)
+  });
   expect(mockRefresh).toHaveBeenCalled();
   expect(screen.getByText('passkeySyncCapable')).toBeInTheDocument();
 });

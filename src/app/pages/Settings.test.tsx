@@ -27,6 +27,7 @@ const mockWalletState: {
   seedPhraseStatus: 'stored'
 };
 let mockIsMobile = false;
+let mockIsExtension = false;
 let mockHistoryPosition = 1;
 let mockReduceMotion: boolean | null = false;
 let mockPlatformState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
@@ -89,7 +90,9 @@ jest.mock('lib/miden-chain/constants', () => ({
 const mockShowDevEndpoints = { value: false };
 const mockIsEndpointOverrideActive = jest.fn(() => Promise.resolve(mockShowDevEndpoints.value));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  isEndpointOverrideActive: () => mockIsEndpointOverrideActive()
+  isEndpointOverrideActive: () => mockIsEndpointOverrideActive(),
+  getEffectiveNetworkName: () => 'testnet',
+  subscribeEffectiveEndpoints: () => () => undefined
 }));
 
 jest.mock('lib/store', () => ({
@@ -97,7 +100,8 @@ jest.mock('lib/store', () => ({
 }));
 
 jest.mock('lib/platform', () => ({
-  isMobile: () => mockIsMobile
+  isMobile: () => mockIsMobile,
+  isExtension: () => mockIsExtension
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
@@ -252,6 +256,10 @@ jest.mock('app/templates/EditMidenFaucetId', () => ({
   __esModule: true,
   default: mockLayoutPage('edit-faucet')
 }));
+jest.mock('app/templates/DeviceSettings', () => ({
+  __esModule: true,
+  default: mockLayoutPage('device-settings-body')
+}));
 jest.mock('app/templates/GuardianSettings', () => ({
   __esModule: true,
   default: mockLayoutPage('guardian-settings-body')
@@ -263,6 +271,15 @@ jest.mock('app/templates/KeysSettings', () => ({
 jest.mock('app/templates/LanguageSettings', () => ({
   __esModule: true,
   default: mockLayoutPage('language-settings')
+}));
+jest.mock('app/templates/MidenNameSettings', () => ({
+  __esModule: true,
+  default: mockLayoutPage('miden-name-settings')
+}));
+// Off by default: the Miden Name tests turn the deployment on.
+let mockMidenNameSupported = false;
+jest.mock('lib/miden/name/config', () => ({
+  isMidenNameSupported: () => mockMidenNameSupported
 }));
 jest.mock('app/templates/SpendingLimits', () => ({
   __esModule: true,
@@ -325,9 +342,11 @@ function setAccount(account: MockAccount) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockIsMobile = false;
+  mockIsExtension = false;
   mockHistoryPosition = 1;
   mockReduceMotion = false;
   mockShowDevEndpoints.value = false;
+  mockMidenNameSupported = false;
   mockPlatformState = { available: false, hasPassword: false, credential: null };
   mockPlatformLoading = false;
   mockWalletState.seedPhraseStatus = 'stored';
@@ -343,6 +362,18 @@ afterEach(() => {
 });
 
 describe('Settings passkey availability', () => {
+  it('keeps the settings entry discoverable on Chromium extensions even if capability detection fails', () => {
+    const target = process.env.TARGET_BROWSER;
+    process.env.TARGET_BROWSER = 'chrome';
+    mockIsExtension = true;
+    try {
+      render(<Settings />);
+      expect(screen.getByRole('button', { name: 'passkeyUnlock' })).toBeVisible();
+    } finally {
+      if (target === undefined) delete process.env.TARGET_BROWSER;
+      else process.env.TARGET_BROWSER = target;
+    }
+  });
   it('offers the passkey settings route for an eligible password wallet', () => {
     mockPlatformState = { available: true, hasPassword: true, credential: null };
     render(<Settings />);
@@ -810,6 +841,38 @@ describe('Settings page - root menu (non-guardian)', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace');
     expect(screen.queryByTestId('nav-title')).not.toBeInTheDocument();
+  });
+});
+
+describe('Settings page — Miden Name', () => {
+  it('hides the row and bounces the route on a network with no Miden Name deployment', () => {
+    render(<Settings tabSlug={null} />);
+    expect(screen.queryByTestId('row-midenName')).not.toBeInTheDocument();
+  });
+
+  it('bounces the miden-name slug when the network has no deployment', () => {
+    render(<Settings tabSlug="miden-name" />);
+
+    expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace');
+    expect(screen.queryByTestId('miden-name-settings')).not.toBeInTheDocument();
+  });
+
+  it('links the Miden Name row to its routed page in the preferences group when supported', () => {
+    mockMidenNameSupported = true;
+    render(<Settings tabSlug={null} />);
+
+    const row = screen.getByTestId('row-midenName');
+    expect(row).toHaveAttribute('data-slug', '/settings/miden-name');
+    expect(row).toHaveAttribute('data-selector', 'Settings/MidenNameButton');
+  });
+
+  it('renders the Miden Name page under its title when supported', () => {
+    mockMidenNameSupported = true;
+    render(<Settings tabSlug="miden-name" />);
+
+    expect(screen.getByTestId('nav-title')).toHaveTextContent('midenName');
+    expect(screen.getByTestId('miden-name-settings')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/me', 'replace');
   });
 });
 

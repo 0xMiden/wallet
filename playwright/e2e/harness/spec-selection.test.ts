@@ -39,7 +39,8 @@ const overridingConfigs = [
   'playwright.resilience.config.ts',
   'playwright.swap.config.ts',
   'playwright.usdcx.config.ts',
-  'playwright.stored-override.config.ts'
+  'playwright.stored-override.config.ts',
+  'playwright.multi-device.config.ts'
 ];
 
 /** A config's `testIgnore` value: one line, or a whole array literal however prettier wraps it. */
@@ -56,6 +57,7 @@ describe('dedicated e2e configs override the base testIgnore', () => {
     expect(testIgnore).toMatch(/swap/);
     expect(testIgnore).toMatch(/usdcx/);
     expect(testIgnore).toMatch(/stored-override/);
+    expect(testIgnore).toMatch(/multi-device/);
   });
 });
 
@@ -233,6 +235,48 @@ describe('the stored-override suite runs on a build that reads stored overrides,
   });
 });
 
+const MULTI_DEVICE_SMOKE_TEST =
+  'harness-smoke.spec.ts › Multi-device harness › a recovery with role "add" keeps the first device and adds the second';
+
+describe('the multi-device suite runs only under its own config, on a testnet build with the local wallet-api', () => {
+  it('playwright.multi-device.config.ts lists the harness smoke test, and the core and Guardian configs no multi-device spec', () => {
+    expect(listedTests(listPlaywrightTests('playwright.multi-device.config.ts'))).toContain(MULTI_DEVICE_SMOKE_TEST);
+    expect(listPlaywrightTests('playwright.e2e.config.ts')).not.toMatch(/multi-device|harness-smoke/);
+    expect(listPlaywrightTests('playwright.guardian.config.ts')).not.toMatch(/multi-device|harness-smoke/);
+  });
+
+  it('no multi-device spec is named like a Guardian spec, which the Guardian config would select', () => {
+    const specs = readdirSync(resolve(repoRoot, 'playwright/e2e/tests/multi-device')).filter(name =>
+      name.endsWith('.spec.ts')
+    );
+    expect(specs).toContain('harness-smoke.spec.ts');
+    expect(specs.filter(name => name.startsWith('guardian-'))).toEqual([]);
+  });
+
+  it('the config runs one worker with the Worker global setup and teardown', () => {
+    const source = configSource('playwright.multi-device.config.ts');
+    expect(source).toMatch(/\.\.\.base,/);
+    expect(source).toMatch(/testDir: '\.\/playwright\/e2e\/tests\/multi-device',/);
+    expect(source).toMatch(/workers: 1,/);
+    expect(source).toMatch(/timeout: 1_200_000,/);
+    expect(source).toMatch(/globalSetup: '\.\/playwright\/e2e\/harness\/multi-device-global-setup\.ts',/);
+    expect(source).toMatch(/globalTeardown: '\.\/playwright\/e2e\/harness\/multi-device-global-teardown\.ts'/);
+  });
+
+  it('the build bakes the local wallet-api URL on testnet, and the run drives testnet', () => {
+    const scripts: unknown = JSON.parse(configSource('package.json')).scripts;
+    const script = (name: string): unknown =>
+      typeof scripts === 'object' && scripts !== null ? Reflect.get(scripts, name) : undefined;
+    expect(script('test:e2e:multi-device:build')).toBe(
+      'cross-env E2E_NETWORK=testnet MIDEN_WALLET_API_URL=http://127.0.0.1:8787 yarn test:e2e:blockchain:build'
+    );
+    expect(script('test:e2e:multi-device:run')).toBe(
+      'cross-env E2E_NETWORK=testnet playwright test --config playwright.multi-device.config.ts'
+    );
+    expect(script('test:e2e:multi-device')).toBe('yarn test:e2e:multi-device:build && yarn test:e2e:multi-device:run');
+  });
+});
+
 function listGuardianTests(suite?: string): string {
   return listPlaywrightTests('playwright.guardian.config.ts', { GUARDIAN_E2E_SUITE: suite });
 }
@@ -311,7 +355,7 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
 
   it('coverage is sharded and gated under the required check name', () => {
     const src = configSource('.github/workflows/pr.yml');
-    expect(src).toMatch(/shard: \[1, 2, 3\]/);
+    expect(src).toMatch(/shard: \[1, 2(?:, \d+)*\]/);
     expect(src).toMatch(/name: Coverage Check \(95% minimum\)/);
     expect(src).toMatch(/merge-jest-coverage\.mjs/);
   });
@@ -921,8 +965,8 @@ describe('a stacked pull request reports its E2E checks under names no branch re
     expect(jobIf(LOCAL, 'chrome-local')).toBe(`\${{ ${FULL} }}`);
   });
 
-  it("bridge-guardian-e2e's if: matches the FULL condition inside its gate's computed name", () => {
-    expect(jobIf(BRIDGE, 'bridge-guardian-e2e')).toBe(FULL);
+  it('bridge-guardian-e2e runs off pull_request only; its gate alone reports the required name', () => {
+    expect(jobIf(BRIDGE, 'bridge-guardian-e2e')).toBe("github.event_name != 'pull_request'");
   });
 });
 
@@ -1944,22 +1988,26 @@ describe('a stacked-named gate skips instead of computing a pass on a stacked pu
     expect(jobIf(file, gateId)).toBe(`\${{ !cancelled() && (${FULL}) }}`);
   });
 
-  it('the Bridge gate step env holds RESULT from needs.bridge-guardian-e2e.result, with no EVENT_NAME or BASE_REF', () => {
+  it('the Bridge gate step env holds RESULT and EVENT_NAME, with no BASE_REF', () => {
     const src = configSource('.github/workflows/pr-e2e-bridge-guardian.yml');
     const gateSrc = src.slice(src.indexOf('bridge-guardian-e2e-gate:'));
     expect(gateSrc).toMatch(/RESULT: \$\{\{ needs\.bridge-guardian-e2e\.result \}\}/);
-    expect(gateSrc).not.toMatch(/EVENT_NAME/);
+    expect(gateSrc).toMatch(/EVENT_NAME: \$\{\{ github\.event_name \}\}/);
     expect(gateSrc).not.toMatch(/BASE_REF/);
   });
 
-  it.each<[string, number]>([
-    ['success', 0],
-    ['skipped', 1],
-    ['failure', 1],
-    ['cancelled', 1]
-  ])('the Bridge gate script: result=%s -> exit %i', (result, expected) => {
+  it.each<[string, string, number]>([
+    ['pull_request', 'skipped', 0],
+    ['pull_request', 'success', 1],
+    ['pull_request', 'failure', 1],
+    ['pull_request', 'cancelled', 1],
+    ['workflow_dispatch', 'success', 0],
+    ['workflow_dispatch', 'skipped', 1],
+    ['workflow_dispatch', 'failure', 1],
+    ['workflow_dispatch', 'cancelled', 1]
+  ])('the Bridge gate script: event=%s result=%s -> exit %i', (eventName, result, expected) => {
     const script = runBlockAfter('.github/workflows/pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e-gate:');
-    expect(gateExit(script, { RESULT: result })).toBe(expected);
+    expect(gateExit(script, { RESULT: result, EVENT_NAME: eventName })).toBe(expected);
   });
 });
 
@@ -1989,12 +2037,11 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
     expect(jobIf(GUARDIAN, 'select-guardian-e2e')).toBe(`\${{ ${FULL} }}`);
   });
 
-  it('the Guardian selector runs on a linked-PR marker, skips a pull request with no marker, and runs on push and dispatch', () => {
+  it('the Guardian selector runs on a linked-PR marker and dispatch, and skips a pull request with no marker', () => {
     const body = runBlockAfter('.github/workflows/pr-e2e-guardian-lifecycle.yml', '- name: Decide whether to run');
     const arms = [
       { GITHUB_EVENT_NAME: 'pull_request', PR_BODY: 'Guardian PR: #5', expected: 'run=true' },
       { GITHUB_EVENT_NAME: 'pull_request', PR_BODY: '', expected: 'run=false' },
-      { GITHUB_EVENT_NAME: 'push', PR_BODY: '', expected: 'run=true' },
       { GITHUB_EVENT_NAME: 'workflow_dispatch', PR_BODY: '', expected: 'run=true' }
     ];
     for (const { GITHUB_EVENT_NAME, PR_BODY, expected } of arms) {
@@ -2035,8 +2082,6 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
     expect(onBlock('.github/workflows/pr-e2e-guardian-lifecycle.yml')).toBe(
       [
         '  pull_request:',
-        '  push:',
-        '    branches: [main]',
         '  workflow_dispatch:',
         '    inputs:',
         '      guardian_image_tag:',

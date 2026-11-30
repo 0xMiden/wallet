@@ -40,17 +40,20 @@ const listed = SUITES.split('\n')
   .filter(Boolean);
 
 const RELEASE_SUITES = [
+  'bread-connect-sdks.yml',
   'e2e-android.yml',
   'e2e-blockchain.yml',
   'e2e-bridge.yml',
   'e2e-bridge-in.yml',
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
+  'e2e-multi-device.yml',
   'e2e-resilience.yml',
   'e2e-telemetry.yml',
   'e2e-upgrade.yml',
   'e2e-usdcx.yml',
   'e2e-usdcx-live.yml',
+  'pr-compile-surfaces.yml',
   'pr-e2e-bridge-guardian.yml',
   'pr-e2e-earn.yml',
   'pr-e2e-guardian-lifecycle.yml',
@@ -67,7 +70,7 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
   });
 
-  it('dispatches each of the fifteen release suites once, on the ref, and fails naming one it could not start', () => {
+  it('dispatches each of the eighteen release suites once, on the ref, and fails naming one it could not start', () => {
     expect(listed.map(line => line.split(' ')[0])).toEqual(RELEASE_SUITES);
     expect(RELEASE).toContain('gh workflow run "$file" --repo "$GITHUB_REPOSITORY" --ref "$REF" $args');
     expect(RELEASE).toMatch(/::error title=Release E2E::could not dispatch \$\{file\} on \$\{REF\}/);
@@ -85,6 +88,21 @@ describe('Release E2E', () => {
       const expectedNetworkFlags = declared.includes('network') ? ['-f network=testnet'] : [];
       expect(networkFlags).toEqual(expectedNetworkFlags);
     }
+  });
+
+  // The release runs the multi-device suite with its 10-minute hold tests; a dispatch by hand runs them only on request.
+  it('runs the multi-device suite with its long hold tests, which its own dispatch leaves off', () => {
+    expect(listed).toContain('e2e-multi-device.yml -f long_holds=true');
+    const multiDevice = read('e2e-multi-device.yml');
+    expect(dispatchInputs(multiDevice)).toEqual(['suite', 'long_holds']);
+    expect(multiDevice).toMatch(
+      /^ {6}long_holds:\n(?: {8}.*\n)*? {8}default: false\n(?: {8}.*\n)*? {8}type: boolean$/m
+    );
+    expect(multiDevice).toContain("E2E_MULTI_DEVICE_LONG_HOLDS: ${{ inputs.long_holds && 'true' || 'false' }}");
+    // A release run (long_holds=true) must not cancel a hand run (long_holds=false) on the same ref and suite.
+    expect(multiDevice).toContain(
+      'group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.suite }}-${{ inputs.long_holds }}'
+    );
   });
 
   it('starts automatically for a full release only, and says a release candidate is tested by hand', () => {
@@ -126,10 +144,10 @@ describe('Next E2E (devnet)', () => {
 });
 
 describe('E2E workflows', () => {
-  it('only the Guardian lifecycle suite runs on a push, and only on main: the release suites run from Release E2E, the rest by pull request, dispatch or cron', () => {
+  it('starts no E2E workflow on push', () => {
     const pushed = readdirSync(DIR)
       .filter(file => /^(pr-)?e2e-.*\.yml$/.test(file))
       .filter(file => onBlock(read(file)).some(line => /^ {2}push:/.test(line)));
-    expect(pushed).toEqual(['pr-e2e-guardian-lifecycle.yml']);
+    expect(pushed).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TextField } from 'components/ui/TextField';
 import { openSidePanelToWallet } from 'lib/extension/side-panel-handoff';
 import { useMidenContext } from 'lib/miden/front';
-import { createPlatformCredential } from 'lib/platform-auth/webauthn';
+import { enrollPlatformCredential } from 'lib/platform-auth/enrollment';
 import { useConfirm } from 'lib/ui/dialog';
 
 const PasskeyUnlockSettings = () => {
@@ -50,30 +50,14 @@ const PasskeyUnlockSettings = () => {
     controller.current = attempt;
     setMode('enrolling');
     setError(null);
-    let enrollmentId: string | undefined;
-    let committed = false;
     try {
-      const begin = await platformUnlock({
-        action: 'begin',
-        expectedCredentialId: state.credential?.credentialId ?? null
-      });
-      if (begin.action !== 'begin') throw new Error('Invalid platform enrollment response');
-      enrollmentId = begin.enrollmentId;
-      attempt.signal.throwIfAborted();
-      const token = enrollmentId;
-      const credential = await createPlatformCredential(async (credentialId, prfSalt, backupEligible) => {
-        // Even an aborted attempt must journal any ID its provider actually returned.
-        await platformUnlock({
-          action: 'track',
-          enrollmentId: token,
-          credential: { credentialId, prfSalt, backupEligible }
-        });
-      }, attempt.signal);
-      attempt.signal.throwIfAborted();
-      if (!mounted.current) return;
-      setMode('saving');
-      await platformUnlock({ action: 'commit', enrollmentId, password, prfSecret: credential.prfSecret });
-      committed = true;
+      await enrollPlatformCredential(
+        platformUnlock,
+        state.credential?.credentialId ?? null,
+        () => (mounted.current ? password : undefined),
+        attempt.signal,
+        () => setMode('saving')
+      );
       if (mounted.current) setEditing(false);
     } catch (cause) {
       if (mounted.current) {
@@ -84,9 +68,6 @@ const PasskeyUnlockSettings = () => {
         );
       }
     } finally {
-      if (enrollmentId && !committed) {
-        await platformUnlock({ action: 'abandon', enrollmentId }).catch(() => undefined);
-      }
       if (mounted.current) {
         await refresh().catch(() => undefined);
         if (mounted.current) {

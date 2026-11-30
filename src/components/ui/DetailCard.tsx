@@ -57,20 +57,23 @@ export interface DetailRowProps {
 }
 
 /** One label/value row of a `DetailCard`. */
-export const DetailRow: React.FC<DetailRowProps> = ({
-  label,
-  children,
-  sub,
-  info,
-  badge,
-  action,
-  stacked = false,
-  onClick,
-  'aria-haspopup': ariaHasPopup,
-  disabled,
-  className,
-  'data-testid': dataTestId
-}) => {
+export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function DetailRow(
+  {
+    label,
+    children,
+    sub,
+    info,
+    badge,
+    action,
+    stacked = false,
+    onClick,
+    'aria-haspopup': ariaHasPopup,
+    disabled,
+    className,
+    'data-testid': dataTestId
+  },
+  ref
+) {
   const face = useContext(DetailCardFaceContext);
   const content = (
     <>
@@ -119,6 +122,7 @@ export const DetailRow: React.FC<DetailRowProps> = ({
   if (onClick) {
     return (
       <button
+        ref={ref as React.Ref<HTMLButtonElement>}
         type="button"
         aria-haspopup={ariaHasPopup}
         disabled={disabled}
@@ -140,11 +144,11 @@ export const DetailRow: React.FC<DetailRowProps> = ({
   }
 
   return (
-    <div data-testid={dataTestId} className={classes}>
+    <div ref={ref as React.Ref<HTMLDivElement>} data-testid={dataTestId} className={classes}>
       {content}
     </div>
   );
-};
+});
 
 export interface DetailDisclosureProps {
   /** The row's title, in the label face but `ink`: it is a control, not a label. */

@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
+import type { SendNetwork } from './bridge-networks';
 import { NetworkField } from './NetworkField';
 import {
   selectContactNetwork,
@@ -13,10 +15,35 @@ import {
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('./bridge-networks', () => ({ BRIDGE_NETWORKS: [] }));
-const networks = [
-  { id: 'base', name: 'Base', chainId: 8453 },
-  { id: 'arbitrum', name: 'Arbitrum', chainId: 42161 }
+const networks: SendNetwork[] = [
+  { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, bridge: true },
+  { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, bridge: true }
 ];
+// The union list: EVM networks and the NEAR Intents chains of other address kinds.
+const unionNetworks: SendNetwork[] = [
+  ...networks,
+  { id: 'solana', name: 'Solana', kind: 'solana', nearIntentsChainId: 'sol', bridge: false },
+  { id: 'bitcoin', name: 'Bitcoin', kind: 'bitcoin', nearIntentsChainId: 'btc', bridge: false }
+];
+
+it('shows a Solana address its one network as a fixed row with no picker', () => {
+  render(
+    <NetworkField chain="solana" networks={unionNetworks} network="solana" onSelect={jest.fn()} testIdPrefix="send" />
+  );
+  expect(screen.getByTestId('send-network-solana')).toHaveTextContent('Solana');
+  expect(screen.queryByTestId('send-network-picker')).not.toBeInTheDocument();
+  expect(screen.queryByText('Base')).not.toBeInTheDocument();
+});
+
+it('offers an EVM address only the EVM networks of the union list', () => {
+  render(
+    <NetworkField chain="ethereum" networks={unionNetworks} network="base" onSelect={jest.fn()} testIdPrefix="send" />
+  );
+  fireEvent.click(screen.getByTestId('send-network-picker'));
+  expect(screen.getByTestId('send-network-arbitrum')).toBeInTheDocument();
+  expect(screen.queryByTestId('send-network-solana')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('send-network-bitcoin')).not.toBeInTheDocument();
+});
 
 it('opens the destination list, changes network and closes the picker', () => {
   const select = jest.fn();
@@ -28,6 +55,48 @@ it('opens the destination list, changes network and closes the picker', () => {
   fireEvent.click(screen.getByTestId('send-network-arbitrum'));
   expect(select).toHaveBeenCalledWith('arbitrum');
   expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed');
+});
+
+it('in Command, opens the destination list as a dropdown under the row, not a sheet', async () => {
+  const select = jest.fn();
+  render(
+    <FlowPresentationProvider value="command">
+      <NetworkField chain="ethereum" networks={networks} network="base" onSelect={select} testIdPrefix="send" />
+    </FlowPresentationProvider>
+  );
+  const anchor = screen.getByTestId('send-network-picker');
+  // The open list repeats the button label, so the spy matches this element. jsdom's document client
+  // box is 0×0, which would flip and shift a zero-size panel off the row.
+  const clientBox = (element: HTMLElement) => {
+    Object.defineProperty(element, 'clientWidth', { configurable: true, get: () => 1024 });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => 768 });
+  };
+  clientBox(document.documentElement);
+  clientBox(document.body);
+  const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this === anchor ? new DOMRect(48, 100, 172, 40) : new DOMRect(0, 0, 0, 0);
+  });
+  try {
+    fireEvent.click(anchor);
+    const menu = screen.getByRole('dialog', { name: 'selectNetwork' });
+    await waitFor(() => {
+      expect(menu.style.top).toBe('148px');
+      expect(menu.style.left).toBe('48px');
+    });
+    expect(menu).toHaveAttribute('data-command-popover');
+    expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+    fireEvent.click(screen.getByTestId('send-network-arbitrum'));
+    expect(select).toHaveBeenCalledWith('arbitrum');
+    await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
+  } finally {
+    bounds.mockRestore();
+    Reflect.deleteProperty(document.documentElement, 'clientWidth');
+    Reflect.deleteProperty(document.documentElement, 'clientHeight');
+    Reflect.deleteProperty(document.body, 'clientWidth');
+    Reflect.deleteProperty(document.body, 'clientHeight');
+  }
 });
 
 it('shows a single available destination as a fact', () => {
@@ -42,6 +111,12 @@ it('shows a single available destination as a fact', () => {
   );
   expect(screen.getByTestId('send-network-base')).toHaveTextContent('Base');
   expect(screen.queryByTestId('send-network-picker')).not.toBeInTheDocument();
+});
+
+it('treats plain BridgeNetwork entries without kind as evm options', () => {
+  const plainEvm = [{ id: 'base', name: 'Base', chainId: 8453 }];
+  render(<NetworkField chain="ethereum" networks={plainEvm} network="base" onSelect={jest.fn()} testIdPrefix="send" />);
+  expect(screen.getByTestId('send-network-base')).toHaveTextContent('Base');
 });
 
 it('closes a nested network picker while preserving its parent sheet', () => {

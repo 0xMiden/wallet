@@ -1,12 +1,13 @@
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 
+import { restoreHistoryFromBackup } from 'lib/backup/refresh';
 import {
   clearGuardianNoteRecoveryProgress,
   fetchGuardianNoteRecoveryProgress,
   type GuardianNoteRecoveryProgress,
   reportGuardianNoteRecoveryProgress
 } from 'lib/guardian-note-recovery-progress';
-import { getSignerDetailsFromAccount, resolveGuardianEndpoint } from 'lib/miden/guardian/account';
+import { findOwnSignerCommitment, resolveGuardianEndpoint } from 'lib/miden/guardian/account';
 import { readGuardianHistoryGeneration } from 'lib/miden/guardian/history-storage';
 import { registerGuardianOrigin } from 'lib/miden/guardian/native-http';
 import { WalletSigner } from 'lib/miden/guardian/signer';
@@ -109,6 +110,9 @@ function deferAbortedOp(result: GuardianPendingNoteRecoveryResult, error: unknow
   result.evicted = isWasmClientPoisonedError(error);
 }
 
+/** The shortest time between two reads of the in-flight transaction queue during the history pass. */
+const HISTORY_QUEUE_READ_INTERVAL_MS = 1000;
+
 async function shouldYield(): Promise<'wallet locked' | 'transaction in flight' | null> {
   if (isWalletLocked()) return 'wallet locked';
   try {
@@ -191,8 +195,16 @@ async function createGuardianClientContext(account: WalletAccount, endpoint?: st
   const commitment = await withWasmClientLock(async () => {
     const sdkAccount = await midenClientProxy.getAccount(account.publicKey);
     if (!sdkAccount) throw new Error(`Recovered Guardian account ${account.publicKey} is unavailable locally`);
-    const details = await getSignerDetailsFromAccount(sdkAccount, useCold);
-    return details.commitment;
+    // Find this device's own signer by membership. Its slot is not fixed: a
+    // membership change moves the slots.
+    const own = await findOwnSignerCommitment(sdkAccount, signerPublicKey);
+    if (own === undefined) {
+      throw new Error(
+        `Recovered Guardian account ${account.publicKey}: no on-chain signer holds this device's ` +
+          `${useCold ? 'cold' : 'hot'} key`
+      );
+    }
+    return own.startsWith('0x') ? own.slice(2) : own;
   });
 
   const guardianEndpoint = endpoint ?? resolveGuardianEndpoint(account);
@@ -863,7 +875,7 @@ function keepReservation(publicKey: string, kept: KeptReservation): void {
  * rest, so this returns false and the account is not run again until then.
  */
 async function notesPassDueBeforeRotation(account: WalletAccount): Promise<boolean> {
-  if (!(await isRotationAwaitingFunding(account.publicKey))) return false;
+  if (!(await isRotationAwaitingFunding(account.publicKey, account.hotKeyRotationRequest))) return false;
   const progress = await fetchGuardianNoteRecoveryProgress(account.publicKey);
   return resumePointFor(account, progress, await readGuardianHistoryGeneration())?.step !== 'history';
 }
@@ -946,12 +958,27 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
       console.log(`[GuardianRecovery] Notes recovered for ${account.publicKey}; history waits for the key rotation`);
       return;
     }
+    // Load backup receipts before the Guardian fills gaps in the account history.
+    await restoreHistoryFromBackup();
     // History shares the seed-restore flag: the flag clears once every Guardian
     // source is read or history fails terminally, and a failed source retries
     // in the next session.
+    // The history pass reads the queue once per entry through `shouldYield` and checks the wallet lock, with that last
+    // queue verdict, on every other check, because the queue read scans a table that grows with each restored row.
+    // Even that read is skipped when the last one is under a second old.
+    let queueVerdict: 'transaction in flight' | null = null;
+    let queueReadAt = -Infinity;
     const history = await recoverGuardianHistory(account, {
       createClient: createGuardianClientContext,
-      shouldYield,
+      shouldYield: async () => {
+        if (isWalletLocked()) return 'wallet locked';
+        if (performance.now() - queueReadAt < HISTORY_QUEUE_READ_INTERVAL_MS) return queueVerdict;
+        const verdict = await shouldYield();
+        queueReadAt = performance.now();
+        queueVerdict = verdict === 'transaction in flight' ? verdict : null;
+        return verdict;
+      },
+      shouldYieldCheap: async () => (isWalletLocked() ? 'wallet locked' : queueVerdict),
       generation
     });
     if (history.deferred && history.evicted) {

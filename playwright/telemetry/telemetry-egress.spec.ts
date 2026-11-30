@@ -26,9 +26,8 @@ import { expect, test } from '../fixtures/extension';
  * reporting starts at launch independently of usage consent, so `SENTRY_DSN`
  * must be empty to keep crash reports from leaving the runner.
  *
- * Runs on merge to main rather than per-PR: it needs its own build of the
- * extension, and the risk it guards against is a slow one — nobody lands a
- * change to the serializer without the jest tests noticing.
+ * Runs on pull requests that touch telemetry or this harness because it needs
+ * its own extension build.
  */
 
 test.describe.configure({ mode: 'serial' });
@@ -223,16 +222,28 @@ test.describe('Usage analytics egress', () => {
       // The pane is read back rather than assumed: "nothing was sent" would
       // pass just as well if the route never committed, which is the one way
       // this step could go quiet for the wrong reason.
-      const visited = await page.evaluate(ms => {
-        const go = (hash: string) => history.pushState(null, '', `${location.pathname}${hash}`);
-        go('#/send');
-        const reached = location.hash;
-        return new Promise<string>(resolve => setTimeout(() => (go('#/'), resolve(reached)), ms));
-      }, Math.floor(ROUTE_DWELL_MS / 3));
+      const visited = await page.evaluate(
+        ms => {
+          const go = (hash: string) => window.history.pushState(null, '', `${window.location.pathname}${hash}`);
+          go('#/send');
+          const reached = window.location.hash;
+          return new Promise<string>(resolve => {
+            setTimeout(() => {
+              go('#/');
+              resolve(reached);
+            }, ms);
+          });
+        },
+        Math.floor(ROUTE_DWELL_MS / 3)
+      );
 
       expect(visited).toBe('#/send');
       await sink.settle(SILENCE_WINDOW_MS);
-      expect(describeRequests(sink.requests.slice(beforeTransit))).toEqual([]);
+      // Only `send` events are ruled out. A visit that ended as the transit began (here Receive, from the step
+      // before) is a real, qualified visit and arrives on schedule; the swiped-through pane must not report one.
+      expect(
+        describeRequests(sink.requests.slice(beforeTransit)).filter(line => /eventName\\?":\\?"send_/.test(line))
+      ).toEqual([]);
     });
 
     await test.step('an abandoned multi-step flow reports the step it got to', async () => {
@@ -274,6 +285,17 @@ test.describe('Usage analytics egress', () => {
       for (const envelope of sendEnded) {
         expect((envelope.props as Record<string, unknown>).step).toBe('select_recipient');
       }
+      const sendSteps = sink.requests
+        .slice(beforeSend)
+        .map(request => JSON.parse(request.body) as Record<string, unknown>)
+        .filter(envelope => envelope.eventName === 'send_step');
+      expect(sendSteps).not.toEqual([]);
+      expect(sendSteps[0]?.props).toMatchObject({
+        step: 'select_recipient',
+        stepAction: 'leave',
+        order: 1,
+        complete: true
+      });
     });
 
     await test.step('everything one run of the app did shares a session, and the flows inside it stay separate', async () => {
@@ -296,9 +318,17 @@ test.describe('Usage analytics egress', () => {
       // an `open` with a `send`. Both are named rather than counted: a bare
       // "more than one kind" would be satisfied by any incidental extra flow
       // even after the two this step is about had stopped arriving.
-      const sessions = new Set(sinceReload.map(envelope => String(envelope.sessionId)));
+      // Visits are left out: a document being replaced reports its last visit under its own run on pagehide,
+      // so a visit may legitimately carry the run of the page that just went away.
+      const sessions = new Set(
+        sinceReload.filter(e => !String(e.eventName).endsWith('_visit')).map(envelope => String(envelope.sessionId))
+      );
       const flowNames = [
-        ...new Set(sinceReload.map(envelope => String(envelope.eventName).replace(/_(started|ended)$/, '')))
+        ...new Set(
+          sinceReload
+            .filter(e => !String(e.eventName).endsWith('_visit'))
+            .map(envelope => String(envelope.eventName).replace(/_(started|ended|step)$/, ''))
+        )
       ];
       expect(sessions.size).toBe(1);
       expect(flowNames).toEqual(expect.arrayContaining(['open', 'send']));
@@ -311,9 +341,9 @@ test.describe('Usage analytics egress', () => {
       // including them would collapse every one of them under a single
       // `undefined` key and read as exactly the fusion this is checking for.
       const namesByFlowId = new Map<string, Set<string>>();
-      for (const envelope of sinceReload.filter(e => !String(e.eventName).endsWith('_settled'))) {
+      for (const envelope of sinceReload.filter(e => !/_(settled|visit|discovery)$/.test(String(e.eventName)))) {
         const id = String(propsOf(envelope).flowId);
-        const name = String(envelope.eventName).replace(/_(started|ended)$/, '');
+        const name = String(envelope.eventName).replace(/_(started|ended|step)$/, '');
         namesByFlowId.set(id, (namesByFlowId.get(id) ?? new Set()).add(name));
       }
       expect([...namesByFlowId].filter(([, names]) => names.size > 1)).toEqual([]);
@@ -360,6 +390,47 @@ test.describe('Usage analytics egress', () => {
         expect(['number', 'undefined']).toContain(typeof props.durationMs);
         expect(props.flowId).toBeUndefined();
       }
+    });
+
+    await test.step('visible features and explicit selections reach the sink with closed labels', async () => {
+      const sidePanel = await extensionContext.newPage();
+      await sidePanel.setViewportSize({ width: 360, height: 640 });
+      await sidePanel.bringToFront();
+      await sidePanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
+      const send = sidePanel.locator('[data-home-actions="true"]').getByRole('tab', { name: 'Send', exact: true });
+      const discovery = () =>
+        received()
+          .map(request => JSON.parse(request.body) as Record<string, unknown>)
+          .filter(envelope => envelope.eventName === 'feature_discovery');
+
+      await expect(send).toBeVisible();
+      await expect.poll(discovery).toContainEqual(
+        expect.objectContaining({
+          props: expect.objectContaining({
+            feature: 'send',
+            entryPoint: 'home_actions',
+            discoveryAction: 'exposed',
+            surface: 'side_panel'
+          })
+        })
+      );
+      const beforeSelection = discovery().length;
+      await send.click();
+      await expect(sidePanel).toHaveURL(/#\/send$/);
+      await expect
+        .poll(() => discovery().slice(beforeSelection))
+        .toContainEqual(
+          expect.objectContaining({
+            props: expect.objectContaining({
+              feature: 'send',
+              entryPoint: 'home_actions',
+              discoveryAction: 'selected',
+              surface: 'side_panel'
+            })
+          })
+        );
+      await sidePanel.close();
+      for (const request of received()) assertEnvelopeShape(request);
     });
 
     await test.step('withdrawing usage consent stops Aptabase egress', async () => {
@@ -441,7 +512,36 @@ function describeRequests(requests: readonly SinkRequest[]): string[] {
  */
 const ENVELOPE_KEYS = ['timestamp', 'sessionId', 'eventName', 'systemProps', 'props'];
 const SYSTEM_PROPS_KEYS = ['isDebug', 'osName', 'appVersion', 'sdkVersion'];
-const PROPS_KEYS = ['flowId', 'result', 'errorKind', 'durationMs', 'step', 'network'];
+const PROPS_KEYS = [
+  'flowId',
+  'result',
+  'errorKind',
+  'durationMs',
+  'step',
+  'stepAction',
+  'screen',
+  'navSource',
+  'surface',
+  'order',
+  'complete',
+  'feature',
+  'entryPoint',
+  'discoveryAction',
+  'network'
+];
+const VISIT_SCREENS = [
+  'overview',
+  'send',
+  'receive',
+  'funding',
+  'swap',
+  'earn',
+  'explore',
+  'activity',
+  'me',
+  'tx_status',
+  'other'
+];
 
 function assertEnvelopeShape(request: SinkRequest): void {
   const envelope = JSON.parse(request.body) as Record<string, unknown>;
@@ -454,7 +554,7 @@ function assertEnvelopeShape(request: SinkRequest): void {
 
   // Every part comes from a closed literal union in `types.ts`, so anything
   // outside this shape means a free-form string reached the event name.
-  expect(String(envelope.eventName)).toMatch(/^[a-z_]+_(started|ended|settled)$/);
+  expect(String(envelope.eventName)).toMatch(/^(?:[a-z_]+_(?:started|ended|settled|visit|step)|feature_discovery)$/);
   // The session id is an ephemeral per-run nanoid. Asserting its shape is what
   // keeps a persistent or device-derived identifier from being introduced
   // without a test noticing: anything derived from a device would not be 21
@@ -475,10 +575,58 @@ function assertEnvelopeShape(request: SinkRequest): void {
   const shape =
     flowId === undefined ? 'absent' : /^[A-Za-z0-9_-]{21}$/.test(String(flowId)) ? 'nanoid' : `neither: ${flowId}`;
 
-  expect(shape).toBe(String(envelope.eventName).endsWith('_settled') ? 'absent' : 'nanoid');
+  const pairless = /_(settled|visit|discovery)$/.test(String(envelope.eventName));
+  expect(shape).toBe(pairless ? 'absent' : 'nanoid');
+  // Unconditional by construction: a non-visit event is checked against stand-ins, so the visit contract goes
+  // quiet for no event kind.
+  const isVisit = String(envelope.eventName).endsWith('_visit');
+  const isDiscovery = envelope.eventName === 'feature_discovery';
+  const visitProps = envelope.props as Record<string, unknown>;
+  expect(VISIT_SCREENS).toContain(isVisit ? visitProps.screen : VISIT_SCREENS[0]);
+  expect(isVisit ? visitProps.screen : 'x').toBe(isVisit ? String(envelope.eventName).replace(/_visit$/, '') : 'x');
+  expect(['initial', 'push', 'back', 'replace', 'resume']).toContain(isVisit ? visitProps.navSource : 'initial');
+  expect(['popup', 'side_panel', 'full_page', 'app']).toContain(isVisit || isDiscovery ? visitProps.surface : 'popup');
+  if (isDiscovery) assertFeatureDiscoveryProps(visitProps);
+  if (String(envelope.eventName).endsWith('_step')) assertTaskStepProps(String(envelope.eventName), visitProps);
   // Holds either way: an absent flow id stringifies to something no 21-character
   // session id can equal, so this needs no branch of its own.
   expect(String(envelope.sessionId)).not.toBe(String(flowId));
+}
+
+function assertTaskStepProps(eventName: string, props: Record<string, unknown>): void {
+  const stepsByEvent = {
+    send_step: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
+    fund_step: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+  };
+  expect(Object.keys(stepsByEvent)).toContain(eventName);
+  expect(Object.keys(props).sort()).toEqual([
+    'complete',
+    'durationMs',
+    'flowId',
+    'network',
+    'order',
+    'step',
+    'stepAction'
+  ]);
+  expect(stepsByEvent[eventName as keyof typeof stepsByEvent]).toContain(props.step);
+  expect(['continue', 'back', 'close', 'submit', 'retry', 'repeat', 'leave']).toContain(props.stepAction);
+  expect(typeof props.order).toBe('number');
+  expect(Number.isFinite(props.order) && (props.order as number) >= 1).toBe(true);
+  expect(typeof props.durationMs).toBe('number');
+  expect(Number.isFinite(props.durationMs) && (props.durationMs as number) >= 0).toBe(true);
+  expect(typeof props.complete).toBe('boolean');
+}
+
+function assertFeatureDiscoveryProps(visitProps: Record<string, unknown>): void {
+  const featuresByEntry = {
+    bottom_nav: ['overview', 'explore', 'activity', 'me'],
+    home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+    receive_tile: ['funding']
+  };
+  expect(Object.keys(visitProps).sort()).toEqual(['discoveryAction', 'entryPoint', 'feature', 'network', 'surface']);
+  expect(Object.keys(featuresByEntry)).toContain(visitProps.entryPoint);
+  expect(featuresByEntry[visitProps.entryPoint as keyof typeof featuresByEntry]).toContain(visitProps.feature);
+  expect(['exposed', 'selected']).toContain(visitProps.discoveryAction);
 }
 
 function assertNoSentinels(requests: readonly SinkRequest[], sentinels: readonly string[]): void {

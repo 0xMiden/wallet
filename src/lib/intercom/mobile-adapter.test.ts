@@ -323,11 +323,12 @@ describe('MobileIntercomAdapter', () => {
       const protectors = await adapter.request({ type: WalletMessageType.GetStrictAuthenticationProtectorsRequest });
       const verified = await adapter.request({
         type: WalletMessageType.VerifyStrictActionAuthenticationRequest,
-        credential: '123456'
+        credential: '123456',
+        purpose: 'remove-device'
       });
 
       expect(Actions.getStrictAuthenticationProtectors).toHaveBeenCalled();
-      expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('123456');
+      expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('123456', 'remove-device');
       expect(protectors).toEqual({
         type: WalletMessageType.GetStrictAuthenticationProtectorsResponse,
         protectors: { hardware: true, password: false }
@@ -430,6 +431,18 @@ describe('MobileIntercomAdapter', () => {
       });
 
       expect(Actions.signWord).toHaveBeenCalledWith('pub-key-123', '0xabc', 'recovery-tx');
+    });
+
+    it('passes proposal signing scope through the native SignWordRequest', async () => {
+      await adapter.request({
+        type: WalletMessageType.SignWordRequest,
+        publicKey: 'pub-key-123',
+        wordHex: '0xabc',
+        transactionId: 'recovery-tx',
+        rotationProposal: true
+      });
+
+      expect(Actions.signWord).toHaveBeenCalledWith('pub-key-123', '0xabc', 'recovery-tx', true);
     });
 
     it('handles PersistNewHotKeyRequest', async () => {

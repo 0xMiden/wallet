@@ -38,7 +38,8 @@ import { isUnconfirmedFailure } from 'lib/miden/transaction/constants';
 import { completeVerifiedLandedTransaction } from 'lib/miden/transaction/helper';
 import type { ConsumableNote } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
-import { FaucetOutcomeUnknownError, mintFromMidenFaucet } from 'lib/miden-chain/faucet-api';
+import { annotateFaucetFailurePhase, FaucetOutcomeUnknownError, mintFromMidenFaucet } from 'lib/miden-chain/faucet-api';
+import { isOneClickTerminalPhase } from 'lib/one-click/expiry';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { TokenPrices } from 'lib/prices';
 import { isUsdcxDestinationPending, pollUsdcxDestination } from 'lib/usdcx/destination-status';
@@ -48,6 +49,7 @@ export enum WalletPromptType {
   Faucet = 'faucet',
   PendingNotes = 'pendingNotes',
   VerifySeedPhrase = 'verifySeedPhrase',
+  PasskeyUnlock = 'passkeyUnlock',
   // Non-dismissible, live-progress card shown while the post-seed-recovery
   // pending-note scan runs. Driven purely by the progress record the SW
   // orchestrator writes (lib/guardian-note-recovery-progress), NOT by the
@@ -132,15 +134,25 @@ function isBridgePromptActive(tx: ITransaction): boolean {
   if (tx.status !== ITransactionStatus.Completed) return true;
 
   const inputs: IBridgedSendExtraInputs = tx.extraInputs;
-  if (inputs.provider === 'usdcx') {
-    const burn = inputs.usdcxBurn;
-    if (!burn || burn.phase === 'discarded') return false;
-    return burn.phase !== 'confirmed' || isUsdcxDestinationPending(burn);
+  switch (inputs.provider) {
+    case 'usdcx': {
+      const burn = inputs.usdcxBurn;
+      if (!burn || burn.phase === 'discarded') return false;
+      return burn.phase !== 'confirmed' || isUsdcxDestinationPending(burn);
+    }
+    case 'epoch':
+      return inputs.epochStatus !== 'confirmed' && inputs.epochStatus !== 'failed';
+    case 'near-intents':
+      // A NEAR Intents send has no claim: 1Click delivers or refunds it, and `reconcileOneClickSwaps` records that
+      // in its tracking. The card stays only while the swap is open.
+      return inputs.oneClick?.phase === undefined || !isOneClickTerminalPhase(inputs.oneClick.phase);
+    // A row with no provider keeps the Agglayer rule it always had.
+    case 'agglayer':
+    default:
+      // A row whose exit no lookup can find is never polled, so nothing would ever clear its prompt (#1325).
+      if (isAgglayerExitUnfindable(inputs)) return false;
+      return inputs.claimStatus !== 'claimed' && inputs.claimStatus !== 'failed';
   }
-  if (inputs.provider === 'epoch') return inputs.epochStatus !== 'confirmed' && inputs.epochStatus !== 'failed';
-  // A row whose exit no lookup can find is never polled, so nothing would ever clear its prompt (#1325).
-  if (isAgglayerExitUnfindable(inputs)) return false;
-  return inputs.claimStatus !== 'claimed' && inputs.claimStatus !== 'failed';
 }
 
 export async function fetchActiveBridgePrompts(accountId: string): Promise<ITransaction[]> {
@@ -208,6 +220,8 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
   // already does: a Failed row with no `extraInputs` at all must not crash the pass.
   const inputs = tx.extraInputs as IBridgedSendExtraInputs | undefined;
   if (!inputs) return;
+  // A NEAR Intents send is followed by its 1Click tracking (`reconcileOneClickSwaps`), never by a bridge service.
+  if (inputs.provider === 'near-intents') return;
 
   if (inputs.provider === 'usdcx') {
     if (!isUsdcxCheckDue(tx, Date.now())) return;
@@ -701,6 +715,14 @@ export class FaucetRequestUnresolvedError extends Error {
 
 async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, replaces?: number): Promise<void> {
   const controller = new AbortController();
+  const guardMarker = async (operation: () => Promise<void>) => {
+    try {
+      await withFaucetFundingMarkerLock(address, operation);
+    } catch (error) {
+      if (controller.signal.aborted && error === controller.signal.reason) throw error;
+      throw annotateFaucetFailurePhase(error, 'local_request_guard');
+    }
+  };
   let submitted = false;
   // Set once the submitted flag is being stored: from then on the flag may land, and every
   // surface would read the request as sent.
@@ -723,7 +745,7 @@ async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, r
   });
   const work = (async () => {
     if (marker) {
-      await withFaucetFundingMarkerLock(address, async () => {
+      await guardMarker(async () => {
         // Another surface's request may already be minting: a surface that read no marker
         // before that tap still offers Fund, and overwriting its marker would let this one
         // pass its own check below and mint again. Nothing of that request runs here.
@@ -765,7 +787,7 @@ async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, r
       controller.signal,
       async () => {
         if (marker) {
-          await withFaucetFundingMarkerLock(address, async () => {
+          await guardMarker(async () => {
             // Another surface ends an unflagged marker as abandoned once its request timeout
             // has passed; if this realm's timers were held back that long, the request is
             // over as far as every surface knows, and sending now could mint twice.
