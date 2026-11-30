@@ -109,7 +109,9 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
       'yarn test:e2e:mobile:build'
     ]);
 
-    expect(jobBlock(ARC_JOB)).toContain('simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id');
+    expect(jobBlock(ARC_JOB)).toContain(
+      `simulator-app-attempt: \${{ steps.upload-simulator-app.outputs.artifact-id && github.run_attempt }}`
+    );
     expect(arc).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
     expect(executor).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
     expect(executor).toContain('needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt');
