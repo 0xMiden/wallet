@@ -456,8 +456,6 @@ export function CommandAiBar({
       heldNicheTickers,
       scope,
       assets,
-      hidden,
-      t,
       tokenPrices,
       loadEarnPositions,
       planCtx,
