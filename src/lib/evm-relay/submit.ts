@@ -41,7 +41,7 @@ import {
   relayFeeToken,
   type RelayReviewedFee
 } from './guards';
-import { lowerAddress, lowerHash } from './parse';
+import { lowerAddress, lowerHash, sameHex } from './parse';
 import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission } from './types';
 
 export type { RelayJobRef, RelayResult } from './types';
@@ -114,10 +114,6 @@ class RefusedPost extends Error {
     this.name = 'RefusedPost';
     this.refusal = refusal;
   }
-}
-
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 function sleepFor(ms: number): Promise<void> {

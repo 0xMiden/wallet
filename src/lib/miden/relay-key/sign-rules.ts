@@ -3,6 +3,7 @@ import { hashAuthorization } from 'viem/utils';
 
 import { batchDigest, isRelayNonce, type BatchCall } from 'lib/evm-relay/batch';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
+import { isRecord } from 'lib/update/guards';
 
 /**
  * The rules of the relay key. The relay key signs only two things, and this module builds the digest of each from
@@ -69,10 +70,6 @@ const UINT256_LIMIT = 1n << 256n;
 const AUTHORIZATION_KEYS = ['op', 'chainId', 'nonce'];
 const BATCH_KEYS = ['op', 'chainId', 'calls', 'batchNonce', 'salt', 'deadline'];
 const CALL_KEYS = ['to', 'value', 'data'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** The value as an object with exactly these keys. A missing or an extra key is refused. */
 function exactRecord(value: unknown, keys: string[], reason: RelaySignRefusal): Record<string, unknown> {
