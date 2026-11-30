@@ -132,6 +132,18 @@
     "message": "No se ha podido habilitar el desbloqueo con clave de acceso. Comprueba la contraseña de tu monedero y utiliza un proveedor que admita esta función.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "No se ha podido habilitar el desbloqueo con clave de acceso. Puedes configurarlo más tarde en Ajustes.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Habilitar clave de acceso",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Desbloquea tu monedero con el inicio de sesión de tu dispositivo.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "No se ha podido eliminar el desbloqueo con clave de acceso. Inténtalo de nuevo. La contraseña de tu monedero sigue funcionando.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -10721,10 +10733,6 @@
         "content": "$1"
       }
     }
-  },
-  "commandAiHelpBridgeSource": {
-    "message": "Política de privacidad de Bridge",
-    "englishSource": "Bridge privacy policy"
   },
   "commandAiPlanTitle": {
     "message": "Plan de acción",

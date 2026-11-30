@@ -132,6 +132,18 @@
     "message": "Não foi possível ativar o desbloqueio por senha. Verifique a senha da sua carteira e use um provedor que ofereça esse recurso.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Não foi possível ativar o desbloqueio por senha. Você pode configurá-lo mais tarde em “Configurações”.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Ativar senha de acesso",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Desbloqueie sua carteira com o login do seu dispositivo.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Não foi possível remover o desbloqueio por senha. Tente novamente. A senha da sua carteira ainda funciona.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -10721,10 +10733,6 @@
         "content": "$1"
       }
     }
-  },
-  "commandAiHelpBridgeSource": {
-    "message": "Política de privacidade da Bridge",
-    "englishSource": "Bridge privacy policy"
   },
   "commandAiPlanTitle": {
     "message": "Plano de ação",
