@@ -249,13 +249,25 @@ describe('knowledge base page script', () => {
   it('indexes visible text with spaces between elements and skips hidden figures', () => {
     document.querySelector<HTMLElement>('[data-search-open]')!.click();
     const q = document.querySelector<HTMLInputElement>('[data-q]')!;
-    q.value = 'payout stuck';
+    const items = () => [...document.querySelectorAll('[data-results] li')];
+    const snip = (li: Element) => li.querySelector('span')!.textContent ?? '';
+
+    // The review row <span>Amount</span><span>25 USDCx</span> has no text node between
+    // the spans, so only a space-joining readable() yields the "Amount 25 USDCx" snippet.
+    q.value = '25';
     q.dispatchEvent(new Event('input'));
-    const results = document.querySelector('[data-results]')!.textContent!;
-    expect(results).not.toMatch(/PayoutPayout/);
-    q.value = 'Tokens, amounts, addresses';
+    const phoneRow = items().find(li => snip(li) === 'Amount 25 USDCx');
+    expect(phoneRow).toBeDefined();
+    expect(phoneRow!.querySelector('b')!.textContent).toBe('Check what is private');
+
+    // The visible Payout stuck answer stays searchable; the aria-hidden js-skip-index
+    // swaps ribbon ("Payout stuck: Retry payout") is dropped before the join.
+    q.value = 'Retry payout';
     q.dispatchEvent(new Event('input'));
-    expect(document.querySelector('[data-results]')!.textContent).not.toMatch(/Tokens, amounts, addresses/);
+    expect(items().some(li => li.querySelector('b')!.textContent === 'Payout stuck')).toBe(true);
+    expect(items().some(li => snip(li).includes('Payout stuck: Retry payout'))).toBe(false);
+    expect(items().some(li => snip(li).includes('PayoutPayout'))).toBe(false);
+
     document.querySelector<HTMLDialogElement>('[data-palette]')!.close();
   });
 
