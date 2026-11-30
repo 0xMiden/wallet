@@ -341,15 +341,46 @@ describe('submit', () => {
     expect(submitted(h).calls).toHaveLength(MAX_RELAY_BATCH_CALLS);
   });
 
-  it('runs one relay at a time, and a failed relay does not stop the next', async () => {
-    const h = harness();
-    h.posts = [new RelayApiError('fee_too_low', 400, 'low'), 'succeeded'];
-    const first = failure(h.submitter.submit([CALL]));
-    const second = h.submitter.submit([APPROVE]);
-    expect(await first).toMatchObject({ code: 'fee_too_low' });
-    expect((await second).hash).toBe(hashOf('a1'));
-    expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [APPROVE]]);
-  });
+  it.each(['succeeds', 'fails'])(
+    'runs one relay at a time: the next one reads and signs nothing until the first %s',
+    async outcome => {
+      let settleFirst: (job: RelayJob | Error) => void = () => undefined;
+      const firstPost = new Promise<RelayJob | Error>(resolve => {
+        settleFirst = resolve;
+      });
+      let posts = 0;
+      const h: Harness = harness({
+        postRelay: async submission => {
+          h.submissions.push(submission);
+          posts += 1;
+          const answer = posts === 1 ? await firstPost : null;
+          if (answer instanceof Error) throw answer;
+          return answer ?? { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+        }
+      });
+      const first = h.submitter.submit([CALL]).then(
+        result => result,
+        (error: unknown) => error
+      );
+      const second = h.submitter.submit([APPROVE]);
+      while (h.submissions.length === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setTimeout(resolve, 0));
+      // The first relay is held at its POST: the second has not read the account or asked for a signature.
+      expect(h.accountQueries).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(1);
+      settleFirst(
+        outcome === 'succeeds'
+          ? { id: digestOf(submitted(h)), state: 'succeeded', txHash: hashOf('a1') }
+          : new RelayApiError('fee_too_low', 400, 'low')
+      );
+      expect(await first).toMatchObject(
+        outcome === 'succeeds' ? { id: digestOf(submitted(h)), hash: hashOf('a1') } : { code: 'fee_too_low' }
+      );
+      expect((await second).hash).toBe(hashOf('a1'));
+      expect(h.accountQueries).toHaveLength(2);
+      expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [APPROVE]]);
+    }
+  );
 });
 
 describe('deduct mode', () => {
