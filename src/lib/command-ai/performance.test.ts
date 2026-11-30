@@ -9,7 +9,19 @@ import {
   type PerformanceQuery,
   type PerformanceToken
 } from './performance';
+import * as localQuery from './local-query';
 import { redactPrompt } from './redactor';
+
+const mockListed = new Map<string, { decimals: number; symbol: string }>();
+jest.mock('lib/token-list/runtime', () => ({
+  ...jest.requireActual('lib/token-list/runtime'),
+  peekTokenDecimals: () => new Map([...mockListed].map(([id, token]) => [id, token.decimals])),
+  peekTokenSymbols: () => new Map([...mockListed].map(([id, token]) => [id, token.symbol]))
+}));
+jest.mock('./local-query', () => {
+  const actual = jest.requireActual<typeof import('./local-query')>('./local-query');
+  return { ...actual, resolveWindowRangeMs: jest.fn(actual.resolveWindowRangeMs) };
+});
 
 jest.mock('lib/miden/swap/tokens', () => ({
   canonicalFaucetId: (id: string) => id.toLowerCase(),
@@ -72,6 +84,7 @@ const ETH_HISTORY = new Map([
   [
     'ETH',
     [
+      { time: new Date(2026, 8, 1).getTime(), value: 100 },
       { time: OCT_1, value: 100 },
       { time: OCT_8, value: 105 }
     ]
@@ -92,6 +105,17 @@ describe('resolvePerformancePeriod', () => {
     expect(resolvePerformancePeriod('this_year', NOW).startMs).toBe(new Date(2026, 0, 1).getTime());
     expect(resolvePerformancePeriod('last_7d', NOW).startMs).toBe(NOW - 7 * DAY);
     expect(resolvePerformancePeriod('last_30d', NOW).startMs).toBe(NOW - 30 * DAY);
+  });
+
+  it('takes every finite window from the ledger window bounds and keeps its year floor', () => {
+    const shared = jest.mocked(localQuery.resolveWindowRangeMs);
+    shared.mockReturnValueOnce({ startMs: 111, endMs: 222 });
+    expect(resolvePerformancePeriod('today', NOW)).toEqual({ startMs: 111, endMs: 222, clipped: false });
+    shared.mockReturnValueOnce({ startMs: NOW - 800 * DAY, endMs: 333 });
+    expect(resolvePerformancePeriod('this_year', NOW)).toEqual({ startMs: NOW - 365 * DAY, endMs: 333, clipped: true });
+    shared.mockClear();
+    expect(resolvePerformancePeriod('all_time', NOW, SEP_20)).toEqual({ startMs: SEP_20, endMs: NOW, clipped: false });
+    expect(shared).not.toHaveBeenCalled();
   });
 
   it('starts all time at the first activity and clips anything older than a year', () => {
@@ -236,6 +260,31 @@ describe('computePerformance', () => {
     expect(result.notes).toEqual([{ kind: 'historyStart', at: OCT_8 }, { kind: 'clipped' }]);
   });
 
+  it('never prices a time before the first candle with a later one', () => {
+    const run = (points: { time: number; value: number }[]) =>
+      computePerformance({
+        period: october,
+        nowMs: NOW,
+        tokens: [eth(UNIT)],
+        rows: [row(SEP_20, { faucetId: 'faucet-eth', amount: UNIT })],
+        history: new Map([['ETH', points]])
+      });
+    const late = run([
+      { time: OCT_8, value: 100 },
+      { time: OCT_8 + DAY, value: 110 }
+    ]);
+    expect(late.notes).toContainEqual({ kind: 'noHistory', symbols: ['ETH'] });
+    expect(late.mode).not.toBe('value');
+    expect(run([{ time: OCT_8, value: 100 }]).notes).toContainEqual({ kind: 'noHistory', symbols: ['ETH'] });
+    // A first candle within one step of the start is the edge of the series, not a gap.
+    const edge = run([
+      { time: OCT_1 + 3_600_000, value: 100 },
+      { time: OCT_1 + 7_200_000, value: 105 }
+    ]);
+    expect(edge.mode).toBe('value');
+    expect(edge.startValue).toBeCloseTo(100);
+  });
+
   it('has nothing to compare for a wallet with no tokens', () => {
     expect(computePerformance({ period: october, nowMs: NOW, tokens: [], rows: [], history: new Map() }).mode).toBe(
       'empty'
@@ -325,12 +374,84 @@ describe('loadPerformance', () => {
       ]
     });
     expect(result.mode).toBe('recorded');
+    expect(result.startMs).toBe(OCT_1 + DAY);
+    expect(result.endMs).toBe(NOW - DAY);
     expect(result.startValue).toBe(200);
     expect(result.endValue).toBe(230);
     expect(result.change).toBe(30);
     expect(result.changePct).toBeCloseTo(15);
     expect(result.series.map(point => point.value)).toEqual([200, 260, 180, 230]);
     expect(result.notes).toContainEqual({ kind: 'recorded' });
+  });
+
+  it('reports recorded values only for the complete samples it has', async () => {
+    const observation = (capturedAt: number, value: string, coverage: 'complete' | 'partial') => ({
+      ...scope,
+      currency: 'USD',
+      bucket: capturedAt,
+      capturedAt,
+      value,
+      coverage,
+      coverageKey: 'k'
+    });
+    const load = (observations: PortfolioObservation[]) =>
+      loadPerformance(query({ window: 'this_month' }), {
+        scope,
+        balances: balances.slice(0, 1),
+        tokenPrices: {},
+        map: redactPrompt('how is my portfolio doing this month', { contacts: [] }).map,
+        nowMs: NOW,
+        readAccountTransactions: async () => rows,
+        readHistory: async () => [],
+        readObservations: async () => observations
+      });
+    const result = await load([
+      observation(OCT_1 + DAY, '999', 'partial'),
+      observation(OCT_5, '260', 'complete'),
+      observation(OCT_8, '180', 'complete')
+    ]);
+    expect(result.startMs).toBe(OCT_5);
+    expect(result.endMs).toBe(OCT_8);
+    expect(result.series.map(point => point.value)).toEqual([260, 180]);
+    expect(result.startValue).toBe(260);
+    expect(result.endValue).toBe(180);
+    const partialOnly = await load([observation(OCT_5, '260', 'partial'), observation(OCT_8, '180', 'partial')]);
+    expect(partialOnly.mode).toBe('amounts');
+  });
+
+  it('answers for a named token the user no longer holds', async () => {
+    mockListed.set('faucet-eth', { decimals: 6, symbol: 'ETH' });
+    const sold = [
+      row(SEP_20, { faucetId: 'faucet-eth', amount: UNIT }),
+      row(OCT_8, { type: 'send', faucetId: 'faucet-eth', amount: UNIT })
+    ];
+    const ctx = {
+      scope,
+      balances: balances.slice(1),
+      tokenPrices: {},
+      nowMs: NOW,
+      readAccountTransactions: async () => sold,
+      readHistory: async () => ETH_HISTORY.get('ETH')!
+    };
+    try {
+      const named = await loadPerformance(query({ window: 'this_month', asset: 'ETH' }), {
+        ...ctx,
+        map: redactPrompt('how did my ETH do this month', { contacts: [] }).map
+      });
+      expect(named.assetSymbol).toBe('ETH');
+      expect(named.mode).toBe('value');
+      const niche = await loadPerformance(query({ window: 'this_month', asset: 'TOKEN_1' }), {
+        ...ctx,
+        map: redactPrompt('how did my ZORK do this month', {
+          contacts: [],
+          heldNicheTickers: [{ symbol: 'ZORK', tokenId: 'faucet-eth' }]
+        }).map
+      });
+      expect(niche.assetSymbol).toBe('ETH');
+      expect(niche.mode).toBe('value');
+    } finally {
+      mockListed.clear();
+    }
   });
 
   it('answers for one token the user named', async () => {

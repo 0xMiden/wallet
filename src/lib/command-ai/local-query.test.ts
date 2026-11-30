@@ -136,6 +136,33 @@ describe('command-ai local query engine', () => {
     expect(res.rows).toHaveLength(2);
   });
 
+  it('ends a calendar window before the next one starts and leaves all time unbounded', async () => {
+    const nowMs = new Date(2026, 9, 15, 12, 0, 0).getTime();
+    const send = (id: string, at: number) => ({
+      id,
+      type: 'send',
+      accountId: 'mtst1me',
+      faucetId: 'faucet-miden',
+      amount: 1_000_000n,
+      status: ITransactionStatus.Completed,
+      initiatedAt: at / 1000,
+      displayIcon: 'SEND'
+    });
+    const txs = [
+      send('tx-last-second', new Date(2026, 9, 1).getTime() - 1000),
+      send('tx-boundary', new Date(2026, 9, 1).getTime()),
+      send('tx-2024', new Date(2024, 5, 1).getTime())
+    ] as unknown as ITransaction[];
+    const { map } = redactPrompt('how much did I send', { contacts });
+    const sum = (window: 'prev_month' | 'all_time') =>
+      executeLocalLedgerQuery(
+        { op: 'query_ledger', query: 'tx_sum', asset: null, counterparty_ref: null, direction: 'out', window },
+        { accountId: 'mtst1me', balances, tokenPrices: {}, map, nowMs, readAccountTransactions: async () => txs }
+      );
+    expect((await sum('prev_month')).rows.map(row => row.id)).toEqual(['tx-last-second']);
+    expect((await sum('all_time')).summaryText).toBe('3 MIDEN');
+  });
+
   it('sums a week, 30 days or a year as a performance question names them', async () => {
     // Wednesday 25 November 2026, local time.
     const nowMs = new Date(2026, 10, 25, 12, 0, 0).getTime();

@@ -1492,6 +1492,27 @@ describe('CommandAiBar portfolio performance', () => {
     expect(within(card).queryByTestId('command-ai-performance-chart')).not.toBeInTheDocument();
   });
 
+  it('masks the thread summary when balances are hidden after the answer, and shows it again', async () => {
+    mockHidden = false;
+    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
+    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
+    renderBar();
+    ask('how did my portfolio perform last month');
+    await screen.findByTestId('command-ai-performance-result');
+    if (!screen.queryByTestId('command-ai-thread')) fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
+    const input = screen.getByTestId('command-ai-input');
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
+
+    mockHidden = true;
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('commandMaskedBalance');
+    expect(screen.getByTestId('command-ai-thread')).not.toHaveTextContent('124.50');
+
+    mockHidden = false;
+    fireEvent.change(input, { target: { value: 'b' } });
+    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
+  });
+
   it('shows token amounts when no token has a USD price, and an empty state with nothing held', async () => {
     mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question).mockResolvedValueOnce(question);
