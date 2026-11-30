@@ -3,8 +3,9 @@ import React, { useEffect, useRef } from 'react';
 import {
   autoUpdate,
   FloatingFocusManager,
-  flip,
+  type Middleware,
   offset,
+  type Placement,
   shift,
   size,
   useDismiss,
@@ -48,6 +49,27 @@ const ANCHOR_GAP = 8;
 const COMMAND_MIN_HEIGHT = 240;
 
 /**
+ * Command only, in place of `flip`: opens above when the room below is under the 240px floor and the
+ * room above is larger. It returns nothing on a top placement, so it resets at most once.
+ */
+const commandFlip = (): Middleware => ({
+  name: 'commandFlip',
+  fn({ placement, rects }) {
+    if (placement.startsWith('top')) return {};
+    const roomBelow =
+      document.documentElement.clientHeight -
+      (rects.reference.y + rects.reference.height) -
+      ANCHOR_GAP -
+      VIEWPORT_MARGIN;
+    const roomAbove = rects.reference.y - ANCHOR_GAP - VIEWPORT_MARGIN;
+    if (roomBelow >= COMMAND_MIN_HEIGHT || roomBelow >= roomAbove) return {};
+    // Only bottom-start / bottom-end reach here (placement is always `bottom-${align}`).
+    const above: Placement = placement === 'bottom-start' ? 'top-start' : 'top-end';
+    return { reset: { placement: above } };
+  }
+});
+
+/**
  * The wallet's anchored popover: a panel hanging off the control that opened it, for a short menu
  * of choices that would be too much chrome as a sheet — the Activity tab's view switcher is the
  * first one.
@@ -88,15 +110,15 @@ export const Popover: React.FC<PopoverProps> = ({
     middleware: command
       ? [
           offset(ANCHOR_GAP),
-          // Capped to the room below before flip measures it, so a long list flips only when that room is too small.
+          // Picks the side first; the single size below then caps to that side's real room.
+          commandFlip(),
+          shift({ padding: VIEWPORT_MARGIN }),
           size({
             padding: VIEWPORT_MARGIN,
             apply: ({ availableHeight, elements }) => {
-              elements.floating.style.maxHeight = `${Math.max(COMMAND_MIN_HEIGHT, availableHeight)}px`;
+              elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
             }
-          }),
-          flip({ padding: VIEWPORT_MARGIN }),
-          shift({ padding: VIEWPORT_MARGIN })
+          })
         ]
       : [
           offset(ANCHOR_GAP),
