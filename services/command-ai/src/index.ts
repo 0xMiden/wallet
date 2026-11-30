@@ -697,9 +697,7 @@ async function handleCompile(
 
   const { redactedText, snapshot, helpContext, performance } = parseCompileBody(await readJsonBody(request));
   // In place of the query_ledger rule, so the unsupported rule still closes the list as an older app's prompt does.
-  const commandPrompt = performance
-    ? SYSTEM_PROMPT.replace(LEDGER_RULE, PERFORMANCE_RULES)
-    : SYSTEM_PROMPT;
+  const commandPrompt = performance ? SYSTEM_PROMPT.replace(LEDGER_RULE, PERFORMANCE_RULES) : SYSTEM_PROMPT;
   const commandSchema = helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA;
   const model = env.COMMAND_AI_MODEL?.trim() || DEFAULT_MODEL;
   const reasoningEffort = env.COMMAND_AI_REASONING_EFFORT?.trim() || DEFAULT_REASONING_EFFORT;
