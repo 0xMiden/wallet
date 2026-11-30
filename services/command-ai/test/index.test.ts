@@ -231,7 +231,7 @@ describe('command-ai standalone Worker', () => {
       ['compare my portfolio now vs a month ago', 'prev_month', 'last_30d'],
       ['what did I earn from price moves last month', 'last_30d', 'prev_month'],
       ['how is my portfolio doing', 'last_30d', 'last_30d']
-    ]) {
+    ] as const) {
       const service = createService({ fetchImpl: groqOkFetch(reply(picked)) });
       const res = await send(service, env, '/v1/compile', {
         method: 'POST',
