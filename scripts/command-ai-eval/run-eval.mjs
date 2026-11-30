@@ -383,7 +383,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       sentTokens,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
-      ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
+      ...(promptTokens > 4500 ? { usage: data?.usage ?? null } : {}),
       ...(response.ok && data?.choices?.[0]?.finish_reason === 'stop'
         ? {}
         : {
@@ -408,7 +408,7 @@ export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard 
       status: response.status,
       promptTokens,
       completionTokens: data?.usage?.completion_tokens ?? 0,
-      ...(promptTokens > 3600 ? { usage: data?.usage ?? null } : {}),
+      ...(promptTokens > 4500 ? { usage: data?.usage ?? null } : {}),
       latencyMs: Date.now() - started,
       respondedAt: Date.now(),
       headers: limits
@@ -654,7 +654,7 @@ const MIN_SHARES = {
   nearMissRefused: 0.75,
   outOfScopeRefused: 0.9
 };
-const MAX_PROMPT_TOKENS = 3600;
+const MAX_PROMPT_TOKENS = 4500;
 
 export function selectionFailures(score) {
   // The holdout and near-miss bars are judged on a holdout only, and without one answeredRate is already dev's.

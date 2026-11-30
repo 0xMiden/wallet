@@ -284,11 +284,14 @@ Intent Rules:
 - "cancel": user aborts ("never mind", "cancel", "stop").
 - "unsupported": anything not supported (e.g., NFT mint, perp leverage, contract deployment, exporting seed phrase, general trivia). Give a concise reason and optional suggested_route.`;
 
-// The router prompt is close to the selection gate's 3,600 tokens, so performance reuses query_ledger: one more query
-// and three more windows, and the app works out every figure.
+// Performance reuses query_ledger: one more query and three more windows, and the app works out every figure.
 const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
-// The flag rewrites the ledger rule in place, since a separate line no longer fits under that gate.
-export const PERFORMANCE_RULES = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), history ("tx_list"), or holdings value over time: trend, gain/loss, best/worst token ("performance"; default last_30d; last month prev_month; in total all_time).`;
+// The flag rewrites the ledger rule in place under the 4,500-token router cap.
+export const PERFORMANCE_RULES = `- "query_ledger": read-only questions about the user's own account:
+  - "balance": current balance or current total portfolio worth right now ("what is my portfolio worth").
+  - "tx_sum": total amount spent or received over a period.
+  - "tx_list": transaction or transfer history.
+  - "performance": how the user's OWN portfolio, wallet or holdings changed in value over time (trend, gain, profit, loss, how much I made or lost, what is dragging my portfolio down, best or worst token in my wallet). Default window "last_30d"; use "today", "this_week", "last_7d", "this_month", "prev_month" ("last month"), "this_year", or "all_time" ("in total", "since I started"). Questions about general market prices without "my" (like "how is ETH doing") or future forecasts are NOT query_ledger: return help not_covered.`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };

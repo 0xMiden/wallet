@@ -1089,7 +1089,7 @@ describe('card selector', () => {
   });
 
   it('keeps the selector prompt within the prompt budget', () => {
-    // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
+    // About 4 characters a token; the bar is 4,500 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);
   });
 });
