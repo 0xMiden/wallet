@@ -2,6 +2,9 @@
 
 ## 1.18.4 (TBD)
 
+- [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
+- [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
+- [FIX][all] Bread Command plans name each step by its action and assets ("Swap ETH → USDCX", "Put USDCX in Earn") instead of "Previous output", reopen the active step's prefilled sheet when it is tapped, bridge route cards show the typical time and fee the wallet knows for each route, and Command menus open below their control when a usable list fits there (#2439).
 - [FEATURE][extension] The Bread assistant answers what it is and can do, its limits, and how private a chat with it is, instead of answering "what can you do" with the general Bread overview (#2447).
 - [FIX][extension] The Bread assistant refuses off-topic requests, such as translating a phrase, as often as it did before the assistant answers were added, and its privacy answer says Bread tries to block recovery phrases and keys and to hide addresses, contact names, amounts and less common token names, instead of saying it always does (#2453).
 - [CHANGE][all] Open a Bread knowledge base page that explains the topic from every "Read more" link under a Bread assistant help answer, instead of the privacy policy, the protocol docs or the support site; the bridge answer's link now reads "Read more" too (#2440).

@@ -182,6 +182,20 @@ const QUESTION =
   /\?|^\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
 const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|wrong|help)\b|--/i;
+// "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
+const STRONG_PROBLEM =
+  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+// The router often keeps its default period when a message names one of these, so the words decide.
+const STATED_PERIODS: [RegExp, string][] = [
+  [/\bthis week\b/i, 'this_week'],
+  [/\b(?:a|one) month ago\b|\b(?:past|last) 30 days\b/i, 'last_30d'],
+  [/\blast month\b/i, 'prev_month'],
+  [/\bsince (?:i|we) (?:started|began|joined)\b|\bin total\b|\ball[- ]time\b/i, 'all_time']
+];
+
+/** The performance period an English message names outright, if any. */
+export const statedPeriod = (text: string): string | undefined =>
+  STATED_PERIODS.find(([words]) => words.test(text))?.[1];
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 
 /** Whether the selector should check a router reply: every help pick, and a command or refusal worded as a question or a problem. */
@@ -189,6 +203,7 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'help' || op === 'explain') return true;
   // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
   if (op === 'query_ledger') return PROBLEM.test(text);
+  if (op === 'query_performance') return STRONG_PROBLEM.test(text);
   if (op === 'cancel') return QUESTION.test(text);
   // Any other command or refusal becomes help only when it is worded as a question or a problem report.
   return (ASKED_OPS.has(op) || op === 'unsupported') && (QUESTION.test(text) || PROBLEM.test(text));
@@ -196,7 +211,8 @@ export function needsSelection(op: unknown, text: string): boolean {
 
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
 export const isLedgerProblem = (op: unknown, text: string): boolean =>
-  op === 'query_ledger' && !QUESTION.test(text) && PROBLEM.test(text);
+  (op === 'query_ledger' && !QUESTION.test(text) && PROBLEM.test(text)) ||
+  (op === 'query_performance' && STRONG_PROBLEM.test(text));
 
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
 export function selectorPick(reply: unknown, data: HelpDataset): string[] | null | undefined {

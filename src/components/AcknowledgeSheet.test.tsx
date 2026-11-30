@@ -16,13 +16,25 @@ jest.mock('app/providers/DappBrowserProvider', () => ({
 }));
 
 let mockDrawerScreenKey: string | undefined;
+let mockDrawerAnchor: unknown;
 
 // Vaul renders through a portal jsdom cannot drive; a flat stand-in that renders children only while
 // open is enough for the frame's wiring. className passes through so the scroll structure and the
 // description's face are assertable.
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, screenKey, children }: { open: boolean; screenKey?: string; children: React.ReactNode }) => {
+  Drawer: ({
+    open,
+    screenKey,
+    anchorRef,
+    children
+  }: {
+    open: boolean;
+    screenKey?: string;
+    anchorRef?: unknown;
+    children: React.ReactNode;
+  }) => {
     mockDrawerScreenKey = screenKey;
+    mockDrawerAnchor = anchorRef;
     return open ? <div>{children}</div> : null;
   },
   DrawerContent: ({ children, className }: { children: React.ReactNode; className?: string }) => (
@@ -104,4 +116,20 @@ describe('AcknowledgeSheet', () => {
     renderSheet({ description: 'Whole message', descriptionVariant: 'message' });
     expect(screen.getByText('Whole message')).toHaveClass('face-heading', 'text-body-strong');
   });
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(
+    <AcknowledgeSheet
+      open
+      onOpenChange={jest.fn()}
+      screenKey="k"
+      testId="k"
+      title="T"
+      description="D"
+      anchorRef={anchorRef}
+    />
+  );
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

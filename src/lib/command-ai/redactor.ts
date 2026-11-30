@@ -400,6 +400,8 @@ export function verifyProvenance(output: AiCompilerOutput, map: RedactionMap): b
         verifyTokenRef(output.asset, map) &&
         (output.counterparty_ref === null || verifyRecipientRef(output.counterparty_ref, map))
       );
+    case 'query_performance':
+      return verifyTokenRef(output.asset, map);
     case 'cancel':
     case 'unsupported':
     case 'explain':

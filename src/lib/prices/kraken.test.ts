@@ -146,7 +146,8 @@ it.each<[Timeframe, number, number]>([
   ['1H', 1, 3600],
   ['1D', 5, 86400],
   ['1W', 60, 7 * 86400],
-  ['1M', 240, 30 * 86400]
+  ['1M', 240, 30 * 86400],
+  ['1Y', 1440, 365 * 86400]
 ])('uses the %s interval and filters points outside the requested range', async (frame, interval, seconds) => {
   http.get.mockResolvedValueOnce({
     data: {

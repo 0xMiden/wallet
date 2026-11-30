@@ -370,3 +370,20 @@ describe('popup semantics', () => {
     expect(button).not.toHaveAttribute('aria-expanded');
   });
 });
+
+it('hands its ref to the pill, tappable or not, so a dropdown can hang from it', () => {
+  const button = React.createRef<HTMLElement>();
+  const tag = React.createRef<HTMLElement>();
+  render(
+    <>
+      <Pill ref={button} onClick={() => {}} data-testid="button">
+        Open
+      </Pill>
+      <Pill ref={tag} data-testid="tag">
+        Tag
+      </Pill>
+    </>
+  );
+  expect(button.current).toBe(screen.getByTestId('button'));
+  expect(tag.current).toBe(screen.getByTestId('tag'));
+});
