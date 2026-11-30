@@ -3854,6 +3854,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Généralement de $min$ à $max$ min",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Pas de frais de pont",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "Extrait de",
     "englishSource": "From"
@@ -10943,6 +10959,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Sortie précédente",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "jetons",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Transférer $asset$ vers $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Bridge $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Échanger $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Échanger $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Placez $asset$ dans Earn",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Retirer $asset$ de la section « Earn »",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Envoyer $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Recevoir $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Étape ouverte $num$ : $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Envoyer 10 USDCx à John",

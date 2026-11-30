@@ -21,6 +21,8 @@ export interface AcknowledgeSheetProps {
   descriptionVariant?: DescriptionVariant;
   /** Scrolls with the header and description, above the pinned CTA. */
   children?: ReactNode;
+  /** In Command the sheet opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 const descriptionClassName: Record<DescriptionVariant, string | undefined> = {
@@ -40,7 +42,8 @@ export const AcknowledgeSheet: FC<AcknowledgeSheetProps> = ({
   title,
   description,
   descriptionVariant = 'caption',
-  children
+  children,
+  anchorRef
 }) => {
   const { t } = useTranslation();
 
@@ -49,7 +52,7 @@ export const AcknowledgeSheet: FC<AcknowledgeSheetProps> = ({
   useHideForegroundDappWhileOpen(open);
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} screenKey={screenKey}>
+    <Drawer open={open} onOpenChange={onOpenChange} screenKey={screenKey} anchorRef={anchorRef}>
       {/* The body scrolls and the CTA stays pinned: the sheet can outgrow DrawerContent's 80vh cap in
           the 360x600 popup and in long locales. */}
       <DrawerContent className="pb-[calc(0.5rem+env(safe-area-inset-bottom))]">

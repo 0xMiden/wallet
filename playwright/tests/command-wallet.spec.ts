@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import type { BrowserContext, Locator, Page, TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 
@@ -417,6 +417,110 @@ test('Bread answers how the portfolio performed over a period from the wallet it
   }
 });
 
+test('a Bread plan names its steps, opens pickers below, and reopens the active step', async ({
+  extensionContext,
+  extensionId
+}, info) => {
+  test.setTimeout(250_000);
+  await importWallet(extensionContext, extensionId);
+  const command = await extensionContext.newPage();
+  await command.setViewportSize({ width: 1440, height: 1400 });
+  await command.addInitScript(() => {
+    localStorage.setItem('bread_command_ai_proxy_url', 'http://127.0.0.1:47989');
+  });
+  const step = (action: string, extra: Record<string, unknown>) => ({
+    action,
+    amount: { kind: 'previous_output' },
+    asset: 'USDCx',
+    to_asset: null,
+    from_chain: null,
+    to_chain: null,
+    recipient_ref: null,
+    provider: null,
+    note_type: null,
+    earn_op: null,
+    ...extra
+  });
+  await command.route('http://127.0.0.1:47989/v1/compile', async route => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type'
+        }
+      });
+      return;
+    }
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' },
+      json: {
+        output: {
+          result: {
+            op: 'set_plan',
+            steps: [
+              step('bridge', { amount: { kind: 'exact_ref', ref: 'AMT_1' }, asset: 'USDC', to_chain: 'miden' }),
+              step('swap', { to_asset: 'MIDEN' }),
+              step('earn', { earn_op: 'deposit' })
+            ]
+          }
+        }
+      }
+    });
+  });
+
+  try {
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/`);
+    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    const input = command.getByTestId('command-ai-input');
+    const card = command.getByTestId('command-ai-plan-card');
+    // The route catalog loads after the page; until then the bar can only say bridging is unavailable.
+    await expect(async () => {
+      await input.fill('Bridge 50 USDC to Miden, swap it for MIDEN and put it in Earn');
+      await input.press('Enter');
+      await expect(card).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+
+    // Each step names its action and assets; an amount the step before produces is never "Previous output".
+    await expect(card.getByTestId('command-ai-plan-step-0')).toContainText('Bridge 50 USDC to Miden');
+    await expect(card.getByTestId('command-ai-plan-step-1')).toContainText('Swap USDCX → MIDEN');
+    await expect(card.getByTestId('command-ai-plan-step-2')).toContainText('Put USDCX in Earn');
+    await expect(card).not.toContainText('Previous output');
+
+    // One route opens the bridge sheet at once; several ask which one first.
+    const chips = card.locator('[data-testid^="command-ai-chip-"]');
+    const workbench = command.getByTestId('command-workbench');
+    const bridge = workbench.getByTestId('command-bridge');
+    await expect(bridge.or(chips.first())).toBeVisible();
+    if (await chips.first().isVisible()) await chips.first().click();
+    await expect(bridge).toBeVisible();
+
+    // With room under it, the token menu opens below its control.
+    const token = bridge.getByTestId('command-bridge-source-token');
+    await token.click();
+    const menu = command.getByTestId('command-bridge-source-token-menu');
+    await expect(menu).toBeVisible();
+    const [anchor, panel] = await Promise.all([token.boundingBox(), menu.boundingBox()]);
+    expect(panel!.y).toBeGreaterThanOrEqual(anchor!.y + anchor!.height);
+    await captureCommand(command, info, 'command-bridge-token-picker-below-1440x1400');
+    await command.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    // Closing the sheet keeps the plan; its active step opens the sheet again with the plan's values.
+    await command.keyboard.press('Escape');
+    await expect(workbench).toHaveCount(0);
+    await expect(card.getByTestId('command-ai-plan-step-0')).toContainText('Active');
+    await captureCommand(command, info, 'command-ai-plan-steps-dark-1440x1400');
+    await card.getByTestId('command-ai-plan-step-0-open').click();
+    await expect(bridge).toBeVisible();
+    await expect(bridge.getByRole('textbox', { name: 'Amount' })).toHaveValue('50');
+    await captureCommand(command, info, 'command-ai-plan-step-reopened-1440x1400');
+  } finally {
+    await command.close();
+  }
+});
+
 test('compact launcher opens the real Command workspace and preserves a minimized unsigned Send draft', async ({
   extensionContext,
   extensionId
@@ -722,4 +826,91 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await captureCommand(command, info, 'command-palette-keyboard-scroll-640x420');
   await search.press('Enter');
   await expect(command).toHaveURL(/#\/browser$/);
+});
+
+/** 0 when the open panel hangs 8px off the control and keeps the 16px page margin. */
+async function attachmentError(control: Locator): Promise<number> {
+  const viewportWidth = control.page().viewportSize()?.width ?? null;
+  return control.evaluate((element, widthFromViewport) => {
+    const panel = document.querySelector('[data-command-popover]');
+    if (!element.isConnected || !(panel instanceof HTMLElement) || !panel.isConnected) return 1_000;
+    const controlRect = element.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const belowGap = panelRect.top - controlRect.bottom;
+    const aboveGap = controlRect.top - panelRect.bottom;
+    const verticalError = Math.min(Math.abs(belowGap - 8), Math.abs(aboveGap - 8));
+    const width = widthFromViewport ?? window.innerWidth;
+    const margin = 16;
+    const fitsAtLeft = controlRect.left >= margin && controlRect.left + panelRect.width <= width - margin;
+    if (fitsAtLeft) return Math.max(verticalError, Math.abs(panelRect.left - controlRect.left));
+    const center = controlRect.left + controlRect.width / 2;
+    const centerInside = center >= panelRect.left - 1 && center <= panelRect.right + 1;
+    const insideMargin = panelRect.left >= margin - 1 && panelRect.right <= width - margin + 1;
+    return centerInside && insideMargin ? verticalError : 1_000;
+  }, viewportWidth);
+}
+
+test('Command pickers open as dropdowns under their controls, never as bottom sheets', async ({
+  extensionContext,
+  extensionId
+}, info) => {
+  test.setTimeout(240_000);
+  await importWallet(extensionContext, extensionId);
+  const command = await extensionContext.newPage();
+  await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  const dropdown = command.locator('[data-command-popover]');
+  const sheet = command.locator('[data-slot="drawer-content"]');
+  const expectDropdown = async (control: Locator) => {
+    await expect.poll(() => attachmentError(control)).toBeLessThanOrEqual(1);
+    await expect(dropdown).toBeVisible();
+    await expect(dropdown).toBeInViewport({ ratio: 1 });
+    await expect(sheet).toHaveCount(0);
+  };
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 390, height: 844 }
+  ]) {
+    const size = `${viewport.width}x${viewport.height}`;
+    await command.setViewportSize(viewport);
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/send`);
+    const composer = command.getByTestId('command-send-composer');
+    await expect(composer).toBeVisible({ timeout: 30_000 });
+    // The workbench keeps the previous viewport's recipient as a draft.
+    await composer.getByTestId('send-recipient-input').fill('');
+
+    const addressBook = composer.getByTestId('send-address-book').filter({ hasText: 'Address Book' });
+    await addressBook.click();
+    await expectDropdown(addressBook);
+    await captureCommand(command, info, `command-dropdown-address-book-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+
+    await composer.getByTestId('send-recipient-input').fill(`0x${'1'.repeat(40)}`);
+    const network = composer.getByTestId('send-network-picker');
+    await expect(network).toBeVisible();
+    await captureCommand(command, info, `command-dropdown-network-closed-${size}`);
+    await network.click();
+    await expectDropdown(network);
+    await captureCommand(command, info, `command-dropdown-network-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await expect(network).toBeFocused();
+
+    const addContact = composer.getByTestId('send-address-book').filter({ hasText: 'Add to contacts?' });
+    await addContact.click();
+    await expectDropdown(addContact);
+    await captureCommand(command, info, `command-dropdown-add-contact-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/receive`);
+    const asset = command.getByTestId('receive-asset-picker');
+    await expect(asset).toBeVisible({ timeout: 30_000 });
+    await asset.click();
+    await expectDropdown(asset);
+    await captureCommand(command, info, `command-dropdown-receive-asset-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await expect(asset).toBeFocused();
+  }
 });

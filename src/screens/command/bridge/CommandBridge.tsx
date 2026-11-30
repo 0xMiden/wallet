@@ -31,6 +31,8 @@ import {
   externalSide,
   networkChoices,
   pairRoutes,
+  routeCardFacts,
+  routeFeeDisplay,
   routeForNetwork,
   tokenChoices,
   type BridgeSide
@@ -39,6 +41,7 @@ import { BridgePicker, type BridgePickerOption } from './BridgePicker';
 import { useCommandBridge } from './useCommandBridge';
 
 const SIDES: readonly BridgeSide[] = ['source', 'destination'];
+const FACT_SEPARATOR = ' · ';
 
 export function CommandBridge(): React.ReactElement {
   const { t } = useTranslation();
@@ -84,6 +87,7 @@ export function CommandBridge(): React.ReactElement {
   );
   const quote = bridge.review?.quote ?? bridge.quote;
   const amounts = route && quote ? quoteAmounts(route, quote) : undefined;
+  const feeDisplay = route && routeFeeDisplay(route);
   const locked = bridge.isSubmitting || Boolean(bridge.operationId);
   const { row, loaded, readFailed } = useTransactionRow(bridge.operationId ?? '');
   const stoppedBeforeSource =
@@ -147,16 +151,9 @@ export function CommandBridge(): React.ReactElement {
           )}
         </DetailRow>
       )}
-      {amounts?.fee !== undefined && (
-        <DetailRow
-          label={t(route.provider === 'xreserve' && route.mode === 'send' ? 'usdcxCircleFee' : 'commandBridgeFee')}
-          sub={route.provider === 'xreserve' && route.mode === 'send' ? t('usdcxPayoutFeeVaries') : undefined}
-        >
-          <TokenAmount
-            amount={amounts.fee}
-            symbol={route.mode === 'send' ? route.destination.symbol : route.source.symbol}
-            formatting="exact"
-          />
+      {amounts?.fee !== undefined && feeDisplay && (
+        <DetailRow label={t(feeDisplay.labelKey)} sub={isCircleSend ? t('usdcxPayoutFeeVaries') : undefined}>
+          <TokenAmount amount={amounts.fee} symbol={feeDisplay.symbol} formatting="exact" />
         </DetailRow>
       )}
     </DetailCard>
@@ -312,11 +309,36 @@ export function CommandBridge(): React.ReactElement {
               (pair.length >= 2 ? (
                 <ChoiceCardGroup
                   aria-label={t('route')}
-                  items={pair.map(item => ({
-                    id: item.id,
-                    title: t(`commandBridgeProvider_${item.provider}`),
-                    'data-testid': `command-bridge-route-${item.provider}`
-                  }))}
+                  items={pair.map(item => {
+                    const facts = routeCardFacts(item, route, quote);
+                    const fee = routeFeeDisplay(item);
+                    const parts = [
+                      facts.typicalMinutes &&
+                        t('commandBridgeRouteTypicalTime', {
+                          min: String(facts.typicalMinutes[0]),
+                          max: String(facts.typicalMinutes[1])
+                        }),
+                      facts.fee === 'none' && t('commandBridgeRouteNoFee'),
+                      facts.fee !== undefined && facts.fee !== 'none' && (
+                        <span key="fee">
+                          {t(fee.labelKey)} <TokenAmount amount={facts.fee} symbol={fee.symbol} rounding="up" />
+                        </span>
+                      )
+                    ].filter(Boolean);
+                    return {
+                      id: item.id,
+                      title: t(`commandBridgeProvider_${item.provider}`),
+                      subtitle: parts.length
+                        ? parts.map((part, index) => (
+                            <React.Fragment key={index}>
+                              {index > 0 && FACT_SEPARATOR}
+                              {part}
+                            </React.Fragment>
+                          ))
+                        : undefined,
+                      'data-testid': `command-bridge-route-${item.provider}`
+                    };
+                  })}
                   value={route.id}
                   onChange={bridge.selectRoute}
                   className="sm:grid-cols-3 lg:col-span-2"
