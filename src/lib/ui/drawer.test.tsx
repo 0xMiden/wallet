@@ -110,15 +110,65 @@ describe('Drawer', () => {
       );
     };
 
-    it('opens an anchored drawer as a dropdown under its control, with no sheet or scrim', () => {
-      render(<Anchored presentation="command" />);
-      const menu = screen.getByRole('dialog', { name: 'Select network' });
-      expect(menu).toHaveAttribute('data-command-popover');
-      expect(menu).toHaveAttribute('data-testid', 'net-panel');
-      expect(menu).toHaveTextContent('Ethereum');
-      expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
-      expect(document.querySelector('[data-vaul-overlay]')).toBeNull();
-      expect(screen.queryByLabelText('close')).toBeNull();
+    it('opens an anchored drawer as a dropdown under its control, with no sheet or scrim', async () => {
+      const Harness: React.FC = () => {
+        const anchorRef = React.useRef<HTMLButtonElement>(null);
+        const [open, setOpen] = React.useState(false);
+        return (
+          <FlowPresentationProvider value="command">
+            <button ref={anchorRef} onClick={() => setOpen(true)}>
+              Network
+            </button>
+            <Drawer open={open} anchorRef={anchorRef} onOpenChange={setOpen} screenKey="net">
+              <DrawerContent data-testid="net-panel">
+                <DrawerHeader>
+                  <DrawerTitle>Select network</DrawerTitle>
+                </DrawerHeader>
+                <div>Ethereum</div>
+              </DrawerContent>
+            </Drawer>
+          </FlowPresentationProvider>
+        );
+      };
+
+      // The anchor ref is null until this closed render commits, so the drawer opens only afterwards.
+      render(<Harness />);
+      const anchor = screen.getByRole('button', { name: 'Network' });
+      // jsdom's window is 1024x768 and its document client box is 0x0. A zero box makes flip and
+      // shift pull a zero-size panel onto the 16px margin.
+      const clientBox = (element: HTMLElement) => {
+        Object.defineProperty(element, 'clientWidth', { configurable: true, get: () => 1024 });
+        Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => 768 });
+      };
+      clientBox(document.documentElement);
+      clientBox(document.body);
+      const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        return this === anchor ? new DOMRect(120, 40, 160, 40) : new DOMRect(0, 0, 0, 0);
+      });
+      try {
+        fireEvent.click(anchor);
+        const menu = screen.getByRole('dialog', { name: 'Select network' });
+        // The panel's own rect is the zero mock, so the placement is the inline style: the button's
+        // bottom plus the 8px anchor gap, and the button's left.
+        await waitFor(() => {
+          expect(menu.style.top).toBe('88px');
+          expect(menu.style.left).toBe('120px');
+        });
+        expect(menu).toHaveAttribute('data-command-popover');
+        expect(menu).toHaveAttribute('data-testid', 'net-panel');
+        expect(menu).toHaveTextContent('Ethereum');
+        expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+        expect(document.querySelector('[data-vaul-overlay]')).toBeNull();
+        expect(screen.queryByLabelText('close')).toBeNull();
+      } finally {
+        bounds.mockRestore();
+        Reflect.deleteProperty(document.documentElement, 'clientWidth');
+        Reflect.deleteProperty(document.documentElement, 'clientHeight');
+        Reflect.deleteProperty(document.body, 'clientWidth');
+        Reflect.deleteProperty(document.body, 'clientHeight');
+      }
     });
 
     it('keeps the anchored drawer a sheet in Compact', () => {
