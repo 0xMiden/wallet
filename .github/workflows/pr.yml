@@ -7,15 +7,14 @@ on:
   # The translations job commits DeepL output to a stacked branch too, and each such push
   # re-runs its checks: merge the parent (or main) in before relying on its locale files.
   pull_request:
-  # The full unit suite, coverage and mock-e2e run on every push to main, and on a pull request's branch
-  # by hand through workflow_dispatch. A pull request runs only the fast checks and the Jest suites
-  # related to its changed files.
-  push:
-    branches: [main]
+  # The full unit suite, coverage and mock-e2e run once a night on main through nightly-e2e.yml, which
+  # calls this file, and on a pull request's branch by hand through workflow_dispatch. A pull request
+  # runs only the fast checks and the Jest suites related to its changed files.
   workflow_dispatch: {}
+  workflow_call: {}
 
 concurrency:
-  # One group per commit off pull requests, so a merge never cancels the previous merge's suite.
+  # One group per commit off pull requests, so one dispatch never cancels another commit's suite.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
@@ -638,7 +637,7 @@ jobs:
             coverage-shards/coverage-shard-5/coverage-final.json \
             coverage-shards/coverage-shard-6/coverage-final.json \
             coverage-shards/coverage-shard-7/coverage-final.json
-      # The Badges workflow reads this from a push run on main instead of rerunning the whole suite unsharded
+      # The Badges workflow reads this from a nightly-e2e run on main instead of rerunning the whole suite unsharded
       # (which outgrew one runner): the merged line coverage and the summed test count of that commit. Badge
       # bookkeeping never fails the gate; a missing artifact only leaves the badges as they were.
       # The record goes to the runner temp directory and is uploaded only when this step succeeded, so the

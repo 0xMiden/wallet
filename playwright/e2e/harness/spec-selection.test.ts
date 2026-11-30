@@ -2079,7 +2079,7 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
 
   it('the E2E workflows trigger on exactly their intended events, so no label re-runs a gate', () => {
     expect(onBlock('.github/workflows/pr-e2e-local.yml')).toBe(
-      '  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch: {}'
+      '  pull_request:\n  workflow_dispatch: {}\n  workflow_call: {}'
     );
     expect(onBlock('.github/workflows/pr-e2e-guardian-lifecycle.yml')).toBe(
       [
