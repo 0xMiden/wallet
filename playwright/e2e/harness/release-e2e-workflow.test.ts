@@ -144,10 +144,10 @@ describe('Next E2E (devnet)', () => {
 });
 
 describe('E2E workflows', () => {
-  it('starts no E2E workflow on push', () => {
+  it('starts no E2E workflow on push but Local E2E, which every merge to main runs instead of every pull request', () => {
     const pushed = readdirSync(DIR)
       .filter(file => /^(pr-)?e2e-.*\.yml$/.test(file))
       .filter(file => onBlock(read(file)).some(line => /^ {2}push:/.test(line)));
-    expect(pushed).toEqual([]);
+    expect(pushed).toEqual(['pr-e2e-local.yml']);
   });
 });
