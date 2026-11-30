@@ -7,10 +7,17 @@ set -euo pipefail
 changed=$(grep -v '^$' || true)
 [ -n "$changed" ] || { echo "No changed files"; exit 0; }
 
+# Nothing imports Jest, Babel, TypeScript or dependency config, so a change there reruns everything.
+if grep -qE '^(package\.json|yarn\.lock|jest\.config\.ts|jest\.setup\.js|\.babelrc|tsconfig[^/]*\.json|scripts/ci/run-unit-tests\.sh|scripts/ci/run-jest-shard\.sh)$' <<< "$changed"; then
+  exec bash "${FULL_SUITE:-scripts/ci/run-unit-tests.sh}"
+fi
+
 paths=()
 while IFS= read -r file; do
-  if [ -f "$file" ]; then paths+=("$file"); fi
-  while IFS= read -r reader; do paths+=("$reader"); done < <(git grep -lF -e "$(basename "$file")" -- '*.test.ts' '*.test.tsx' || true)
+  name=$(basename "$file")
+  # A deleted or renamed file is imported without its extension, so search for the bare name.
+  if [ -f "$file" ]; then paths+=("$file"); else name=${name%.*}; fi
+  while IFS= read -r reader; do paths+=("$reader"); done < <(git grep -lF -e "$name" -- '*.test.ts' '*.test.tsx' '*.test.js' || true)
 done <<< "$changed"
 [ "${#paths[@]}" -gt 0 ] || { echo "No changed file is left to test"; exit 0; }
 
@@ -18,4 +25,4 @@ results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 yarn test --findRelatedTests "${paths[@]}" --passWithNoTests --maxWorkers=6 --json --outputFile="$results"
 suites=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).numTotalTestSuites' "$results")
-if [ "$suites" != 0 ]; then node scripts/ci/assert-jest-complete.mjs "$results"; fi
+if [ "$suites" != 0 ]; then node scripts/ci/assert-jest-complete.mjs "$results"; else echo "::notice::No related Jest suites for this change"; fi

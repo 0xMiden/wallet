@@ -26,4 +26,16 @@ grep -qx src/lib/i18n/index.ts "$YARN_ARGS"
 # A suite that reads the workflow as text, which no import graph links to it.
 grep -qx scripts/badge-data.test.ts "$YARN_ARGS"
 ! grep -q removed-file "$YARN_ARGS" || { echo "passed a deleted file to Jest"; exit 1; }
+# A dependency or test-config change reruns the whole suite.
+printf '#!/usr/bin/env bash\necho full > "$YARN_ARGS"\n' > "$work/full.sh"
+for config in package.json yarn.lock jest.setup.js tsconfig.json; do
+  : > "$YARN_ARGS"
+  printf '%s\n' src/lib/i18n/index.ts "$config" | FULL_SUITE="$work/full.sh" bash scripts/ci/run-related-unit-tests.sh
+  grep -qx full "$YARN_ARGS" || { echo "$config did not run the full suite"; exit 1; }
+done
+
+# A deleted file is found through importers that name it without its extension.
+: > "$YARN_ARGS"
+printf '%s\n' src/lib/command-ai/moved-away/redactor.ts | bash scripts/ci/run-related-unit-tests.sh
+grep -qx scripts/command-ai-eval/help-service.test.ts "$YARN_ARGS" || { echo "missed the importers of a deleted file"; exit 1; }
 echo "related unit test selection ok"

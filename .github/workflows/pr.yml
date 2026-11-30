@@ -16,7 +16,7 @@ on:
 
 concurrency:
   # One group per commit off pull requests, so a merge never cancels the previous merge's suite.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
 permissions:
@@ -235,7 +235,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
-        run: gh api --paginate "$PR_FILES" --jq '.[].filename' | bash scripts/ci/run-related-unit-tests.sh
+        run: gh api --paginate "$PR_FILES" --jq '.[] | .filename, (.previous_filename // empty)' | bash scripts/ci/run-related-unit-tests.sh
 
       # The catalog is served live to every client from main, so its shape is
       # checked before it can merge. It never gates a release build: a missing

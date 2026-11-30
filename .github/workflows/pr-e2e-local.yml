@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}
 concurrency:
   # Per commit, so a merge never cancels the previous merge's suite.
-  group: local-e2e-${{ github.sha }}
+  group: local-e2e-${{ github.event_name }}-${{ github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
