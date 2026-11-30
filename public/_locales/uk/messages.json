@@ -3854,6 +3854,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Зазвичай від $min$ до $max$ хвилин",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Відсутність комісії за міст",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "З",
     "englishSource": "From"
@@ -10800,6 +10816,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Попередній результат",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "токенів",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Перенести $asset$ до $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Міст $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Обмін $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Обмін $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Введіть $asset$ у розділ «Earn»",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Вивести $asset$ з «Earn»",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Надіслати $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Отримати $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Відкритий крок $num$: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Надіслати 10 USDCx Джону",
