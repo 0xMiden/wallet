@@ -746,7 +746,19 @@ describe('card selector', () => {
   const selectorReply = (output: unknown) =>
     Response.json({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }] });
 
-  function setupPair(routed: unknown, selected: Response | unknown, checked: Response | unknown = { answers: true }) {
+  const validQuote = (id: string) => data.cards.find(c => c.id === id)?.answer.slice(0, 40) ?? '';
+
+  function defaultChecked(selected: Response | unknown) {
+    if (selected instanceof Response || typeof selected !== 'object' || selected === null) {
+      return { answers: true, quote: 'valid answer quote' };
+    }
+    const cards = (selected as { cards?: unknown }).cards;
+    const first = Array.isArray(cards) && typeof cards[0] === 'string' ? cards[0] : undefined;
+    const quote = first ? validQuote(first) : '';
+    return quote ? { answers: true, quote } : { answers: false, quote: '' };
+  }
+
+  function setupPair(routed: unknown, selected: Response | unknown, checked: Response | unknown = defaultChecked(selected)) {
     const fetchMock = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(reply(routed))
@@ -860,7 +872,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['notes_what'] } },
       { kind: 'card', cards: ['notes_what'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'can i add a message to a payment',
@@ -873,7 +885,8 @@ describe('card selector', () => {
     expect(JSON.parse(check.messages[1].content)).toEqual({
       message: 'can i add a message to a payment',
       previousHelpTopic: null,
-      ANSWER: card('notes_what').answer
+      ANSWER: card('notes_what').answer,
+      NOT_COVERED_BY_THIS_CARD: 'Not: a message or memo on a payment'
     });
   });
 
@@ -881,14 +894,14 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['accept_stuck'] } },
       { kind: 'card', cards: ['accept_stuck'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, { redactedText: 'error 0x17 on accept', helpContext: null });
     expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
   });
 
   it.each([
-    ['passes', { answers: true }, 'answers'],
+    ['passes', { answers: true, quote: validQuote('usdcx') }, 'answers'],
     ['fails', new Response('{}', { status: 500 }), 'failed']
   ])('serves the card when the check %s', async (_, checked, outcome) => {
     const run = setupPair({ result: { op: 'help', cards: ['usdcx'] } }, { kind: 'card', cards: ['usdcx'] }, checked);
@@ -901,7 +914,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['phrase_exposed'] } },
       { kind: 'card', cards: ['phrase_exposed'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'can bread tell me who used my stolen words',
@@ -919,7 +932,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['phrase_exposed'] } },
       { kind: 'card', cards: ['phrase_exposed'] },
-      { answers: true }
+      { answers: true, quote: validQuote('phrase_exposed') }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'somone has my sead phrase',
@@ -935,13 +948,66 @@ describe('card selector', () => {
     run.fetchMock
       .mockResolvedValueOnce(refusal)
       .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: ['accept_stuck'] }))
-      .mockResolvedValueOnce(selectorReply({ answers: true }));
+      .mockResolvedValueOnce(selectorReply({ answers: true, quote: validQuote('accept_stuck') }));
     const { body: reply } = await compile(run.service, {
       redactedText: 'i tapped accept <AMT_1> times and nothing happens',
       helpContext: null
     });
     expect(reply).toEqual({ output: explainReply(card('accept_stuck')) });
     expect(run.traces[0]).toMatchObject({ path: 'card', served: 'accept_stuck', selector: 'card' });
+  });
+
+  it('refuses a card when the answer check returns a paraphrased quote', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['usdcx'] } },
+      { kind: 'card', cards: ['usdcx'] },
+      { answers: true, quote: 'This text does not appear anywhere in the card answer.' }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'what is usdcx', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', checked: 'refused' });
+  });
+
+  it('checks both picked cards in parallel and serves the second if the first is refused', async () => {
+    const run = setupPair({ result: { op: 'help', cards: ['notes_what', 'usdcx'] } }, { kind: 'card', cards: ['notes_what', 'usdcx'] });
+    run.fetchMock.mockReset();
+    run.fetchMock
+      .mockResolvedValueOnce(reply({ result: { op: 'help', cards: ['notes_what', 'usdcx'] } }))
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: ['notes_what', 'usdcx'] }))
+      .mockResolvedValueOnce(selectorReply({ answers: false, quote: '' }))
+      .mockResolvedValueOnce(selectorReply({ answers: true, quote: validQuote('usdcx') }));
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'what is usdcx',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card('usdcx')) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'usdcx', checked: 'answers' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('falls back to not_covered on a non-refused unsupported reply when the selector leaves no cards', async () => {
+    const run = setupPair(
+      { result: { op: 'unsupported', reason: 'chat', suggested_route: null } },
+      { kind: 'card', cards: [] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'sing me a song',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', selector: 'failed' });
+
+    const refusal = new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
+    const refusedRun = setupPair(refusal, { kind: 'card', cards: [] });
+    refusedRun.fetchMock.mockReset();
+    refusedRun.fetchMock
+      .mockResolvedValueOnce(refusal)
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: [] }));
+    const { body: refusedOut } = await compile(refusedRun.service, {
+      redactedText: 'i tapped accept <AMT_1> times and nothing happens',
+      helpContext: null
+    });
+    expect(refusedOut).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
   });
 
   it.each([

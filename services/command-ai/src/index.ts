@@ -21,7 +21,8 @@ import {
   SELECT_SCHEMA,
   actsAloneCards,
   isLedgerProblem,
-  takeBackCards
+  takeBackCards,
+  verifyAnswerVerdict
 } from './help';
 import {
   CHECKER_RULES,
@@ -833,7 +834,13 @@ async function handleCompile(
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
-      const cards = ids === null && isLedgerProblem(routed.op, redactedText) ? ['cannot_diagnose'] : ids;
+      // A non-command unsupported reply that the selector left empty still falls back to not_covered.
+      const cards =
+        ids === null && isLedgerProblem(routed.op, redactedText)
+          ? ['cannot_diagnose']
+          : !refused && ids === undefined && routed.op === 'unsupported'
+            ? ['not_covered']
+            : ids;
       if (cards) picked = { result: { op: 'help', cards } };
     }
     if (refused && selector !== 'card') return noCommand('refused');
@@ -844,20 +851,32 @@ async function handleCompile(
     // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
     // so a refused urgent card still gives a safe next step.
     if (selector === 'card' && served && help.trace.path === 'card') {
-      const verdict = await askModel({
-        fetchImpl,
-        apiKey,
-        model,
-        system: ANSWERS_RULES,
-        user: answersInput(redactedText, helpContext, served),
-        name: 'bread_help_answers',
-        schema: ANSWERS_SCHEMA,
-        maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
-      });
-      const answers = isRecord(verdict) && typeof verdict.answers === 'boolean' ? verdict.answers : undefined;
-      if (answers === false) {
+      const verdicts = await Promise.all(
+        help.selected.map(async candidate => {
+          const verdict = await askModel({
+            fetchImpl,
+            apiKey,
+            model,
+            system: ANSWERS_RULES,
+            user: answersInput(redactedText, helpContext, candidate),
+            name: 'bread_help_answers',
+            schema: ANSWERS_SCHEMA,
+            maxTokens: 1500,
+            timeoutMs: SELECT_TIMEOUT_MS,
+            effort: 'medium'
+          });
+          return verifyAnswerVerdict(verdict, candidate);
+        })
+      );
+      const passedIndex = verdicts.findIndex(v => v === true);
+      if (passedIndex >= 0) {
+        const chosen = help.selected[passedIndex]!;
+        help = {
+          output: explainReply(chosen),
+          trace: { ...help.trace, path: 'card', served: chosen.id, checked: 'answers' },
+          selected: [chosen]
+        };
+      } else if (verdicts[0] === false) {
         const unknown = unknownCard(served, dataset);
         help = {
           output: explainReply(unknown),
@@ -865,7 +884,7 @@ async function handleCompile(
           selected: [unknown]
         };
       } else {
-        help = { ...help, trace: { ...help.trace, checked: answers ? 'answers' : 'failed' } };
+        help = { ...help, trace: { ...help.trace, checked: 'failed' } };
       }
     }
     // Writing spends another model's quota only: on the router's own, it would starve every command.
