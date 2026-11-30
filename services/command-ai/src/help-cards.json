@@ -2466,7 +2466,7 @@
     {
       "id": "guardian_switch",
       "pick": "how to change or switch my Guardian",
-      "use": "how to change or move to another Guardian; whether switching Guardians costs a fee. Not: removing it entirely",
+      "use": "how to change or move to another Guardian; whether switching Guardians costs a fee. Not: removing it or running my own",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2556,7 +2556,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
-      "use": "lost my written 12 words, or never got them, while a device still works. Not: still have my 12 words (are they enough): recovery_phrase. Not: insurance",
+      "use": "lost or never got my written phrase, while a device still works. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2807,7 +2807,7 @@
     {
       "id": "unexpected_tokens",
       "pick": "surprise token, airdrop or odd offer",
-      "use": "a surprise token, airdrop or offer appeared; should I claim it. Not: how to get or claim free tokens",
+      "use": "a surprise token, airdrop or offer appeared in my wallet; should I claim it. Not: upcoming airdrops or how to get free tokens",
       "topic": "Safety",
       "kind": "problem",
       "mode": "checked",
@@ -2830,7 +2830,7 @@
     {
       "id": "send_receive",
       "pick": "how to send or receive money, QR",
-      "use": "how to send, receive or get paid; my address or QR. Not: sending to an exchange like Binance: send_addresses. Not: names like alice.miden, payment links, memos, contacts. Not: the assistant acting for me: assistant_sees. Not: Bitcoin, BTC or unsupported chains: bridge_routes_limits",
+      "use": "how to send, receive or get paid; my address or QR. Not: sending to an exchange like Binance: send_addresses. Not: names like alice.miden, payment links, memos, saving or managing contacts. Not: the assistant acting for me: assistant_sees. Not: Bitcoin, BTC or unsupported chains: bridge_routes_limits",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3509,7 +3509,7 @@
     {
       "id": "assistant_what",
       "pick": "what the assistant is and can do",
-      "use": "what this assistant or chat is, how this works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, are you a bot, how this works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

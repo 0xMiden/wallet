@@ -11,6 +11,7 @@ import { redactPrompt } from '../../src/lib/command-ai/redactor';
 import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
 import {
   type HelpDataset,
+  answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
   SELECT_SCHEMA,
@@ -904,6 +905,23 @@ describe('card selector', () => {
       previousHelpTopic: null,
       ANSWER: card('notes_what').answer,
       NOT_COVERED_BY_THIS_CARD: 'Not: a message or memo on a payment'
+    });
+  });
+
+  it('omits ": card_id" routing redirects from NOT_COVERED_BY_THIS_CARD in answersInput', () => {
+    const redirectOnly = JSON.parse(answersInput('lost my phone', null, card('lost_device')));
+    expect(redirectOnly).toEqual({
+      message: 'lost my phone',
+      previousHelpTopic: null,
+      ANSWER: card('lost_device').answer
+    });
+
+    const mixed = JSON.parse(answersInput('are chats private', null, card('assistant_privacy')));
+    expect(mixed).toEqual({
+      message: 'are chats private',
+      previousHelpTopic: null,
+      ANSWER: card('assistant_privacy').answer,
+      NOT_COVERED_BY_THIS_CARD: 'Not: whether chats train the AI model.'
     });
   });
 
