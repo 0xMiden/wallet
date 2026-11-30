@@ -15,6 +15,13 @@ it('selects the attested Apple Silicon CLI only for its exact client, kernel and
   expect(attestedRelease?.(pinnedRelease, 'darwin', 'arm64')).toEqual('miden-client-aarch64-apple-darwin');
   expect(attestedRelease(pinnedRelease, 'darwin', 'x64')).toBeUndefined();
   expect(attestedRelease(pinnedRelease, 'linux', 'arm64')).toBeUndefined();
+  expect(
+    attestedRelease(
+      { ...pinnedRelease, midenClientCliGit: { ...pinnedRelease.midenClientCliGit, url: 'https://example.invalid/sdk' } },
+      'darwin',
+      'arm64'
+    )
+  ).toBeUndefined();
   expect(attestedRelease({ ...pinnedRelease, midenClientCliProtocolVersion: '0.18.1' }, 'darwin', 'arm64')).toBeUndefined();
   expect(attestedRelease({ ...pinnedRelease, midenClientCliVersion: '0.18.3' }, 'darwin', 'arm64')).toBeUndefined();
   expect(

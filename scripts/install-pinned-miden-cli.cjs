@@ -107,7 +107,6 @@ function attestedRelease(pkg, platform = process.platform, arch = process.arch) 
   if (
     platform === 'darwin' &&
     arch === 'arm64' &&
-    git.url === 'https://github.com/0xMiden/rust-sdk' &&
     git.rev === '502b7b79fa87a486121b86e2101aafe5e05cd02d' &&
     client === '0.18.2' &&
     protocol === '0.18.0'
