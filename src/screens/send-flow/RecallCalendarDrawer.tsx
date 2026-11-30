@@ -69,6 +69,8 @@ export interface RecallCalendarDrawerProps {
   skipUnchangedConfirm?: boolean;
   /** Clear the reclaim height entirely — sends a plain P2ID note (no recall window). */
   onRecallNever: () => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 /**
@@ -87,7 +89,8 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   onRecallTimeChange,
   onCalendarTargetChange,
   skipUnchangedConfirm = false,
-  onRecallNever
+  onRecallNever,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
@@ -147,6 +150,7 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   return (
     <Drawer
       open={open}
+      anchorRef={anchorRef}
       onOpenChange={next => {
         // A past-time selection must be corrected before the drawer can close
         // (swipe-down / backdrop included) — otherwise the stale valid

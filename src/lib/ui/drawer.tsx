@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { createContext, useCallback, useContext, useLayoutEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import { Drawer as VaulDrawer } from 'vaul';
@@ -8,6 +8,7 @@ import { IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { HeaderRule } from 'components/ui/HeaderRule';
 import { IconButton } from 'components/ui/IconButton';
+import { Popover, PopoverAlign } from 'components/ui/Popover';
 import { installSheetKeyframes, sheetMotionVars } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
@@ -17,9 +18,19 @@ import { isExtension } from 'lib/platform';
 import { HOST_MODAL_LAYER, useImperativeModalFocus } from './host-modal';
 import { cn } from './util';
 
+/** Set when the drawer renders as a dropdown under its control instead of a sheet. */
+interface AnchoredDrawer {
+  anchorRef: React.RefObject<HTMLElement | null>;
+  align: PopoverAlign;
+  screenKey?: string;
+  titleId: string;
+  dismiss: () => void;
+}
+
 interface DrawerContextValue {
   open: boolean;
   onClose: () => void;
+  anchored?: AnchoredDrawer;
 }
 
 const DrawerContext = createContext<DrawerContextValue>({ open: false, onClose: () => {} });
@@ -56,6 +67,12 @@ interface DrawerProps {
    * dismissible never closes on back by itself either.
    */
   closeOnBack?: boolean;
+  /**
+   * The control that opens the drawer. In Command the drawer then opens as a dropdown hanging from
+   * it, not as a sheet: Command has no bottom sheets. Compact ignores it.
+   */
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  align?: PopoverAlign;
 }
 
 /** Mounted only while an open sheet closes on back, so it registers on top and unregisters on close. */
@@ -66,7 +83,37 @@ function CloseOnBack({ close }: { close: () => void }) {
 
 export const useIsInDrawer = () => useContext(DrawerContext).open;
 
-function Drawer({
+function Drawer(props: DrawerProps) {
+  const command = useFlowPresentation() === 'command';
+  return command && props.anchorRef ? (
+    <DropdownDrawer {...props} anchorRef={props.anchorRef} />
+  ) : (
+    <SheetDrawer {...props} />
+  );
+}
+
+const noop = () => {};
+
+function DropdownDrawer({
+  open = false,
+  onOpenChange,
+  children,
+  screenKey,
+  dismissible,
+  anchorRef,
+  align = 'start'
+}: DrawerProps & { anchorRef: React.RefObject<HTMLElement | null> }) {
+  const onClose = useCallback(() => onOpenChange?.(false), [onOpenChange]);
+  const titleId = useId();
+  const dismiss = dismissible === false ? noop : onClose;
+  return (
+    <DrawerContext.Provider value={{ open, onClose, anchored: { anchorRef, align, screenKey, titleId, dismiss } }}>
+      {children}
+    </DrawerContext.Provider>
+  );
+}
+
+function SheetDrawer({
   nested = false,
   open = false,
   onOpenChange,
@@ -134,7 +181,25 @@ function ClosingPressRecorder({ pressRef }: { pressRef: React.MutableRefObject<P
   return null;
 }
 
-function DrawerContent({
+function DrawerContent(props: DrawerContentProps) {
+  const { open, anchored } = useContext(DrawerContext);
+  if (!anchored) return <SheetContent {...props} />;
+  return (
+    <Popover
+      open={open}
+      onClose={anchored.dismiss}
+      anchorRef={anchored.anchorRef}
+      align={anchored.align}
+      aria-labelledby={anchored.titleId}
+      screenKey={anchored.screenKey}
+      data-testid={(props as { 'data-testid'?: string })['data-testid']}
+    >
+      {props.children}
+    </Popover>
+  );
+}
+
+function SheetContent({
   className,
   overlayClassName,
   children,
@@ -196,8 +261,11 @@ function DrawerContent({
           'pb-[max(env(safe-area-inset-bottom),var(--keyboard-height,0px))] transition-transform',
           HOST_MODAL_LAYER,
           command && 'dark text-ink',
+          // An unanchored sheet in Command is a prompt, so it sits centred as a dialog; the skirt below goes.
+          command && 'inset-0 m-auto h-fit w-[min(26rem,calc(100vw-2rem))] rounded-[28px] pb-0 after:hidden',
           className
         )}
+        data-command-dialog={command ? '' : undefined}
         {...props}
       >
         {!open && <ClosingPressRecorder pressRef={closingPress} />}
@@ -222,7 +290,14 @@ function DrawerContent({
  */
 function DrawerHeader({ className, children }: { className?: string; children?: React.ReactNode }) {
   const { t } = useTranslation();
-  const { onClose } = useContext(DrawerContext);
+  const { onClose, anchored } = useContext(DrawerContext);
+  // A dropdown closes on a press outside: it needs no close button or rule, only its label.
+  if (anchored)
+    return (
+      <div data-slot="drawer-header" className="px-4 pt-3 pb-1">
+        {children}
+      </div>
+    );
   return (
     <div data-slot="drawer-header" className={cn('w-full shrink-0 px-4 pt-5 pb-3', className)}>
       <div className="flex items-center justify-between gap-3 pb-2">
@@ -241,6 +316,13 @@ function DrawerFooter({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
 }
 
 function DrawerTitle({ className, children, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  const { anchored } = useContext(DrawerContext);
+  if (anchored)
+    return (
+      <h2 id={anchored.titleId} data-slot="drawer-title" className="text-label text-muted" {...props}>
+        {children}
+      </h2>
+    );
   return (
     <VaulDrawer.Title
       data-slot="drawer-title"
@@ -253,6 +335,15 @@ function DrawerTitle({ className, children, ...props }: React.HTMLAttributes<HTM
 }
 
 function DrawerDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
+  const { anchored } = useContext(DrawerContext);
+  if (anchored)
+    return (
+      <p
+        data-slot="drawer-description"
+        className={cn('px-4 pb-2 text-caption-heading text-muted', className)}
+        {...props}
+      />
+    );
   return (
     <VaulDrawer.Description
       data-slot="drawer-description"

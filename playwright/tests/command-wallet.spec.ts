@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import type { BrowserContext, Locator, Page, TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 
@@ -723,4 +723,91 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await captureCommand(command, info, 'command-palette-keyboard-scroll-640x420');
   await search.press('Enter');
   await expect(command).toHaveURL(/#\/browser$/);
+});
+
+/** 0 when the open panel hangs 8px off the control and keeps the 16px page margin. */
+async function attachmentError(control: Locator): Promise<number> {
+  const viewportWidth = control.page().viewportSize()?.width ?? null;
+  return control.evaluate((element, widthFromViewport) => {
+    const panel = document.querySelector('[data-command-popover]');
+    if (!element.isConnected || !(panel instanceof HTMLElement) || !panel.isConnected) return 1_000;
+    const controlRect = element.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const belowGap = panelRect.top - controlRect.bottom;
+    const aboveGap = controlRect.top - panelRect.bottom;
+    const verticalError = Math.min(Math.abs(belowGap - 8), Math.abs(aboveGap - 8));
+    const width = widthFromViewport ?? window.innerWidth;
+    const margin = 16;
+    const fitsAtLeft = controlRect.left >= margin && controlRect.left + panelRect.width <= width - margin;
+    if (fitsAtLeft) return Math.max(verticalError, Math.abs(panelRect.left - controlRect.left));
+    const center = controlRect.left + controlRect.width / 2;
+    const centerInside = center >= panelRect.left - 1 && center <= panelRect.right + 1;
+    const insideMargin = panelRect.left >= margin - 1 && panelRect.right <= width - margin + 1;
+    return centerInside && insideMargin ? verticalError : 1_000;
+  }, viewportWidth);
+}
+
+test('Command pickers open as dropdowns under their controls, never as bottom sheets', async ({
+  extensionContext,
+  extensionId
+}, info) => {
+  test.setTimeout(240_000);
+  await importWallet(extensionContext, extensionId);
+  const command = await extensionContext.newPage();
+  await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  const dropdown = command.locator('[data-command-popover]');
+  const sheet = command.locator('[data-slot="drawer-content"]');
+  const expectDropdown = async (control: Locator) => {
+    await expect.poll(() => attachmentError(control)).toBeLessThanOrEqual(1);
+    await expect(dropdown).toBeVisible();
+    await expect(dropdown).toBeInViewport({ ratio: 1 });
+    await expect(sheet).toHaveCount(0);
+  };
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 390, height: 844 }
+  ]) {
+    const size = `${viewport.width}x${viewport.height}`;
+    await command.setViewportSize(viewport);
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/send`);
+    const composer = command.getByTestId('command-send-composer');
+    await expect(composer).toBeVisible({ timeout: 30_000 });
+    // The workbench keeps the previous viewport's recipient as a draft.
+    await composer.getByTestId('send-recipient-input').fill('');
+
+    const addressBook = composer.getByTestId('send-address-book').filter({ hasText: 'Address Book' });
+    await addressBook.click();
+    await expectDropdown(addressBook);
+    await captureCommand(command, info, `command-dropdown-address-book-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+
+    await composer.getByTestId('send-recipient-input').fill(`0x${'1'.repeat(40)}`);
+    const network = composer.getByTestId('send-network-picker');
+    await expect(network).toBeVisible();
+    await captureCommand(command, info, `command-dropdown-network-closed-${size}`);
+    await network.click();
+    await expectDropdown(network);
+    await captureCommand(command, info, `command-dropdown-network-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await expect(network).toBeFocused();
+
+    const addContact = composer.getByTestId('send-address-book').filter({ hasText: 'Add to contacts?' });
+    await addContact.click();
+    await expectDropdown(addContact);
+    await captureCommand(command, info, `command-dropdown-add-contact-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+
+    await command.goto(`chrome-extension://${extensionId}/fullpage.html#/receive`);
+    const asset = command.getByTestId('receive-asset-picker');
+    await expect(asset).toBeVisible({ timeout: 30_000 });
+    await asset.click();
+    await expectDropdown(asset);
+    await captureCommand(command, info, `command-dropdown-receive-asset-${size}`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await expect(asset).toBeFocused();
+  }
 });

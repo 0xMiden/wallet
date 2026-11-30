@@ -2,6 +2,8 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+
 import { AccountsListDrawer } from './AccountsList';
 import { Contact } from './types';
 
@@ -28,18 +30,22 @@ jest.mock('react-i18next', () => ({
 const drawerOpenChangeSpy = jest.fn();
 // The sheet's closeOnBack, captured so a test can see which tier owns its mobile back.
 let mockDrawerCloseOnBack: boolean | undefined;
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
     closeOnBack,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     closeOnBack?: boolean;
+    anchorRef?: unknown;
     children: React.ReactNode;
   }) => {
+    mockDrawerAnchor = anchorRef;
     drawerOpenChangeSpy(open);
     mockDrawerCloseOnBack = closeOnBack;
     // Expose the handler so a test can invoke the drawer's own close path.
@@ -369,4 +375,23 @@ it('ignores a previous refresh when the drawer closes and opens again', async ()
   expect(screen.getByRole('status')).toBeInTheDocument();
   await act(async () => finishSecond());
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  renderDrawer({ anchorRef });
+  expect(mockDrawerAnchor).toBe(anchorRef);
+});
+
+it('sizes the Command dropdown to its content instead of the sheet height', () => {
+  const view = renderDrawer();
+  expect(screen.getByTestId('send-contacts-list')).toHaveClass('h-120');
+  view.unmount();
+  render(
+    <FlowPresentationProvider value="command">
+      <AccountsListDrawer open onOpenChange={jest.fn()} accounts={[]} onSelectContact={jest.fn()} />
+    </FlowPresentationProvider>
+  );
+  expect(screen.getByTestId('send-contacts-list')).toHaveClass('max-h-120');
+  expect(screen.getByTestId('send-contacts-list')).not.toHaveClass('h-120');
 });

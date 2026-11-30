@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
 - [FIX][all] Bread Command plans name each step by its action and assets ("Swap ETH → USDCX", "Put USDCX in Earn") instead of "Previous output", reopen the active step's prefilled sheet when it is tapped, bridge route cards show the typical time and fee the wallet knows for each route, and Command menus open below their control when a usable list fits there (#2439).
 - [FEATURE][extension] The Bread assistant answers what it is and can do, its limits, and how private a chat with it is, instead of answering "what can you do" with the general Bread overview (#2447).
 - [CHANGE][all] Open a Bread knowledge base page that explains the topic from every "Read more" link under a Bread assistant help answer, instead of the privacy policy, the protocol docs or the support site; the bridge answer's link now reads "Read more" too (#2440).

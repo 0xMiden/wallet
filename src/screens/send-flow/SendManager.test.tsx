@@ -86,6 +86,10 @@ let mockCardStack: { name: string }[] = [{ name: SendFlowStep.SelectRecipient }]
 let mockRenderRouteName: string | undefined;
 let mockRealNavigator = false;
 let mockLastAmountChange: ((value: string) => void) | undefined;
+// The anchorRef each recipient dropdown opens from, recorded so a test can prove it is that pill.
+let mockAccountsAnchor: React.RefObject<HTMLElement> | undefined;
+let mockAddContactAnchor: React.RefObject<HTMLElement> | undefined;
+let mockScanAnchor: React.RefObject<HTMLElement> | undefined;
 
 let mockSelectedToken: any = { id: 'T1', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 };
 let mockSelectedContact: any = { id: '0xcontact', name: 'Alice', isOwned: false, contactType: 'external' };
@@ -270,10 +274,10 @@ jest.mock('./SelectRecipient', () => ({
         <span data-testid="sr-canadd">{String(props.canAddContact)}</span>
         <span data-testid="sr-recents">{JSON.stringify(props.recents)}</span>
         <span data-testid="sr-networks">{JSON.stringify(props.networks.map((n: any) => n.id))}</span>
-        <button data-testid="sr-addressbook" onClick={props.onAddressBook} />
-        <button data-testid="sr-addcontact" onClick={props.onAddContact} />
+        <button data-testid="sr-addressbook" ref={props.addressBookAnchorRef} onClick={props.onAddressBook} />
+        <button data-testid="sr-addcontact" ref={props.addContactAnchorRef} onClick={props.onAddContact} />
         <button data-testid="sr-selectrecent" onClick={() => props.onSelectRecent(props.recents[0])} />
-        {props.onScan && <button data-testid="sr-scan" onClick={props.onScan} />}
+        {props.onScan && <button data-testid="sr-scan" ref={props.scanAnchorRef} onClick={props.onScan} />}
         {props.onPaste && <button data-testid="sr-paste" onClick={props.onPaste} />}
         {props.networks.map((network: { id: string }) => (
           <button
@@ -288,17 +292,20 @@ jest.mock('./SelectRecipient', () => ({
 }));
 
 jest.mock('./ScanQrDrawer', () => ({
-  ScanQrDrawer: (props: any) => (
-    <div data-testid="scan-qr-drawer">
-      <span data-testid="scan-open">{String(props.open)}</span>
-      <button
-        data-testid="scan-detected"
-        onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
-      />
-      <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
-      <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  ScanQrDrawer: (props: any) => {
+    mockScanAnchor = props.anchorRef;
+    return (
+      <div data-testid="scan-qr-drawer">
+        <span data-testid="scan-open">{String(props.open)}</span>
+        <button
+          data-testid="scan-detected"
+          onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
+        />
+        <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
+        <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 jest.mock('./SendAmount', () => ({
@@ -354,29 +361,35 @@ jest.mock('./SelectToken', () => ({
 }));
 
 jest.mock('./AccountsList', () => ({
-  AccountsListDrawer: (props: any) => (
-    <div data-testid="accounts-drawer">
-      <span data-testid="ad-open">{String(props.open)}</span>
-      <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
-      <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
-      <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
-      <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  AccountsListDrawer: (props: any) => {
+    mockAccountsAnchor = props.anchorRef;
+    return (
+      <div data-testid="accounts-drawer">
+        <span data-testid="ad-open">{String(props.open)}</span>
+        <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
+        <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
+        <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
+        <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 // The add-contact sheet has its own tests; stub it to its observable props.
 jest.mock('./AddContactDrawer', () => ({
-  AddContactDrawer: (props: any) => (
-    <div data-testid="add-contact-drawer">
-      <span data-testid="acd-open">{String(props.open)}</span>
-      <span data-testid="acd-address">{props.address ?? ''}</span>
-      <span data-testid="acd-network">{props.network ?? ''}</span>
-      <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
-      {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
-      <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
-    </div>
-  )
+  AddContactDrawer: (props: any) => {
+    mockAddContactAnchor = props.anchorRef;
+    return (
+      <div data-testid="add-contact-drawer">
+        <span data-testid="acd-open">{String(props.open)}</span>
+        <span data-testid="acd-address">{props.address ?? ''}</span>
+        <span data-testid="acd-network">{props.network ?? ''}</span>
+        <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
+        {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
+        <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
+      </div>
+    );
+  }
 }));
 
 // Recents come from Dexie; drive them from the test instead of the real DB.
@@ -1870,6 +1883,15 @@ describe('recipient address entry', () => {
 
     expect(screen.getByTestId('sr-address')).toHaveTextContent(address);
     expect(screen.getByTestId('sr-error')).toHaveTextContent(expectedError);
+  });
+
+  it('hangs each recipient dropdown from its own pill, not the shared pill row', () => {
+    isScanAvailableMock.mockReturnValue(true);
+    renderFlow();
+
+    expect(mockAccountsAnchor?.current).toBe(screen.getByTestId('sr-addressbook'));
+    expect(mockAddContactAnchor?.current).toBe(screen.getByTestId('sr-addcontact'));
+    expect(mockScanAnchor?.current).toBe(screen.getByTestId('sr-scan'));
   });
 
   it('surfaces a QR scanner error other than cancellation', async () => {

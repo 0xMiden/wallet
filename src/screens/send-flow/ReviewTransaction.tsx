@@ -594,6 +594,8 @@ export const ReviewTransaction: React.FC = () => {
   const [sharePrivately, setSharePrivately] = useState(restoredDraft?.privacy !== 'public');
   const transferType: TransferType = sharePrivately ? 'private' : 'public';
   const [showTransferType, setShowTransferType] = useState(false);
+  const transferTypeRowRef = useRef<HTMLElement>(null);
+  const expirationRowRef = useRef<HTMLElement>(null);
   // Collapsed by default: the rows under it are the choices most sends never touch, and the
   // header's summary keeps the current choice in view while it is closed.
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -2071,6 +2073,7 @@ export const ReviewTransaction: React.FC = () => {
                 data-testid="review-advanced-options"
               >
                 <DetailRow
+                  ref={transferTypeRowRef}
                   label={t('transferType')}
                   onClick={() => setShowTransferType(true)}
                   aria-haspopup="dialog"
@@ -2080,6 +2083,7 @@ export const ReviewTransaction: React.FC = () => {
                   {t(transferType)}
                 </DetailRow>
                 <DetailRow
+                  ref={expirationRowRef}
                   label={t('expires')}
                   action={{
                     label: t('edit'),
@@ -2140,6 +2144,7 @@ export const ReviewTransaction: React.FC = () => {
         {!isBridge && (
           <TransferTypeDrawer
             open={showTransferType && !isSubmitting}
+            anchorRef={transferTypeRowRef}
             onOpenChange={setShowTransferType}
             value={transferType}
             onChange={next => {
@@ -2151,6 +2156,7 @@ export const ReviewTransaction: React.FC = () => {
         {!isBridge && (
           <RecallCalendarDrawer
             open={showCalendar && !isSubmitting}
+            anchorRef={expirationRowRef}
             onOpenChange={setShowCalendar}
             recallDate={recallDate}
             recallTime={recallTime}
