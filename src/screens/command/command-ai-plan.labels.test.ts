@@ -36,4 +36,20 @@ describe('plan step names (#2439)', () => {
     });
     expect(label({ action: 'receive', assetQuery: 'usdcx' }).summary).toBe('Receive USDCX');
   });
+
+  it('does not name Miden as the destination of a bridge out of Miden', () => {
+    for (const fromChain of ['miden', 'miden-testnet', 'Miden']) {
+      expect(label({ action: 'bridge', amount: '5', assetQuery: 'eth', fromChain }).summary).toBe('Bridge 5 ETH');
+    }
+  });
+
+  it('names the send recipient by label, else by a shortened address', () => {
+    expect(
+      label({ action: 'send', amount: '3', assetQuery: 'miden', recipient: 'mtst1ap2t7nsjausqsgr57c58s2nqqg9f8m62' })
+        .detail
+    ).toBe('mtst1ap\u20268m62');
+    expect(label({ action: 'send', amount: '3', assetQuery: 'miden', recipient: 'short-addr' }).detail).toBe(
+      'short-addr'
+    );
+  });
 });

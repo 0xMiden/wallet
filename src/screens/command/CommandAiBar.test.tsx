@@ -215,12 +215,15 @@ beforeEach(() => {
 });
 
 function renderBar(route: CommandRoute = { kind: 'dashboard' }) {
-  let readDraft!: ReturnType<typeof useCommandDrafts>['readDraft'];
+  let drafts!: ReturnType<typeof useCommandDrafts>;
+  let setRoute!: (next: CommandRoute) => void;
   function Probe() {
-    readDraft = useCommandDrafts().readDraft;
+    drafts = useCommandDrafts();
+    const [current, set] = React.useState(route);
+    setRoute = set;
     return (
       <>
-        <CommandAiPlanBanner scope={scope} route={route} />
+        <CommandAiPlanBanner scope={scope} route={current} />
         <CommandAiBar scope={scope} assets={assets} tokenPrices={{}} />
       </>
     );
@@ -232,7 +235,12 @@ function renderBar(route: CommandRoute = { kind: 'dashboard' }) {
       </CommandAiPlanProvider>
     </CommandDraftProvider>
   );
-  return { ...view, readDraft: () => readDraft };
+  return {
+    ...view,
+    readDraft: () => drafts.readDraft,
+    drafts: () => drafts,
+    setRoute: (next: CommandRoute) => act(() => setRoute(next))
+  };
 }
 
 describe('CommandAiBar', () => {
@@ -662,6 +670,41 @@ describe('CommandAiBar', () => {
       expect(screen.queryByTestId('command-ai-plan-step-1-open')).toBeNull();
       expect(
         within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-1').tagName
+      ).not.toBe('BUTTON');
+    });
+
+    it('reopens the active step on its live draft without writing the plan values back (#2439)', async () => {
+      const { op: _op, ...bridge } = bridgeIntent;
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'set_plan',
+        steps: [bridge, { ...bridge, amount: { kind: 'previous_output' } }]
+      });
+      const view = renderBar({ kind: 'flow', action: 'bridge' });
+      submit('bridge 500 usdc to miden twice');
+      await screen.findByTestId('command-ai-plan-card');
+      fireEvent.click(screen.getByTestId('command-ai-chip-testnet:agglayer:usdc:faucet-usdcx:receive'));
+      const prefilled = view.readDraft()('bridge')!;
+      const reopen = () =>
+        within(screen.getByTestId('command-ai-plan-card')).getByTestId('command-ai-plan-step-0-open').click();
+
+      // An edit the user made before closing the sheet survives the reopen.
+      act(() => view.drafts().writeDraft('bridge', { ...prefilled, amount: '1', autoReview: false }));
+      jest.mocked(navigate).mockClear();
+      reopen();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toMatchObject({ amount: '1', autoReview: false });
+
+      // A submission cleared the draft: reopening does not restore it for another review.
+      act(() => view.drafts().clearDraft('bridge'));
+      jest.mocked(navigate).mockClear();
+      reopen();
+      expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+      expect(view.readDraft()('bridge')).toBeUndefined();
+
+      // On the operation view the banner says the step was submitted; its chip is not a control.
+      view.setRoute({ kind: 'operation', id: 'tx1' });
+      expect(
+        within(screen.getByTestId('command-ai-plan-banner')).getByTestId('command-ai-plan-chip-step-0').tagName
       ).not.toBe('BUTTON');
     });
 

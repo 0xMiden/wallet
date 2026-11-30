@@ -13,10 +13,10 @@ const VIEWPORT = { width: 1280, height: 900 };
 /** A token list taller than either side of the anchor. */
 const CONTENT_HEIGHT = 640;
 
-function Harness({ anchorTop }: { anchorTop: number }) {
+function Harness({ anchorTop, command = true }: { anchorTop: number; command?: boolean }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   return (
-    <FlowPresentationProvider value="command">
+    <FlowPresentationProvider value={command ? 'command' : 'compact'}>
       <button ref={anchorRef} type="button" data-top={anchorTop}>
         token
       </button>
@@ -35,11 +35,14 @@ function Harness({ anchorTop }: { anchorTop: number }) {
 }
 
 const panelTop = () => parseFloat(screen.getByTestId('menu').style.top);
+const panelMaxHeight = () => parseFloat(screen.getByTestId('menu').style.maxHeight);
+const setViewportHeight = (height: number) =>
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: height });
 
 describe('Popover placement in Command (#2439)', () => {
   beforeEach(() => {
     Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: VIEWPORT.width });
-    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: VIEWPORT.height });
+    setViewportHeight(VIEWPORT.height);
     jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const top = Number(this.dataset.top ?? 0);
       const height = this.dataset.top === undefined ? 0 : 44;
@@ -68,5 +71,22 @@ describe('Popover placement in Command (#2439)', () => {
   it('opens above only when the room below is too small for a usable list', async () => {
     render(<Harness anchorTop={760} />);
     await waitFor(() => expect(panelTop()).toBeLessThan(760));
+    // 760 - 8 gap - 16 margin above.
+    expect(panelMaxHeight()).toBe(736);
+  });
+
+  it('caps the list to the larger side when neither side fits a usable list', async () => {
+    // 400 - 16 - 8 - 204 = 172px below, 160 - 8 - 16 = 136px above.
+    setViewportHeight(400);
+    render(<Harness anchorTop={160} />);
+    await waitFor(() => expect(panelMaxHeight()).toBe(172));
+    expect(panelTop()).toBe(160 + 44 + 8);
+    expect(panelTop() + panelMaxHeight()).toBe(400 - 16);
+  });
+
+  it('leaves menus outside Command below their control', async () => {
+    render(<Harness anchorTop={760} command={false} />);
+    await waitFor(() => expect(panelMaxHeight()).toBe(72));
+    expect(panelTop()).toBe(760 + 44 + 8);
   });
 });

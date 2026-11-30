@@ -7,6 +7,7 @@ import {
   networkChoices,
   pairRoutes,
   routeCardFacts,
+  routeFeeDisplay,
   routeForNetwork,
   tokenChoices,
   type BridgeSide
@@ -165,5 +166,26 @@ describe('route card facts (#2439)', () => {
     // Not quoted yet, or another route's quote: the cost is unknown and nothing is shown.
     expect(routeCardFacts(epoch, epoch, null)).toEqual({});
     expect(routeCardFacts(epoch, agglayer, quote(agglayer, '1', '1'))).toEqual({});
+  });
+});
+
+describe('route fee display (#2439)', () => {
+  it('labels a fee the way the sheet does: destination unit on sends, Circle fee on an xReserve send', () => {
+    expect(routeFeeDisplay(make('xreserve', 'send', 'ethereum', 'USDC', 'USDCx'))).toEqual({
+      labelKey: 'usdcxCircleFee',
+      symbol: 'USDC'
+    });
+    expect(routeFeeDisplay(make('xreserve', 'receive', 'ethereum', 'USDC', 'USDCx'))).toEqual({
+      labelKey: 'commandBridgeFee',
+      symbol: 'USDC'
+    });
+    expect(routeFeeDisplay(make('epoch', 'send', 'ethereum', 'ETH', 'WETH'))).toEqual({
+      labelKey: 'commandBridgeFee',
+      symbol: 'ETH'
+    });
+    expect(routeFeeDisplay(make('epoch', 'receive', 'ethereum', 'ETH', 'WETH'))).toEqual({
+      labelKey: 'commandBridgeFee',
+      symbol: 'ETH'
+    });
   });
 });
