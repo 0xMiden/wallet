@@ -3,6 +3,8 @@
 ## 1.18.4 (TBD)
 
 - [FIX][all] Route Bread assistant help questions and problem reports through card selection with a 4,500-token router prompt budget, keep imperative unsupported commands and bare single-word actions out of help replies, and verify selected answers against a quoted span and card exclusions.
+- [FIX][all] Clarify in Bread assistant privacy cards and the knowledge base that a public note exposes its token, amount, sender and recipient account to anyone (#2455).
+- [CHANGE][ci] Score the Command AI selection evaluation per call and per stage, add paired run comparisons, shard selection runs across parallel CI jobs, and probe cached prompt token accounting (#2455).
 - [CHANGE][ci] The full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run once a night in the new nightly-e2e workflow (02:00 UTC, or by dispatch) instead of on every push to main; Release E2E runs nightly-e2e on the release ref and fails unless it passes, and the coverage badges read its runs on main (#2469).
 - [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run in nightly-e2e (#2469), and on a pull request's branch through workflow_dispatch (#2461).
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
