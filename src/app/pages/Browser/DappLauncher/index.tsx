@@ -142,7 +142,8 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
         key: filter,
         icon: EXPLORE_FILTERS.find(f => f.id === filter)?.icon ?? IconName.Apps,
         title: t('exploreComingSoonTitle'),
-        description: t('exploreComingSoonDescription')
+        description: t('exploreComingSoonDescription'),
+        comingSoon: true
       };
 
   // As on Activity: the header's search button opens and closes the field, and closing clears it.

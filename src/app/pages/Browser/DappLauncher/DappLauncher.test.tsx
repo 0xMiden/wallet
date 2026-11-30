@@ -373,7 +373,7 @@ describe('DappLauncher', () => {
     await waitFor(() => expect(sectionIds()).toEqual(['featured', 'helper-tools']));
   });
 
-  it('shows "Coming soon to Miden" for a category with nothing in it yet', async () => {
+  it('shows "Coming soon to Bread" for a category with nothing in it yet', async () => {
     await renderLauncher();
 
     fireEvent.click(screen.getByTestId('explore-chip-others'));

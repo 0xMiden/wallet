@@ -1,6 +1,6 @@
 /**
  * Renders Explore's catalog sections: each section's `kind` picks its layout, and a
- * chip that leaves nothing to show gets a "Coming soon to Miden" state instead, and a search
+ * chip that leaves nothing to show gets a "Coming soon to Bread" state instead, and a search
  * with no match "No results".
  *
  * Every section rises in with the page's staggered reveal (`useExploreMotion().section`). When a
@@ -12,7 +12,7 @@ import React, { type FC, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { type IconName } from 'app/icons/v2';
+import { Icon, IconName } from 'app/icons/v2';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListGroup } from 'components/ui/ListGroup';
 import { SectionHeader } from 'components/ui/SectionHeader';
@@ -121,7 +121,55 @@ export interface ExploreEmptyState {
   icon: IconName;
   title: string;
   description?: string;
+  /** A chip with no apps yet: drawn as an open slot between app tiles, in the open page, not as a card. */
+  comingSoon?: boolean;
 }
+
+/** The placeholder rows behind "Coming soon": each one fainter and a different length. */
+const COMING_SOON_GHOST_ROWS = [
+  { title: 'w-[42%]', line: 'w-[68%]', opacity: 'opacity-100' },
+  { title: 'w-[34%]', line: 'w-[58%]', opacity: 'opacity-60' },
+  { title: 'w-[46%]', line: 'w-[50%]', opacity: 'opacity-30' }
+] as const;
+
+/**
+ * "Coming soon" for a chip with no apps: the Finance and Arcade tiles either side of a raised, open
+ * slot for the next app, then the title and line, centred in the page. The tiles are the app's own
+ * surfaces and icons, not a drawing. Decorative, so the picture is hidden from assistive tech.
+ */
+const ExploreComingSoon: FC<{ title: string; description?: string }> = ({ title, description }) => (
+  <div data-testid="explore-empty" className="face-heading relative flex flex-col items-center px-7 pt-48 text-center">
+    {/* Behind the picture: the app rows that will fill this page, fading out down the list. The
+        three rows are 216px tall; the picture starts at 192px, where the last one has all but gone. */}
+    <div aria-hidden="true" className="absolute inset-x-0 top-0 flex flex-col">
+      {COMING_SOON_GHOST_ROWS.map(row => (
+        <div key={row.title} className={cn('flex items-center gap-3 py-3', row.opacity)}>
+          <span className="size-12 shrink-0 rounded-[14px] bg-fill" />
+          <span className="flex flex-1 flex-col gap-2">
+            <span className={cn('h-2.5 rounded-full bg-fill', row.title)} />
+            <span className={cn('h-2 rounded-full bg-fill', row.line)} />
+          </span>
+        </div>
+      ))}
+    </div>
+    <div aria-hidden="true" className="relative h-32 w-64">
+      <span className="absolute left-2 top-10 flex size-20 -rotate-12 items-center justify-center rounded-[25px] bg-card-green text-pure-white shadow-raised">
+        <Icon name={IconName.Coins} size="xl" fill="currentColor" />
+      </span>
+      <span className="absolute right-2 top-10 flex size-20 rotate-12 items-center justify-center rounded-[25px] bg-card-purple text-pure-white shadow-raised">
+        <Icon name={IconName.Rocket} size="xl" fill="currentColor" />
+      </span>
+      <span className="absolute left-20 top-2 flex size-24 items-center justify-center rounded-[30px] bg-page text-accent-primary shadow-raised">
+        <span className="absolute inset-2.5 rounded-[21px] border-2 border-dashed border-hairline" />
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      </span>
+    </div>
+    <h3 className="relative mt-3.5 text-hero-name text-ink">{title}</h3>
+    {description && <p className="relative mt-1 text-body-sm font-bold text-muted">{description}</p>}
+  </div>
+);
 
 export interface ExploreSectionsProps {
   /** The sections the current chip shows, from `resolveExploreSections`. */
@@ -169,12 +217,16 @@ export const ExploreSections: FC<ExploreSectionsProps> = ({
       <AnimatePresence initial={reveal} mode="popLayout">
         {shown.length === 0 ? (
           <motion.div key={`empty-${empty.key}`} {...sectionMotion(0)} className="px-4">
-            <EmptyState
-              data-testid="explore-empty"
-              icon={empty.icon}
-              title={empty.title}
-              description={empty.description}
-            />
+            {empty.comingSoon ? (
+              <ExploreComingSoon title={empty.title} description={empty.description} />
+            ) : (
+              <EmptyState
+                data-testid="explore-empty"
+                icon={empty.icon}
+                title={empty.title}
+                description={empty.description}
+              />
+            )}
           </motion.div>
         ) : (
           shown.map((resolved, index) => {
