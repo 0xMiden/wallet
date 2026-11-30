@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import type {
@@ -31,7 +31,9 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn(), write: jest.fn() } }));
 jest.mock('components/TokenLogo', () => ({
-  TokenLogo: ({ symbol }: { symbol: string }) => <span data-testid={`token-logo-${symbol}`} />
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="token-logo" data-faucet-id={faucetId} />
+  )
 }));
 
 const mockRequestQuote = jest.fn<
@@ -224,6 +226,22 @@ describe('NearIntentsForm', () => {
     fireEvent.click(screen.getByTestId('near-intents-token-nep141:eth-usdt'));
     expect(screen.getByTestId('near-intents-send-token-pill')).toHaveTextContent('USDT');
     expect(screen.getByTestId('near-intents-receive-token-pill')).toHaveTextContent('USDCx');
+  });
+
+  it('shows an origin token with the logo of the faucet it arrives in', () => {
+    renderForm();
+    const sendLogo = () => within(screen.getByTestId('near-intents-send-card')).getByTestId('token-logo');
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetusdcx');
+
+    // Another output of the same token moves the logo to the faucet of that output.
+    fireEvent.click(screen.getByTestId('near-intents-receive-token-pill'));
+    fireEvent.click(screen.getByTestId('near-intents-output-miden:other'));
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+
+    // A row of the token drawer shows the first faucet that its token can arrive in.
+    fireEvent.click(screen.getByTestId('near-intents-send-token-pill'));
+    const usdtRow = screen.getByTestId('near-intents-token-nep141:eth-usdt');
+    expect(within(usdtRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'mm1faucetusdcx');
   });
 
   it('names a missing-liquidity refusal and shows the general text for any other quote failure', async () => {
