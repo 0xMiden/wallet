@@ -1698,12 +1698,14 @@ describe('an SDK execution failure with no assertion code', () => {
     [
       'request_fee_conversion',
       "invalid transaction request: the request declares a fee conversion salt but the account's auth component " +
-        'auth::guardian does not read the auth args as fee conversion info'
+        'auth::guardian does not read the auth args as fee conversion info',
+      'salt_unexpected'
     ],
     [
       'request_fee_conversion',
       "invalid transaction request: account's `auth::guardian` component reuses the fee conversion salt as a replay " +
-        'guard, so the caller must declare a fresh one with `TransactionRequestBuilder::fee_conversion_salt`'
+        'guard, so the caller must declare a fresh one with `TransactionRequestBuilder::fee_conversion_salt`',
+      'salt_required'
     ],
     ['request_other', `invalid transaction request: storage slot 3 not found in account ID ${ACCOUNT_HEX}`],
     [
@@ -1779,7 +1781,7 @@ describe('an SDK execution failure with no assertion code', () => {
       `transaction execution failed: account witness provided for account ID ${ACCOUNT_HEX} is invalid: bad path`
     ],
     ['other', `wasm-bindgen: unexpected value ${ACCOUNT_HEX} for ${AMOUNT}`]
-  ])('names cause %s from the fixed SDK text and nothing it interpolates', async (cause, chain) => {
+  ])('names cause %s from the fixed SDK text and nothing it interpolates', async (cause, chain, subtype?) => {
     reportTransactionFailure({
       type: 'consume',
       stage: 'creating-proposal',
@@ -1789,6 +1791,10 @@ describe('an SDK execution failure with no assertion code', () => {
     expect(message).toContain(`; point pipeline; transaction_execution_failed; cause ${cause}. authentication`);
     expectNoTransactionData(message);
     expect(message).not.toContain('790');
+    if (subtype !== undefined) {
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0];
+      expect(snapshotCrashDiagnostics(report)).toHaveProperty('requestFeeConversionFailure', subtype);
+    }
   });
 
   it('reads the cause through an offscreen wrapper and down the cause chain', async () => {
