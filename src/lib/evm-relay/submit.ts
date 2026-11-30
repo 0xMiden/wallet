@@ -234,8 +234,10 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
         case 'pending':
           break;
       }
-      if (now() - started >= RELAY_WAIT_MS) throw new RelayStillPendingError(ref, current.txHash);
-      await sleep(delay);
+      const remaining = RELAY_WAIT_MS - (now() - started);
+      if (remaining <= 0) throw new RelayStillPendingError(ref, current.txHash);
+      // A relay retry hint can exceed the time left for this job.
+      await sleep(Math.min(delay, remaining));
       try {
         current = await readJob(ref);
         delay = RELAY_POLL_MS;
