@@ -1,0 +1,32 @@
+name: Restore linked Web SDK packages
+description: Install the portable packages built by the Compile surfaces Linux job
+inputs:
+  artifact-id:
+    description: Artifact ID emitted by the producer in this workflow run
+    required: true
+  sdk-repo:
+    description: Repository of the linked SDK pull request
+    required: true
+  sdk-sha:
+    description: Exact linked SDK head commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Require the producer artifact ID
+      shell: bash
+      env:
+        ID: ${{ inputs.artifact-id }}
+      run: '[[ "$ID" =~ ^[0-9]+$ ]]'
+
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/portable-sdk
+
+    - name: Verify package provenance and update wallet dependencies
+      shell: bash
+      env:
+        SDK_REPO: ${{ inputs.sdk-repo }}
+        SDK_SHA: ${{ inputs.sdk-sha }}
+      run: node scripts/compile-surfaces-portable-sdk.cjs restore "$RUNNER_TEMP/portable-sdk"

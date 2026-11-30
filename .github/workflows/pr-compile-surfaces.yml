@@ -23,9 +23,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare-linked-sdk:
+    name: Prepare linked Web SDK packages
+    if: github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && github.ref_name != 'next'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      patched: ${{ steps.sdk.outputs.patched }}
+      sdk-repo: ${{ steps.sdk.outputs.web_sdk_repo }}
+      sdk-sha: ${{ steps.sdk.outputs.web_sdk_head_sha }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Inject linked web-sdk PR
+        id: sdk
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Package the Linux build for the other runners
+        if: steps.sdk.outputs.patched == 'true'
+        env:
+          SDK_REPO: ${{ steps.sdk.outputs.web_sdk_repo }}
+          SDK_SHA: ${{ steps.sdk.outputs.web_sdk_head_sha }}
+        run: node scripts/compile-surfaces-portable-sdk.cjs pack "$RUNNER_TEMP/portable-sdk" "$RUNNER_TEMP/web-sdk-pr"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.sdk.outputs.patched == 'true'
+        id: upload
+        with:
+          name: compile-surfaces-sdk-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portable-sdk
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
   android:
     name: Compile Android
-    if: github.event_name != 'pull_request'
+    needs: prepare-linked-sdk
+    if: >-
+      !cancelled() && github.event_name != 'pull_request'
+      && (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')
     runs-on: ubuntu-latest
     # Both linked-dependency injections build from source before yarn install: the
     # guardian client and the web-sdk. On a cold runner that is ~26 minutes before the
@@ -51,8 +87,13 @@ jobs:
       # injections they build against the published packages and fail on the
       # missing exports, which reads as a wallet bug rather than an unshipped
       # dependency. Both are no-ops when the PR body carries no marker.
-      - name: Inject linked web-sdk PR
-        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Restore linked Web SDK packages
+        if: needs.prepare-linked-sdk.outputs.patched == 'true'
+        uses: ./.github/actions/restore-linked-web-sdk
+        with:
+          artifact-id: ${{ needs.prepare-linked-sdk.outputs.artifact-id }}
+          sdk-repo: ${{ needs.prepare-linked-sdk.outputs.sdk-repo }}
+          sdk-sha: ${{ needs.prepare-linked-sdk.outputs.sdk-sha }}
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
       # Plain `yarn install` via the shared action: the injections above
@@ -72,7 +113,10 @@ jobs:
 
   desktop:
     name: Compile desktop (Tauri)
-    if: github.event_name != 'pull_request'
+    needs: prepare-linked-sdk
+    if: >-
+      !cancelled() && github.event_name != 'pull_request'
+      && (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')
     runs-on: ubuntu-latest
     # Both linked-dependency injections build from source before yarn install: the
     # guardian client and the web-sdk. On a cold runner that is ~26 minutes before the
@@ -110,8 +154,13 @@ jobs:
       # injections they build against the published packages and fail on the
       # missing exports, which reads as a wallet bug rather than an unshipped
       # dependency. Both are no-ops when the PR body carries no marker.
-      - name: Inject linked web-sdk PR
-        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Restore linked Web SDK packages
+        if: needs.prepare-linked-sdk.outputs.patched == 'true'
+        uses: ./.github/actions/restore-linked-web-sdk
+        with:
+          artifact-id: ${{ needs.prepare-linked-sdk.outputs.artifact-id }}
+          sdk-repo: ${{ needs.prepare-linked-sdk.outputs.sdk-repo }}
+          sdk-sha: ${{ needs.prepare-linked-sdk.outputs.sdk-sha }}
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
       # Plain `yarn install` via the shared action: the injections above
@@ -132,7 +181,10 @@ jobs:
 
   ios:
     name: Compile iOS
-    if: github.event_name != 'pull_request'
+    needs: prepare-linked-sdk
+    if: >-
+      !cancelled() && github.event_name != 'pull_request'
+      && (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')
     # Match the dedicated capacity of the iOS E2E jobs: a shared runner took
     # 33.8s to launch WebContent for a hosted fixture without changing its source.
     # xcode-27-xlarge has the toolchain of the store build (the `ios` job in
@@ -163,8 +215,13 @@ jobs:
       # injections they build against the published packages and fail on the
       # missing exports, which reads as a wallet bug rather than an unshipped
       # dependency. Both are no-ops when the PR body carries no marker.
-      - name: Inject linked web-sdk PR
-        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Restore linked Web SDK packages
+        if: needs.prepare-linked-sdk.outputs.patched == 'true'
+        uses: ./.github/actions/restore-linked-web-sdk
+        with:
+          artifact-id: ${{ needs.prepare-linked-sdk.outputs.artifact-id }}
+          sdk-repo: ${{ needs.prepare-linked-sdk.outputs.sdk-repo }}
+          sdk-sha: ${{ needs.prepare-linked-sdk.outputs.sdk-sha }}
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
       # Plain `yarn install` via the shared action: the injections above
