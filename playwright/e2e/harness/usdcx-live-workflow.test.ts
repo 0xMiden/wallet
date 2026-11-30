@@ -84,7 +84,12 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
     );
     expect(arc).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
     expect(executor).toContain('usdcx-simulator-app-${{ github.run_attempt }}');
-    expect(executor).toContain('if: steps.restore-simulator-app.outcome != \'success\'');
+    expect(executor).toContain("if: steps.restore-simulator-app.outcome != 'success'");
+    expect(executor).toContain('needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt');
+    for (const steps of [arc, executor]) {
+      expect(steps).toContain("steps.inject-web-sdk.outputs.patched == 'false'");
+      expect(steps).toContain("steps.inject-guardian.outputs.patched == 'false'");
+    }
   });
 
   // One job per source chain the spec knows, none cancelled by another's failure mid-deposit; a dispatch that names one
