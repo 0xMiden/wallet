@@ -2526,7 +2526,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 words are; are they enough; storing them. Not: lost or never got 12 words: lost_phrase. Not: choosing, splitting, longer words, or removing or deleting them from a device",
+      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device. Not: lost or never got 12 words: lost_phrase",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2556,7 +2556,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
-      "use": "lost, missing or never got/saved my 12 words while a device still works. Not: insurance",
+      "use": "lost my written 12 words, or never got them, while a device still works. Not: still have my 12 words (are they enough): recovery_phrase. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2759,7 +2759,7 @@
     {
       "id": "phrase_exposed",
       "pick": "someone saw or has my recovery phrase",
-      "use": "someone saw or has my phrase; I typed it on a site; hacked and money gone",
+      "use": "someone saw or has my phrase; I typed it on a site; hacked, money gone, or demanding a refund after a hack",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2875,7 +2875,7 @@
     {
       "id": "accept_why",
       "pick": "why must I accept a payment",
-      "use": "why I must accept money sent to me; the extra step before incoming money counts in balance even when shown in Activity. Not: whether USDCx needs a tap: accept_auto",
+      "use": "why money is not in my balance yet even though Activity shows it; why I must accept incoming transfers. Not: whether USDCx needs a tap: accept_auto",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -3025,7 +3025,7 @@
     {
       "id": "fees_usdcx",
       "pick": "network fees: which token, cost, refunds",
-      "use": "network fees: which token, how much, why USDCx. Not: less arrived after a withdrawal: bridge_out. Not: discounts, who gets fees, recipient paying",
+      "use": "network fees: which token, how much, why USDCx. Not: discounts, who gets fees, recipient paying. Not: less arrived after a withdrawal: bridge_out",
       "topic": "Fees",
       "kind": "explain",
       "mode": "write",
@@ -3090,7 +3090,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "balance zero, low, blank or showing dashes (\"--\"); money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet. Not: incoming payment shown in Activity waiting to be accepted: accept_why",
+      "use": "balance zero, low, \"--\" (dashes only), or missing after update; money or a token disappeared; where is my money. Not: hacked or drained (even asking for a refund): phrase_exposed. Not: testnet coins: mainnet_testnet. Not: money not in balance yet when Activity shows it: accept_why",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3109,7 +3109,7 @@
       "limit": ["fee.missing.cantsee", "s.contact"],
       "required": ["fee.missing.keep", "fee.missing.cantsee", "s.contact"],
       "forbid": ["\\byour (money|funds) (is|are) safe\\b", "\\b(try|should) (reset|reinstall)"],
-      "answer": "If money seems to be missing, do not reset, reinstall or delete Bread, or clear its data. Money sent to you is not added to your balance until it is accepted. In Activity, a payment waiting for you has the label \"Accept Transfer\". Check that you are looking at the account and network where the money should be. Tokens you hid are left out of the home total and listed under \"Hidden assets\". If Bread shows \"Cannot reach the Miden node\", your balance may be out of date. I can't see your balance or tell why it looks wrong. For help, contact Bread support at support.miden.xyz."
+      "answer": "If money seems to be missing, do not reset, reinstall or delete Bread, or clear its data. Incoming payments wait under \"Accept Transfer\" in Activity until accepted. Check you are on the right account and network, and check \"Hidden assets\" for hidden tokens. If Bread shows \"Cannot reach the Miden node\", your balance may be out of date. If this began after an update, check for a newer version of Bread. I can't see your balance or tell why it looks wrong. For help, contact Bread support at support.miden.xyz."
     },
     {
       "id": "privacy_overview",
@@ -3220,7 +3220,7 @@
     {
       "id": "bridge_what",
       "pick": "what is a bridge; moving across chains",
-      "use": "what bridging is; who holds money while it crosses. Not: insurance",
+      "use": "what bridging is; who holds money while it crosses. Not: insurance, or which company runs a bridge",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting without asking or what it receives: assistant_sees. Not: teaching or training the assistant new commands",
+      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching, training or adding new/custom commands. Not: actions it prepares: assistant_what. Not: acting alone or what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

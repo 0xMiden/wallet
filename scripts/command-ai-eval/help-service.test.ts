@@ -1241,6 +1241,22 @@ describe('card selector', () => {
     expect(isLedgerProblem('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
   });
 
+  it('includes ANSWER_TOPIC in the answer check payload when previousHelpTopic is set', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_down'] } },
+      { kind: 'card', cards: ['guardian_down'] },
+      { answers: false, quote: '' }
+    );
+    await compile(run.service, { redactedText: 'and if they shut down', helpContext: 'Privacy' });
+    const check = body(run.fetchMock, 2);
+    expect(JSON.parse(check.messages[1].content)).toEqual({
+      message: 'and if they shut down',
+      previousHelpTopic: 'Privacy',
+      ANSWER_TOPIC: 'Pending',
+      ANSWER: card('guardian_down').answer
+    });
+  });
+
   it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['assistant_limits'] } },
