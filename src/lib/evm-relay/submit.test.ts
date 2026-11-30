@@ -269,7 +269,15 @@ describe('submit', () => {
     h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
     const options = hooks(h);
     await h.submitter.submit([CALL], options);
-    expect(h.events).toEqual(['account', 'beforeSign', 'sign:authorization', 'sign:batch', 'onJob', 'post']);
+    expect(h.events).toEqual([
+      'account',
+      'beforeSign',
+      'sign:authorization',
+      'beforeSign',
+      'sign:batch',
+      'onJob',
+      'post'
+    ]);
     expect(options.refs).toEqual([refOf(h)]);
     expect(options.refs[0]?.deadline).toBe(DEADLINE);
   });

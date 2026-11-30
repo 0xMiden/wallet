@@ -67,8 +67,8 @@ const UINT256_LIMIT = 1n << 256n;
 
 export interface RelaySubmitOptions {
   /**
-   * Runs before EACH signature request: the first one and each one after a retry. It checks that the user's review
-   * (account, route, quote) still holds. A throw ends the submit; nothing new is signed.
+   * Checks that the user's review still holds before each authorization or batch signature, including retries.
+   * A throw stops the attempt before the next signature or POST.
    */
   beforeSign?: () => Promise<void>;
   /**
@@ -280,7 +280,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   }
 
   /**
-   * One attempt with an account that was just read: the guards, `beforeSign`, the signatures, `onJob`, the POST and
+   * One attempt with a fresh account read: the guards, `beforeSign` before each signature, `onJob`, the POST and
    * the wait. A POST that the relay refused throws `RefusedPost`.
    */
   async function attempt(
@@ -292,8 +292,14 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     const batch = batchWithFee(calls, account, submitOptions.fee);
     if (batch.length > MAX_RELAY_BATCH_CALLS) throw new RelayRefusedError('too-many-calls');
     assertTargetsAllowed(calls, account.allowedTargets);
-    if (submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
-    const authorization = account.needsAuthorization ? await signAuthorization(account.authorizationNonce) : undefined;
+    let authorization: RelaySignedAuthorization | undefined;
+    if (account.needsAuthorization) {
+      if (submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
+      authorization = await signAuthorization(account.authorizationNonce);
+    }
+    if (submitOptions.beforeSign !== undefined) {
+      await submitOptions.beforeSign();
+    }
     const deadline = Math.floor(now() / 1000) + RELAY_DEADLINE_SECONDS;
     const envelope: BatchEnvelope = {
       chainId,
