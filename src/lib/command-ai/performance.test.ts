@@ -109,8 +109,12 @@ describe('resolvePerformancePeriod', () => {
 
   it('takes every finite window from the ledger window bounds and keeps its year floor', () => {
     const shared = jest.mocked(localQuery.resolveWindowRangeMs);
-    shared.mockReturnValueOnce({ startMs: 111, endMs: 222 });
-    expect(resolvePerformancePeriod('today', NOW)).toEqual({ startMs: 111, endMs: 222, clipped: false });
+    shared.mockReturnValueOnce({ startMs: NOW - 2 * DAY, endMs: NOW - DAY });
+    expect(resolvePerformancePeriod('today', NOW)).toEqual({
+      startMs: NOW - 2 * DAY,
+      endMs: NOW - DAY,
+      clipped: false
+    });
     shared.mockReturnValueOnce({ startMs: NOW - 800 * DAY, endMs: 333 });
     expect(resolvePerformancePeriod('this_year', NOW)).toEqual({ startMs: NOW - 365 * DAY, endMs: 333, clipped: true });
     shared.mockClear();

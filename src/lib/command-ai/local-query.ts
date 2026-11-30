@@ -45,7 +45,7 @@ export async function defaultReadAccountTransactions(accountId: string): Promise
   );
 }
 
-function resolveWindowRangeMs(window: PerformanceWindow, nowMs: number): { startMs: number; endMs: number } {
+export function resolveWindowRangeMs(window: PerformanceWindow, nowMs: number): { startMs: number; endMs: number } {
   const now = new Date(nowMs);
   switch (window) {
     case 'today': {

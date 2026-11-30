@@ -10,7 +10,7 @@ import type { KlinePoint, Timeframe, TokenPrices } from 'lib/prices/binance';
 import { fetchKlineData } from 'lib/prices/feed';
 import { peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
 
-import { defaultReadAccountTransactions, matchAssetBalance, txTimestampMs } from './local-query';
+import { defaultReadAccountTransactions, matchAssetBalance, resolveWindowRangeMs, txTimestampMs } from './local-query';
 import { resolveAssetRef, resolveNicheTokenId, type RedactionMap } from './redactor';
 import type { AiCompilerOutput, PerformanceWindow } from './schema';
 
@@ -33,34 +33,10 @@ export function resolvePerformancePeriod(
   nowMs: number,
   firstActivityMs?: number
 ): PerformancePeriod {
-  const now = new Date(nowMs);
-  const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
-  let startMs = nowMs - 30 * DAY_MS;
-  let endMs = nowMs;
-  switch (window) {
-    case 'today':
-      startMs = new Date(year, month, day).getTime();
-      break;
-    case 'this_week':
-      startMs = new Date(year, month, day - ((now.getDay() + 6) % 7)).getTime();
-      break;
-    case 'last_7d':
-      startMs = nowMs - 7 * DAY_MS;
-      break;
-    case 'this_month':
-      startMs = new Date(year, month, 1).getTime();
-      break;
-    case 'prev_month':
-      startMs = new Date(year, month - 1, 1).getTime();
-      endMs = new Date(year, month, 1).getTime();
-      break;
-    case 'this_year':
-      startMs = new Date(year, 0, 1).getTime();
-      break;
-    case 'all_time':
-      startMs = firstActivityMs ?? nowMs - YEAR_MS;
-      break;
-  }
+  const { startMs, endMs } =
+    window === 'all_time'
+      ? { startMs: firstActivityMs ?? nowMs - YEAR_MS, endMs: nowMs }
+      : resolveWindowRangeMs(window, nowMs);
   const floor = nowMs - YEAR_MS;
   return startMs < floor ? { startMs: floor, endMs, clipped: true } : { startMs, endMs, clipped: false };
 }
