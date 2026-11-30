@@ -94,8 +94,12 @@ const evalConcurrency = () => Number.parseInt(process.env.COMMAND_AI_EVAL_CONCUR
 export function createLimiter({
   now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
-  reserve = LIVE_RESERVE
+  reserve = LIVE_RESERVE,
+  shards = 1
 } = {}) {
+  if (!Number.isInteger(shards) || shards < 1) {
+    throw new Error(`Expected positive integer shards, got ${shards}`);
+  }
   const buckets = new Map();
   let waiters = [];
   // A sleep that returns early (a test that skips waits) still counts as served.
@@ -103,9 +107,10 @@ export function createLimiter({
   const clock = () => now() + skew;
   const bucketOf = model => {
     if (!buckets.has(model)) {
+      const requests = PROVIDER_LIMITS.requests / shards;
       buckets.set(model, {
-        level: { ...PROVIDER_LIMITS },
-        cap: { ...PROVIDER_LIMITS },
+        level: { tokens: PROVIDER_LIMITS.tokens, requests },
+        cap: { tokens: PROVIDER_LIMITS.tokens, requests },
         held: { tokens: 0, requests: 0 },
         at: clock(),
         until: 0
@@ -123,6 +128,7 @@ export function createLimiter({
     ['tokens', tokens],
     ['requests', 1]
   ];
+  const tokenShare = (cap, estimate) => Math.min(estimate, (cap * (1 - reserve)) / shards);
 
   /** Resolves once every model's estimate fits, with the function that ends the reservation. */
   async function admit(estimates) {
@@ -135,7 +141,11 @@ export function createLimiter({
         waitMs = Math.max(waitMs, bucket.until - clock());
         for (const [kind, estimate] of kinds(tokens)) {
           const cap = bucket.cap[kind];
-          const need = cap * reserve + bucket.held[kind] + Math.min(estimate, cap * (1 - reserve));
+          const rawNeed =
+            kind === 'tokens'
+              ? cap * reserve + (bucket.held.tokens + tokenShare(cap, estimate)) * shards
+              : cap * reserve + bucket.held.requests + Math.min(estimate, cap * (1 - reserve));
+          const need = bucket.held[kind] === 0 ? Math.min(cap, rawNeed) : rawNeed;
           if (bucket.level[kind] >= need) continue;
           // Only a request that finishes can make room when the bucket could never hold the others as well.
           if (need > cap) blocked = true;
@@ -155,7 +165,7 @@ export function createLimiter({
     for (const [model, tokens] of wanted) {
       const bucket = bucketOf(model);
       for (const [kind, estimate] of kinds(tokens)) {
-        const amount = kind === 'tokens' ? Math.min(estimate, bucket.cap.tokens * (1 - reserve)) : estimate;
+        const amount = kind === 'tokens' ? tokenShare(bucket.cap.tokens, estimate) : estimate;
         bucket.held[kind] += amount;
         held.push([bucket, kind, amount]);
       }
@@ -164,7 +174,10 @@ export function createLimiter({
     return () => {
       if (ended) return;
       ended = true;
-      for (const [bucket, kind, amount] of held) bucket.held[kind] -= amount;
+      for (const [bucket, kind, amount] of held) {
+        bucket.held[kind] -= amount;
+        if (kind === 'requests' && bucket.held.requests === 0) bucket.held.tokens = 0;
+      }
       const waiting = waiters;
       waiters = [];
       for (const wake of waiting) wake();
@@ -177,7 +190,7 @@ export function createLimiter({
     const limit = Number(headers.get('x-ratelimit-limit-tokens'));
     if (limit > 0) bucket.cap.tokens = limit;
     const remaining = headers.get('x-ratelimit-remaining-tokens');
-    bucket.level.tokens = remaining === null ? bucket.level.tokens - spent : Number(remaining);
+    bucket.level.tokens = remaining === null ? bucket.level.tokens - spent * shards : Number(remaining);
     bucket.level.requests -= 1;
   }
 
@@ -355,9 +368,15 @@ export function sentPromptTokens(body) {
   return text.reduce((sum, part) => sum + encode(part).length, PROMPT_FRAMING_TOKENS);
 }
 
-export function createEvalWorker({ model = DEFAULT_EVAL_MODEL(), dataset, guard = false, paced = true } = {}) {
+export function createEvalWorker({
+  model = DEFAULT_EVAL_MODEL(),
+  dataset,
+  guard = false,
+  paced = true,
+  shards = 1
+} = {}) {
   const stats = { maxPromptTokens: 0, promptTokens: 0, rateLimitHeaders: null, pacedMs: 0, models: {}, last: {} };
-  const limiter = createLimiter();
+  const limiter = createLimiter({ shards });
   const heaviest = {};
   let quotaStop = null;
   // What one compile saw, kept apart because compiles run side by side.
@@ -885,7 +904,8 @@ async function writingRun(compile, parse) {
 const isScorable = run => run.op !== 'error' && !TECHNICAL.includes(run.outcome);
 
 /** The selection suite's Worker: writing off, so it measures the router's pick even after cards are listed. */
-export const selectionWorker = (data = helpDataset()) => createEvalWorker({ dataset: noWriting(data), guard: true });
+export const selectionWorker = (data = helpDataset(), { shards = 1 } = {}) =>
+  createEvalWorker({ dataset: noWriting(data), guard: true, shards });
 
 /** Each question `runs` times with every write card on. With `knockout`, its accepted cards leave the index. */
 export async function runWriting({ cases, runs = 3, knockout = false, service = createEvalWorker({ guard: true }) }) {
@@ -1889,7 +1909,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const all = onlyCases(loadSelectionCases({ devOnly }));
     const shard = shardOf();
     const cases = shard ? shardCases(all, shard.index, shard.count) : all;
-    const service = selectionWorker();
+    const service = selectionWorker(undefined, { shards: shard?.count ?? 1 });
     const runs = Number.parseInt(process.env.COMMAND_AI_EVAL_RUNS ?? '', 10) || 3;
     const results = await runSelection({ cases, service, runs });
     const rateLimitHeaders = service.stats.rateLimitHeaders;

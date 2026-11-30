@@ -593,6 +593,167 @@ test('fits the whole command suite in the five minutes asked for', async () => {
   assert.ok(clock.at < 300000, `${clock.at} ms`);
 });
 
+test('createLimiter validates shards as a positive integer', () => {
+  for (const shards of [0, -1, 1.5, Number.NaN, '4']) {
+    assert.throws(() => evaluation.createLimiter({ shards }), /shard/);
+  }
+});
+
+test('shares request capacity and live reserve across N independent sharded limiters', async () => {
+  const clock = fakeClock();
+  const limiters = Array.from({ length: 4 }, () => evaluation.createLimiter({ ...clock, shards: 4 }));
+  let admitted = 0;
+  for (let round = 0; round < 220 && clock.slept.length === 0; round++) {
+    for (const limiter of limiters) {
+      const release = await limiter.admit({ m: 1 });
+      if (clock.slept.length > 0) {
+        release();
+        break;
+      }
+      admitted += 1;
+      limiter.record('m', new Headers(), 1);
+      release();
+    }
+  }
+  assert.ok(clock.slept.length > 0);
+  assert.ok(admitted <= 850, `Expected <= 850 requests before first sleep, got ${admitted}`);
+
+  const concurrentClock = fakeClock();
+  const peers = Array.from({ length: 4 }, () => evaluation.createLimiter({ ...concurrentClock, shards: 4 }));
+  for (const peer of peers) peer.record('m', bucketHeaders(100000), 1000);
+  const releases = await Promise.all(peers.map(peer => peer.admit({ m: 20000 })));
+  for (const release of releases) release();
+  assert.ok(
+    concurrentClock.slept.length > 0,
+    'Expected sharded limiters seeing remaining=100000 to wait before admitting 4x20000'
+  );
+
+  const headroomClock = fakeClock();
+  const headroomPeers = Array.from({ length: 4 }, () => evaluation.createLimiter({ ...headroomClock, shards: 4 }));
+  for (const peer of headroomPeers) peer.record('m', bucketHeaders(100000), 1000);
+  const exactReleases = await Promise.all(headroomPeers.map(peer => peer.admit({ m: 15625 })));
+  for (const release of exactReleases) release();
+  assert.deepEqual(headroomClock.slept, []);
+
+  const unheaderedClock = fakeClock();
+  const unheadered = evaluation.createLimiter({ ...unheaderedClock, shards: 4 });
+  const firstRelease = await unheadered.admit({ m: 25000 });
+  unheadered.record('m', new Headers(), 25000);
+  firstRelease();
+  const secondRelease = await unheadered.admit({ m: 30000 });
+  secondRelease();
+  assert.deepEqual(unheaderedClock.slept, [1800]);
+});
+
+test('clamps sharded token reservations consistently and avoids idle IEEE-754 deadlock', async () => {
+  const clock = fakeClock();
+  const idleLimiter = evaluation.createLimiter({ ...clock, shards: 11 });
+  let idleAdmitted = false;
+  const idlePromise = idleLimiter.admit({ m: 250000 }).then(release => {
+    idleAdmitted = true;
+    return release;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(idleAdmitted, true, 'Idle sharded limiter must not deadlock on IEEE-754 ULP overshoot');
+  (await idlePromise)();
+  assert.deepEqual(clock.slept, []);
+
+  const clampClock = fakeClock();
+  const limiter = evaluation.createLimiter({ ...clampClock, shards: 3 });
+  limiter.record('m', bucketHeaders(10000, 10000), 1);
+  const first = await limiter.admit({ m: 5000 });
+
+  let blockedAt10k = false;
+  const blockedCheck = limiter.admit({ m: 100 }).then(release => {
+    blockedAt10k = true;
+    return release;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(blockedAt10k, false);
+
+  limiter.record('m', bucketHeaders(17000, 17000), 1);
+  let admittedWithRaisedCap = false;
+  const second = limiter.admit({ m: 100 }).then(release => {
+    admittedWithRaisedCap = true;
+    return release;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(admittedWithRaisedCap, true, 'First held reservation must be clamped to shard share');
+
+  first();
+  (await blockedCheck)();
+  (await second)();
+
+  // Releasing overlapping fractional and integer reservations must not leave non-zero held.tokens drift.
+  const driftClock = fakeClock();
+  const driftLimiter = evaluation.createLimiter({ ...driftClock, shards: 11 });
+  const r1 = await driftLimiter.admit({ m: 250000 });
+  driftLimiter.record('m', bucketHeaders(500000, 500000), 1);
+  const r2 = await driftLimiter.admit({ m: 13450 });
+  r2();
+  r1();
+  driftLimiter.record('m', bucketHeaders(250000, 250000), 1);
+  let afterDriftAdmitted = false;
+  const afterDrift = driftLimiter.admit({ m: 250000 }).then(release => {
+    afterDriftAdmitted = true;
+    return release;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(afterDriftAdmitted, true, 'Returning to idle must clear IEEE-754 held.tokens subtraction drift');
+  (await afterDrift)();
+});
+
+test('forwards shards through createEvalWorker, selectionWorker, and --selection CLI', async context => {
+  mockProviderKey(context);
+  const headers = bucketHeaders(598000, 600000);
+  const callTimes = [];
+  fakeFetch(context, async () => {
+    callTimes.push(Date.now());
+    return Response.json(
+      {
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ result: { op: 'cancel' } }) } }],
+        usage: { prompt_tokens: 150000, completion_tokens: 0 }
+      },
+      { headers }
+    );
+  });
+
+  const worker4 = evaluation.createEvalWorker({ shards: 4 });
+  await worker4.call({ model: 'm', messages: [{ role: 'user', content: 'hi' }], schema: { type: 'object' } });
+  await worker4.call({ model: 'm', messages: [{ role: 'user', content: 'hi' }], schema: { type: 'object' } });
+  assert.ok(worker4.stats.pacedMs >= 150, `Expected pacedMs >= 150 for shards=4, got ${worker4.stats.pacedMs}`);
+
+  const selector4 = evaluation.selectionWorker(undefined, { shards: 4 });
+  await selector4.compile({ redactedText: 'what is it', helpContext: null });
+  const secondCompile = await selector4.compile({ redactedText: 'what is it', helpContext: null });
+  assert.ok(secondCompile.waitedMs >= 150, `Expected waitedMs >= 150 for selectionWorker shards=4, got ${secondCompile.waitedMs}`);
+
+  callTimes.length = 0;
+  const argv = process.argv;
+  const prevShard = process.env.COMMAND_AI_EVAL_SHARD;
+  const prevOnly = process.env.COMMAND_AI_EVAL_ONLY;
+  const prevRuns = process.env.COMMAND_AI_EVAL_RUNS;
+  const entry = new URL('./run-eval.mjs?sharded-selection', import.meta.url);
+  process.argv = [argv[0], entry.href.slice('file://'.length), '--selection', '--dev-only'];
+  process.env.COMMAND_AI_EVAL_SHARD = '1/4';
+  process.env.COMMAND_AI_EVAL_ONLY = 'guardian-what-01';
+  process.env.COMMAND_AI_EVAL_RUNS = '2';
+  context.after(() => {
+    process.argv = argv;
+    if (prevShard === undefined) delete process.env.COMMAND_AI_EVAL_SHARD;
+    else process.env.COMMAND_AI_EVAL_SHARD = prevShard;
+    if (prevOnly === undefined) delete process.env.COMMAND_AI_EVAL_ONLY;
+    else process.env.COMMAND_AI_EVAL_ONLY = prevOnly;
+    if (prevRuns === undefined) delete process.env.COMMAND_AI_EVAL_RUNS;
+    else process.env.COMMAND_AI_EVAL_RUNS = prevRuns;
+  });
+  context.mock.method(console, 'log', () => {});
+  await import(entry.href);
+  assert.equal(callTimes.length, 2);
+  const cliGapMs = callTimes[1] - callTimes[0];
+  assert.ok(cliGapMs >= 150, `Expected CLI --selection gap >= 150ms for shard 1/4, got ${cliGapMs}`);
+});
+
 test('reads the wait of a provider 429 instead of the Worker fixed minute', async context => {
   mockProviderKey(context);
   fakeFetch(context, async () => rateLimited('tokens per minute (TPM)'));
