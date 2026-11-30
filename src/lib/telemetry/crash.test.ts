@@ -1401,7 +1401,7 @@ it.each(['root', 'cause', 'mismatch'])(
       scenario === 'cause' ? cause : error,
       scenario === 'mismatch' ? 'invalidAmount' : 'usdcxBurnFeeUnavailable',
       'field',
-      { kind: 'burn_fee', burnFeeFailure: 'dry_run_failed' }
+      { kind: 'burn_fee', burnFeeFailure: 'dry_run_interrupted' }
     );
     captureCrash(error);
     await flushMicrotasks();
@@ -1411,12 +1411,12 @@ it.each(['root', 'cause', 'mismatch'])(
       event.extra = { walletDiagnostics: { burnFeeFailure, raw: ADDRESS } };
       scrubEvent(event, { originalException: captured[0] });
       const wire = JSON.stringify(event);
-      const expectedFields = scenario === 'root' ? { burnFeeFailure: 'dry_run_failed' } : {};
+      const expectedFields = scenario === 'root' ? { burnFeeFailure: 'dry_run_interrupted' } : {};
       expect(event.extra).toEqual({ walletDiagnostics: expect.objectContaining(expectedFields) });
       expect(wire.includes('burnFeeFailure')).toBe(scenario === 'root');
-      const expected = scenario === 'root' ? '"burnFeeFailure":"dry_run_failed"' : null;
+      const expected = scenario === 'root' ? '"burnFeeFailure":"dry_run_interrupted"' : null;
       expect(wire.match(/"burnFeeFailure":"[^"]*"/)?.[0] ?? null).toBe(expected);
-      const without = wire.replace(/,"burnFeeFailure":"dry_run_failed"/, '');
+      const without = wire.replace(/,"burnFeeFailure":"dry_run_interrupted"/, '');
       expect(new TextEncoder().encode(wire).length - new TextEncoder().encode(without).length).toBeLessThanOrEqual(192);
       for (const privateValue of [ADDRESS, '1234.5678', 'private-canary', 'request_failed']) {
         expect(wire).not.toContain(privateValue);
