@@ -1,14 +1,14 @@
 name: Local E2E (Chrome)
-# Runs on every push to main and on a pull request's branch by hand. On a pull request the job only
-# reports skipped, which satisfies the required check without running the suite.
+# Runs once a night on main through nightly-e2e.yml, which calls this file, and on a pull request's branch
+# by hand. On a pull request the job only reports skipped, which satisfies the required check without
+# running the suite.
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch: {}
+  workflow_call: {}
 concurrency:
-  # Per commit, so a merge never cancels the previous merge's suite.
-  group: local-e2e-${{ github.event_name }}-${{ github.sha }}
+  # Per workflow and commit, so a by-hand run never cancels nightly-e2e's call (github.workflow is the caller's name there).
+  group: local-e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
