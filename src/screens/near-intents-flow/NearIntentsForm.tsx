@@ -311,8 +311,8 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
             <Card surface="fill" padding="row" data-testid="near-intents-send-card">
               <span className="text-label text-muted">{t('nearIntentsYouSend')}</span>
               <div className="flex items-center gap-3">
-                {/* An origin-chain token has no Miden faucet, so it shows the logo of the faucet it arrives in. */}
-                <TokenLogo faucetId={output.faucetId} size="lg" badge={originBadge} />
+                {/* The source mark is this origin asset's own faucet. A missing id draws the neutral mark. */}
+                <TokenLogo faucetId={token.asset.faucetId} size="lg" badge={originBadge} />
                 <AmountInput
                   className="min-w-0 flex-1"
                   size="compact"

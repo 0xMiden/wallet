@@ -2,7 +2,7 @@
 
 ## 1.18.4 (TBD)
 
-- [FIX][all] On the Near Intents tab of Receive, show an origin-chain token with the logo of the Miden token it arrives as (BTC on Bitcoin shows the WBTC logo) instead of the default mark, and let the 1Click proxy answer the extension's token-list and status reads, which the browser sends with no `Origin` header.
+- [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
 
 - [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).
 - [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
