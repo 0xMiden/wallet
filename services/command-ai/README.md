@@ -43,7 +43,7 @@ The cards are in `src/help-cards.json`:
 | `forbid`                         | Patterns that no fact or answer may match                                                                                      |
 | `buttons`                        | For each of the 14 topics, its button card and every title that reaches it                                                     |
 | `facts`                          | One claim each, with its conditions, under an id, with public sources in `src` (a URL, `repo@sha:path` or `owner:wallet#2359`) |
-| `cards[].id`, `pick`             | The id the router returns and its router line, at most 40 characters                                                           |
+| `cards[].id`, `pick`             | The id the router returns and its router line, at most 40 characters. A card without `pick` is left to the selector            |
 | `cards[].topic`, `kind`          | The reply topic the app shows, and `explain` or `problem`                                                                      |
 | `cards[].mode`, `urgent`         | `fixed` wins even as the second pick, and `urgent` beats other fixed cards. `checked` and `write` have no precedence           |
 | `cards[].lead`, `facts`, `limit` | Fact ids: the safe first step, the body, and the limits that close the answer                                                  |

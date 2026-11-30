@@ -2344,7 +2344,7 @@
       "src": ["wallet@6515ab61d:src/lib/command-ai/client.ts", "wallet@6515ab61d:src/screens/command/CommandAiBar.tsx"]
     },
     "app.as.blocks": {
-      "text": "Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders.",
+      "text": "Before your message leaves your device, Bread tries to block recovery phrases and keys, and to replace addresses, contact names, amounts and less common token names you hold with placeholders.",
       "src": [
         "wallet@6515ab61d:src/lib/command-ai/help.ts",
         "wallet@6515ab61d:src/lib/command-ai/redactor.ts",
@@ -3478,7 +3478,7 @@
     },
     {
       "id": "bread_overview",
-      "pick": "what is Bread; what Bread does; custody",
+      "pick": "what is Bread; what can I do; custody",
       "use": "what Bread the wallet app is and does; self-custody. Not: what this assistant or chat can do: assistant_what",
       "topic": "Wallet",
       "kind": "explain",
@@ -3493,7 +3493,7 @@
     },
     {
       "id": "assistant_sees",
-      "pick": "what the assistant receives or sees",
+      "pick": "what the assistant receives and can do",
       "use": "what this assistant receives; can it see my account; can it send or act for me without asking. Not: how private my chat is or if it is stored: assistant_privacy",
       "topic": "Assistant",
       "kind": "explain",
@@ -3508,7 +3508,6 @@
     },
     {
       "id": "assistant_what",
-      "pick": "what the assistant is and can do",
       "use": "what this assistant or chat is, its role, how it works, what I can do here, what it can do or help with: actions it prepares, such as a send, swap or several steps at once, and questions it answers. Not: what Bread the wallet does: bread_overview. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
@@ -3523,7 +3522,6 @@
     },
     {
       "id": "assistant_limits",
-      "pick": "assistant limits; can it be wrong",
       "use": "what this assistant cannot do or know, whether it can be wrong or be trusted, whether it knows everything, where it works (phone, Chrome), which languages it answers in, offline, reaching a person. Not: what it receives: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
@@ -3546,7 +3544,6 @@
     },
     {
       "id": "assistant_privacy",
-      "pick": "how private my assistant chat is",
       "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: what it receives, can see or does alone: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
@@ -3557,7 +3554,7 @@
       "limit": ["app.as.avoid"],
       "required": ["app.as.avoid"],
       "forbid": [],
-      "answer": "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
+      "answer": "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread tries to block recovery phrases and keys, and to replace addresses, contact names, amounts and less common token names you hold with placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
     },
     {
       "id": "apps_connect",

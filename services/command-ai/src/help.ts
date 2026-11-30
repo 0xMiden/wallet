@@ -2,7 +2,8 @@ export type CardMode = 'write' | 'checked' | 'fixed';
 
 export interface HelpCard {
   id: string;
-  pick: string;
+  /** The router's line. A card without one is left to the selector, which lists every card. */
+  pick?: string;
   /** The selector's longer index line: what the card answers, and its neighbours' questions it does not. */
   use: string;
   topic: string;
@@ -54,7 +55,7 @@ export const HELP_RULES = `Help:
 Cards:`;
 
 export function buildHelpPrompt(system: string, data: HelpDataset): string {
-  return `${system}\n\n${HELP_RULES}\n${data.cards.map(({ id, pick }) => `${id}: ${pick}`).join('\n')}`;
+  return `${system}\n\n${HELP_RULES}\n${data.cards.flatMap(({ id, pick }) => (pick ? [`${id}: ${pick}`] : [])).join('\n')}`;
 }
 
 const PLACEHOLDER = /<[A-Z_]+_\d+>/g;
