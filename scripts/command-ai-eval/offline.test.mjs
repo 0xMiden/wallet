@@ -2523,46 +2523,16 @@ for (const [label, failAt, failReply] of [
   });
 }
 
-test('does not reuse stale stats.last in runMeasure when a later router call throws', async context => {
-  mockProviderKey(context);
-  let routerCalls = 0;
-  fakeFetch(context, async (_url, init) => {
-    const name = JSON.parse(String(init.body)).response_format.json_schema.name;
-    if (name === 'bread_command_intent') {
-      routerCalls += 1;
-      if (routerCalls === 3) throw new Error('socket hang up');
-      return completion(
-        { result: { op: 'cancel' } },
-        {
-          headers: {
-            'x-ratelimit-limit-tokens': '250000',
-            'x-ratelimit-remaining-tokens': '240000',
-            'x-ratelimit-limit-requests': '500000',
-            'x-ratelimit-remaining-requests': String(100000 - routerCalls)
-          },
-          usage: { prompt_tokens: 3300, completion_tokens: 40 }
-        }
-      );
-    }
-    const opts = {
-      headers: { 'x-ratelimit-limit-tokens': '250000', 'x-ratelimit-remaining-tokens': '200000' },
-      usage: { prompt_tokens: 1500, completion_tokens: 500 }
-    };
-    return name === 'bread_help_answer'
-      ? completion({ answerable: false, sentences: [] }, opts)
-      : completion({ supported: true, answers: true }, opts);
-  });
-  const report = await evaluation.runMeasure();
-  assert.equal(report.separation.proven, false);
-  assert.ok(report.failures.some(msg => msg.includes('the router call failed')), JSON.stringify(report.failures));
-  assert.equal(report.separation.attempts.length, 0);
-});
-
 for (const [name, failWhen, expectedFailure] of [
   ['initial router call throws', ({ routerCalls }) => routerCalls === 1, 'the router call failed:'],
   ['initial writer call throws', ({ writerCalls }) => writerCalls === 1, 'the writer call failed with HTTP error'],
   ['second router call throws', ({ routerCalls }) => routerCalls === 2, 'the router call failed:'],
-  ['separation batch writer call fails', ({ writerCalls }) => writerCalls === 2, 'a writer call failed during separation measurement']
+  ['third router call throws', ({ routerCalls }) => routerCalls === 3, 'the router call failed:'],
+  [
+    'separation batch writer call fails',
+    ({ writerCalls }) => writerCalls === 2,
+    'a writer call failed during separation measurement'
+  ]
 ]) {
   test(`reports failed runMeasure calls cleanly when ${name}`, async context => {
     mockProviderKey(context);
@@ -2599,6 +2569,10 @@ for (const [name, failWhen, expectedFailure] of [
     });
     const report = await evaluation.runMeasure();
     assert.equal(report.separation.proven, false);
-    assert.ok(report.failures.some(msg => msg.includes(expectedFailure)), JSON.stringify(report.failures));
+    assert.ok(
+      report.failures.some(msg => msg.includes(expectedFailure)),
+      JSON.stringify(report.failures)
+    );
+    assert.equal(report.separation.attempts.length, 0);
   });
 }
