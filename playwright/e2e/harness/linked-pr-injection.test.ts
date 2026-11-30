@@ -599,27 +599,26 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       keyOf(presentationJob.steps.find(step => keyOf(step, 'name') === 'Run dApp browser E2E (Android)')!, 'if')
     ).toBe("github.event_name != 'workflow_dispatch' || inputs.suite == 'all'");
 
+    const portableCompileCondition =
+      "!cancelled() && github.event_name != 'pull_request' " +
+      "&& (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')";
     const fixedDispatchBudgets = [
-      [COMPILE_SURFACES, 'prepare-linked-sdk', '90'],
-      [COMPILE_SURFACES, 'android', '60'],
-      [COMPILE_SURFACES, 'desktop', '60'],
-      [COMPILE_SURFACES, 'ios', '120'],
-      ['pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e', '120']
+      [
+        COMPILE_SURFACES,
+        'prepare-linked-sdk',
+        '90',
+        "github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && github.ref_name != 'next'"
+      ],
+      [COMPILE_SURFACES, 'android', '60', portableCompileCondition],
+      [COMPILE_SURFACES, 'desktop', '60', portableCompileCondition],
+      [COMPILE_SURFACES, 'ios', '120', portableCompileCondition],
+      ['pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e', '120', "github.event_name != 'pull_request'"]
     ] as const;
-    for (const [file, id, budget] of fixedDispatchBudgets) {
-      const job = jobOf(file, id);
-      expect(triggers(file, source(file))).toEqual(['pull_request', 'workflow_dispatch']);
-      if (file === COMPILE_SURFACES) {
-        const condition =
-          id === 'prepare-linked-sdk'
-            ? "github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && github.ref_name != 'next'"
-            : "!cancelled() && github.event_name != 'pull_request' " +
-              "&& (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')";
-        expect(YAML.parse(source(file)).jobs[id].if).toBe(condition);
-      } else {
-        expect(job.keys['if']).toBe("github.event_name != 'pull_request'");
-      }
-      expect(job.keys['timeout-minutes']).toBe(budget);
+    for (const [file, id, budget, condition] of fixedDispatchBudgets) {
+      const text = source(file);
+      expect(triggers(file, text)).toEqual(['pull_request', 'workflow_dispatch']);
+      expect(YAML.parse(text).jobs[id].if).toBe(condition);
+      expect(jobOf(file, id).keys['timeout-minutes']).toBe(budget);
     }
     expect(
       workflowFiles.flatMap(file =>
