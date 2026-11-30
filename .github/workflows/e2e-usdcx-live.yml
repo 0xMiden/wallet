@@ -80,7 +80,7 @@ jobs:
   mobile-usdcx-live:
     name: USDCx bridge-IN E2E (iOS, live testnets)
     outputs:
-      simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id && github.run_attempt }}
+      simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id }}
     # Every run but a dispatch that names one executor source chain; a push and the nightly have no inputs.
     if: ${{ !inputs.legs || inputs.legs == 'all' || inputs.legs == 'arc' }}
     # macos-26 matches build-mobile.yml (iOS 26 SDK symbols in dapp-browser's
