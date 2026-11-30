@@ -1548,8 +1548,7 @@ export async function runEval({
             worker
               ? worker.compile({
                   redactedText: redaction.redactedText,
-                  // The app sends a help context with every first message and none with a snapshot.
-                  // The app sends a help context and the answers it renders with every first message.
+                  // The app sends a help context and the answers it renders with every first message, none with a snapshot.
                   ...(testCase.snapshot
                     ? { snapshot: testCase.snapshot }
                     : { helpContext: testCase.helpContext ?? null, ...(testCase.legacyApp ? {} : APP_ANSWERS) })

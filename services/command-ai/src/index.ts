@@ -285,7 +285,7 @@ Intent Rules:
 
 // The router prompt has room for about 80 more tokens under the selection gate's 3,600, so performance reuses
 // query_ledger: one more query and three more windows, and the app works out every figure.
-export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of the user's own holdings changed over time (trend, gain, loss, up or down, best or worst token), even asked as a question. No period said is last_30d.`;
+export const PERFORMANCE_RULES = `- query_ledger "performance": how the value of holdings changed (trend, gain, loss, best or worst token), even as a question; not worth now, prices or forecasts. Default last_30d; last month prev_month; in total all_time.`;
 
 interface SchemaVariants {
   properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
@@ -813,7 +813,7 @@ async function handleCompile(
         fetchImpl,
         apiKey,
         model,
-        system: buildSelectPrompt(dataset, performance),
+        system: buildSelectPrompt(dataset),
         user: userPayload,
         name: 'bread_help_select',
         schema: SELECT_SCHEMA,

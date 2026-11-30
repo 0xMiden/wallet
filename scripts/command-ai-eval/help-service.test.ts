@@ -1058,11 +1058,6 @@ describe('card selector', () => {
     expect(isLedgerProblem('query_performance', text)).toBe(expected);
   });
 
-  it('keeps the router on a performance question only for an app that can answer one', () => {
-    expect(buildSelectPrompt(data)).not.toContain('performed over time');
-    expect(buildSelectPrompt(data, true)).toContain('performed over time');
-  });
-
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);

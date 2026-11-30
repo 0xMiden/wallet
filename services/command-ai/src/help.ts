@@ -160,13 +160,8 @@ export const ANSWERS_SCHEMA = {
 export const answersInput = (text: string, previousTopic: string | null, card: HelpCard): string =>
   JSON.stringify({ message: text, previousHelpTopic: previousTopic, ANSWER: card.answer });
 
-// Offered only to an app that answers it, so an older app's selector prompt is unchanged.
-const PERFORMANCE_ACTION = `- kind "action" also covers how the user's own portfolio or holdings performed over time, in any
-  wording, a question included.`;
-
-export function buildSelectPrompt(data: HelpDataset, performance = false): string {
-  const rules = performance ? SELECT_RULES.replace('\nCards:', `\n${PERFORMANCE_ACTION}\nCards:`) : SELECT_RULES;
-  return `${rules}\n${data.cards.map(({ id, use }) => `${id}: ${use}`).join('\n')}`;
+export function buildSelectPrompt(data: HelpDataset): string {
+  return `${SELECT_RULES}\n${data.cards.map(({ id, use }) => `${id}: ${use}`).join('\n')}`;
 }
 
 // Ids are plain strings: an unknown one is dropped by selectorPick, while a 73-way enum made the provider refuse replies.
