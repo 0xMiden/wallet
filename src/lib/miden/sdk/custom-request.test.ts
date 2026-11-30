@@ -73,10 +73,18 @@ it('returns original bytes when the executing account needs no enrichment', asyn
 
 it('stops before deserialization when its lock hold is already evicted', async () => {
   current = false;
-  await expect(prepareCustomRequestBytes(client, '0xsender', originalBytes, hold)).rejects.toThrow(
+  const observe = jest.fn();
+  await expect(prepareCustomRequestBytes(client, '0xsender', originalBytes, hold, observe)).rejects.toThrow(
     'operation abandoned'
   );
   expect(deserialize).not.toHaveBeenCalled();
+  expect(observe).toHaveBeenCalledWith({
+    authPreparation: 'failed',
+    authPreparationFailurePhase: 'hold_check',
+    authLayout: 'unavailable',
+    commitmentMatch: 'unavailable',
+    accountAuthCode: 'unavailable'
+  });
 });
 
 it('stops before rebuilding when the fee-aware builder evicts its hold', async () => {
@@ -84,11 +92,19 @@ it('stops before rebuilding when the fee-aware builder evicts its hold', async (
     current = false;
     return builder;
   });
-  await expect(prepareCustomRequestBytes(client, '0xsender', originalBytes, hold)).rejects.toThrow(
+  const observe = jest.fn();
+  await expect(prepareCustomRequestBytes(client, '0xsender', originalBytes, hold, observe)).rejects.toThrow(
     'operation abandoned'
   );
   expect(enrichOwnOutputRequest).not.toHaveBeenCalled();
   expect(prepared.serialize).not.toHaveBeenCalled();
+  expect(observe).toHaveBeenLastCalledWith({
+    authPreparation: 'failed',
+    authPreparationFailurePhase: 'hold_check',
+    authLayout: 'absent',
+    commitmentMatch: 'unavailable',
+    accountAuthCode: 'current_guardian'
+  });
 });
 
 it('propagates unsupported request refusal before returning any replacement bytes', async () => {
@@ -118,15 +134,16 @@ it('records supplied authentication without rebuilding the dApp request', async 
 });
 
 it('records the original authentication state when preparation fails', async () => {
+  const failure = new Error('synthetic request reconstruction failure');
   enrichOwnOutputRequest.mockImplementationOnce(() => {
-    throw new Error('unsupported request');
+    throw failure;
   });
   const observations: unknown[] = [];
   await expect(
     prepareCustomRequestBytes(client, '0xsender', originalBytes, hold, (value: unknown) => {
       observations.push(value);
     })
-  ).rejects.toThrow('unsupported request');
+  ).rejects.toBe(failure);
   expect(observations).toEqual([
     {
       authPreparation: 'unchanged',
@@ -136,6 +153,7 @@ it('records the original authentication state when preparation fails', async () 
     },
     {
       authPreparation: 'failed',
+      authPreparationFailurePhase: 'request_rebuild',
       authLayout: 'absent',
       commitmentMatch: 'unavailable',
       accountAuthCode: 'current_guardian'
@@ -171,16 +189,18 @@ it('records wallet enrichment only after replacement bytes serialize', async () 
 });
 
 it('records a failed preparation even when deserialization fails', async () => {
+  const failure = new Error('synthetic SDK deserialization failure');
   deserialize.mockImplementationOnce(() => {
-    throw new Error('invalid bytes');
+    throw failure;
   });
   const observations: unknown[] = [];
   await expect(
     prepareCustomRequestBytes(client, '0xsender', originalBytes, hold, value => observations.push(value))
-  ).rejects.toThrow('invalid bytes');
+  ).rejects.toBe(failure);
   expect(observations).toEqual([
     {
       authPreparation: 'failed',
+      authPreparationFailurePhase: 'request_deserialize',
       authLayout: 'unavailable',
       commitmentMatch: 'unavailable',
       accountAuthCode: 'unavailable'
@@ -282,6 +302,7 @@ it('checks its lock after the diagnostic account read before returning authored 
   expect(observations).toEqual([
     {
       authPreparation: 'failed',
+      authPreparationFailurePhase: 'hold_check',
       authLayout: 'unavailable',
       commitmentMatch: 'unavailable',
       accountAuthCode: 'current_guardian'
@@ -299,7 +320,15 @@ it('rejects with a trap from the auth diagnostics before the fee-aware builder, 
     prepareCustomRequestBytes(client, '0xsender', originalBytes, hold, value => observations.push(value))
   ).rejects.toBe(trap);
   expect(feeAwareRequestBuilder).not.toHaveBeenCalled();
-  expect(observations[observations.length - 1]).toMatchObject({ authPreparation: 'failed' });
+  expect(observations).toEqual([
+    {
+      authPreparation: 'failed',
+      authPreparationFailurePhase: 'auth_observation',
+      authLayout: 'unavailable',
+      commitmentMatch: 'unavailable',
+      accountAuthCode: 'unavailable'
+    }
+  ]);
 });
 
 it('rejects with a trap from the diagnostic account read before the fee-aware builder', async () => {

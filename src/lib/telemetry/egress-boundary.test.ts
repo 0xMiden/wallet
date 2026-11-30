@@ -1615,6 +1615,52 @@ describe('crash-report egress', () => {
     expect(leaksIn(wireText())).toEqual([]);
   });
 
+  it.each(['hold_check', 'request_deserialize', 'auth_observation', 'request_rebuild'] as const)(
+    'sends the closed authentication preparation failure phase %s without private details',
+    async phase => {
+      consentOn();
+      const phaseObservation = { authPreparationFailurePhase: phase };
+      reportTransactionFailure({
+        type: 'execute',
+        stage: 'creating-proposal',
+        error: poisonedError('synthetic preparation error'),
+        diagnostics: {
+          authPreparation: 'failed',
+          authLayout: 'unavailable',
+          commitmentMatch: 'unavailable',
+          ...phaseObservation
+        }
+      });
+      await flushEgress();
+
+      expect(captured).toHaveLength(1);
+      expect(wireText()).toContain(`authentication preparation failed; failure phase ${phase}; layout unavailable`);
+      expect(wireText()).not.toContain('synthetic preparation error');
+      expect(leaksIn(wireText())).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['unrecognized phase', 'failed', POISON.compositePublicKey],
+    ['missing phase', 'failed', undefined],
+    ['successful preparation', 'provided', 'request_rebuild']
+  ] as const)('omits the authentication preparation failure phase for %s', async (_label, preparation, phase) => {
+    consentOn();
+    const diagnostics: NonNullable<TransactionFailure['diagnostics']> = {
+      authPreparation: preparation,
+      authLayout: 'unavailable',
+      commitmentMatch: 'unavailable'
+    };
+    if (phase !== undefined) Reflect.set(diagnostics, 'authPreparationFailurePhase', phase);
+    reportTransactionFailure({ type: 'execute', stage: 'creating-proposal', diagnostics });
+    await flushEgress();
+
+    expect(captured).toHaveLength(1);
+    expect(wireText()).toContain(`authentication preparation ${preparation}; layout unavailable`);
+    expect(wireText()).not.toContain('failure phase');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
   // The text an Android Fast deposit stores when the wallet refuses: viem's flattened message, which names the RPC
   // endpoint, the sender, the transaction and the amount, and hands over as its cause. Only the fixed values may cross
   // the wire.
