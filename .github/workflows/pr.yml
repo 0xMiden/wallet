@@ -7,9 +7,16 @@ on:
   # The translations job commits DeepL output to a stacked branch too, and each such push
   # re-runs its checks: merge the parent (or main) in before relying on its locale files.
   pull_request:
+  # The full unit suite, coverage and mock-e2e run on every push to main, and on a pull request's branch
+  # by hand through workflow_dispatch. A pull request runs only the fast checks and the Jest suites
+  # related to its changed files.
+  push:
+    branches: [main]
+  workflow_dispatch: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  # One group per commit off pull requests, so a merge never cancels the previous merge's suite.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -155,6 +162,7 @@ jobs:
           echo "committed=true" >> "$GITHUB_OUTPUT"
 
   unit:
+    # A pull request runs only the suites related to its changed files; main runs them all.
     name: Unit tests
     needs: translations
     runs-on: warp-ubuntu-2404-x64-16x
@@ -216,7 +224,18 @@ jobs:
           cmd: test:oneclick-service
 
       - name: Run Unit Tests
+        if: github.event_name != 'pull_request'
         run: bash scripts/ci/run-unit-tests.sh
+
+      - name: Check related unit test selection
+        run: bash scripts/ci/run-related-unit-tests.test.sh
+
+      - name: Run Unit Tests related to the changed files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: gh api --paginate "$PR_FILES" --jq '.[].filename' | bash scripts/ci/run-related-unit-tests.sh
 
       # The catalog is served live to every client from main, so its shape is
       # checked before it can merge. It never gates a release build: a missing
@@ -229,6 +248,7 @@ jobs:
   mock-e2e:
     name: mock-e2e
     needs: translations
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
@@ -475,7 +495,8 @@ jobs:
 
   # Required-check name `Test`. Lint/unit and mock Playwright used to run in this
   # one job (~42m sequential). They now run in parallel; this gate keeps the
-  # required name and fails if any job failed or was skipped.
+  # required name and fails if any job failed or was skipped, except mock-e2e,
+  # which a pull request skips.
   ci:
     name: Test
     needs: [unit, mock-e2e, native-toolbar]
@@ -485,20 +506,23 @@ jobs:
       - run: |
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
-          if [ "${{ needs.mock-e2e.result }}" != "success" ]; then
-            echo "mock-e2e ${{ needs.mock-e2e.result }}"; exit 1; fi
+          mock_expected=success
+          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped; fi
+          if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
+            echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
           if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
             echo "native-toolbar ${{ needs.native-toolbar.result }}"; exit 1; fi
           echo "unit, mock-e2e and native-toolbar ok"
 
   # Run the unit suite under coverage in independent processes and merge their maps.
-  # The required-check name stays on the merge gate.
+  # The required-check name stays on the merge gate, which a pull request skips.
   # The shard count is the matrix length: steps and the name read it as
   # strategy.job-total, and coverage-gate's COVERAGE_SHARDS must match it
   # (Actions cannot feed an env value into a matrix).
   coverage:
     name: Coverage shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: translations
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -571,7 +595,7 @@ jobs:
   coverage-gate:
     name: Coverage Check (95% minimum)
     needs: coverage
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-slim
     env:
       # Must equal the length of the coverage job's matrix.
@@ -611,8 +635,8 @@ jobs:
             coverage-shards/coverage-shard-5/coverage-final.json \
             coverage-shards/coverage-shard-6/coverage-final.json \
             coverage-shards/coverage-shard-7/coverage-final.json
-      # The main-branch Badges workflow reads this instead of rerunning the whole suite unsharded (which
-      # outgrew one runner): the merged line coverage and the summed test count of this PR head. Badge
+      # The Badges workflow reads this from a push run on main instead of rerunning the whole suite unsharded
+      # (which outgrew one runner): the merged line coverage and the summed test count of that commit. Badge
       # bookkeeping never fails the gate; a missing artifact only leaves the badges as they were.
       # The record goes to the runner temp directory and is uploaded only when this step succeeded, so the
       # artifact never carries a file the step did not write.
@@ -661,24 +685,8 @@ jobs:
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
 
-      - name: Install dependencies
-        # When an inject action has rewritten package.json, --frozen-lockfile
-        # would fail because yarn.lock no longer matches the new file: deps.
-        # Skip the frozen flag conditionally: if either action patched, fall
-        # back to a normal install which will update yarn.lock in-place.
-        # BOTH injections have to be tested here. The guardian one rewrites
-        # @openzeppelin/guardian-client and @openzeppelin/miden-multisig-client
-        # to file: deps exactly as the web-sdk one does, and was only ever
-        # tolerated because a Web SDK PR marker happened to sit alongside it.
-        # Dropping that marker while keeping Guardian PR: sent this branch
-        # straight into --frozen-lockfile.
-        run: |
-          if [ -f .linked-web-sdk-pr.json ] \
-             || grep -qE '"(@miden-sdk/(miden-sdk|react)|@openzeppelin/(guardian-client|miden-multisig-client))":[[:space:]]*"file:' package.json; then
-            yarn install
-          else
-            yarn install --frozen-lockfile
-          fi
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
 
       - name: Check i18n compliance
         run: yarn lint:i18n
