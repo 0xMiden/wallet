@@ -177,11 +177,22 @@ function readMoves(rows: readonly ITransaction[], nowMs: number, startMs: number
 
 const units = (amount: bigint, decimals: number): number => Number(amount) / 10 ** decimals;
 
+/** The candle spacing, so the first candle can stand for the start of the series it opens. */
+function candleStep(points: readonly KlinePoint[]): number {
+  let step = Infinity;
+  for (let index = 1; index < points.length; index++) {
+    const gap = points[index]!.time - points[index - 1]!.time;
+    if (gap > 0 && gap < step) step = gap;
+  }
+  return Number.isFinite(step) ? step : 0;
+}
+
 function priceIn(points: readonly KlinePoint[], at: number): number | undefined {
   if (points.length === 0) return undefined;
   let low = 0;
   let high = points.length - 1;
-  if (points[0]!.time > at) return points[0]!.value;
+  // A later close is no price for an earlier time, except at the edge of the series the provider returned.
+  if (points[0]!.time > at) return points[0]!.time - at <= candleStep(points) ? points[0]!.value : undefined;
   while (low < high) {
     const mid = (low + high + 1) >> 1;
     if (points[mid]!.time <= at) low = mid;
@@ -217,7 +228,9 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
     const relevant = start > 0n || end > 0n || inside.length > 0;
     const priced = token.priceNow !== undefined;
     const historyMissing =
-      priced && token.historySymbol !== undefined && (input.history.get(token.historySymbol)?.length ?? 0) === 0;
+      priced &&
+      token.historySymbol !== undefined &&
+      priceIn(input.history.get(token.historySymbol) ?? [], startMs) === undefined;
     return {
       token,
       start: start < 0n ? 0n : start,
