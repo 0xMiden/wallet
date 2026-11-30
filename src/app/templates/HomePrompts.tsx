@@ -2,9 +2,11 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 
 import { useTranslation } from 'react-i18next';
 
+import { useAppEnv } from 'app/env';
 import { useActivityHiddenNotes } from 'app/hooks/useActivityHiddenNotes';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { IconName } from 'app/icons/v2';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
@@ -129,6 +131,13 @@ const WALLET_PROMPT_DEFINITIONS: Record<WalletPromptType, WalletPromptDefinition
     icon: IconName.ShieldCheck,
     dismissible: true
   },
+  [WalletPromptType.PasskeyUnlock]: {
+    titleKey: 'passkeyPromptTitle',
+    bodyKey: 'passkeyPromptBody',
+    route: '/settings/passkey-unlock',
+    icon: IconName.Fingerprint,
+    dismissible: true
+  },
   [WalletPromptType.HotKeyHardwareUnavailable]: {
     titleKey: 'hotKeyHardwareErrorPromptTitle',
     bodyKey: 'hotKeyHardwareErrorPromptBody',
@@ -229,7 +238,8 @@ export const FAUCET_FUNDED_BEAT_MS = 2400;
 // a transfer that never accepts itself, so the multi-claim journeys check that
 // it is the slide actually on screen.
 const WALLET_PROMPT_TEST_IDS: Partial<Record<WalletPromptType, string>> = {
-  [WalletPromptType.PendingNotes]: 'pending-notes-prompt'
+  [WalletPromptType.PendingNotes]: 'pending-notes-prompt',
+  [WalletPromptType.PasskeyUnlock]: 'passkey-unlock-prompt'
 };
 
 const WALLET_PROMPT_ORDER = [
@@ -239,7 +249,8 @@ const WALLET_PROMPT_ORDER = [
   WalletPromptType.HotKeyRotationNeeded,
   WalletPromptType.HotKeyHardwareUnavailable,
   WalletPromptType.Faucet,
-  WalletPromptType.VerifySeedPhrase
+  WalletPromptType.VerifySeedPhrase,
+  WalletPromptType.PasskeyUnlock
 ] as const;
 
 interface HomePromptsProps {
@@ -271,11 +282,20 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   requireReadableHiddenNotes = false
 }) => {
   const { t } = useTranslation();
+  const { sidePanel } = useAppEnv();
   useBridgeConfigSnapshot({ load: false });
   const confirm = useConfirm();
   const seedStatus = useWalletStore(s => s.seedPhraseStatus);
+  const { state: passkey } = usePlatformUnlock(sidePanel);
   const { storage, isLoaded, setFaucetStatus, dismissPrompt, completePrompt, isPromptPending } =
     useWalletPromptStorage();
+  const passkeyPromptStatus = storage.prompts[WalletPromptType.PasskeyUnlock];
+  const showPasskeyPrompt =
+    sidePanel &&
+    passkey.available &&
+    passkey.hasPassword &&
+    !passkey.credential &&
+    (passkeyPromptStatus === undefined || passkeyPromptStatus === WalletPromptStatus.Pending);
   const [faucetStatusIndicator, setFaucetStatusIndicator] = useState<PromptCardStatus>('idle');
   // Non-null between a successful faucet request and the minted funds becoming
   // visible (a claimable note or a balance). The faucet API acks in ~1s but
@@ -971,6 +991,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
       if (type === WalletPromptType.PendingNotes) return showPendingNotesPrompt && !faucetHeroActive;
       if (type === WalletPromptType.Faucet) return showFaucetPrompt;
       if (type === WalletPromptType.Bridge) return bridgePromptPending && bridgeTransactions.length > 0;
+      if (type === WalletPromptType.PasskeyUnlock) return showPasskeyPrompt;
       return isPromptPending(type);
     }).map<[WalletPromptType, WalletPromptDefinition]>(type => [type, WALLET_PROMPT_DEFINITIONS[type]]);
   }, [
@@ -983,6 +1004,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
     noteRecoveryHidden,
     noteRecoveryProgress,
     showFaucetPrompt,
+    showPasskeyPrompt,
     showPendingNotesPrompt,
     seedStatus
   ]);
