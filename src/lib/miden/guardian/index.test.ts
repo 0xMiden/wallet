@@ -3044,6 +3044,113 @@ describe('MultisigService', () => {
       expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
     });
 
+    it('preserves an SDK rejection when the diagnostic observer throws', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const observe = jest.fn(() => {
+        throw new Error('observation failed');
+      });
+
+      await expect(
+        MultisigService.init(
+          account,
+          'pub',
+          'commit',
+          async () => 'sig',
+          'https://acct.guardian',
+          undefined,
+          undefined,
+          observe
+        )
+      ).rejects.toBe(error);
+      expect(observe).toHaveBeenCalledWith(error, 'sdk_load');
+    });
+
+    it('clears the phase when a later unobserved attempt rejects with the same error', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('reused failure');
+      const init = () => MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian');
+      const reject = async () => {
+        throw error;
+      };
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+
+      const wrapper = new Error('unobserved wrapper', { cause: error });
+      expect(snapshotCrashDiagnostics(wrapper)).not.toHaveProperty('proposalServiceLoadPhase');
+      await expect(withProposalStep('service_load', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+      await expect(withProposalStep('chain_sync', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it('leaves the phase unset when the hold callback throws the same error as the SDK load', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('shared failure');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const onHeld = () => {
+        throw error;
+      };
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian', undefined, onHeld)
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it.each([
+      ['before', 'before'],
+      ['before', 'after'],
+      ['after', 'before'],
+      ['after', 'after']
+    ])('omits an overlapping phase when the SDK load starts %s setup and rejects %s it', async (start, finish) => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('overlapping failure');
+      let rejectSetup: (reason: Error) => void = () => {};
+      const setup = new Promise<never>((_resolve, reject) => {
+        rejectSetup = reject;
+      });
+      let rejectSdk: (reason: Error) => void = () => {};
+      let sdkStarted: () => void = () => {};
+      const started = new Promise<void>(resolve => {
+        sdkStarted = resolve;
+      });
+      multisigClientConfig.load.mockImplementationOnce(() => {
+        sdkStarted();
+        return new Promise<never>((_resolve, reject) => {
+          rejectSdk = reject;
+        });
+      });
+
+      const startSdk = () =>
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        );
+      const sdkStartedFirst = start === 'before' ? startSdk() : undefined;
+      const pendingSetup = withProposalStep('service_load', () => setup);
+      const pendingSdk = sdkStartedFirst ?? startSdk();
+      await started;
+      const operations = [
+        { wait: pendingSdk, reject: rejectSdk },
+        { wait: pendingSetup, reject: rejectSetup }
+      ];
+      if (finish === 'after') operations.reverse();
+      for (const operation of operations) {
+        operation.reject(error);
+        await expect(operation.wait).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+      }
+    });
+
     it('holds its lock on the options a caller passes, and on the default hold otherwise', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const options = { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-adopt-init' };
@@ -4158,6 +4265,23 @@ describe('MultisigService', () => {
   });
 
   describe('buildColdMultisigService', () => {
+    it('records the SDK load after cold signer setup awaits', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      const error = new Error('cold load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
     it('finds the cold commitment by membership of the cold public key and inits a service with cold pubkey', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;

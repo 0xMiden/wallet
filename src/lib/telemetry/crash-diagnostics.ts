@@ -129,6 +129,9 @@ export const PROPOSAL_STEPS = [
 ] as const;
 export type ProposalStep = (typeof PROPOSAL_STEPS)[number];
 
+export const PROPOSAL_SERVICE_LOAD_PHASES = ['client_acquire', 'sdk_load'] as const;
+export type ProposalServiceLoadPhase = (typeof PROPOSAL_SERVICE_LOAD_PHASES)[number];
+
 /** The wallet's own checks that refuse to build a Guardian service for an account, or to use one. */
 export const PROPOSAL_GUARDS = ['account_not_guardian', 'hot_key_missing', 'guardian_out_of_sync'] as const;
 export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
@@ -218,6 +221,7 @@ export type CrashDiagnostics = Partial<
     userErrorId?: UserErrorId;
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
+    proposalServiceLoadPhase?: ProposalServiceLoadPhase;
     proposalGuard?: ProposalGuard;
     securityChange?: SecurityChangeAction;
     completionStep?: CompletionStep;
@@ -356,6 +360,7 @@ function annotateCrashAtBoundary(
       userErrorId,
       userErrorSurface: suppliedSurface,
       proposalStep: suppliedStep,
+      proposalServiceLoadPhase: suppliedServiceLoadPhase,
       proposalGuard: suppliedGuard,
       securityChange: suppliedChange,
       completionStep: suppliedCompletionStep,
@@ -466,6 +471,7 @@ function annotateCrashAtBoundary(
     }
     // The innermost boundary names the step first; an outer one it propagates through only knows a broader one.
     const proposalStep = PROPOSAL_STEPS.find(step => step === suppliedStep);
+    if (proposalStep !== undefined || suppliedCompletionStep !== undefined) delete previous.proposalServiceLoadPhase;
     if (proposalStep !== undefined && previous.proposalStep === undefined) {
       safe.proposalStep = proposalStep;
       const proposalGuard = PROPOSAL_GUARDS.find(guard => guard === suppliedGuard);
@@ -473,6 +479,10 @@ function annotateCrashAtBoundary(
       // Only beside proposal creation, and only a listed change. A listed name on any other step is dropped.
       const securityChange = SECURITY_CHANGE_ACTIONS.find(action => action === suppliedChange);
       if (proposalStep === 'proposal_create' && securityChange !== undefined) safe.securityChange = securityChange;
+    }
+    if (proposalStep === 'service_load' && (safe.proposalStep ?? previous.proposalStep) === 'service_load') {
+      const phase = PROPOSAL_SERVICE_LOAD_PHASES.find(value => value === suppliedServiceLoadPhase);
+      if (phase !== undefined) safe.proposalServiceLoadPhase = phase;
     }
     const completionStep = COMPLETION_STEPS.find(step => step === suppliedCompletionStep);
     if (completionStep !== undefined && previous.completionStep === undefined) {
@@ -503,6 +513,15 @@ function annotateCrashAtBoundary(
 
 let proposalInvocation = 0n;
 const proposalInvocationByError = new WeakMap<Error, bigint>();
+let activeProposalInvocations = 0;
+let lastOverlappingProposalInvocation = 0n;
+type ProposalServiceLoadObserver = (error: unknown, phase: ProposalServiceLoadPhase) => void;
+let serviceLoadObserver: ProposalServiceLoadObserver | undefined;
+
+/** Capture during synchronous entry; carry the returned observer explicitly across awaits. */
+export function currentProposalServiceLoadObserver(): ProposalServiceLoadObserver | undefined {
+  return serviceLoadObserver;
+}
 
 async function annotatingRejection<T>(
   diagnostics: CrashDiagnostics,
@@ -510,8 +529,23 @@ async function annotatingRejection<T>(
   onReject?: (error: unknown) => void,
   invocation?: bigint
 ): Promise<T> {
+  if (invocation !== undefined && ++activeProposalInvocations > 1) lastOverlappingProposalInvocation = invocation;
+  let observedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
   try {
-    return await operation();
+    let running: Promise<T>;
+    const previousObserver = serviceLoadObserver;
+    serviceLoadObserver =
+      diagnostics.proposalStep === 'service_load'
+        ? (error, phase) => {
+            observedLoad = { error, phase };
+          }
+        : undefined;
+    try {
+      running = operation();
+    } finally {
+      serviceLoadObserver = previousObserver;
+    }
+    return await running;
   } catch (error) {
     let preserveInner = false;
     let refreshProposal = false;
@@ -526,11 +560,22 @@ async function annotatingRejection<T>(
         }
       }
     } catch {}
+    // Overlapping invocations can reject with the same Error before either caller snapshots it.
+    if (
+      invocation !== undefined &&
+      invocation > lastOverlappingProposalInvocation &&
+      observedLoad !== undefined &&
+      Object.is(observedLoad.error, error)
+    ) {
+      diagnostics.proposalServiceLoadPhase = observedLoad.phase;
+    }
     annotateCrashAtBoundary(error, diagnostics, preserveInner, refreshProposal);
     try {
       if (!preserveInner) onReject?.(error);
     } catch {}
     throw error;
+  } finally {
+    if (invocation !== undefined) activeProposalInvocations--;
   }
 }
 
@@ -679,6 +724,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   }
   // A name recorded on proposal creation must not survive onto a later step in the cause chain.
   if (snapshot.proposalStep !== 'proposal_create') delete snapshot.securityChange;
+  const own = typeof error === 'object' && error !== null ? diagnosticsByError.get(error as Error) : undefined;
+  delete snapshot.proposalServiceLoadPhase;
+  if (snapshot.proposalStep === 'service_load' && own?.proposalServiceLoadPhase !== undefined)
+    snapshot.proposalServiceLoadPhase = own.proposalServiceLoadPhase;
   for (const key of [
     'proofWaitAvailability',
     'proposalCreateApi',
@@ -702,7 +751,6 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
-  const own = typeof error === 'object' && error !== null ? diagnosticsByError.get(error as Error) : undefined;
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;

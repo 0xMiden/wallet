@@ -1204,6 +1204,33 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('reapStartRelation');
 });
 
+it.each([
+  ['current service load', 'service_load', 'client_acquire', 'client_acquire'],
+  ['an unrelated step', 'service_select', 'sdk_load', undefined],
+  ['an unlisted value', 'service_load', ADDRESS, undefined]
+])('keeps only an allowed service-load phase at the wire boundary for %s', async (_case, step, phase, expected) => {
+  initCrashReporting();
+  const error = new Error(`load failed for ${ADDRESS} at 1234.5678`);
+  annotateCrash(error, { proposalStep: step, proposalServiceLoadPhase: phase });
+  reportTransactionFailure({ type: 'consume', stage: 'creating-proposal', error });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {};
+  for (const forged of [ADDRESS, 'sdk_load']) {
+    event.extra = { walletDiagnostics: { proposalServiceLoadPhase: forged, raw: ADDRESS } };
+    scrubEvent(event, { originalException: captured[0] });
+    expect(event.extra).toEqual({
+      walletDiagnostics: expect.objectContaining({ proposalStep: step })
+    });
+    const wire = JSON.stringify(event);
+    const without = wire.replace(/,"proposalServiceLoadPhase":"[^"]*"/, '');
+    expect(wire.match(/"proposalServiceLoadPhase":"([^"]*)"/)?.[1]).toBe(expected);
+    expect(new TextEncoder().encode(wire).length - new TextEncoder().encode(without).length).toBeLessThanOrEqual(192);
+    expect(wire).not.toContain(ADDRESS);
+    expect(wire).not.toContain('1234.5678');
+  }
+});
+
 it('retains the current UI producer root through both final scrubs without enrichment injection', async () => {
   _resetUserVisibleErrorLimitsForTest();
   initCrashReporting();
