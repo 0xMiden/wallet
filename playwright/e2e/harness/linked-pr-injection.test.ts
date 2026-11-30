@@ -431,6 +431,7 @@ const publishedCheckoutInstall = (file: string, step: Step): boolean =>
 const linkedRuntimeExemptJobs = new Set([
   'command-ai.yml check',
   'command-ai.yml live',
+  'command-ai.yml score',
   'deploy-command-ai.yml deploy',
   'deploy-wallet-api.yml deploy',
   'wallet-api.yml check'
@@ -477,6 +478,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     for (const name of [
       'command-ai.yml check',
       'command-ai.yml live',
+      'command-ai.yml score',
       'deploy-command-ai.yml deploy',
       'deploy-wallet-api.yml deploy',
       'wallet-api.yml check'
