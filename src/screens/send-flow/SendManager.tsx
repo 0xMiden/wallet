@@ -146,6 +146,10 @@ const MIDEN_NAME_RESOLVE_DEBOUNCE_MS = 400;
  */
 export const RECIPIENT_VALIDATION_DEBOUNCE_MS = 1000;
 
+function isRecipientPaste(event: ChangeEvent<HTMLTextAreaElement>) {
+  return 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste';
+}
+
 type MidenNameResolutionStatus = 'idle' | 'resolving' | 'resolved' | 'not-found' | 'error';
 
 /** The lookup state of a recipient input that is a Miden Name (for example `alice.miden`). */
@@ -1423,10 +1427,16 @@ export const SendManager: React.FC<SendManagerProps> = ({
 
   /** Validate the recipient now. A pending typing validation is dropped: this one is newer. */
   const applyRecipientValidation = useCallback(
-    (address: string) => {
+    (address: string, pasted = false) => {
       cancelPendingValidation();
       const result = recipientErrorKey(address);
-      if (result?.key === 'invalidMidenAccountId' && getValues('bridgeNetwork') !== undefined) {
+      const picked = getValues('bridgeNetwork');
+      const pastedInvalidEvm = pasted && result?.key === 'invalidEthereumAddress';
+      const pickedKind = pastedInvalidEvm ? offeredNetworks.find(network => network.id === picked)?.kind : undefined;
+      const incompatible =
+        (pasted && result?.key === 'invalidMidenAccountId') ||
+        (pastedInvalidEvm && (picked === 'miden' || (pickedKind !== undefined && pickedKind !== 'evm')));
+      if (picked !== undefined && incompatible) {
         setValue('bridgeNetwork', undefined);
         saveCommandDraft({ bridgeNetwork: undefined });
       }
@@ -1441,7 +1451,16 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }
       return result;
     },
-    [cancelPendingValidation, recipientErrorKey, getValues, setValue, saveCommandDraft, setError, clearErrors]
+    [
+      cancelPendingValidation,
+      recipientErrorKey,
+      getValues,
+      offeredNetworks,
+      setValue,
+      saveCommandDraft,
+      setError,
+      clearErrors
+    ]
   );
   // The timer callback reads the newest validation, with the lookup state of that moment.
   const applyRecipientValidationRef = useRef(applyRecipientValidation);
@@ -1537,24 +1556,35 @@ export const SendManager: React.FC<SendManagerProps> = ({
       cancelPendingValidation();
       clearErrors('recipientAddress');
       if (!address.trim()) return;
+      if (isRecipientPaste(event)) {
+        applyRecipientValidation(address, true);
+        return;
+      }
       validationTimerRef.current = setTimeout(() => {
         validationTimerRef.current = undefined;
         applyRecipientValidationRef.current(address);
       }, RECIPIENT_VALIDATION_DEBOUNCE_MS);
     },
-    [onAction, saveCommandDraft, cancelPendingValidation, clearErrors]
+    [onAction, saveCommandDraft, cancelPendingValidation, clearErrors, applyRecipientValidation]
   );
 
   const setRecipientAddress = useCallback(
-    (address: string) => {
+    (address: string, pasted = false) => {
       onAction({
         id: SendFlowActionId.SetFormValues,
         payload: { recipientAddress: address }
       });
-      applyRecipientValidation(address);
+      applyRecipientValidation(address, pasted);
       saveCommandDraft({ recipientAddress: address, bridgeRoute: 'epoch' });
     },
     [onAction, applyRecipientValidation, saveCommandDraft]
+  );
+
+  const onCommandRecipientChange = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => {
+      setRecipientAddress(event.target.value, isRecipientPaste(event));
+    },
+    [setRecipientAddress]
   );
 
   // Apply a scanned recipient address. Shared by the mobile native scanner and
@@ -1595,12 +1625,12 @@ export const SendManager: React.FC<SendManagerProps> = ({
     try {
       const { value, type } = await Clipboard.read();
       const text = type?.startsWith('text') ? value.trim() : '';
-      if (text) applyScannedAddress(text);
+      if (text) setRecipientAddress(text, true);
     } catch {
       // An empty clipboard or a refused system prompt leaves the field as it is; both are the
       // user's own doing, so neither needs a message.
     }
-  }, [applyScannedAddress]);
+  }, [setRecipientAddress]);
 
   const onScan = isMobile() ? runNativeScan : openScanDrawer;
 
@@ -1832,7 +1862,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       {command ? (
         <CommandSendComposer
           recipient={recipientProps}
-          onRecipientChange={setRecipientAddress}
+          onRecipientChange={onCommandRecipientChange}
           amount={amountProps}
           onReview={goToReview}
           routeBlocked={routeBlocked}
