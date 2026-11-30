@@ -1226,6 +1226,11 @@ describe('card selector', () => {
     expect(isLedgerProblem('query_performance', text)).toBe(expected);
   });
 
+  it('evaluates repeated conversational question prefixes without backtracking', () => {
+    expect(needsSelection('set_intent', `ok${'\t\thi'.repeat(30)}`)).toBe(false);
+    expect(needsSelection('set_intent', 'ok\t\thi, how do i withdraw')).toBe(true);
+  });
+
   it('keeps the selector prompt within the prompt budget', () => {
     // About 4 characters a token; the bar is 4,500 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);

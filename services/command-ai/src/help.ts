@@ -227,7 +227,7 @@ export const SELECT_SCHEMA = {
 
 // Question words, with optional conversational prefixes and contractions typed without an apostrophe ("whats", "dont").
 const QUESTION =
-  /\?|^(?:\W*(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]+)*\W*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
+  /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b/i;
 const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
