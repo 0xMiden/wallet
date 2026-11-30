@@ -529,7 +529,8 @@ async function annotatingRejection<T>(
   onReject?: (error: unknown) => void,
   invocation?: bigint
 ): Promise<T> {
-  if (invocation !== undefined && ++activeProposalInvocations > 1) lastOverlappingProposalInvocation = invocation;
+  if (invocation !== undefined && diagnostics.proposalStep === 'service_load' && ++activeProposalInvocations > 1)
+    lastOverlappingProposalInvocation = invocation;
   let observedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
   try {
     let running: Promise<T>;
@@ -575,7 +576,7 @@ async function annotatingRejection<T>(
     } catch {}
     throw error;
   } finally {
-    if (invocation !== undefined) activeProposalInvocations--;
+    if (invocation !== undefined && diagnostics.proposalStep === 'service_load') activeProposalInvocations--;
   }
 }
 
