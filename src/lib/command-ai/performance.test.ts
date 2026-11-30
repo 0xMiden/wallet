@@ -385,7 +385,11 @@ describe('loadPerformance', () => {
   });
 
   it('reports recorded values only for the complete samples it has', async () => {
-    const observation = (capturedAt: number, value: string, coverage: 'complete' | 'partial') => ({
+    const observation = (
+      capturedAt: number,
+      value: string,
+      coverage: PortfolioObservation['coverage']
+    ): PortfolioObservation => ({
       ...scope,
       currency: 'USD',
       bucket: capturedAt,
