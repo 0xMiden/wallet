@@ -658,12 +658,12 @@
         }
       },
       {
-        sum: 'Public send: anyone sees the token, amount and recipient address, as well as your account ID, the sender and that it happened.',
+        sum: 'Public send: anyone sees the token, amount and recipient account, as well as your account ID, the sender and that it happened.',
         rows: {
           'Anyone (public chain)': ANY.concat([
             ['Token', 1],
             ['Amount', 1],
-            ['Recipient address', 1]
+            ['Recipient account', 1]
           ]),
           Recipient: [
             ['Amount', 1],
