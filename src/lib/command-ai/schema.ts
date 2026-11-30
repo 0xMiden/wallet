@@ -40,7 +40,7 @@ export interface PatchIntentSlots {
 export type LedgerQueryType = 'balance' | 'tx_sum' | 'tx_list';
 export type LedgerDirection = 'in' | 'out' | 'all';
 export type LedgerTimeWindow = 'today' | 'last_7d' | 'this_month' | 'prev_month' | 'all_time';
-/** A query_ledger "performance" window: the ledger's own, and three a performance question names. */
+/** The ledger windows and three more a performance question names, offered to every query_ledger reply. */
 export type PerformanceWindow = LedgerTimeWindow | 'this_week' | 'last_30d' | 'this_year';
 export type CommandHelpTopic = keyof typeof helpFacts.topics;
 export const commandHelpTopicIds = Object.keys(helpFacts.topics) as CommandHelpTopic[];
@@ -56,7 +56,7 @@ export type AiCompilerOutput =
       asset: string | null;
       counterparty_ref: string | null;
       direction: LedgerDirection;
-      window: LedgerTimeWindow;
+      window: PerformanceWindow;
     }
   /** A query_ledger "performance" reply, answered on the device from balances, history and prices. */
   | { op: 'query_performance'; asset: string | null; window: PerformanceWindow }
@@ -422,7 +422,7 @@ export function parseAiCompilerOutput(raw: unknown): AiCompilerOutput | null {
         !isNullableString(candidate.asset) ||
         !isNullableString(candidate.counterparty_ref) ||
         !isOneOf(candidate.direction, DIRECTION_ENUM) ||
-        !isOneOf(candidate.window, WINDOW_ENUM)
+        !isOneOf(candidate.window, PERFORMANCE_WINDOW_ENUM)
       ) {
         return null;
       }

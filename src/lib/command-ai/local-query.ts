@@ -10,7 +10,7 @@ import { tokenQuote } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
 
 import { resolveAssetRef, resolveNicheTokenId, resolveRecipientRef, type RedactionMap } from './redactor';
-import type { AiCompilerOutput, LedgerTimeWindow } from './schema';
+import type { AiCompilerOutput, PerformanceWindow } from './schema';
 
 export type LocalQueryCompilerOutput = Extract<AiCompilerOutput, { op: 'query_ledger' }>;
 
@@ -45,7 +45,7 @@ export async function defaultReadAccountTransactions(accountId: string): Promise
   );
 }
 
-function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startMs: number; endMs: number } {
+function resolveWindowRangeMs(window: PerformanceWindow, nowMs: number): { startMs: number; endMs: number } {
   const now = new Date(nowMs);
   switch (window) {
     case 'today': {
@@ -54,6 +54,14 @@ function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startM
     }
     case 'last_7d':
       return { startMs: nowMs - 7 * 24 * 60 * 60_000, endMs: nowMs };
+    case 'this_week': {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)).getTime();
+      return { startMs: start, endMs: nowMs };
+    }
+    case 'last_30d':
+      return { startMs: nowMs - 30 * 24 * 60 * 60_000, endMs: nowMs };
+    case 'this_year':
+      return { startMs: new Date(now.getFullYear(), 0, 1).getTime(), endMs: nowMs };
     case 'this_month': {
       const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
       return { startMs: start, endMs: nowMs };

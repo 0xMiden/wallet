@@ -167,8 +167,7 @@ describe('command-ai local query engine', () => {
             asset: null,
             counterparty_ref: null,
             direction: 'out',
-            // A window this build's ledger type does not list yet.
-            window: window as never
+            window
           },
           { accountId: 'mtst1me', balances, tokenPrices: {}, map, nowMs, readAccountTransactions: async () => txs }
         )
