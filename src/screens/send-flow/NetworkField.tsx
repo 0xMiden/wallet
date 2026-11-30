@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { ReactComponent as ChevronDownIcon } from 'app/icons/v2/chevron-down-lucide.svg';
 import { NetworkLogo } from 'components/NetworkChip';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
+import { Pill } from 'components/ui/Pill';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import type { NearIntentsAddressKind } from 'lib/one-click/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, useIsInDrawer } from 'lib/ui/drawer';
@@ -24,6 +26,8 @@ export interface NetworkFieldProps {
   requireSelection?: boolean;
   onSelect: (network: BridgeNetworkId) => void;
   testIdPrefix: string;
+  /** `pill`: a compact chip under the address, as on the Send page. Defaults to the labelled row. */
+  appearance?: 'row' | 'pill';
 }
 
 export const NetworkField: React.FC<NetworkFieldProps> = ({
@@ -32,7 +36,8 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
   requireSelection = false,
   onSelect,
   testIdPrefix,
-  networks
+  networks,
+  appearance = 'row'
 }) => {
   const { t } = useTranslation();
   const nested = useIsInDrawer();
@@ -48,23 +53,57 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
   const destination = selected ?? single;
   const isMiden = chain === 'miden';
 
+  const title = isMiden ? t('miden') : (destination?.name ?? t('selectNetwork'));
+  const fieldTestId = choosable
+    ? `${testIdPrefix}-network-picker`
+    : `${testIdPrefix}-network-${isMiden ? 'miden' : destination?.id}`;
+  // Empty, the pill is an outline beside the filled action pills; once a network is chosen it fills
+  // with the token pill's grey (`input-bg`), a value rather than a prompt.
+  const pillTone = isMiden || destination ? 'neutral' : 'outline';
+  const logo = <NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} />;
+
   return (
     <div data-testid={`${testIdPrefix}-network-options`}>
-      <SectionHeader>{t('network')}</SectionHeader>
-      <ListGroup surface="outline">
-        <ListRow
-          title={isMiden ? t('miden') : (destination?.name ?? t('selectNetwork'))}
-          avatar={<NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
-          onClick={choosable ? () => setOpen(true) : undefined}
-          chevron={choosable}
-          accent="send"
-          data-testid={
-            choosable
-              ? `${testIdPrefix}-network-picker`
-              : `${testIdPrefix}-network-${isMiden ? 'miden' : destination?.id}`
-          }
-        />
-      </ListGroup>
+      {appearance === 'pill' ? (
+        choosable ? (
+          <Pill
+            size="lg"
+            tone={pillTone}
+            className={pillTone === 'neutral' ? 'bg-input-bg' : undefined}
+            icon={logo}
+            trailingIcon={<ChevronDownIcon className="stroke-muted" aria-hidden="true" />}
+            onClick={() => setOpen(true)}
+            aria-haspopup="dialog"
+            data-testid={fieldTestId}
+          >
+            {title}
+          </Pill>
+        ) : (
+          <Pill
+            size="lg"
+            tone={pillTone}
+            className={pillTone === 'neutral' ? 'bg-input-bg' : undefined}
+            icon={logo}
+            data-testid={fieldTestId}
+          >
+            {title}
+          </Pill>
+        )
+      ) : (
+        <>
+          <SectionHeader>{t('network')}</SectionHeader>
+          <ListGroup surface="outline">
+            <ListRow
+              title={title}
+              avatar={<NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
+              onClick={choosable ? () => setOpen(true) : undefined}
+              chevron={choosable}
+              accent="send"
+              data-testid={fieldTestId}
+            />
+          </ListGroup>
+        </>
+      )}
       <Drawer
         nested={nested}
         open={open && choosable}
@@ -76,7 +115,7 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
             <DrawerTitle>{t('selectNetwork')}</DrawerTitle>
           </DrawerHeader>
           <div className="min-h-0 overflow-y-auto">
-            <ListGroup className="mx-4 mb-6">
+            <ListGroup surface="plain" className="mx-4 mb-6">
               {options.map(option => (
                 <ListRow
                   variant="choice"

@@ -24,6 +24,7 @@ export type PillSize = 'xs' | 'sm' | 'md' | 'lg' | 'tag';
  * - `muted`: a quiet mark that says nothing good or bad (a flat 24h move, an Unverified tag),
  *   `fill` with `muted`.
  * - `plain` — no colors, for a caller that brings its own (e.g. a network's chip).
+ * - `outline` — no fill, a hairline border with `ink`: a setting beside filled action pills (Send's network).
  * - `inverse` - on a coloured surface: a darker well of that surface with its
  *   white ink, so it suits every card color and never brings a status hue of its own.
  *
@@ -39,6 +40,7 @@ export type PillTone =
   | 'inactive'
   | 'muted'
   | 'plain'
+  | 'outline'
   | 'page'
   | 'inverse';
 
@@ -118,6 +120,7 @@ const pillVariants = cva('relative inline-flex max-w-full items-center border', 
       inactive: 'border-transparent bg-fill-pressed text-ink',
       muted: 'border-transparent bg-fill text-muted',
       plain: 'border-transparent',
+      outline: 'border-hairline bg-transparent text-ink',
       // A pill sitting INSIDE a `fill` element — the Paste and Scan pills in a text field, a tag
       // over a card's artwork — so it takes the page's surface to stand off the one under it.
       page: 'border-transparent bg-page text-ink',
@@ -196,8 +199,13 @@ export const Pill: React.FC<PillProps> = ({
   // plain `clsx` leaves both classes in the string, and Tailwind v4's compiled order (alphabetical
   // by utility name) can then pick the tone default over the caller's class regardless of
   // argument order, e.g. `border-network-miden-border` losing to `border-transparent`.
+  const hasLabel = children !== null && children !== undefined && children !== false;
+  // An icon-only pill (named by its `aria-label`) is a circle with the icon centred: no label box,
+  // and none of the leading icon's pull towards the text.
+  const iconOnly = !!icon && !hasLabel;
   const classes = cn(
     pillVariants({ size, tone, shape }),
+    iconOnly && 'aspect-square justify-center px-0',
     onClick && !disabled && 'cursor-pointer',
     disabled && 'opacity-50',
     className
@@ -205,10 +213,12 @@ export const Pill: React.FC<PillProps> = ({
 
   const content = (
     <>
-      {icon && <span className={pillIconVariants({ size })}>{icon}</span>}
-      <span data-slot="pill-label" className="min-w-0 truncate">
-        {children}
-      </span>
+      {icon && <span className={cn(pillIconVariants({ size }), iconOnly && 'ml-0')}>{icon}</span>}
+      {hasLabel && (
+        <span data-slot="pill-label" className="min-w-0 truncate">
+          {children}
+        </span>
+      )}
       {trailingIcon && (
         <span data-slot="pill-trailing" className={pillTrailingIconVariants({ size })}>
           {trailingIcon}
