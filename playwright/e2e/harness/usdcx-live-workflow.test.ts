@@ -114,11 +114,17 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
     );
     expect(arc).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
     expect(executor).toContain(`usdcx-simulator-app-\${{ github.run_attempt }}`);
-    expect(executor).toContain('needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt');
-    for (const steps of [arc, executor]) {
-      expect(steps).toContain("steps.inject-web-sdk.outputs.patched == 'false'");
-      expect(steps).toContain("steps.inject-guardian.outputs.patched == 'false'");
-    }
+    const conditionOf = (steps: string, name: string) => {
+      const step = steps.split(/\n(?= {6}- )/).find(block => block.startsWith(`      - name: ${name}\n`));
+      const condition = /^ {8}if: (.*(?:\n {10}.*)*)$/m.exec(step ?? '')?.[1] ?? '';
+      return condition.replace(/^>-\s*/, '').replace(/\s+/g, ' ').trim();
+    };
+    const unpatched =
+      "steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'";
+    expect(conditionOf(arc, 'Archive simulator app')).toBe(`inputs.legs != 'arc' && ${unpatched}`);
+    expect(conditionOf(executor, 'Download simulator app')).toBe(
+      `needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt && ${unpatched}`
+    );
   });
 
   it('packs a temporary simulator bundle and restores those bytes', () => {
