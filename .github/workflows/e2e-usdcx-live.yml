@@ -80,7 +80,7 @@ jobs:
   mobile-usdcx-live:
     name: USDCx bridge-IN E2E (iOS, live testnets)
     outputs:
-      simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id }}
+      simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id && github.run_attempt }}
     # Every run but a dispatch that names one executor source chain; a push and the nightly have no inputs.
     if: ${{ !inputs.legs || inputs.legs == 'all' || inputs.legs == 'arc' }}
     # macos-26 matches build-mobile.yml (iOS 26 SDK symbols in dapp-browser's
@@ -296,13 +296,13 @@ jobs:
       # Linked dependency heads are resolved per job, so those jobs build their own app.
       - name: Archive simulator app
         id: archive-simulator-app
-        if: inputs.legs != 'arc' && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
+        if: inputs.legs != 'arc'
         continue-on-error: true
         run: bash scripts/ios-e2e-app-archive.sh pack
 
       - name: Upload simulator app
         id: upload-simulator-app
-        if: steps.archive-simulator-app.outcome == 'success'
+        if: steps.archive-simulator-app.outcome == 'success' && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
