@@ -5059,6 +5059,35 @@
     "message": "Takas Emri Oluşturuldu!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Takas emri oluşturuldu",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "yaklaşık $amount$ karşılığında",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Gerçekleşiyor",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Ödenen",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Alınacak (tahmini)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Genellikle yaklaşık 30 saniyede gerçekleşir.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "Para kazanıyorsunuz!",
     "englishSource": "You're Earning!"

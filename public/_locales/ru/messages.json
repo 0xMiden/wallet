@@ -5059,6 +5059,35 @@
     "message": "Заявка на своп создана!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Ордер на обмен создан",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "примерно за $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Исполняется",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Вы платите",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Вы получите (оценка)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Обычно исполняется примерно за 30 секунд.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "Вы зарабатываете!",
     "englishSource": "You're Earning!"

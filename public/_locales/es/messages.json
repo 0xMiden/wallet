@@ -5059,6 +5059,35 @@
     "message": "¡Orden de intercambio creada!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Orden de intercambio creada",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "por unos $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Ejecutándose",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Pagas",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Recibes (est.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Suele ejecutarse en unos 30 segundos.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "¡Estás generando rendimientos!",
     "englishSource": "You're Earning!"

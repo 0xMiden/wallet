@@ -19,8 +19,19 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('components/Button', () => ({
-  ButtonVariant: { Primary: 'primary', Secondary: 'secondary', Ghost: 'ghost' }
+  ...jest.requireActual('components/Button'),
+  Button: ({ title }: { title?: string }) => <button type="button">{title}</button>
 }));
+// The frame is the flow's; this suite reads what the receipt puts in it.
+jest.mock('components/flow/FlowLayout', () => ({
+  FlowLayout: ({ children, footer }: { children: React.ReactNode; footer: React.ReactNode }) => (
+    <div>
+      {children}
+      {footer}
+    </div>
+  )
+}));
+jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({ useHideNavbarWhileOpen: () => undefined }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
 jest.mock('lib/store', () => ({
   useWalletStore: (selector: (state: { assetsMetadata: unknown }) => unknown) => selector({ assetsMetadata: {} })
@@ -60,12 +71,20 @@ describe('SwapSuccess', () => {
   it('names the registry iETH "Test iETH" in the reserved-funds sentence when iETH is the offered side (#477)', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IETH.faucetId)} onDoneClick={jest.fn()} />);
 
-    expect(screen.getByText('swapOrderReservedNote:5 Test iETH')).toBeInTheDocument();
+    expect(screen.getByText(/swapOrderReservedNote:5 Test iETH/)).toBeInTheDocument();
   });
 
   it('leaves another offered token on its symbol', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
-    expect(screen.getByText('swapOrderReservedNote:5 IMIDEN')).toBeInTheDocument();
+    expect(screen.getByText(/swapOrderReservedNote:5 IMIDEN/)).toBeInTheDocument();
+  });
+
+  it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {
+    render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
+
+    expect(screen.getByText('swapOrderCreatedHeadline')).toBeInTheDocument();
+    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('swapStatusFilling');
+    expect(screen.getByText('swapReceivingEstimate')).toBeInTheDocument();
   });
 });

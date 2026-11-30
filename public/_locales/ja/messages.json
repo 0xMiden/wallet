@@ -5059,6 +5059,35 @@
     "message": "スワップ注文が作成されました！",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "スワップ注文を作成しました",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "約 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "約定中",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "支払い",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "受取（概算）",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "通常、約30秒で約定します。",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "収入が増えています！",
     "englishSource": "You're Earning!"

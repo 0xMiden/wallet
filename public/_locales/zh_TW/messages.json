@@ -5059,6 +5059,35 @@
     "message": "掉期訂單已建立！",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "兌換訂單已建立",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "約 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "成交中",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "支付",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "收到（預估）",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "通常約 30 秒內成交。",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "您正在賺錢！",
     "englishSource": "You're Earning!"

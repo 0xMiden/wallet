@@ -5059,6 +5059,35 @@
     "message": "Zlecenie swapowe zostało utworzone!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Zlecenie wymiany utworzone",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "za około $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "W realizacji",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Płacisz",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Otrzymasz (szac.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Zwykle realizuje się w około 30 sekund.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "Zarabiasz!",
     "englishSource": "You're Earning!"

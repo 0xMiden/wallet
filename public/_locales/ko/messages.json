@@ -5059,6 +5059,35 @@
     "message": "스왑 주문이 생성되었습니다!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "스왑 주문이 생성되었습니다",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "약 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "체결 중",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "지불",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "수령 (예상)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "보통 약 30초 안에 체결됩니다.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "수입이 늘고 있어요!",
     "englishSource": "You're Earning!"

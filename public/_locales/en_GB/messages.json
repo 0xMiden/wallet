@@ -5059,6 +5059,35 @@
     "message": "Swap Order Created!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Swap order created",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "for about $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Filling",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Paying",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Receiving (est.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "It usually fills in about 30 seconds.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "You're Earning!",
     "englishSource": "You're Earning!"

@@ -5059,6 +5059,35 @@
     "message": "Замовлення на обмін створено!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Ордер на обмін створено",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "приблизно за $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Виконується",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Ви платите",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Ви отримаєте (оцінка)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Зазвичай виконується приблизно за 30 секунд.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "Ви заробляєте!",
     "englishSource": "You're Earning!"

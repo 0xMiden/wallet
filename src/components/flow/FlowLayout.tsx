@@ -26,6 +26,8 @@ export interface FlowLayoutProps {
   footer: React.ReactNode;
   /** Keep an Earn status receipt's actions in the Command workbench's outer pinned footer. */
   commandFooter?: boolean;
+  /** No header row: a receipt whose own hero opens the page (the swap receipt). `title` still names it. */
+  hideHeader?: boolean;
 }
 
 /**
@@ -45,14 +47,15 @@ export const FlowLayout: React.FC<FlowLayoutProps> = ({
   tabRoot = false,
   children,
   footer,
-  commandFooter = false
+  commandFooter = false,
+  hideHeader = false
 }) => {
   const command = useFlowPresentation() === 'command';
   useRegisterCommandFlowBack(onBack);
   const pinnedFooter = useCommandWorkbenchSlots(command && commandFooter ? footer : null);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-app-bg">
-      {!command && !tabRoot && (
+      {!command && !tabRoot && !hideHeader && (
         // `PageHeader` carries no horizontal padding of its own — it takes the page's — and its
         // inset rule is a sibling of the row, so both sit in one wrapper at the page margin.
         <div className="shrink-0 px-4">

@@ -5060,6 +5060,35 @@
     "message": "Swap-Auftrag erstellt!",
     "englishSource": "Swap Order Created!"
   },
+  "swapOrderCreatedHeadline": {
+    "message": "Swap-Auftrag erstellt",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "für etwa $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Wird ausgeführt",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Zahlung",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Erhalt (geschätzt)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Er wird in der Regel innerhalb von etwa 30 Sekunden ausgeführt.",
+    "englishSource": "It usually fills in about 30 seconds."
+  },
   "youreEarning": {
     "message": "Du verdienst Geld!",
     "englishSource": "You're Earning!"
