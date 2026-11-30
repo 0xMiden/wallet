@@ -5,7 +5,7 @@ import { isAndroid, isExtension, isIOS } from 'lib/platform';
 import { getE2EUpdateInjection } from './guards';
 import { getNativeUpdateAvailabilityPlugin } from './native-plugin';
 
-export type ForceUpdatePlatform = 'android' | 'ios' | 'chrome';
+type ForceUpdatePlatform = 'android' | 'ios' | 'chrome';
 
 export interface ForceUpdateAction {
   platform: ForceUpdatePlatform;
@@ -24,7 +24,7 @@ const actionLabelKey = (platform: ForceUpdatePlatform): string => {
   }
 };
 
-export const isChromeForceUpdatePlatform = (): boolean => isExtension() && process.env.TARGET_BROWSER === 'chrome';
+const isChromeForceUpdatePlatform = (): boolean => isExtension() && process.env.TARGET_BROWSER === 'chrome';
 
 function resolveSyncForceUpdateAction(): { handled: boolean; action: ForceUpdateAction | null } {
   const injected = getE2EUpdateInjection();
@@ -76,21 +76,11 @@ function resolveSyncForceUpdateAction(): { handled: boolean; action: ForceUpdate
   return { handled: false, action: null };
 }
 
-export async function resolveForceUpdateAction(): Promise<ForceUpdateAction | null> {
-  const sync = resolveSyncForceUpdateAction();
-  if (sync.handled) return sync.action;
-
-  const { ChromeUpdateAdapter } = await import('./chrome');
-  const availability = await new ChromeUpdateAdapter().check();
-  if (availability.status !== 'available') return null;
-
-  return {
-    platform: 'chrome',
-    labelKey: actionLabelKey('chrome'),
-    run: availability.action
-  };
-}
-
+/**
+ * Resolves the forced-update CTA for the current platform and, when blocked on
+ * Chrome, requests an immediate Web Store check and subscribes to staged
+ * update availability until the user restarts.
+ */
 export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null {
   const sync = enabled ? resolveSyncForceUpdateAction() : { handled: true, action: null };
   const shouldResolveChrome = enabled && !sync.handled;
@@ -107,26 +97,33 @@ export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null
     let cancelled = false;
     let removeListeners: (() => void) | undefined;
 
-    const refresh = () => {
-      const runId = ++checkIdRef.current;
-      void resolveForceUpdateAction()
-        .then(next => {
-          if (!cancelled && checkIdRef.current === runId) {
-            setAsyncAction(next);
-          }
-        })
-        .catch(() => {
-          if (!cancelled && checkIdRef.current === runId) {
-            setAsyncAction(null);
-          }
-        });
-    };
-
     void (async () => {
       try {
-        const { subscribeChromeUpdateEvents } = await import('./chrome');
+        const { ChromeUpdateAdapter, requestChromeUpdateCheck, subscribeChromeUpdateEvents } = await import('./chrome');
         if (cancelled || checkIdRef.current !== checkId) return;
+
+        const refresh = () => {
+          const runId = ++checkIdRef.current;
+          void new ChromeUpdateAdapter()
+            .check()
+            .then(availability => {
+              if (!cancelled && checkIdRef.current === runId) {
+                setAsyncAction(
+                  availability.status === 'available'
+                    ? { platform: 'chrome', labelKey: actionLabelKey('chrome'), run: availability.action }
+                    : null
+                );
+              }
+            })
+            .catch(() => {
+              if (!cancelled && checkIdRef.current === runId) {
+                setAsyncAction(null);
+              }
+            });
+        };
+
         removeListeners = subscribeChromeUpdateEvents(refresh, { includeStorageChanges: true });
+        void requestChromeUpdateCheck();
         refresh();
       } catch {
         if (!cancelled && checkIdRef.current === checkId) {
@@ -143,14 +140,4 @@ export function useForceUpdateAction(enabled: boolean): ForceUpdateAction | null
   }, [shouldResolveChrome]);
 
   return sync.handled ? sync.action : asyncAction;
-}
-
-/**
- * Ask Chrome to check the Web Store immediately when a hard breakpoint blocks
- * a normal Web Store install so the update is ready by the time the user restarts.
- */
-export async function hintChromeForceUpdate(): Promise<void> {
-  if (!isChromeForceUpdatePlatform()) return;
-  const { requestChromeUpdateCheck } = await import('./chrome');
-  await requestChromeUpdateCheck();
 }

@@ -50,42 +50,44 @@ export async function clearBridgeStorageAndReload(
   wallet: MobileForceUpdateTarget,
   options: { clearBridgeStorage: boolean }
 ): Promise<void> {
-  await wallet.evalJs(`
-    window.__FORCE_UPDATE_BEFORE_RELOAD__ = true;
-    window.__FORCE_UPDATE_STORAGE_CLEARED__ = false;
-    var keys = ${JSON.stringify(BRIDGE_CONFIG_STORAGE_KEYS)};
-    var shouldClear = ${JSON.stringify(options.clearBridgeStorage)};
-    var prefs = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences;
-    if (shouldClear && prefs && typeof prefs.remove === 'function') {
-      Promise.all(
-        keys.map(function (key) {
-          return prefs.remove({ key: key }).catch(function () {
-            return null;
-          });
-        })
-      ).finally(function () {
+  if (options.clearBridgeStorage) {
+    await wallet.evalJs(`
+      window.__FORCE_UPDATE_STORAGE_CLEARED__ = false;
+      var keys = ${JSON.stringify(BRIDGE_CONFIG_STORAGE_KEYS)};
+      var prefs = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences;
+      if (prefs && typeof prefs.remove === 'function') {
+        Promise.all(
+          keys.map(function (key) {
+            return prefs.remove({ key: key }).catch(function () {
+              return null;
+            });
+          })
+        ).finally(function () {
+          window.__FORCE_UPDATE_STORAGE_CLEARED__ = true;
+        });
+      } else {
         window.__FORCE_UPDATE_STORAGE_CLEARED__ = true;
-      });
-    } else {
-      window.__FORCE_UPDATE_STORAGE_CLEARED__ = true;
+      }
+      return null;
+    `);
+
+    const clearDeadline = Date.now() + 15_000;
+    let cleared = false;
+    while (Date.now() < clearDeadline) {
+      cleared = await wallet
+        .evalJs<boolean>('return window.__FORCE_UPDATE_STORAGE_CLEARED__ === true;')
+        .catch(() => false);
+      if (cleared) break;
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 100));
     }
-    return null;
-  `);
-
-  const clearDeadline = Date.now() + 15_000;
-  let cleared = false;
-  while (Date.now() < clearDeadline) {
-    cleared = await wallet
-      .evalJs<boolean>('return window.__FORCE_UPDATE_STORAGE_CLEARED__ === true;')
-      .catch(() => false);
-    if (cleared) break;
-    await new Promise(resolveDelay => setTimeout(resolveDelay, 100));
-  }
-  if (!cleared) {
-    throw new Error('Timed out clearing cached remote-config keys from Capacitor Preferences');
+    if (!cleared) {
+      throw new Error('Timed out clearing cached remote-config keys from Capacitor Preferences');
+    }
   }
 
-  await wallet.evalJs('setTimeout(function () { location.reload(); }, 50); return null;');
+  await wallet.evalJs(
+    'window.__FORCE_UPDATE_BEFORE_RELOAD__ = true; setTimeout(function () { location.reload(); }, 50); return null;'
+  );
 
   const reloadDeadline = Date.now() + 30_000;
   while (Date.now() < reloadDeadline) {

@@ -5,11 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import {
-  hintChromeForceUpdate,
-  isChromeForceUpdatePlatform,
-  useForceUpdateAction
-} from 'lib/update/force-update-action';
+import { useForceUpdateAction } from 'lib/update/force-update-action';
 import {
   evaluateHardUpdateBreakpoint,
   getCurrentWalletVersion,
@@ -45,18 +41,11 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
   const requirement = hydrated ? liveRequirement : (settledGate ?? null);
   const blocked = requirement !== null;
   const resolvedAction = useForceUpdateAction(blocked);
-  const shouldHintChrome = blocked && isChromeForceUpdatePlatform();
 
   const { isLoading, isFailure, buttonLabel, runAction } = useUpdateActionState({
     active: blocked && resolvedAction !== null,
     actionLabelKey: resolvedAction?.labelKey
   });
-
-  useEffect(() => {
-    if (shouldHintChrome) {
-      void hintChromeForceUpdate();
-    }
-  }, [shouldHintChrome]);
 
   if (!hydrated && settledGate === undefined) return null;
   if (!requirement) return <>{children}</>;

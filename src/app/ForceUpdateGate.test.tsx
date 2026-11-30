@@ -16,9 +16,9 @@ const mockIsExtension = jest.fn(() => false);
 const mockOpenPlayStore = jest.fn().mockResolvedValue({ started: true });
 const mockOpenAppStore = jest.fn().mockResolvedValue(undefined);
 const mockReload = jest.fn();
+const mockRequestUpdateCheck = jest.fn().mockResolvedValue({ status: 'no_update' });
 const mockGetManifest = jest.fn(() => ({ version: '1.18.0' }));
 const mockGetSelf = jest.fn().mockResolvedValue({ installType: 'normal' });
-const mockHintChromeForceUpdate = jest.fn().mockResolvedValue(undefined);
 
 let chromeStorage: Record<string, unknown> = {};
 const chromeMessageListeners = new Set<(message: unknown) => void>();
@@ -80,6 +80,7 @@ jest.mock('webextension-polyfill', () => ({
   default: {
     runtime: {
       reload: (...args: unknown[]) => mockReload(...args),
+      requestUpdateCheck: (...args: unknown[]) => mockRequestUpdateCheck(...args),
       getManifest: () => mockGetManifest(),
       onUpdateAvailable: { addListener: jest.fn() },
       onMessage: {
@@ -129,14 +130,6 @@ jest.mock('lib/update/hard-breakpoint', () => ({
   ...jest.requireActual<typeof import('lib/update/hard-breakpoint')>('lib/update/hard-breakpoint'),
   getCurrentWalletVersion: () => mockGetCurrentWalletVersion()
 }));
-
-jest.mock('lib/update/force-update-action', () => {
-  const actual = jest.requireActual<typeof import('lib/update/force-update-action')>('lib/update/force-update-action');
-  return {
-    ...actual,
-    hintChromeForceUpdate: () => mockHintChromeForceUpdate()
-  };
-});
 
 const snapshot = (hardBreakpoints?: string[], hydrated = true): BridgeConfigSnapshot => ({
   network: 'mainnet',
@@ -222,7 +215,7 @@ describe('ForceUpdateGate', () => {
       </ForceUpdateGate>
     );
     expect(screen.getByTestId('wallet-shell')).toBeInTheDocument();
-    expect(mockHintChromeForceUpdate).not.toHaveBeenCalled();
+    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
   });
 
   it('blocks children without a dismiss control on Android when behind a hard breakpoint', () => {
@@ -243,7 +236,7 @@ describe('ForceUpdateGate', () => {
     expect(screen.getByText('forceUpdateBody:1.18.3:1.20.0')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'forceUpdateActionAndroid' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /dismiss/i })).not.toBeInTheDocument();
-    expect(mockHintChromeForceUpdate).not.toHaveBeenCalled();
+    expect(mockRequestUpdateCheck).not.toHaveBeenCalled();
   });
 
   it('hints Chrome, falls back to manual instructions until staged, and reveals reload CTA on update events', async () => {
@@ -258,7 +251,7 @@ describe('ForceUpdateGate', () => {
       </ForceUpdateGate>
     );
 
-    expect(mockHintChromeForceUpdate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockRequestUpdateCheck).toHaveBeenCalledTimes(1));
     expect(screen.getByText('forceUpdateBodyManual:1.18.0:1.19.0')).toBeInTheDocument();
     expect(screen.queryByTestId('force-update-action')).not.toBeInTheDocument();
 
