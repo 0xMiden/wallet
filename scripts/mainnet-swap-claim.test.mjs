@@ -21,6 +21,7 @@ import {
 } from '@miden-sdk/miden-sdk';
 import * as claims from '../node_modules/.cache/nightly-swap-claim.mjs';
 const { inspectMainnetSwapPayback } = claims;
+const FIXTURE_RPC_URL = 'https://rpc.invalid';
 
 function fixture(change = {}) {
   const actor = Address.fromBech32('mm1aqtc4ltp5usswqfx7s22ks3qg5g4kyr5').accountId();
@@ -102,7 +103,7 @@ test('waits without signing while the newly queued original PSWAP is not public 
     return [];
   };
   try {
-    assert.equal(await claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope), undefined);
+    assert.equal(await claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope), undefined);
     assert.equal(reads, 1);
   } finally {
     RpcClient.prototype.getNotesById = originalGet;
@@ -141,7 +142,7 @@ test('reports canonical order inclusion before a payback or claim exists', async
   };
   const onOriginalIncluded = () => observed.push('inclusion');
   try {
-    const rpcUrl = 'https://rpc.mainnet.miden.io';
+    const rpcUrl = FIXTURE_RPC_URL;
     assert.equal(await claims.readMainnetSwapPayback(rpcUrl, scope, onOriginalIncluded), undefined);
     assert.deepEqual(observed.splice(0), ['inclusion', 'payback check']);
 
@@ -172,7 +173,7 @@ test('never treats a nonempty malformed original response as pending', async () 
   RpcClient.prototype.getNotesById = async () => [{}];
   try {
     await assert.rejects(
-      () => claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope),
+      () => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope),
       /Missing exact original public PSWAP/
     );
   } finally {
@@ -188,7 +189,7 @@ test('propagates a public original lookup failure instead of declaring it pendin
   };
   try {
     await assert.rejects(
-      () => claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope),
+      () => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope),
       error => error === failure
     );
   } finally {
@@ -256,14 +257,14 @@ test('observes an exact canonical first partial fill without granting a full cla
   const observed = [];
   try {
     assert.equal(
-      await claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope, () => observed.push('included'), {
+      await claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope, () => observed.push('included'), {
         originalConsumed: () => observed.push('consumed'),
         partialFill: () => observed.push('partial')
       }),
       undefined
     );
     assert.deepEqual(observed, ['included', 'consumed', 'partial']);
-    await assert.rejects(() => claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope), /minimum/);
+    await assert.rejects(() => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope), /minimum/);
   } finally {
     RpcClient.prototype.getNotesById = originalGet;
     RpcClient.prototype.getBlockHeaderByNumber = originalHeader;
