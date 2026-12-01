@@ -733,6 +733,20 @@ describe('ImportRecoveryMethodScreen — guardian auto-detection', () => {
     expect(screen.getByText('guardianAccountNotFound')).toBeInTheDocument();
   });
 
+  it('retries the failed Guardian when discovery found a different one', () => {
+    const failedGuardianEndpoint = 'https://retry.example.com';
+    const previousAttempt = { failedGuardianEndpoint };
+    const { onSubmit } = renderScreen({
+      ...previousAttempt,
+      probe: detected(),
+      error: 'guardianAccountNotFound'
+    });
+
+    fireEvent.click(continueButton());
+
+    expect(onSubmit).toHaveBeenCalledWith({ walletType: WalletType.Guardian, guardianEndpoint: failedGuardianEndpoint });
+  });
+
   it('leaves the on-chain option untouched while a probe is running', () => {
     const { onSubmit } = renderScreen({ probe: { status: 'probing' } });
 

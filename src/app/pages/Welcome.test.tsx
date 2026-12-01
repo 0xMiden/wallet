@@ -2523,6 +2523,7 @@ describe('Welcome — confirmation / register', () => {
     await setHash('#confirmation');
     await dispatch({ id: 'confirmation' });
     expect(mockFlowProps.current.guardianLookupFailure).toBe('guardianAccountNotFound');
+    expect(mockFlowProps.current.failedGuardianEndpoint).toBe('https://g');
     expect(mockNavigate).toHaveBeenCalledWith('/#import-select-recovery-method');
     expect(mockFlowProps.current.isLoading).toBe(false);
   });
