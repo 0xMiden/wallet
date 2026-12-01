@@ -2385,13 +2385,49 @@
     "sf.partial": {
       "text": "Some history or incoming payments may not come back.",
       "src": ["wallet@6d0acae70:docs/tos/index.md", "wallet@6d0acae70:public/_locales/en/en.json"]
+    },
+    "r.fp.wait": {
+      "text": "Wrong tries add a wait; your wallet is not deleted.",
+      "src": ["wallet@91092a13a:docs/kb/index.html", "wallet@91092a13a:src/app/pages/Unlock.tsx"]
+    },
+    "r.ul.settings": {
+      "text": "Phones set Auto-lock (1, 5, 10 or 30 min) under General in Settings; Passkey unlock is under Security in Settings; the extension locks 10 min after closing.",
+      "src": ["wallet@91092a13a:docs/kb/index.html", "wallet@91092a13a:src/app/pages/Settings.tsx", "wallet@91092a13a:src/app/templates/GeneralSettings.tsx"]
+    },
+    "r.ul.androidface": {
+      "text": "Some Android face unlock is not accepted; use a fingerprint or passcode.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "pay.qrscan": {
+      "text": "On mobile, you can scan a recipient's QR code in Send.",
+      "src": ["wallet@91092a13a:src/screens/send-flow/SelectRecipient.tsx"]
+    },
+    "x.out.circle": {
+      "text": "Circle withdrawals require at least 5 USDCx and cannot be taken back once sent.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "x.rt.routes": {
+      "text": "Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood; Slow (about 30 min, Ethereum only) uses Ethereum gas; Circle bridges USDC and USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit); Bitcoin is not supported.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "x.sw.quote": {
+      "text": "Swap quotes depend on liquidity and are not guaranteed; once filled, switching back needs a new swap.",
+      "src": ["wallet@91092a13a:docs/tos/index.md"]
+    },
+    "m.addrview": {
+      "text": "Open Receive or copy from the top of Home to see your address and account ID.",
+      "src": ["wallet@91092a13a:public/_locales/en/en.json"]
+    },
+    "app.as.confirm": {
+      "text": "The Bread assistant uses AI and never sends, swaps or signs anything without your confirmation.",
+      "src": ["wallet@91092a13a:src/screens/command/CommandAiBar.tsx", "wallet@91092a13a:docs/kb/index.html"]
     }
   },
   "cards": [
     {
       "id": "guardian_what",
       "pick": "what is a Guardian; a person I pick?",
-      "use": "what a Guardian is; is it a person or friend I picked",
+      "use": "what a Guardian is; is it a person or friend I picked. Not: asking for a human or support person: support_contact",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2421,7 +2457,7 @@
     {
       "id": "guardian_see",
       "pick": "what can the Guardian company see?",
-      "use": "what the Guardian company sees: balance, payments, data",
+      "use": "what the Guardian company (or gateway) sees: balance, payments, data",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "checked",
@@ -2466,7 +2502,7 @@
     {
       "id": "guardian_switch",
       "pick": "how to change or switch my Guardian",
-      "use": "how to change or move to another Guardian. Not: removing it entirely",
+      "use": "how to change or move to another Guardian; whether switching Guardians costs a fee. Not: removing it or running my own",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -2526,7 +2562,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting or longer words",
+      "use": "what the 12 words are; having only 12 words (enough or safe); storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device. Not: lost or never got 12 words: lost_phrase",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2536,7 +2572,7 @@
       "limit": ["r.ph.others", "r.ph.notenough", "r.ph.noreplace", "r.rm.partial"],
       "required": ["r.ph.others", "r.ph.notenough", "r.ph.noreplace", "r.rm.partial"],
       "forbid": [],
-      "answer": "Your recovery phrase is 12 words that give access to your wallet. With them and an online Guardian with a current copy of your account, you can restore on a new device. Keep them written on paper, in order, private and away from your device. Never share your recovery phrase, private keys, password, passcode or wallet file with anyone, including support. Anyone who gets your words may be able to take your money. The 12 words alone do not bring back a private account's data. A lost recovery phrase cannot currently be replaced. A restore may not bring back every incoming payment or history entry."
+      "answer": "Your recovery phrase is 12 words that give access to your wallet. Having only the 12 words is not enough to restore a private account: you also need an online Guardian with a current copy of your account. Keep them written on paper, in order, private and away from your device, and never share them with anyone, including support. Anyone who gets your words may be able to take your money. The 12 words alone do not bring back a private account's data. A lost recovery phrase cannot currently be replaced. A restore may not bring back every incoming payment or history entry."
     },
     {
       "id": "keys_explained",
@@ -2556,7 +2592,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
-      "use": "lost my written words, a device still works. Not: insurance",
+      "use": "lost, missing, or never got my written phrase (saved note gone), while a device still works. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2607,7 +2643,7 @@
     {
       "id": "forgot_password",
       "pick": "forgot my password or passcode",
-      "use": "forgot or mistyped password, passcode or PIN; a wait after wrong tries; will my wallet be deleted. Not: changing it, how many tries",
+      "use": "forgot or mistyped password, passcode or PIN; a wait after wrong tries; will my wallet be deleted. Not: changing a known password, how many tries",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2615,6 +2651,7 @@
       "lead": ["r.fp.stop"],
       "facts": [
         "r.fp.noreset",
+        "r.fp.wait",
         "r.fp.flow",
         "r.fp.check",
         "r.fp.imported",
@@ -2626,7 +2663,7 @@
       "limit": [],
       "required": ["r.fp.stop", "r.fp.flow", "r.fp.check", "r.fp.nowords", "r.fp.imported", "r.rm.partial"],
       "forbid": ["\\bwallet file (is enough|will restore|always restores)\\b"],
-      "answer": "Do not sign out, reset or uninstall yet. Nobody, including support, can reset your Bread password or passcode. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your recovery phrase, private keys, password or passcode into this chat."
+      "answer": "Do not sign out, reset or uninstall yet. Wrong tries add a wait; the wallet is not deleted. Nobody can reset it. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your recovery phrase, private keys, password or passcode into this chat."
     },
     {
       "id": "reset_reinstall",
@@ -2718,13 +2755,15 @@
         "r.ul.passkey",
         "r.ul.phonelock",
         "r.ul.extlock",
+        "r.ul.settings",
+        "r.ul.androidface",
         "r.ul.forgot",
         "s.limits"
       ],
       "limit": ["r.ul.notbackup"],
       "required": ["r.ul.notbackup"],
       "forbid": [],
-      "answer": "The browser extension unlocks with a password; phones use a passcode, face or fingerprint. With face or fingerprint unlock, your phone's passcode may also work. On some computers the extension also offers passkey unlock, and your password still works. Phones lock after Bread has been in the background for a time you can set. The extension may stay unlocked while it is open, so lock your computer when you step away. If you forgot your password or passcode, do not sign out or reset yet; ask me about it. Unlocking is not a backup and cannot restore your account on another device."
+      "answer": "The extension unlocks with a password or Passkey (device biometrics or PIN, set under Security in Settings). Phones unlock with passcode, Face ID or fingerprint; if fingerprint or Face ID fails, use your passcode (Android face unlock may need fingerprint or passcode). Set phone Auto-lock (1, 5, 10 or 30 min) under General in Settings. The extension locks 10 min after closing and stays unlocked while open, so lock your computer when away. Forgot password or passcode? Ask here first. Unlocking is not a backup and cannot restore your account on another device."
     },
     {
       "id": "stay_safe",
@@ -2759,7 +2798,7 @@
     {
       "id": "phrase_exposed",
       "pick": "someone saw or has my recovery phrase",
-      "use": "someone saw or has my phrase; I typed it on a site; hacked and money gone",
+      "use": "someone saw or has my phrase; I typed it on a site; hacked, money gone, or demanding a refund after a hack",
       "topic": "Safety",
       "kind": "problem",
       "mode": "fixed",
@@ -2807,7 +2846,7 @@
     {
       "id": "unexpected_tokens",
       "pick": "surprise token, airdrop or odd offer",
-      "use": "a surprise token, airdrop or offer appeared; should I claim it. Not: getting free tokens",
+      "use": "a surprise token, airdrop or offer appeared in my wallet; should I claim it. Not: upcoming airdrops, free tokens, or listing a token",
       "topic": "Safety",
       "kind": "problem",
       "mode": "checked",
@@ -2830,17 +2869,17 @@
     {
       "id": "send_receive",
       "pick": "how to send or receive money, QR",
-      "use": "how to send, receive or get paid; my address or QR. Not: names like alice.miden, payment links, memos, contacts. Not: the assistant acting for me: assistant_sees",
+      "use": "how to send, receive or get paid; my address or QR. Not: sending to an exchange like Binance: send_addresses. Not: names like alice.miden, payment links, memos, saving or managing contacts. Not: the assistant acting for me: assistant_sees. Not: Bitcoin, BTC or unsupported chains: bridge_routes_limits",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["pay.send", "pay.receive", "pay.privdefault", "n.twosteps"],
+      "facts": ["pay.send", "pay.qrscan", "pay.receive", "pay.privdefault", "n.twosteps"],
       "limit": ["pay.samenet", "pay.testfunds"],
       "required": ["pay.samenet", "pay.testfunds"],
       "forbid": [],
-      "answer": "To send, use Send, enter the recipient's address and check the review screen before you confirm. To get paid, open Receive and share your address or QR code. A normal send starts as Private, which does not make you anonymous, and you can choose Public instead. Sending a note and accepting it are two separate transactions. For a Miden payment, both sides must use the same Miden network. Real money sent to a test network address cannot be recovered."
+      "answer": "To send, open Send, paste or (on mobile) scan the recipient's QR code, and check the review screen before confirming. To get paid, open Receive and share your address or QR code. A normal send starts as Private, which does not make you anonymous, and you can choose Public instead. Sending a note and accepting it are two separate transactions. For a Miden payment, both sides must use the same Miden network. Real money sent to a test network address cannot be recovered."
     },
     {
       "id": "send_addresses",
@@ -2866,16 +2905,16 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["n.what", "n.twosteps", "pay.claimwho", "pay.async"],
+      "facts": ["n.what", "n.twosteps", "pay.claimwho", "pay.async", "p.noteamount", "p.publicsend", "p.validators", "p.services"],
       "limit": ["n.accept"],
       "required": ["n.accept"],
       "forbid": [],
-      "answer": "On Miden, money moves in a note: a package that holds it, with rules for who can claim it. Sending a note and accepting it are two separate transactions. The recipient takes the money in by accepting the note. This lets sending and accepting happen at different times. Money sent to you is not added to your balance until it is accepted."
+      "answer": "On Miden, money moves in a note: a package with rules for who can claim it. Sending a note and accepting it are two separate transactions, so they happen at different times. A private note's amount stays off the public chain and only the recipient (plus validators, Guardian, prover or delivery) can read it. A public note shows its token, amount, sender and recipient account to anyone. Money sent to you is not added to your balance until it is accepted."
     },
     {
       "id": "accept_why",
       "pick": "why must I accept a payment",
-      "use": "why I must accept money sent to me; the extra step. Not: whether USDCx needs a tap: accept_auto",
+      "use": "why money is not in my balance yet even though Activity shows it; why I must accept incoming transfers. Not: whether USDCx needs a tap: accept_auto",
       "topic": "Accept",
       "kind": "explain",
       "mode": "write",
@@ -2905,7 +2944,7 @@
     {
       "id": "accept_stuck",
       "pick": "accept fails or will not go through",
-      "use": "accepting or claiming fails, Retry does nothing, stuck on Accepting",
+      "use": "accepting or claiming a note fails, cant claim note, Retry does nothing, stuck on Accepting",
       "topic": "Accept",
       "kind": "problem",
       "mode": "write",
@@ -2995,7 +3034,7 @@
     {
       "id": "cancel_take_back",
       "pick": "cancel, take back or expire a payment",
-      "use": "take back a payment already sent; money back from someone; its expiry or the \"Never\" option. Not: pressing cancel on a send in progress: send_stuck_failed",
+      "use": "take back a payment already sent; money back from someone; its expiry or what happens with the \"Never\" expiry option. Not: pressing cancel on a send in progress: send_stuck_failed",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3005,7 +3044,7 @@
       "limit": ["pay.nocancel", "pay.race"],
       "required": ["pay.nocancel", "pay.race"],
       "forbid": [],
-      "answer": "Check the payment in Activity first. Bread sets an expiry on a normal Miden send unless you choose \"Never\", and the expiry time is only an estimate. After expiry, you may be able to take back a payment that has not been accepted; it appears as a transfer for you to accept. If you chose \"Never\", only the recipient can take the payment. Taking it back costs a network fee. Bridges and swaps follow their own rules. You cannot call back a sent payment right away, and the Cancel button does not guarantee a stop. The recipient can still accept until your take-back goes through, even after expiry."
+      "answer": "Check the payment in Activity first. Once sent, you cannot cancel a payment immediately; you can only take back an unclaimed normal Miden send after its expiry (or never, if you chose \"Never\"), which creates a note for you to accept and costs a fee. Accepted payments and bridges or swaps cannot be cancelled here, though bridges and swaps follow their own rules. You cannot call back a sent payment right away, and the Cancel button does not guarantee a stop. The recipient can still accept until your take-back goes through, even after expiry."
     },
     {
       "id": "wrong_address",
@@ -3025,7 +3064,7 @@
     {
       "id": "fees_usdcx",
       "pick": "network fees: which token, cost, refunds",
-      "use": "network fees: which token, how much, why USDCx. Not: less arrived after a withdrawal: bridge_out. Not: discounts, who gets fees, recipient paying",
+      "use": "network fees: which token, how much, why USDCx. Not: discounts, who gets fees, recipient paying. Not: less arrived after a withdrawal: bridge_out",
       "topic": "Fees",
       "kind": "explain",
       "mode": "write",
@@ -3040,7 +3079,7 @@
     {
       "id": "no_usdcx",
       "pick": "no USDCx to pay fee: can't send/accept",
-      "use": "cannot send or accept: too little USDCx for the fee",
+      "use": "cannot send or accept: too little USDCx for the fee; faucet or free test USDCx (where is faucet)",
       "topic": "Fees",
       "kind": "problem",
       "mode": "write",
@@ -3090,7 +3129,7 @@
     {
       "id": "money_missing",
       "pick": "balance zero or low; money/token missing",
-      "use": "balance zero, low or showing only \"--\"; money or a token disappeared; where is my money. Not: hacked: phrase_exposed. Not: testnet coins: mainnet_testnet",
+      "use": "balance zero, low, \"--\" (dashes only), or missing after update; money or a token disappeared; where is my money. Not: hacked or drained (even asking for a refund): phrase_exposed. Not: testnet coins: mainnet_testnet. Not: money not in balance yet when Activity shows it: accept_why",
       "topic": "Wallet",
       "kind": "problem",
       "mode": "write",
@@ -3109,7 +3148,7 @@
       "limit": ["fee.missing.cantsee", "s.contact"],
       "required": ["fee.missing.keep", "fee.missing.cantsee", "s.contact"],
       "forbid": ["\\byour (money|funds) (is|are) safe\\b", "\\b(try|should) (reset|reinstall)"],
-      "answer": "If money seems to be missing, do not reset, reinstall or delete Bread, or clear its data. Money sent to you is not added to your balance until it is accepted. In Activity, a payment waiting for you has the label \"Accept Transfer\". Check that you are looking at the account and network where the money should be. Tokens you hid are left out of the home total and listed under \"Hidden assets\". If Bread shows \"Cannot reach the Miden node\", your balance may be out of date. I can't see your balance or tell why it looks wrong. For help, contact Bread support at support.miden.xyz."
+      "answer": "If money seems to be missing, do not reset, reinstall or delete Bread, or clear its data. Incoming payments wait under \"Accept Transfer\" in Activity until accepted. Check you are on the right account and network, and check \"Hidden assets\" for hidden tokens. If Bread shows \"Cannot reach the Miden node\", your balance may be out of date. If this began after an update, check for a newer version of Bread. I can't see your balance or tell why it looks wrong. For help, contact Bread support at support.miden.xyz."
     },
     {
       "id": "privacy_overview",
@@ -3144,7 +3183,7 @@
     {
       "id": "who_sees_payment",
       "pick": "private vs public send; what payee sees",
-      "use": "private vs public send; what others see of a payment. Not: recipient cannot find it: send_not_arrived. Not: police",
+      "use": "private vs public send; what others or the receiver see of a payment or my total balance. Not: recipient cannot find it: send_not_arrived. Not: police",
       "topic": "Privacy",
       "kind": "explain",
       "mode": "checked",
@@ -3157,12 +3196,13 @@
         "p.publicsend",
         "p.public",
         "p.validators",
-        "p.services"
+        "p.services",
+        "p.balance"
       ],
       "limit": [],
       "required": ["p.publicsend", "p.public", "p.validators", "p.services"],
       "forbid": [],
-      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details."
+      "answer": "A Bread send to a Miden address is private by default. A private note's amount stays off the public chain, and the recipient can read it. On either side, a public account's balance changes can reveal that amount. A public note shows its token, amount, sender and recipient account to anyone. Your account ID, a note's sender and the fact that a transaction happened are public. Today all three validators, computers that check transactions, receive each transaction's private details. The Guardian, the proving service (on by default) and private-note delivery can see some or all of a transaction's details. With a private account, the recipient does not see your total balance."
     },
     {
       "id": "validators",
@@ -3220,7 +3260,7 @@
     {
       "id": "bridge_what",
       "pick": "what is a bridge; moving across chains",
-      "use": "what bridging is; who holds money while it crosses. Not: insurance",
+      "use": "what bridging is; who holds money while it crosses. Not: insurance, or which company runs a bridge",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
@@ -3250,32 +3290,32 @@
     {
       "id": "bridge_out",
       "pick": "bridge out; less arrived; slow arrival",
-      "use": "withdraw or bridge out to another network; received less; a withdrawal or payout late; cancel a withdrawal. Not: a bank",
+      "use": "withdraw or bridge out to another network; received less; a withdrawal or payout late; cancel a Circle or bridge withdrawal. Not: \"Payout stuck\": swap_not_filled. Not: a bank. Not: moving testnet balance to Mainnet: mainnet_testnet",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.out.how", "x.out.time", "x.out.wait", "x.out.claim", "x.out.public"],
+      "facts": ["x.out.how", "x.out.time", "x.out.wait", "x.out.claim", "x.out.circle", "x.out.public"],
       "limit": ["x.out.less", "x.br.check", "x.out.noback"],
       "required": ["x.out.less", "x.br.check", "x.out.noback"],
       "forbid": [],
-      "answer": "To send money to another network, use a recipient address on that network. Arrival time varies by route and network, and delays can happen. If slow, check Activity; do not resend while unsure, or you could pay twice. Some Slow withdrawals show \"Claim Asset\" in Activity, which uses the receiving wallet and may cost a fee there. Anyone may see the destination address and amount. Less can arrive than you send, because of a route fee that may not be known exactly in advance. Check the network, address, fees and amount to receive before you approve. Once sent, you may not be able to get it back."
+      "answer": "Send to an address on that network. Timing varies; if slow, check Activity and do not resend while unsure, or you could pay twice. Slow withdrawals can show \"Claim Asset\" in Activity, using the receiving wallet and gas there. Circle withdrawals require 5+ USDCx and cannot be taken back once sent. Anyone may see the destination address and amount. Less can arrive than you send, because of a route fee that may not be known exactly in advance. Check the network, address, fees and amount to receive before you approve. Once sent, you may not be able to get it back."
     },
     {
       "id": "bridge_routes_limits",
       "pick": "which networks, coins, routes, limits",
-      "use": "which chains, coins and routes; Fast vs Slow; sending BTC to a Bitcoin address; minimum or maximum amounts. Not: exact fees",
+      "use": "which chains, coins and routes; Fast vs Slow; sending BTC to a Bitcoin address; bridge minimum or maximum amounts. Not: exact fees, or minimum Miden send amount",
       "topic": "Bridge",
       "kind": "explain",
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.rt.picker", "x.rt.diff", "x.rt.est"],
+      "facts": ["x.rt.picker", "x.rt.routes", "x.out.circle", "x.rt.diff", "x.rt.est"],
       "limit": ["x.rt.limit"],
       "required": ["x.rt.limit"],
       "forbid": [],
-      "answer": "The bridge and send screens show which routes, networks and coins you can use right now. Routes such as Fast and Slow differ in speed, in fees and in which coins they carry. Times shown are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
+      "answer": "The bridge and send screens show active routes, networks and coins. Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood. Slow (about 30 min, Ethereum only) adds only Ethereum gas and may show \"Claim Asset\" in Activity needing destination gas. Circle bridges USDC/USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit, 5 USDCx min withdrawal). Bitcoin is not supported. Times are estimates, not promises. A route can be unavailable, and minimum or maximum amounts can apply, so check the screen before you approve."
     },
     {
       "id": "connect_outside_wallet",
@@ -3331,16 +3371,16 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.sw.how", "x.sw.what", "x.sw.rate", "x.sw.slip", "x.sw.exact"],
+      "facts": ["x.sw.how", "x.sw.what", "x.sw.quote", "x.sw.rate", "x.sw.slip", "x.sw.exact"],
       "limit": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "required": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "forbid": [],
-      "answer": "To swap, pick both coins and an amount, then check the review screen. A swap trades one coin on Miden for another through an outside trading service, not Bread. Its fee is in the rate, and a Miden network fee in USDCx is extra. Slippage is how much worse than the current rate you accept: with less, the order may not fill; with more, you can get a worse price. If you set the exact amount to receive, slippage changes what you pay. An order can fill fully, partly or not at all. The swap order is public on Miden. Bridges and swaps disclose details to the services and networks involved."
+      "answer": "Pick both coins and an amount in Swap, then check the review quote. An outside service executes swaps, not Bread; quotes depend on liquidity and aren't guaranteed. Its fee is in the rate, plus a Miden USDCx fee. Slippage caps how much worse a rate you accept: lower may not fill, higher costs more. With exact receive, slippage changes what you pay. Once filled, switching back needs a new swap. An order can fill fully, partly or not at all. The swap order is public on Miden. Bridges and swaps disclose details to the services and networks involved."
     },
     {
       "id": "swap_not_filled",
       "pick": "swap not filling, returning or cancel",
-      "use": "a swap not filling or stuck returning; a swap's \"Payout stuck\"; cancel a swap",
+      "use": "a swap not filling or stuck returning; status \"Payout stuck\"; cancel a swap",
       "topic": "Pending",
       "kind": "problem",
       "mode": "write",
@@ -3425,11 +3465,11 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["m.account", "m.accountid", "m.address", "m.addrforms", "m.prefix", "m.typo", "n.what"],
+      "facts": ["m.account", "m.accountid", "m.address", "m.addrview", "m.addrforms", "m.prefix", "m.typo", "n.what"],
       "limit": ["p.public", "m.addrnet"],
       "required": ["p.public", "m.addrnet"],
       "forbid": [],
-      "answer": "A Miden account is a small program that holds assets and has rules, such as who must approve a payment. An account ID is the unique code that identifies your account. A Miden address points to your account, so people can send to you. A Mainnet address starts with mm1 and a Testnet address starts with mtst1. An address has a built-in check that helps catch typing mistakes, but it cannot show that it belongs to the right person. Your account ID, a note's sender and the fact that a transaction happened are public. Check that an address is for the network you are using before you send."
+      "answer": "A Miden account holds assets and has rules, like who must approve payments. Your account ID uniquely identifies it, and your address (mm1... Mainnet, mtst1... Testnet) points to it. Open Receive or copy from the top of Home to see your address and account ID. An address has a built-in checksum for typos, but cannot prove who owns it. Your account ID, a note's sender and the fact that a transaction happened are public. Check that an address is for the network you are using before you send."
     },
     {
       "id": "public_private_accounts",
@@ -3470,11 +3510,11 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["m.mainnet", "m.testnet", "m.testreset", "m.code"],
+      "facts": ["m.mainnet", "m.testnet", "m.addrview", "m.testreset", "m.code"],
       "limit": ["m.partner", "m.testlost", "m.switch"],
       "required": ["m.partner", "m.testlost", "m.switch"],
       "forbid": [],
-      "answer": "Mainnet is the live network, where assets are real. Testnet is for practice with test tokens that have no money value. A test network can be reset, which clears balances and history. Test balances never carry over to Mainnet. Bread may ask for a Mainnet access code for a new wallet, so follow what the app shows. Mainnet is currently an early, closed partner network run by a single network operator. Anything sent from a real network to a test address is lost. Switching a test wallet to Mainnet clears this wallet, its balances and history from the device, so save your recovery details first."
+      "answer": "Mainnet is the live network with real assets. Testnet uses practice tokens with no value, can reset and clear balances, and never carries balances to Mainnet. Check Receive for your address: Mainnet starts with mm1, Testnet with mtst1. Mainnet may need an invite code. Mainnet is currently an early, closed partner network run by a single network operator. Anything sent from a real network to a test address is lost. Switching a test wallet to Mainnet clears this wallet, its balances and history from the device, so save your recovery details first."
     },
     {
       "id": "bread_overview",
@@ -3494,22 +3534,22 @@
     {
       "id": "assistant_sees",
       "pick": "what the assistant receives or sees",
-      "use": "what this assistant receives; can it see my account; can it send or act for me without asking. Not: how private my chat is or if it is stored: assistant_privacy",
+      "use": "are you AI; who reads what I type; what this assistant receives; can this helper see or look into my account or balance; can it send or act for me without asking. Not: chat privacy, storage or hiding addresses: assistant_privacy",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
       "urgent": false,
       "lead": [],
-      "facts": ["app.as.does", "app.as.nostatus", "app.as.local", "app.as.sends", "app.as.context", "app.as.removes"],
+      "facts": ["app.as.does", "app.as.confirm", "app.as.nostatus", "app.as.local", "app.as.sends", "app.as.context", "app.as.removes"],
       "limit": ["app.as.miss", "s.nochat"],
       "required": ["app.as.miss", "s.nochat"],
       "forbid": [],
-      "answer": "The Bread assistant answers questions and prepares actions, like a send, for you to review. In help answers, the assistant cannot see your account or check a payment. Balance and history answers are worked out on your device. Your messages go to Bread's AI service and the AI provider behind it. Some context can go too, like the last help topic or an unfinished action. Bread first tries to hide addresses, contact names, amounts and some token names. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
+      "answer": "The Bread assistant uses AI to answer questions and prepare actions for your review, and never sends, swaps or signs anything without your confirmation. In help mode, it cannot see your account or payments; balance and history math stays on your device. What you type (with limited context) goes to Bread's AI service and the AI provider behind it. Bread first tries to hide addresses, contacts, amounts and some tokens. This can miss details, so leave out anything private. Never type your recovery phrase, private keys, password or passcode into this chat."
     },
     {
       "id": "assistant_what",
       "pick": "what the assistant is and can do",
-      "use": "what this assistant or chat is, its role, how it works, what I can do here, what it can do or help with: actions it prepares, such as a send, swap or several steps at once, and questions it answers. Not: what Bread the wallet does: bread_overview. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, are you a bot, how this works, what I can do here, preparing actions (send, swap, bridge, multiple steps at once) vs only answering questions. Not: Bread wallet: bread_overview. Not: phone, languages, limits: assistant_limits. Not: what it sees: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3524,7 +3564,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or be trusted, whether it knows everything, where it works (phone, Chrome), which languages it answers in, offline, reaching a person. Not: what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, being wrong or trusted, knowing all crypto, phone vs Chrome, other languages (English only), offline, reaching a person. Not: teaching new commands or remembering past chats. Not: actions it prepares: assistant_what. Not: acting alone or seeing my account: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3547,7 +3587,7 @@
     {
       "id": "assistant_privacy",
       "pick": "how private my assistant chat is",
-      "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: what it receives, can see or does alone: assistant_sees",
+      "use": "how private talking to this assistant is; is my chat private; are my messages stored or kept; what is hidden before sending. Not: whether chats train the AI model. Not: what it receives, can see or does alone: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3577,7 +3617,7 @@
     {
       "id": "platforms",
       "pick": "which phones, browsers or computers work",
-      "use": "which phones, browsers or computers Bread runs on. Not: ways to open the app: unlock_lock. Not: hardware wallets",
+      "use": "which phones, browsers or computers Bread runs on. Not: where the assistant works (phone vs Chrome): assistant_limits. Not: ways to open the app: unlock_lock. Not: hardware wallets",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3592,7 +3632,7 @@
     {
       "id": "invite_code",
       "pick": "invite or access code; code not working",
-      "use": "access or invite code: where to find it, entering it, not working. Not: waitlist",
+      "use": "access or invite code: where to find it, entering it, empty or blank code in email, not working. Not: waitlist",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",
@@ -3607,7 +3647,7 @@
     {
       "id": "support_contact",
       "pick": "reach a person; what can support do",
-      "use": "reach support or a person; what to include; what support can do. Not: opening hours",
+      "use": "reach support, a human or a person (even when frustrated with the bot); what to include; what support can do. Not: opening hours",
       "topic": "Wallet",
       "kind": "explain",
       "mode": "write",

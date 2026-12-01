@@ -11,6 +11,7 @@ import path from 'path';
 import { installMockEpochCatalogue } from '../e2e/helpers/mock-epoch-catalogue';
 
 type Fixtures = {
+  extensionHeadless: boolean;
   extensionPath: string;
   extensionId: string;
   extensionContext: import('@playwright/test').BrowserContext;
@@ -38,6 +39,7 @@ function ensureExtensionBuilt(extensionPath: string) {
 }
 
 export const test = base.extend<Fixtures>({
+  extensionHeadless: [false, { option: true }],
   extensionPath: async ({}, use) => {
     const extensionPath = process.env.EXTENSION_DIST ?? DEFAULT_EXTENSION_PATH;
     ensureExtensionBuilt(extensionPath);
@@ -45,11 +47,12 @@ export const test = base.extend<Fixtures>({
   },
 
   extensionContext: [
-    async ({ extensionPath }, use) => {
+    async ({ extensionHeadless, extensionPath }, use) => {
       const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'miden-wallet-pw-'));
 
       const context = await chromium.launchPersistentContext(userDataDir, {
-        headless: false, // extensions only run in headed Chromium
+        channel: extensionHeadless ? 'chromium' : undefined,
+        headless: extensionHeadless,
         args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
         // Remove --disable-extensions from default args so our extension can load
         ignoreDefaultArgs: ['--disable-extensions']

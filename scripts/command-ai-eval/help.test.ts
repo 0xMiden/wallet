@@ -15,6 +15,7 @@ import {
   isPlaceholderOnly,
   isTypedReply,
   matchTopicButton,
+  pureCardExclusions,
   selectCard,
   selectCards,
   takeBackCards,
@@ -239,6 +240,20 @@ describe('answer check helpers', () => {
     expect(cardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))).toBe(
       'Not: another detail: other_card'
     );
+  });
+
+  it('drops ": card_id" routing redirects from pureCardExclusions', () => {
+    expect(pureCardExclusions(card('a', 'write', false, 'topic summary'))).toBeUndefined();
+    expect(
+      pureCardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))
+    ).toBeUndefined();
+    expect(
+      pureCardExclusions(card('c', 'write', false, 'topic summary. Not: pure gap. Not: other topic: other_card'))
+    ).toBe('Not: pure gap.');
+    expect(pureCardExclusions(card('d', 'write', false, 'topic summary. Not: insurance'))).toBe('Not: insurance');
+    expect(
+      pureCardExclusions(card('e', 'write', false, 'topic summary. Not: other topic: other_card. Not: police'))
+    ).toBe('Not: police');
   });
 
   it('requires a verbatim quote of at least 12 characters when answers is true', () => {

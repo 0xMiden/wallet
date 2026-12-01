@@ -8124,6 +8124,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "需更新",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "此錢包版本（$currentVersion$）已不再受支援。請更新至 $requiredVersion$ 或更新版本，以繼續使用您的錢包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "此錢包版本（$currentVersion$）已不再受支援。請安裝 $requiredVersion$ 或更新版本以繼續使用您的錢包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "開啟 Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "支出限額",
     "englishSource": "Spending limits"

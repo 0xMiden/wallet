@@ -66,7 +66,7 @@ describe('Drawer', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('keeps a body-portaled Command picker dark without restyling Compact', () => {
+  it('inherits the root theme for a body-portaled Command dialog and keeps Compact as a sheet', () => {
     const picker = (value: 'command' | 'compact') => (
       <FlowPresentationProvider value={value}>
         <div data-testid="picker-host">
@@ -81,9 +81,13 @@ describe('Drawer', () => {
     const { rerender } = render(picker('compact'));
     const dialog = screen.getByRole('dialog', { name: 'Pick a token' });
     expect(screen.getByTestId('picker-host')).not.toContainElement(dialog);
-    expect(dialog).not.toHaveClass('dark');
+    expect(dialog).not.toHaveAttribute('data-command-dialog');
+
     rerender(picker('command'));
-    expect(screen.getByRole('dialog', { name: 'Pick a token' })).toHaveClass('dark');
+    const commandDialog = screen.getByRole('dialog', { name: 'Pick a token' });
+    expect(screen.getByTestId('picker-host')).not.toContainElement(commandDialog);
+    expect(commandDialog).toHaveAttribute('data-command-dialog');
+    expect(commandDialog).not.toHaveClass('dark');
   });
 
   describe('in Command', () => {
@@ -157,6 +161,7 @@ describe('Drawer', () => {
           expect(menu.style.left).toBe('120px');
         });
         expect(menu).toHaveAttribute('data-command-popover');
+        expect(menu).not.toHaveClass('dark');
         expect(menu).toHaveAttribute('data-testid', 'net-panel');
         expect(menu).toHaveTextContent('Ethereum');
         expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();

@@ -20,7 +20,9 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount } from 'lib/shared/types';
 import {
   annotateCrash,
+  currentProposalServiceLoadObserver,
   withProposalStep,
+  type ProposalServiceLoadPhase,
   type ProposalStep,
   type SecurityChangeAction
 } from 'lib/telemetry/crash-diagnostics';
@@ -420,8 +422,10 @@ export class MultisigService {
     signWordFn: SignWordFunction,
     guardianEndpoint: string,
     lockOptions?: WasmClientLockOptions,
-    onHeld?: (ms: number) => void
+    onHeld?: (ms: number) => void,
+    observeServiceLoad = currentProposalServiceLoadObserver()
   ): Promise<MultisigService> {
+    let failedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
     try {
       const signer = new WalletSigner(publicKey, signerCommitment, signWordFn);
 
@@ -438,7 +442,15 @@ export class MultisigService {
       // lib's rawClientCache WeakMap (keyed by this client instance) hit across
       // every init, so at most ONE shared raw worker is created total.
       const loadUnderHold = async (hold: WasmLockHold) => {
-        const webClient = (await getMidenClient()).client;
+        const acquiringClient = getMidenClient();
+        let midenClient: Awaited<ReturnType<typeof getMidenClient>>;
+        try {
+          midenClient = await acquiringClient;
+        } catch (error) {
+          failedLoad = { error, phase: 'client_acquire' };
+          throw error;
+        }
+        const webClient = midenClient.client;
         // The build above is an await, and on the #777 path it is the long one: this
         // initializer is reachable from the unattended guardian sync loop, whose whole
         // problem is a client that parks on a node that never answers. If the hold was
@@ -451,19 +463,36 @@ export class MultisigService {
           guardianEndpoint,
           midenRpcEndpoint: getEffectiveRpcUrl()
         });
-        return { multisig: await multisigClient.load(account.id().toString(), signer), client: multisigClient };
+        const loading = multisigClient.load(account.id().toString(), signer);
+        try {
+          return { multisig: await loading, client: multisigClient };
+        } catch (error) {
+          failedLoad = { error, phase: 'sdk_load' };
+          throw error;
+        }
       };
       const { multisig, client } = await withWasmClientLock(async hold => {
         const heldFrom = monotonicNowMs();
         try {
           return await loadUnderHold(hold);
         } finally {
-          onHeld?.(monotonicNowMs() - heldFrom);
+          try {
+            onHeld?.(monotonicNowMs() - heldFrom);
+          } catch (error) {
+            failedLoad = undefined;
+            throw error;
+          }
         }
       }, lockOptions);
 
       return new MultisigService(multisig, client, guardianEndpoint, signer);
     } catch (error) {
+      try {
+        if (failedLoad !== undefined && Object.is(failedLoad.error, error))
+          observeServiceLoad?.(error, failedLoad.phase);
+      } catch {
+        // The observer is diagnostic only.
+      }
       console.log('Error initializing MultisigService:', error);
       throw error;
     }
@@ -490,6 +519,7 @@ export class MultisigService {
     signWordFn: SignWordFunction,
     lockOptions?: WasmClientLockOptions
   ): Promise<MultisigService> {
+    const observeServiceLoad = currentProposalServiceLoadObserver();
     if (!walletAccount.coldPublicKey) {
       throw new Error(`Guardian account ${walletAccount.publicKey} is missing coldPublicKey - re-create the wallet`);
     }
@@ -548,7 +578,9 @@ export class MultisigService {
         coldCommitment,
         signWordFn,
         guardianEndpoint,
-        lockOptions
+        lockOptions,
+        undefined,
+        observeServiceLoad
       )
     );
     service.authFacts = authFacts;
