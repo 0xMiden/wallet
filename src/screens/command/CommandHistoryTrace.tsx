@@ -112,9 +112,18 @@ export function CommandHistoryTrace({ points, reveal = false }: { points: Histor
             <stop offset="78%" stopColor="var(--accent-primary)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id={strokeId} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#ffb86c" />
-            <stop offset="52%" stopColor="var(--accent-primary)" />
-            <stop offset="100%" stopColor="#ff6b35" />
+            <stop
+              offset="0%"
+              className="[stop-color:var(--ds-accent-tint-ink)] dark:[stop-color:#ffb86c] dark:in-[[data-network=testnet]]:[stop-color:var(--ds-accent-tint-ink)]"
+            />
+            <stop
+              offset="52%"
+              className="[stop-color:color-mix(in_srgb,var(--ds-accent-tint-ink),var(--accent-primary)_30%)] dark:[stop-color:var(--accent-primary)]"
+            />
+            <stop
+              offset="100%"
+              className="[stop-color:var(--ds-accent-tint-ink)] dark:[stop-color:#ff6b35] dark:in-[[data-network=testnet]]:[stop-color:var(--accent-primary-hover)]"
+            />
           </linearGradient>
           {sweep && (path || gapPath) && (
             <clipPath id={sweepId}>
@@ -150,8 +159,7 @@ export function CommandHistoryTrace({ points, reveal = false }: { points: Histor
             <path
               data-command-chart-gap-line=""
               d={gapPath}
-              stroke="var(--accent-primary)"
-              strokeOpacity="0.45"
+              className="stroke-accent-tint-ink dark:stroke-accent-primary dark:[stroke-opacity:0.45]"
               strokeWidth="1.75"
               strokeDasharray="4 4"
               strokeLinecap="round"
@@ -195,12 +203,11 @@ export function CommandHistoryTrace({ points, reveal = false }: { points: Histor
                     key={`spark-${index}`}
                     d={seg.line}
                     pathLength={100}
-                    stroke="#fff3df"
                     strokeWidth="2.5"
                     strokeDasharray="12 88"
                     strokeLinecap="round"
                     opacity="0.85"
-                    className="command-chart-energy-spark"
+                    className="command-chart-energy-spark stroke-ink dark:stroke-[#fff3df] dark:in-[[data-network=testnet]]:stroke-accent-tint-ink"
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
@@ -211,7 +218,7 @@ export function CommandHistoryTrace({ points, reveal = false }: { points: Histor
       {lastPoint && !reducedMotion && (
         <span
           aria-hidden="true"
-          className="command-chart-beacon pointer-events-none absolute size-3 rounded-full border border-accent-primary/80"
+          className="command-chart-beacon pointer-events-none absolute size-3 rounded-full border border-accent-tint-ink dark:border-accent-primary/80"
           style={{ left: `${lastPoint.x}%`, top: `${lastPoint.y}%` }}
         />
       )}
@@ -222,7 +229,7 @@ export function CommandHistoryTrace({ points, reveal = false }: { points: Histor
             aria-hidden="true"
             data-command-chart-point=""
             data-x={point.x}
-            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent-primary ring-2 ring-page"
+            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent-tint-ink ring-2 ring-page dark:bg-accent-primary"
             style={{ left: `${point.x}%`, top: `${point.y}%` }}
           />
         ))}

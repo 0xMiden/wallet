@@ -5,6 +5,8 @@ import sharp from 'sharp';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
 import { expect, test } from '../fixtures/extension';
 
+test.use({ extensionHeadless: true });
+
 async function openPopup(context: BrowserContext, extensionId: string): Promise<Page> {
   const page = await context.newPage();
   await page.setViewportSize({ width: 360, height: 600 });
@@ -573,7 +575,8 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await launcher.click();
   const command = await opened;
   await command.waitForURL(/\/fullpage\.html#\//);
-  await expect(command.getByTestId('command-shell')).toBeVisible({ timeout: 30_000 });
+  const shell = command.getByTestId('command-shell');
+  await expect(shell).toBeVisible({ timeout: 30_000 });
   await expect(command.getByTestId('command-workbench')).toHaveCount(0);
   const allocation = command.getByRole('region', { name: 'Allocation' });
   await expect(allocation.getByText('Your wallet is empty.')).toBeVisible();
@@ -717,7 +720,9 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   const tokenMenu = command.getByTestId('command-bridge-source-token-menu');
   // Dark at 1440 comes last: the sidebar below shares this theme setting.
   for (const theme of ['light', 'dark'] as const) {
-    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+    const background = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(25, 25, 25)';
+    const foreground = theme === 'light' ? 'rgb(63, 63, 63)' : 'rgb(255, 255, 255)';
+    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme === 'light' ? 'dark' : 'light' });
     await command.evaluate(value => localStorage.setItem('theme_setting', value), theme);
     for (const viewport of [
       { width: 390, height: 844 },
@@ -727,6 +732,10 @@ test('compact launcher opens the real Command workspace and preserves a minimize
       await command.setViewportSize(viewport);
       await command.reload({ waitUntil: 'domcontentloaded' });
       await expect(command.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
+      await expect(shell).toHaveCSS('background-color', background);
+      await expect(shell).toHaveCSS('color', foreground);
+      await expect(workbench).toHaveCSS('background-color', background);
+      await expect(workbench).toHaveCSS('color', foreground);
       // A button only once the route catalog offers more than one token.
       await expect(sourceToken).toHaveAttribute('aria-haspopup', 'dialog');
       const connect = await connectButton.boundingBox();
@@ -772,9 +781,16 @@ test('compact launcher opens the real Command workspace and preserves a minimize
       await expect(command.getByRole('dialog', { name: 'Select a token' })).toBeVisible();
       await expect(command.getByTestId('command-bridge-source-token-search')).toBeFocused();
       await command.keyboard.press('ArrowDown');
-      await expect(tokenMenu.getByRole('radio').first()).toBeFocused();
+      const focusedToken = tokenMenu.getByRole('radio').first();
+      await expect(focusedToken).toBeFocused();
+      await expect(focusedToken).toHaveCSS(
+        'box-shadow',
+        theme === 'light' ? /rgb[(]30, 77, 183[)]/ : /rgb[(]76, 134, 240[)]/
+      );
       await expect(tokenMenu).toHaveCSS('opacity', '1');
       await expect(tokenMenu).toHaveCSS('transform', 'none');
+      await expect(tokenMenu).toHaveCSS('background-color', background);
+      await expect(tokenMenu).toHaveCSS('color', foreground);
       await expect(tokenMenu).toBeInViewport({ ratio: 1 });
       await captureCommand(command, info, `command-bridge-menu-${variant}`);
       await command.keyboard.press('Escape');
@@ -782,6 +798,29 @@ test('compact launcher opens the real Command workspace and preserves a minimize
       await expect(bridge).toBeVisible();
       await expect(sourceToken).toBeFocused();
     }
+
+    await workbench.getByRole('button', { name: 'Minimize' }).click();
+    await expect(workbench).toHaveCount(0);
+    await week.click();
+    await expect(line).toHaveAttribute('d', /^M [^MZ]+ [CL] [^MZ]+$/);
+    await captureCommand(command, info, `command-dashboard-chart-${theme}-1440x1000`);
+
+    await command.keyboard.press('Control+k');
+    await expect(search).toBeFocused();
+    await search.press('ArrowDown');
+    await expect(activeAction).toBeInViewport({ ratio: 1 });
+    await expect(activeAction.locator('span').first()).toHaveCSS(
+      'border-color',
+      theme === 'light' ? 'rgb(30, 77, 183)' : 'rgba(255, 255, 255, 0.09)'
+    );
+    await expect(palette).toHaveCSS('background-color', background);
+    await expect(palette).toHaveCSS('color', foreground);
+    await captureCommand(command, info, `command-palette-${theme}-1440x1000`);
+    await palette.getByRole('button', { name: 'Close' }).click();
+    await expect(search).toHaveCount(0);
+
+    await actions.getByRole('button', { name: 'Bridge' }).click();
+    await expect(bridge).toBeVisible();
   }
 
   const sidebar = await extensionContext.newPage();
@@ -812,7 +851,7 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await composer.getByTestId('send-token-selector').click();
   const tokenDrawer = command.getByRole('dialog', { name: 'Select a token' });
   await expect(tokenDrawer).toBeVisible();
-  await expect(tokenDrawer).toHaveCSS('background-color', 'rgb(25, 25, 25)');
+  await expect(tokenDrawer).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await captureCommand(command, info, 'command-send-token-picker-light-wallet-1440x1000');
   const pickerBounds = await tokenDrawer.boundingBox();
   expect(pickerBounds?.width).toBeLessThan(480);
@@ -823,6 +862,14 @@ test('compact launcher opens the real Command workspace and preserves a minimize
     await command.keyboard.press('Escape');
     await expect(workbench).toHaveCount(0);
   }, [1, 0]);
+
+  await command.evaluate(() => localStorage.setItem('theme_setting', 'system'));
+  await command.reload({ waitUntil: 'domcontentloaded' });
+  await expect(shell).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await expect(shell).toHaveCSS('background-color', 'rgb(25, 25, 25)');
+  await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await expect(shell).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 
   await command.setViewportSize({ width: 640, height: 420 });
   await command.keyboard.press('Control+k');
@@ -892,7 +939,7 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
     await expectDropdown(network);
     const selected = dropdown.getByTestId('send-network-miden');
     await expect(selected).toHaveAttribute('aria-pressed', 'true');
-    await expect(selected).toHaveCSS('background-color', 'rgb(39, 43, 45)');
+    await expect(selected).toHaveCSS('background-color', theme === 'light' ? 'rgb(236, 239, 242)' : 'rgb(39, 43, 45)');
     await captureCommand(command, info, `command-send-miden-picker-${theme}-preference`);
     await command.keyboard.press('Escape');
     await expect(dropdown).toHaveCount(0);
