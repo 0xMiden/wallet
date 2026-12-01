@@ -363,11 +363,11 @@ describe('action colours', () => {
     expect(themeVars('.dark')[`tx-${row}`]).toMatch(/^#[0-9a-f]{6}$/);
   });
 
-  it('leaves the dark theme no flow accent of its own to drift', () => {
+  it('keeps dark flow accents tied to their action tokens', () => {
     const dark = themeVars('.dark');
     for (const flow of FLOWS) {
       expect(dark[`accent-${flow}`]).toBeUndefined();
-      expect(dark[`accent-${flow}-tint`]).toBeUndefined();
+      expect(dark[`accent-${flow}-tint`]).toBe(flow === 'send' ? 'var(--action-send-tint)' : undefined);
       expect(dark[`accent-${flow}-ink`]).toBeUndefined();
     }
   });
