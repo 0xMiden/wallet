@@ -272,11 +272,12 @@ describe('dedicated wallet canary workflow', () => {
       encoding: 'utf8'
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain(
+    expect(allowed ? result.stdout : result.stderr).toContain(
       allowed ? message : 'Wallet canary did not complete. The ledger retains the original disposition.'
     );
-    expect(result.stdout).not.toContain('private diagnostic text');
-    if (!allowed) expect(result.stdout).not.toContain('claim_captured_unreleased');
+    const output = result.stdout + result.stderr;
+    expect(output).not.toContain('private diagnostic text');
+    if (!allowed) expect(output).not.toContain('claim_captured_unreleased');
   });
 
   it('uses a valid shell launcher with inherited wallet locking and no retry', () => {
