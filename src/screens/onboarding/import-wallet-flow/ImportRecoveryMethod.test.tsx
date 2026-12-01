@@ -744,7 +744,10 @@ describe('ImportRecoveryMethodScreen — guardian auto-detection', () => {
 
     fireEvent.click(continueButton());
 
-    expect(onSubmit).toHaveBeenCalledWith({ walletType: WalletType.Guardian, guardianEndpoint: failedGuardianEndpoint });
+    expect(onSubmit).toHaveBeenCalledWith({
+      walletType: WalletType.Guardian,
+      guardianEndpoint: failedGuardianEndpoint
+    });
   });
 
   it('leaves the on-chain option untouched while a probe is running', () => {
