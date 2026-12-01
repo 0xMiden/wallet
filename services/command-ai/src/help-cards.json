@@ -2526,7 +2526,7 @@
     {
       "id": "recovery_phrase",
       "pick": "what are the 12 words; are they enough",
-      "use": "what the 12 words are; are they enough; storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device. Not: lost or never got 12 words: lost_phrase",
+      "use": "what the 12 words are; having only 12 words (enough or safe); storing them. Not: choosing, splitting, longer words, or removing or deleting them from a device. Not: lost or never got 12 words: lost_phrase",
       "topic": "Recovery",
       "kind": "explain",
       "mode": "write",
@@ -2556,7 +2556,7 @@
     {
       "id": "lost_phrase",
       "pick": "I lost my recovery phrase",
-      "use": "lost or never got my written phrase, while a device still works. Not: insurance",
+      "use": "lost, missing, or never got my written phrase (saved note gone), while a device still works. Not: insurance",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2607,7 +2607,7 @@
     {
       "id": "forgot_password",
       "pick": "forgot my password or passcode",
-      "use": "forgot or mistyped password, passcode or PIN; a wait after wrong tries; will my wallet be deleted. Not: changing it, how many tries",
+      "use": "forgot or mistyped password, passcode or PIN; a wait after wrong tries; will my wallet be deleted. Not: changing a known password, how many tries",
       "topic": "Recovery",
       "kind": "problem",
       "mode": "fixed",
@@ -2807,7 +2807,7 @@
     {
       "id": "unexpected_tokens",
       "pick": "surprise token, airdrop or odd offer",
-      "use": "a surprise token, airdrop or offer appeared in my wallet; should I claim it. Not: upcoming airdrops or how to get free tokens",
+      "use": "a surprise token, airdrop or offer appeared in my wallet; should I claim it. Not: upcoming airdrops, free tokens, or listing a token",
       "topic": "Safety",
       "kind": "problem",
       "mode": "checked",
@@ -3494,7 +3494,7 @@
     {
       "id": "assistant_sees",
       "pick": "what the assistant receives or sees",
-      "use": "are you AI; who reads what I type; what this assistant receives; can it see my account or balance; can it send or act for me without asking. Not: how private my chat is, whether it is stored or how addresses are hidden: assistant_privacy",
+      "use": "are you AI; who reads what I type; what this assistant receives; can this helper see or look into my account or balance; can it send or act for me without asking. Not: chat privacy, storage or hiding addresses: assistant_privacy",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3509,7 +3509,7 @@
     {
       "id": "assistant_what",
       "pick": "what the assistant is and can do",
-      "use": "what this assistant or chat is, are you a bot, how this works, what I can do here, whether it prepares actions (send, swap, bridge, multi-step) or only answers questions. Not: what Bread the wallet does: bread_overview. Not: phone, languages or limits: assistant_limits. Not: what it receives: assistant_sees",
+      "use": "what this assistant or chat is, are you a bot, how this works, what I can do here, preparing actions (send, swap, bridge, multiple steps at once) vs only answering questions. Not: Bread wallet: bread_overview. Not: phone, languages, limits: assistant_limits. Not: what it sees: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",
@@ -3524,7 +3524,7 @@
     {
       "id": "assistant_limits",
       "pick": "assistant limits; can it be wrong",
-      "use": "what this assistant cannot do or know, whether it can be wrong or trusted, whether it knows all crypto, where it works (phone vs Chrome), other languages like Spanish (English only), offline, reaching a person. Not: teaching new commands or remembering past chats. Not: actions it prepares (send, swap, multi-step): assistant_what. Not: acting alone or what it receives: assistant_sees",
+      "use": "what this assistant cannot do or know, being wrong or trusted, knowing all crypto, phone vs Chrome, other languages (English only), offline, reaching a person. Not: teaching new commands or remembering past chats. Not: actions it prepares: assistant_what. Not: acting alone or seeing my account: assistant_sees",
       "topic": "Assistant",
       "kind": "explain",
       "mode": "checked",

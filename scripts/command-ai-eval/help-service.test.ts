@@ -1259,7 +1259,7 @@ describe('card selector', () => {
     expect(isLedgerProblem('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
   });
 
-  it('includes ANSWER_TOPIC in the answer check payload when previousHelpTopic is set', async () => {
+  it('includes TOPIC_MISMATCH only when previousHelpTopic differs from the card topic', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['guardian_down'] } },
       { kind: 'card', cards: ['guardian_down'] },
@@ -1270,9 +1270,12 @@ describe('card selector', () => {
     expect(JSON.parse(check.messages[1].content)).toEqual({
       message: 'and if they shut down',
       previousHelpTopic: 'Privacy',
-      ANSWER_TOPIC: 'Pending',
+      TOPIC_MISMATCH: 'previous topic was Privacy; this card is Pending',
       ANSWER: card('guardian_down').answer
     });
+
+    const sameTopic = JSON.parse(answersInput('and if they shut down', 'Pending', card('guardian_down')));
+    expect(sameTopic).not.toHaveProperty('TOPIC_MISMATCH');
   });
 
   it('keeps send commands with a negated placeholder address out of help selection', () => {
