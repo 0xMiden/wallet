@@ -30,7 +30,8 @@
   // RPC_URL_<chainId>: the JSON-RPC URL of a chain, for example RPC_URL_8453. The Worker serves each chain that has
   // this secret, and no other chain.
   "ratelimits": [
-    // Limits GET /v1/account and GET /v1/relay/{id} per caller IP, on the key `read:<CF-Connecting-IP>`.
+    // Limits GET /v1/chains, GET /v1/account and GET /v1/relay/{id} per caller IP, on the key
+    // `read:<CF-Connecting-IP>`.
     // 189401 to 189404 are taken by the other Workers of the account.
     { "name": "READ_RATE_LIMIT", "namespace_id": "189405", "simple": { "limit": 60, "period": 60 } },
     // Limits POST /v1/relay per caller IP, on the key `relay:<CF-Connecting-IP>`, and per address, on the key
