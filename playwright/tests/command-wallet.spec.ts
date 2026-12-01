@@ -939,7 +939,7 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
     await expectDropdown(network);
     const selected = dropdown.getByTestId('send-network-miden');
     await expect(selected).toHaveAttribute('aria-pressed', 'true');
-    await expect(selected).toHaveCSS('background-color', 'rgb(39, 43, 45)');
+    await expect(selected).toHaveCSS('background-color', theme === 'light' ? 'rgb(236, 239, 242)' : 'rgb(39, 43, 45)');
     await captureCommand(command, info, `command-send-miden-picker-${theme}-preference`);
     await command.keyboard.press('Escape');
     await expect(dropdown).toHaveCount(0);
