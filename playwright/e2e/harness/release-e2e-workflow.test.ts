@@ -4,10 +4,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { NIGHTLY_SUITE, RELEASE_SUITES, selectSuitesForEvent } from '../../../scripts/ci/release-e2e-gate.mjs';
+
 // The release E2E jobs run nightly and on demand instead of on every push (#1714). These pin the dispatch lists to
 // the suites, and keep a push trigger from coming back on any E2E workflow.
 const DIR = resolve(__dirname, '../../../.github/workflows');
 const read = (file: string): string => readFileSync(resolve(DIR, file), 'utf8');
+const GATE_SCRIPT = readFileSync(resolve(__dirname, '../../../scripts/ci/release-e2e-gate.mjs'), 'utf8');
 const README = readFileSync(resolve(__dirname, '../../../README.md'), 'utf8');
 
 /** The top-level `on:` block, as its lines. */
@@ -34,12 +37,8 @@ const dispatchInputs = (text: string): string[] => {
 };
 
 const RELEASE = read('release-e2e.yml');
-const SUITES = /<<'SUITES'\n([\s\S]*?)\n\s*SUITES\n/.exec(RELEASE)?.[1] ?? '';
-const listed = SUITES.split('\n')
-  .map(line => line.trim())
-  .filter(Boolean);
 
-const RELEASE_SUITES = [
+const EXPECTED_RELEASE_SUITES = [
   'bread-connect-sdks.yml',
   'e2e-android.yml',
   'e2e-blockchain.yml',
@@ -49,6 +48,7 @@ const RELEASE_SUITES = [
   'e2e-dapp-browser.yml',
   'e2e-multi-device.yml',
   'e2e-resilience.yml',
+  'e2e-stress.yml',
   'e2e-telemetry.yml',
   'e2e-upgrade.yml',
   'e2e-usdcx.yml',
@@ -71,29 +71,35 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
   });
 
-  it('dispatches each of the nineteen release suites once, on the ref, and fails naming one it could not start', () => {
-    expect(listed.map(line => line.split(' ')[0])).toEqual(RELEASE_SUITES);
-    expect(RELEASE).toContain('gh workflow run "$file" --repo "$GITHUB_REPOSITORY" --ref "$REF" $args');
-    expect(RELEASE).toMatch(/::error title=Release E2E::could not dispatch \$\{file\} on \$\{REF\}/);
-    expect(RELEASE).toMatch(/if \[ "\$\{#failed\[@\]\}" -gt 0 \]; then[\s\S]*?exit 1/);
+  it('dispatches and gates on all twenty release suites via release-e2e-gate.mjs', () => {
+    expect(RELEASE_SUITES.map(suite => suite.file)).toEqual(EXPECTED_RELEASE_SUITES);
+    expect(RELEASE).toContain('run: node scripts/ci/release-e2e-gate.mjs');
+    expect(RELEASE).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(RELEASE).toMatch(/^ {4}timeout-minutes: 360$/m);
+    expect(GATE_SCRIPT).toContain("['workflow', 'run', entry.file, '--repo', repo, '--ref', ref, ...entry.args]");
+    expect(GATE_SCRIPT).toContain('::error title=Release E2E::could not dispatch ${entry.file} on ${ref}');
   });
 
   it('passes testnet to every suite that takes a network, and only inputs the suite declares', () => {
-    for (const line of listed) {
-      const [file = '', ...args] = line.split(' ');
-      const flags = args.join(' ').match(/-f (\w+)=(\S+)/g) ?? [];
-      const declared = dispatchInputs(read(file));
-      expect(onBlock(read(file)).some(l => /^ {2}workflow_dispatch:/.test(l))).toBe(true);
-      for (const flag of flags) expect(declared).toContain(/-f (\w+)=/.exec(flag)?.[1]);
-      const networkFlags = flags.filter(flag => flag.startsWith('-f network='));
-      const expectedNetworkFlags = declared.includes('network') ? ['-f network=testnet'] : [];
+    for (const suite of RELEASE_SUITES) {
+      const args = suite.args;
+      const flags: string[] = [];
+      for (let i = 0; i < args.length - 1; i += 2) {
+        if (args[i] === '-f') flags.push(args[i + 1]!);
+      }
+      const declared = dispatchInputs(read(suite.file));
+      expect(onBlock(read(suite.file)).some(l => /^ {2}workflow_dispatch:/.test(l))).toBe(true);
+      for (const flag of flags) expect(declared).toContain(flag.split('=')[0]);
+      const networkFlags = flags.filter(flag => flag.startsWith('network='));
+      const expectedNetworkFlags = declared.includes('network') ? ['network=testnet'] : [];
       expect(networkFlags).toEqual(expectedNetworkFlags);
     }
   });
 
   // The release runs the multi-device suite with its 10-minute hold tests; a dispatch by hand runs them only on request.
   it('runs the multi-device suite with its long hold tests, which its own dispatch leaves off', () => {
-    expect(listed).toContain('e2e-multi-device.yml -f long_holds=true');
+    const multiDeviceEntry = RELEASE_SUITES.find(suite => suite.file === 'e2e-multi-device.yml');
+    expect(multiDeviceEntry?.args).toEqual(['-f', 'long_holds=true']);
     const multiDevice = read('e2e-multi-device.yml');
     expect(dispatchInputs(multiDevice)).toEqual(['suite', 'long_holds']);
     expect(multiDevice).toMatch(
@@ -112,19 +118,23 @@ describe('Release E2E', () => {
   });
 
   it('names a commit as the one tested only for a tag; for a branch, the head at dispatch', () => {
-    expect(RELEASE).toContain('gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REF}"');
-    expect(RELEASE).toMatch(/Release E2E on tag \\`\$\{REF\}\\` \(\$\{sha:0:9\}\)/);
-    expect(RELEASE).toMatch(/Release E2E on branch \\`\$\{REF\}\\`, head \$\{sha:0:9\} at dispatch/);
-    expect(RELEASE).toContain('echo "Each suite\'s own run records the commit it tested."');
+    expect(GATE_SCRIPT).toContain('`repos/${repo}/git/ref/tags/${ref}`');
+    expect(GATE_SCRIPT).toMatch(/Release E2E on tag \\`\$\{ref\}\\` \(\$\{shortSha\}\)/);
+    expect(GATE_SCRIPT).toMatch(/Release E2E on branch \\`\$\{ref\}\\`, head \$\{shortSha\} at dispatch/);
+    expect(GATE_SCRIPT).toContain("Each suite's own run records the commit it tested.");
     expect(README).not.toContain('records that commit');
   });
 
-  it('leaves to their own nightly crons, on schedule only, the two suites that have one', () => {
-    expect(RELEASE).toMatch(
-      /if \[ "\$EVENT" = schedule \]; then\n\s+case "\$file" in\n\s+e2e-resilience\.yml \| e2e-usdcx-live\.yml\)/
+  it('leaves to their own nightly crons, on schedule only, the suites that have one', () => {
+    const crons = EXPECTED_RELEASE_SUITES.filter(file => onBlock(read(file)).some(line => /^ {2}schedule:/.test(line)));
+    expect(crons).toEqual(['e2e-resilience.yml', 'e2e-stress.yml', 'e2e-usdcx-live.yml']);
+    const scheduled = selectSuitesForEvent('schedule', 'req-1').filter(item => !item.run);
+    expect(scheduled.map(item => item.file)).toEqual([...crons, NIGHTLY_SUITE.file]);
+    expect(scheduled.every(item => 'skippedReason' in item && item.skippedReason === 'its own nightly cron')).toBe(
+      true
     );
-    const crons = RELEASE_SUITES.filter(file => onBlock(read(file)).some(line => /^ {2}schedule:/.test(line)));
-    expect(crons).toEqual(['e2e-resilience.yml', 'e2e-usdcx-live.yml']);
+    const dispatched = selectSuitesForEvent('workflow_dispatch', 'req-1');
+    expect(dispatched.every(item => item.run)).toBe(true);
   });
 });
 
@@ -144,37 +154,25 @@ describe('Next E2E (devnet)', () => {
   });
 });
 
-describe('Release E2E gate on nightly-e2e', () => {
-  const at = RELEASE.indexOf('\n  nightly-e2e:\n');
-  const job = at === -1 ? '' : RELEASE.slice(at);
-
+describe('Release E2E gate on nightly-e2e and all active suites', () => {
   it('dispatches nightly-e2e on the ref for a dispatch or a full release, leaving the nightly to its own cron', () => {
-    expect(at).toBeGreaterThan(-1);
-    expect(listed.map(line => line.split(' ')[0])).not.toContain('nightly-e2e.yml');
-    expect(job).toContain(
-      "if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && github.event.release.prerelease == false)"
-    );
-    expect(job).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
-    expect(job).toContain(
-      'gh workflow run nightly-e2e.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f request="$REQUEST"'
-    );
-    expect(job).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(RELEASE_SUITES.map(suite => suite.file)).not.toContain('nightly-e2e.yml');
+    const selected = selectSuitesForEvent('workflow_dispatch', 'release-e2e 1-1');
+    const nightly = selected.find(item => item.file === 'nightly-e2e.yml');
+    expect(nightly?.run).toBe(true);
+    expect(nightly?.args).toEqual(['-f', 'request=release-e2e 1-1']);
     expect(dispatchInputs(read('nightly-e2e.yml'))).toEqual(['request']);
     expect(read('nightly-e2e.yml')).toContain(
       "run-name: ${{ inputs.request && format('nightly-e2e {0}', inputs.request) || 'nightly-e2e' }}"
     );
   });
 
-  it('follows the run it started to its end and fails the release gate unless it succeeded', () => {
-    expect(job).toContain('export TITLE="nightly-e2e ${REQUEST}"');
-    expect(job).toContain('select(.displayTitle == env.TITLE)');
-    expect(job).toMatch(/\[ "\$\{state%% \*\}" != completed \] \|\| break/);
-    expect(job).toMatch(/if \[ "\$conclusion" != success \]; then\n[\s\S]*?exit 1\n/);
-    expect(job).toMatch(
-      /::error title=Release E2E::could not dispatch nightly-e2e\.yml on \$\{REF\}"\n[^\n]*\n\s+exit 1/
-    );
-    expect(job).toMatch(/::error title=Release E2E::found no nightly-e2e run[^\n]*\n[^\n]*\n\s+exit 1/);
-    expect(job).toMatch(/^ {4}timeout-minutes: 360$/m);
+  it('correlates nightly-e2e by title, polls every active suite to completion, and fails unless all succeeded', () => {
+    expect(GATE_SCRIPT).toContain('const expectedTitle = `nightly-e2e ${request}`;');
+    expect(GATE_SCRIPT).toContain("entry.run.status !== 'completed'");
+    expect(GATE_SCRIPT).toContain("entry.run.conclusion !== 'success'");
+    expect(GATE_SCRIPT).toContain('if (!result.passed) {');
+    expect(GATE_SCRIPT).toContain('process.exitCode = 1;');
   });
 });
 
