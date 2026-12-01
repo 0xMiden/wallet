@@ -8125,6 +8125,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Güncelleme gerekli",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Cüzdanın bu sürümü ($currentVersion$) artık desteklenmemektedir. Cüzdanınızı kullanmaya devam etmek için $requiredVersion$ veya daha yeni bir sürüme güncelleyin.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Cüzdanın bu sürümü ($currentVersion$) artık desteklenmemektedir. Cüzdanınızı kullanmaya devam etmek için $requiredVersion$ veya daha yeni bir sürümü yükleyin.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Google Play'i açın",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Harcama limitleri",
     "englishSource": "Spending limits"

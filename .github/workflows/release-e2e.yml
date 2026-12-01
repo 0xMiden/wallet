@@ -22,7 +22,7 @@ name: Release E2E
 # GITHUB_TOKEN can start them: a workflow_dispatch it creates does start a run.
 # The nightly leaves out e2e-resilience and e2e-usdcx-live, whose own crons
 # (05:00 and 03:17 UTC) are main's nightly run; a dispatch or a release runs all
-# eighteen. next's suite has its own nightly, next-e2e-devnet.yml.
+# nineteen. next's suite has its own nightly, next-e2e-devnet.yml.
 #
 # nightly-e2e (#2469), the full unit suite, coverage, mock-e2e and Local E2E, is the
 # one suite the release waits for: its own job dispatches it on the ref, follows
@@ -86,6 +86,7 @@ jobs:
           pr-compile-surfaces.yml
           pr-e2e-bridge-guardian.yml
           pr-e2e-earn.yml
+          pr-e2e-force-update.yml
           pr-e2e-guardian-lifecycle.yml
           pr-e2e-swap.yml
           SUITES
