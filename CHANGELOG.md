@@ -3,6 +3,7 @@
 ## 1.18.4 (TBD)
 
 - [FIX][all] Keep the selected Guardian when retrying a recovery after no backup was found.
+- [CHANGE][all] Distinguish which phase of preparing a custom transaction request failed in opt-in crash reports.
 - [FIX][all] Improve Bread assistant help card routing, answer verification, and card copy across recovery, privacy, bridge, swap, and assistant topics (#2455).
 - [FIX][all] Default Send to Miden, include it in the network picker, and clear incompatible network choices when a recipient address is entered (#2476).
 - [CHANGE][all] Include a closed failure category when the 1Click Receive quote preview is unavailable in opt-in crash reports.
