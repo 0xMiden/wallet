@@ -524,7 +524,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       pressed: 'true',
       cardText: ROUTE_CARD_TEXT,
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxVerifiedWithdrawalNotice')
     };
   }
   if (js.includes('location.href')) return { href: HREF, hash: HREF.slice(HREF.indexOf('#')), submit: true };
@@ -533,7 +533,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       network: 'Arc Testnet',
       networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxVerifiedWithdrawalNotice')
     };
   }
   if (js.includes("state: 'enabled'")) return overrides.ready ?? { state: 'enabled' };
@@ -597,7 +597,8 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
     const root = {
       querySelectorAll: (selector: string) => (selector === 'span' ? spans : []),
       querySelector: (selector: string) => {
-        if (selector === '[data-testid="usdcx-burn-notice"]') return { textContent: enText('usdcxWithdrawalNotice') };
+        if (selector === '[data-testid="usdcx-burn-notice"]')
+          return { textContent: enText('usdcxVerifiedWithdrawalNotice') };
         if (selector === '[data-testid="usdcx-payout-fee"]')
           return { querySelector: () => ({ textContent: 'Deducted from the payout. Varies with network fees.' }) };
         return null;
@@ -707,7 +708,7 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
             network: BASE_SEPOLIA_PAYOUT.networkName,
             networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
             fee: rows.fee,
-            notice: enText('usdcxWithdrawalNotice')
+            notice: enText('usdcxVerifiedWithdrawalNotice')
           };
         }
         if (js.includes('bridge-route-usdcx')) {
@@ -715,7 +716,7 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
             pressed: 'true',
             cardText: ROUTE_CARD_TEXT,
             fee: rows.fee,
-            notice: enText('usdcxWithdrawalNotice')
+            notice: enText('usdcxVerifiedWithdrawalNotice')
           };
         }
         return spikeAnswer(js, { sheetOpen, summary: BASE_SEPOLIA_PAYOUT.networkName, pressed, extraRow });

@@ -183,8 +183,8 @@ const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[]
 const usdcxCheckedAt = new Map<string, number>();
 
 function isUsdcxCheckDue(tx: ITransaction, now: number): boolean {
-  const ageMs = now - (tx.completedAt ?? tx.initiatedAt) * 1000;
-  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 0;
+  const ageMs = now - (tx.extraInputs?.usdcxBurn?.confirmedAt ?? (tx.completedAt ?? tx.initiatedAt) * 1000);
+  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 10_000;
   const checkedAt = usdcxCheckedAt.get(tx.id);
   if (checkedAt !== undefined && now - checkedAt < everyMs) return false;
   usdcxCheckedAt.set(tx.id, now);
@@ -224,12 +224,20 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
   if (inputs.provider === 'near-intents') return;
 
   if (inputs.provider === 'usdcx') {
+    const burn = inputs.usdcxBurn;
+    if (
+      tx.status !== ITransactionStatus.Completed ||
+      !burn ||
+      burn.phase === 'discarded' ||
+      (burn.phase === 'confirmed' && !isUsdcxDestinationPending(burn))
+    ) {
+      usdcxCheckedAt.delete(tx.id);
+      return;
+    }
     if (!isUsdcxCheckDue(tx, Date.now())) return;
     const { pollUsdcxBurn } = await import('lib/usdcx/burn-status');
     await pollUsdcxBurn(tx);
-    // A scan the chunk cap stopped below the head is due again at once, so a long gap is caught up without back-off.
-    const { more } = await pollUsdcxDestination(tx);
-    if (more) usdcxCheckedAt.delete(tx.id);
+    await pollUsdcxDestination(tx);
     return;
   }
 

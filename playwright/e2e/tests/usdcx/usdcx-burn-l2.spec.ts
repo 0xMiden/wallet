@@ -125,7 +125,7 @@ test.describe('USDCx L2 burn through the Send UI after a public faucet grant', (
 
         // R21, R22 on the chain paid: the harness key's address there, read right before the burn on the harness's
         // endpoints.
-        const { key, snapshot, waitForPayout } = await harnessPayoutLeg(step, {
+        const { key, waitForPayout } = await harnessPayoutLeg(step, {
           env: process.env,
           arc,
           payoutReads: reads,
@@ -153,7 +153,6 @@ test.describe('USDCx L2 burn through the Send UI after a public faucet grant', (
             const burn = await confirmBurn(walletA, ids, {
               priorRowIds: priorBurns,
               destination: key.address,
-              keySnapshot: snapshot,
               units: chain.burnUnits,
               vaultBefore: funding.vault,
               rpcUrl: envConfig.rpcUrl,

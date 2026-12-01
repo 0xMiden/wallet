@@ -159,7 +159,7 @@ async function proveMainnetPayouts(
         `${chain}: burn ${usdcxBurn?.noteId ?? `row ${burn.rowId} with no note id`} unpaid after ` +
           `${waitedMinutes} minutes, phase ${usdcxBurn?.phase ?? 'none'}, ` +
           `last error ${usdcxBurn?.lastError ?? 'none'}, ` +
-          `the wallet's payout scan reached block ${usdcxBurn?.payoutScannedBlock ?? 'none'}`
+          `the last withdrawal mapping revision was ${usdcxBurn?.withdrawalRevision ?? 'none'}`
       );
       continue;
     }

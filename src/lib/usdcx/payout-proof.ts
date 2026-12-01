@@ -7,7 +7,9 @@ import {
   pad,
   parseAbi,
   parseAbiItem,
-  PublicClient
+  parseEventLogs,
+  type Hash,
+  type PublicClient
 } from 'viem';
 
 import { getChain } from 'lib/walletconnect/config';
@@ -23,12 +25,7 @@ const ATTESTATION_USED = parseAbiItem(
 );
 
 const PAYOUT_READ_TIMEOUT_MS = 15_000;
-export const USDCX_PAYOUT_LOG_CHUNK = 10_000n;
-export const USDCX_PAYOUT_CHUNKS_PER_CHECK = 5;
-/** Blocks below the last one read that the next check reads again, for logs that lag their head and short reorgs. */
-export const USDCX_PAYOUT_RESCAN_BLOCKS = 128n;
-
-export type PayoutReadClient = Pick<PublicClient, 'getBlockNumber' | 'getLogs' | 'getTransaction' | 'readContract'>;
+export type PayoutReadClient = Pick<PublicClient, 'getTransactionReceipt' | 'getTransaction' | 'readContract'>;
 
 /** The mint that paid one burn: Circle's GatewayMinter transaction, the block it landed in, and the USDC it minted. */
 export interface UsdcxPayout {
@@ -89,89 +86,58 @@ export function readGatewayPayoutSource({ client }: { client?: PayoutReadClient 
   return read;
 }
 
-interface PayoutScanArgs {
+interface PayoutReceiptArgs {
   chainId: number;
   recipient: string;
   usdc: `0x${string}`;
   burnNoteId: string;
   amount: bigint;
-  fromBlock: bigint;
+  transactionHash: Hash;
+  transferSpecHashes: readonly Hash[];
+  afterBlock?: bigint;
   source: GatewayPayoutSource;
   client?: PayoutReadClient;
 }
 
-/**
- * Looks for the GatewayMinter mint that paid one burn. An AttestationUsed log for the row's token and recipient is not
- * enough: a manual transfer or another burn's payout can credit the same recipient, so the mint's calldata must carry
- * this burn's note id. At most five 10,000-block chunks are read per call; `scannedTo` is the last block of the last
- * chunk that was read in full, so a caller resumes after it and no range is skipped when an RPC fails mid-scan.
- * `head` is the latest block, reported only when every planned chunk was read, so a caller can tell a scan the chunk
- * cap stopped below the head from one an RPC failure cut short.
- */
-export async function scanUsdcxPayout({
+/** Check the Circle transaction on the destination chain and read the exact mint value. */
+export async function verifyUsdcxPayout({
   chainId,
   recipient,
   usdc,
   burnNoteId,
   amount,
-  fromBlock,
+  transactionHash,
+  transferSpecHashes,
+  afterBlock,
   source,
   client = readClient(chainId)
-}: PayoutScanArgs): Promise<{ payout?: UsdcxPayout; scannedTo?: bigint; head?: bigint }> {
-  const noteId = burnNoteId.replace(/^0x/i, '').toLowerCase();
-  // Every calldata contains the empty string, so a row without a hex note id could match any mint.
-  if (!/^[0-9a-f]+$/.test(noteId)) return {};
-  const latest = await client.getBlockNumber({ cacheTime: 0 });
-  if (latest < fromBlock) return {};
-  const last = fromBlock + BigInt(USDCX_PAYOUT_CHUNKS_PER_CHECK) * USDCX_PAYOUT_LOG_CHUNK - 1n;
-  const end = latest < last ? latest : last;
-  const holder = getAddress(recipient);
-  let scannedTo: bigint | undefined;
-  for (let start = fromBlock; start <= end; start += USDCX_PAYOUT_LOG_CHUNK) {
-    const stop = start + USDCX_PAYOUT_LOG_CHUNK - 1n < end ? start + USDCX_PAYOUT_LOG_CHUNK - 1n : end;
-    try {
-      const logs = await client.getLogs({
-        address: source.gatewayMinter,
-        event: ATTESTATION_USED,
-        args: { token: usdc, recipient: holder },
-        fromBlock: start,
-        toBlock: stop,
-        strict: true
-      });
-      const ordered = [...logs]
-        .filter(
-          log =>
-            !log.removed &&
-            log.args.sourceDomain === source.sourceDomain &&
-            log.args.sourceDepositor.toLowerCase() === source.depositor
-        )
-        .sort((a, b) =>
-          a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1
-        );
-      // A transaction's logs share its block, so one chunk holds them all.
-      const payoutsPerTransaction = new Map<string, number>();
-      for (const log of ordered) {
-        payoutsPerTransaction.set(log.transactionHash, (payoutsPerTransaction.get(log.transactionHash) ?? 0) + 1);
-      }
-      for (const log of ordered) {
-        const { value } = log.args;
-        if (value <= 0n || value > amount) continue;
-        // Which of two payouts in one mint is this burn's cannot be told apart, so a batched mint is left unpaid.
-        if (payoutsPerTransaction.get(log.transactionHash) !== 1) continue;
-        const transaction = await client.getTransaction({ hash: log.transactionHash });
-        if (!transaction.input.toLowerCase().includes(noteId)) continue;
-        return {
-          payout: {
-            transactionHash: log.transactionHash,
-            blockNumber: log.blockNumber.toString(),
-            value: value.toString()
-          }
-        };
-      }
-    } catch {
-      return { scannedTo };
-    }
-    scannedTo = stop;
+}: PayoutReceiptArgs): Promise<UsdcxPayout | undefined> {
+  const noteId = burnNoteId.toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(noteId)) return;
+  const receipt = await client.getTransactionReceipt({ hash: transactionHash });
+  if (
+    receipt.status !== 'success' ||
+    receipt.transactionHash.toLowerCase() !== transactionHash.toLowerCase() ||
+    (afterBlock !== undefined && receipt.blockNumber <= afterBlock)
+  ) {
+    return;
   }
-  return { scannedTo, head: latest };
+
+  const logs = parseEventLogs({ abi: [ATTESTATION_USED], logs: receipt.logs });
+  const matches = logs.filter(
+    log =>
+      !log.removed &&
+      log.address.toLowerCase() === source.gatewayMinter.toLowerCase() &&
+      log.args.token.toLowerCase() === usdc.toLowerCase() &&
+      log.args.recipient.toLowerCase() === recipient.toLowerCase() &&
+      log.args.sourceDomain === source.sourceDomain &&
+      log.args.sourceDepositor.toLowerCase() === source.depositor &&
+      transferSpecHashes.some(hash => hash.toLowerCase() === log.args.transferSpecHash.toLowerCase())
+  );
+  const [mint] = matches;
+  if (!mint || matches.length !== 1 || mint.args.value <= 0n || mint.args.value > amount) return;
+
+  const transaction = await client.getTransaction({ hash: transactionHash });
+  if (transaction.blockHash !== receipt.blockHash || !transaction.input.toLowerCase().includes(noteId.slice(2))) return;
+  return { transactionHash, blockNumber: receipt.blockNumber.toString(), value: mint.args.value.toString() };
 }

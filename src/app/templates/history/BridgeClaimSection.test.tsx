@@ -526,7 +526,7 @@ describe('BridgeClaimSection', () => {
         })
       });
       expect(screen.getByText('t:usdcxBurnConfirmed')).toBeInTheDocument();
-      expect(screen.getByText('t:usdcxWithdrawalNotice')).toBeInTheDocument();
+      expect(screen.getByText('t:usdcxVerifiedWithdrawalNotice')).toBeInTheDocument();
       expect(screen.queryByText('t:claimAsset')).not.toBeInTheDocument();
       expect(screen.queryByText('t:connectEvmWallet')).not.toBeInTheDocument();
       expect(screen.queryByText('t:reclaimFunds')).not.toBeInTheDocument();
@@ -560,10 +560,9 @@ describe('BridgeClaimSection', () => {
           bridgeDestinationNetwork: 5042002,
           status: 2,
           usdcxBurn: {
-            noteId: 'burn-note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' },
             ...burn
           },
           ...extra
@@ -610,21 +609,16 @@ describe('BridgeClaimSection', () => {
         const settled = Date.now() - 3 * 3_600_000;
         renderSection({ entry: burnRow({ confirmedAt: settled }, { bridgeSettledAt: settled }) });
         expect(screen.getByText('t:usdcxPayoutDelayed')).toBeInTheDocument();
-        expect(screen.getByText('t:usdcxPayoutDelayedNotice')).toBeInTheDocument();
-        expect(screen.getByText('t:usdcxWithdrawalNotice')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxPayoutVerificationDelayedNotice')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxVerifiedWithdrawalNotice')).toBeInTheDocument();
       });
 
-      it('shows no delayed notice on a restored row or one without a saved snapshot', () => {
+      it('keeps the saved burn status for a restored row', () => {
         const old = Date.now() - 30 * 3_600_000;
-        const { unmount } = render(
+        render(
           <BridgeClaimSection entry={burnRow({ confirmedAt: old }, { bridgeSettledAt: old })} restoredFromBackup />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
-        unmount();
-        renderSection({
-          entry: burnRow({ confirmedAt: old, destinationBalanceBefore: undefined }, { bridgeSettledAt: old })
-        });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
 
       it('shows no delayed notice on a failed or unconfirmed row', () => {
@@ -635,12 +629,12 @@ describe('BridgeClaimSection', () => {
             restoredFromBackup={false}
           />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
         unmount();
         renderSection({
           entry: burnRow({ confirmedAt: old }, { bridgeSettledAt: old, isUnconfirmed: true, status: UNCONFIRMED })
         });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
 
       it('shows Received and Circle fee only while the burn reads confirmed', () => {
@@ -657,14 +651,14 @@ describe('BridgeClaimSection', () => {
             restoredFromBackup={false}
           />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
         unmount();
         const old = Date.now() - 30 * 3_600_000;
         renderSection({
           entry: burnRow({ confirmedAt: old, payout }, { bridgeSettledAt: old }),
           sentAmount: 5_000_000n
         });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
     });
 

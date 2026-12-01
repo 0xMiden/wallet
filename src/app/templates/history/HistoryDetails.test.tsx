@@ -4913,10 +4913,9 @@ describe('HistoryDetails', () => {
           destinationAddress: '0x1111111111111111111111111111111111111111',
           destinationNetwork: 5042002,
           usdcxBurn: {
-            noteId: 'note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' },
             confirmedAt
           }
         }

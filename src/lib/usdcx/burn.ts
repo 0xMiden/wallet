@@ -45,7 +45,6 @@ import {
   USDCX_MIN_BURN,
   USDCX_MIN_BURN_SLOT
 } from './constant';
-import { readUsdcxDestinationSnapshot } from './destination-status';
 import { readWithOwnRpcClient } from './rpc-client';
 import { isCurrentUsdcxFeeBudget } from './sponsorship';
 import { encodeBurnWithdrawal, requireUsdcxFaucetId, UsdcxBurnError, validateUsdcxWithdrawal } from './withdrawal';
@@ -161,12 +160,6 @@ export async function initiateUsdcxBurn(args: {
     destinationDomain: domain,
     faucetBech32: getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId()))
   };
-  const destinationBalanceBefore = await readUsdcxDestinationSnapshot(
-    destinationChainId,
-    destinationAddress,
-    undefined,
-    destination.usdc
-  );
   if (operation) {
     const { review } = operation;
     const fresh = await quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts });
@@ -193,9 +186,8 @@ export async function initiateUsdcxBurn(args: {
       destinationDomain: built.destinationDomain,
       phase: 'pending',
       networkFeeBudget,
-      destinationBalanceBefore,
-      destinationUsdc: destination.usdc,
-      payoutFeeAllowance: destination.payoutFeeAllowance.toString()
+      sourceNetwork: originalScope.network,
+      destinationUsdc: destination.usdc
     },
     undefined,
     undefined,

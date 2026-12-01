@@ -576,16 +576,19 @@ export interface IUsdcxBurn {
   noteId: string;
   destinationDomain: number;
   destinationUsdc?: `0x${string}`;
+  /** The Miden network where the wallet created the burn. */
+  sourceNetwork?: string;
+  /** The latest mapping that the Miden withdrawal service returned. */
+  withdrawal?: { id: string | null; revision: number };
+  /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;
   phase: 'pending' | 'consuming' | 'confirmed' | 'discarded';
-  /** USDC balance saved before the burn is queued, in six-decimal base units. */
+  /** Destination balance and block saved by older wallets before the burn. */
   destinationBalanceBefore?: { balance: string; blockNumber: string };
   /** Destination balance that met the expected increase after burn confirmation. */
   destinationBalanceConfirmed?: { balance: string; blockNumber: string };
   /** The GatewayMinter mint that paid this burn, found by its note id. */
   payout?: UsdcxPayout;
-  /** Destination block the next payout check resumes after: the last one scanned less 128, never moved back. */
-  payoutScannedBlock?: string;
   /** When the burn first read confirmed, in ms. */
   confirmedAt?: number;
   attemptCount?: number;

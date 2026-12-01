@@ -10,7 +10,6 @@ import * as Repo from 'lib/miden/repo';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 
 import { initiateUsdcxBurn } from './burn';
-import { readUsdcxDestinationSnapshot } from './destination-status';
 
 const mockMinimumProof = jest.fn(async () => ({ getStorageSlotValue: () => undefined }));
 const mockOwnNotes = jest.fn(() => [{ id: () => ({ toString: () => 'burn-note-id' }) }]);
@@ -71,7 +70,6 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () => jest.requireActual('lib/bridge/testing/fixtures').referenceSnapshot('testnet')
 }));
-jest.mock('lib/usdcx/destination-status', () => ({ readUsdcxDestinationSnapshot: jest.fn() }));
 
 const fetchMock = jest.fn();
 const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
@@ -151,7 +149,6 @@ beforeEach(async () => {
   mockMinimumProof.mockReset().mockResolvedValue({ getStorageSlotValue: () => undefined });
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
-  jest.mocked(readUsdcxDestinationSnapshot).mockResolvedValue({ balance: '0', blockNumber: '100' });
   changeIntent = () => undefined;
   fetchMock.mockImplementation(async () => {
     const intent = payoutIntent();
@@ -163,14 +160,14 @@ beforeEach(async () => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-it('queues the exact burn through real admission with note-bound native source and payout snapshot', async () => {
+it('queues the exact burn through real admission with note-bound native source and network', async () => {
   const id = await initiateUsdcxBurn(input());
   const row = await Repo.transactions.get(id);
   expect(row?.type).toBe('bridged-send');
   expect(row?.amount).toBe(6000000n);
   expect(row?.approvedOutputNoteIds).toEqual(['burn-note-id']);
   expect(row?.extraInputs.usdcxBurn?.phase).toBe('pending');
-  expect(row?.extraInputs.usdcxBurn?.destinationBalanceBefore).toEqual({ balance: '0', blockNumber: '100' });
+  expect(row?.extraInputs.usdcxBurn?.sourceNetwork).toBe('testnet');
 });
 it('prepares the exact read-only Circle payout before native admission', async () => {
   await initiateUsdcxBurn(input());
@@ -230,19 +227,17 @@ it('coalesces an original reviewed burn instead of admitting a second native sou
   const row = await Repo.transactions.get(first);
   expect(bridgeOperationOf(row!)?.operationId).toBe('circle-native');
 });
-it('refuses RPC departure during the final payout snapshot read, not adopting a new native scope', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses RPC departure during the Circle quote check', async () => {
+  changeIntent = () => {
     jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://other.example/private');
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });
-it('refuses live reviewed amount departure during the payout snapshot read', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses live reviewed amount departure during the Circle quote check', async () => {
+  changeIntent = () => {
     live.amount = '7';
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });
@@ -260,12 +255,11 @@ it('forwards only the explicitly reviewed native fee cap through the original pr
   expect(await Repo.transactions.count()).toBe(1);
 });
 
-it('refuses a changed live native fee cap during the final payout read', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses a changed live native fee cap during the Circle quote check', async () => {
+  changeIntent = () => {
     if (!live.networkFeeBudget) throw new Error('Missing measured fee fixture');
     live.networkFeeBudget.maxAmount = '900';
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });

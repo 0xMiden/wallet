@@ -327,7 +327,7 @@ export async function burnBackToDepositKey(ctx: BurnHalf): Promise<void> {
 
   // The leg reads the key right before the burn, after the deposit's own transactions were mined, and its payout gate
   // counts only what this burn adds above that read (R21, R22); the label names the key Circle pays in every failure.
-  const { key, snapshot, waitForPayout } = await payoutLeg(step, {
+  const { key, waitForPayout } = await payoutLeg(step, {
     takeKey: () => ctx.depositKey,
     arc: ctx.arc,
     payoutReads: ctx.payoutReads,
@@ -374,19 +374,14 @@ export async function burnBackToDepositKey(ctx: BurnHalf): Promise<void> {
           provider: row.extraInputs?.provider,
           to: row.extraInputs?.destinationAddress?.toLowerCase(),
           chain: row.extraInputs?.destinationNetwork,
-          domain: usdcxBurn?.destinationDomain,
-          before: usdcxBurn?.destinationBalanceBefore?.balance
+          domain: usdcxBurn?.destinationDomain
         },
-        // Anything that paid into or spent from the key between the two reads breaks the payout's delta.
-        `burn row ${row.id}; the leg read ${snapshot.balance} on the key at ${chain.label} block ` +
-          `${snapshot.blockNumber} right before the burn`
+        `burn row ${row.id}`
       ).toEqual({
         provider: 'usdcx',
         to: key.address.toLowerCase(),
         chain: chain.chainId,
-        domain: chain.burnDomain,
-        // The wallet's own snapshot of the key must be the one the payout gate counts from.
-        before: snapshot.balance.toString()
+        domain: chain.burnDomain
       });
       evidence.notes.push(`burn stages ${JSON.stringify(stages)}`);
       return { row, burnNoteId };

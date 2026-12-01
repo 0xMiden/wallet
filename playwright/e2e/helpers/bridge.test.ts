@@ -36,7 +36,7 @@ const EN = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/_
 
 describe('enText', () => {
   it('returns the English copy verbatim when it has no placeholder', () => {
-    expect(enText('usdcxWithdrawalNotice')).toBe(EN.usdcxWithdrawalNotice);
+    expect(enText('usdcxVerifiedWithdrawalNotice')).toBe(EN.usdcxVerifiedWithdrawalNotice);
   });
 
   it('replaces every placeholder it is given', () => {
@@ -54,7 +54,7 @@ describe('enText', () => {
   });
 
   it('throws on a value the copy has no placeholder for, so stale copy cannot pass', () => {
-    expect(() => enText('usdcxWithdrawalNotice', { symbol: 'USDCX' })).toThrow('has no $symbol$');
+    expect(() => enText('usdcxVerifiedWithdrawalNotice', { symbol: 'USDCX' })).toThrow('has no $symbol$');
   });
 });
 
@@ -139,15 +139,15 @@ describe('bridgedSendRowOf', () => {
     expect(paid({ transactionHash: payout.transactionHash, value: payout.value })).toBeUndefined();
   });
 
-  it("parses the block a row's payout scan reached", () => {
-    const scanned = bridgedSendRowOf({
+  it('reads the latest withdrawal mapping revision', () => {
+    const tracked = bridgedSendRowOf({
       ...projected,
       extraInputs: {
         ...projected.extraInputs,
-        usdcxBurn: { ...projected.extraInputs.usdcxBurn, payoutScannedBlock: '66531900' }
+        usdcxBurn: { ...projected.extraInputs.usdcxBurn, withdrawal: { id: 'withdrawal-id', revision: 257 } }
       }
     });
-    expect(scanned.extraInputs?.usdcxBurn?.payoutScannedBlock).toBe('66531900');
+    expect(tracked.extraInputs?.usdcxBurn?.withdrawalRevision).toBe(257);
   });
 
   it('drops a usdcxBurn that lacks its note id, domain or phase rather than half-typing it', () => {

@@ -1,12 +1,6 @@
-import { pad } from 'viem';
+import { encodeAbiParameters, encodeEventTopics, parseAbiItem, type Hash } from 'viem';
 
-import {
-  GatewayPayoutSource,
-  PayoutReadClient,
-  scanUsdcxPayout,
-  USDCX_PAYOUT_CHUNKS_PER_CHECK,
-  USDCX_PAYOUT_LOG_CHUNK
-} from './payout-proof';
+import { verifyUsdcxPayout, type GatewayPayoutSource, type PayoutReadClient } from './payout-proof';
 
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () =>
@@ -19,172 +13,134 @@ const MINTER = '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B';
 const DEPOSITOR = '0xb21c91a0F4d4c03f4b6A0fC5214F06E431FF2B2d';
 const DEPOSITOR_WORD = '0x000000000000000000000000b21c91a0f4d4c03f4b6a0fc5214f06e431ff2b2d';
 const ARC_XRESERVE = '0x008888878f94C0d87defdf0B07f46B93C1934442';
-const USDC = '0x3600000000000000000000000000000000000000';
-const RECIPIENT = '0x1111111111111111111111111111111111111111';
-const NOTE_ID = '0x' + 'ab12'.repeat(16);
-const OTHER_NOTE_ID = '0x' + 'cd34'.repeat(16);
-const SOURCE: GatewayPayoutSource = {
-  gatewayMinter: MINTER,
-  depositor: DEPOSITOR_WORD,
-  sourceDomain: 26
-};
-const AMOUNT = 5_000_000n;
+const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+const RECIPIENT = '0x9cd3a17a7856ed8a1d21eaed6a4171d50d657383';
+const OTHER = '0x1111111111111111111111111111111111111111';
+const NOTE_ID = '0x99bad506d2b462de98c4a9259fc390fc9d39af9bb0c8b3cd3652914b66ec0b3a';
+const TX_HASH = '0x08724a0b1ba7dcbed2dae5b3df546e3fe5f66aa37f8724b34723f68af7d06e41';
+const SPEC = '0x1be7f6839930c469357ac3fb063839042c99994a5f46b53b6aea998b70b9af23';
+const BLOCK_HASH = '0x39a64d4cd99894a2a7907745b50a4f60df88bc1d8683a46975c16f04a8991a38';
+const AMOUNT = 1_000_000n;
+const VALUE = 996_500n;
+const SOURCE: GatewayPayoutSource = { gatewayMinter: MINTER, depositor: DEPOSITOR_WORD, sourceDomain: 26 };
 
-interface FakeLog {
-  blockNumber: bigint;
-  logIndex: number;
-  transactionHash: `0x${string}`;
+const event = parseAbiItem(
+  'event AttestationUsed(address indexed token, address indexed recipient, bytes32 indexed transferSpecHash, uint32 sourceDomain, bytes32 sourceDepositor, bytes32 sourceSigner, uint256 value)'
+);
+
+function log({
+  address = MINTER,
+  token = USDC,
+  recipient = RECIPIENT,
+  spec = SPEC,
+  sourceDomain = 26,
+  sourceDepositor = DEPOSITOR_WORD,
+  value = VALUE,
+  removed = false
+}: {
+  address?: string;
+  token?: `0x${string}`;
+  recipient?: `0x${string}`;
+  spec?: Hash;
+  sourceDomain?: number;
+  sourceDepositor?: Hash;
+  value?: bigint;
   removed?: boolean;
-  args: { sourceDomain: number; sourceDepositor: `0x${string}`; value: bigint };
-}
-
-const txHash = (n: number): `0x${string}` => `0x${n.toString(16).padStart(64, '0')}`;
-
-function mint(overrides: Partial<FakeLog> & { value?: bigint } = {}): FakeLog {
-  const { value, args, ...rest } = overrides;
+} = {}) {
   return {
-    blockNumber: 11_992_339n,
-    logIndex: 0,
-    transactionHash: txHash(1),
-    args: { sourceDomain: 26, sourceDepositor: SOURCE.depositor, value: value ?? 2_436_500n, ...args },
-    ...rest
+    address,
+    removed,
+    topics: encodeEventTopics({ abi: [event], args: { token, recipient, transferSpecHash: spec } }),
+    data: encodeAbiParameters(
+      [{ type: 'uint32' }, { type: 'bytes32' }, { type: 'bytes32' }, { type: 'uint256' }],
+      [sourceDomain, sourceDepositor, DEPOSITOR_WORD, value]
+    )
   };
 }
 
-let inputs: Record<string, string>;
-let head: bigint;
-let logsByStart: Map<bigint, FakeLog[] | Error>;
-const getBlockNumber = jest.fn();
-const getLogs = jest.fn();
+const getTransactionReceipt = jest.fn();
 const getTransaction = jest.fn();
-const client: PayoutReadClient = {
-  getBlockNumber,
-  getLogs,
-  getTransaction,
-  readContract: jest.fn()
-};
-
-const scan = (overrides: Partial<Parameters<typeof scanUsdcxPayout>[0]> = {}) =>
-  scanUsdcxPayout({
-    chainId: 5042002,
+const client: PayoutReadClient = { getTransactionReceipt, getTransaction, readContract: jest.fn() };
+const receipt = () => ({
+  status: 'success',
+  transactionHash: TX_HASH,
+  blockHash: BLOCK_HASH,
+  blockNumber: 11_899_147n,
+  logs: [log()]
+});
+const verify = (overrides: Partial<Parameters<typeof verifyUsdcxPayout>[0]> = {}) =>
+  verifyUsdcxPayout({
+    chainId: 11155111,
     recipient: RECIPIENT,
     usdc: USDC,
     burnNoteId: NOTE_ID,
     amount: AMOUNT,
-    fromBlock: 11_992_000n,
+    transactionHash: TX_HASH,
+    transferSpecHashes: [SPEC],
     source: SOURCE,
     client,
     ...overrides
   });
 
 beforeEach(() => {
-  inputs = { [txHash(1)]: `0xdeadbeef${NOTE_ID.slice(2).toUpperCase()}` };
-  head = 11_999_999n;
-  logsByStart = new Map([[11_992_000n, [mint()]]]);
-  getBlockNumber.mockReset().mockImplementation(async () => head);
-  getTransaction
-    .mockReset()
-    .mockImplementation(async ({ hash }: { hash: string }) => ({ input: inputs[hash] ?? '0x' }));
-  getLogs.mockReset().mockImplementation(async ({ fromBlock }: { fromBlock: bigint }) => {
-    const answer = logsByStart.get(fromBlock) ?? [];
-    if (answer instanceof Error) throw answer;
-    return answer;
-  });
+  getTransactionReceipt.mockReset().mockResolvedValue(receipt());
+  getTransaction.mockReset().mockResolvedValue({ blockHash: BLOCK_HASH, input: `0x1234${NOTE_ID.slice(2)}` });
 });
 
-it('accepts the mint whose calldata carries the note id', async () => {
-  await expect(scan()).resolves.toEqual({
-    payout: { transactionHash: txHash(1), blockNumber: '11992339', value: '2436500' }
-  });
-  expect(getLogs).toHaveBeenCalledWith(
-    expect.objectContaining({
-      address: MINTER,
-      args: { token: USDC, recipient: RECIPIENT },
-      fromBlock: 11_992_000n,
-      toBlock: 11_999_999n
-    })
-  );
+it('reads the exact mint value from the transaction that Circle named', async () => {
+  await expect(verify()).resolves.toEqual({ transactionHash: TX_HASH, blockNumber: '11899147', value: '996500' });
+  expect(getTransactionReceipt).toHaveBeenCalledWith({ hash: TX_HASH });
+  expect(getTransaction).toHaveBeenCalledWith({ hash: TX_HASH });
 });
 
-it('ignores a credit whose transaction lacks the note id', async () => {
-  inputs[txHash(1)] = `0xdeadbeef${OTHER_NOTE_ID.slice(2)}`;
-  await expect(scan()).resolves.toEqual({ scannedTo: 11_999_999n, head: 11_999_999n });
-});
+it('selects the transfer specification for this burn when a second payout shares the receipt', async () => {
+  getTransactionReceipt.mockResolvedValue({ ...receipt(), logs: [log({ spec: BLOCK_HASH }), log()] });
 
-it("picks this burn's mint when two burns to one recipient are paid in one window", async () => {
-  inputs[txHash(2)] = `0x${OTHER_NOTE_ID.slice(2)}`;
-  logsByStart.set(11_992_000n, [mint({ transactionHash: txHash(2), value: 4_000_000n }), mint({ logIndex: 1 })]);
-  const first = await scan();
-  expect(first.payout?.transactionHash).toBe(txHash(1));
-  const second = await scan({ burnNoteId: OTHER_NOTE_ID });
-  expect(second.payout).toEqual({ transactionHash: txHash(2), blockNumber: '11992339', value: '4000000' });
+  await expect(verify()).resolves.toMatchObject({ value: '996500' });
 });
 
 it.each([
-  ['a wrong source domain', mint({ args: { sourceDomain: 6, sourceDepositor: SOURCE.depositor, value: 1_000_000n } })],
-  ['a wrong source depositor', mint({ args: { sourceDomain: 26, sourceDepositor: pad('0x01'), value: 1_000_000n } })],
-  ['a zero value', mint({ value: 0n })],
-  ['a value above the amount', mint({ value: AMOUNT + 1n })]
-])('ignores %s', async (_name, log) => {
-  logsByStart.set(11_992_000n, [log]);
-  await expect(scan()).resolves.toEqual({ scannedTo: 11_999_999n, head: 11_999_999n });
-});
-
-it('scans at most five 10,000-block chunks and reports the last one with the head', async () => {
-  head = 12_500_000n;
-  logsByStart = new Map();
-  await expect(scan()).resolves.toEqual({ scannedTo: 11_992_000n + 5n * 10_000n - 1n, head: 12_500_000n });
-  expect(USDCX_PAYOUT_LOG_CHUNK).toBe(10_000n);
-  expect(USDCX_PAYOUT_CHUNKS_PER_CHECK).toBe(5);
-  expect(getLogs.mock.calls.map(([call]) => [call.fromBlock, call.toBlock])).toEqual([
-    [11_992_000n, 12_001_999n],
-    [12_002_000n, 12_011_999n],
-    [12_012_000n, 12_021_999n],
-    [12_022_000n, 12_031_999n],
-    [12_032_000n, 12_041_999n]
-  ]);
-});
-
-it('keeps the cursor at the last chunk that answered when a later chunk throws', async () => {
-  head = 12_500_000n;
-  logsByStart = new Map([[12_012_000n, new Error('rate limited')]]);
-  await expect(scan()).resolves.toEqual({ scannedTo: 12_011_999n });
-  expect(getLogs).toHaveBeenCalledTimes(3);
-  logsByStart = new Map([[11_992_000n, new Error('rate limited')]]);
-  await expect(scan()).resolves.toEqual({});
-});
-
-it('keeps the cursor at the previous chunk when getTransaction throws while a chunk is checked', async () => {
-  head = 12_500_000n;
-  logsByStart = new Map([[12_002_000n, [mint({ blockNumber: 12_005_000n })]]]);
-  getTransaction.mockRejectedValueOnce(new Error('timeout'));
-  await expect(scan()).resolves.toEqual({ scannedTo: 12_001_999n });
-  logsByStart = new Map([[11_992_000n, [mint()]]]);
-  getTransaction.mockRejectedValueOnce(new Error('timeout'));
-  await expect(scan()).resolves.toEqual({});
-});
-
-// The harness takes a payout only when it is the one AttestationUsed log, so a batched mint is not split here either.
-it('skips a mint transaction carrying two payouts to the recipient', async () => {
-  logsByStart.set(11_992_000n, [mint(), mint({ logIndex: 1, value: 1_000_000n })]);
-  await expect(scan()).resolves.toEqual({ scannedTo: 11_999_999n, head: 11_999_999n });
+  ['wrong minter', log({ address: OTHER })],
+  ['wrong token', log({ token: OTHER })],
+  ['wrong recipient', log({ recipient: OTHER })],
+  ['wrong source domain', log({ sourceDomain: 6 })],
+  ['wrong depositor', log({ sourceDepositor: BLOCK_HASH })],
+  ['wrong transfer specification', log({ spec: BLOCK_HASH })],
+  ['removed log', log({ removed: true })],
+  ['zero value', log({ value: 0n })],
+  ['value above the amount', log({ value: AMOUNT + 1n })]
+])('rejects a mint with %s', async (_name, eventLog) => {
+  getTransactionReceipt.mockResolvedValue({ ...receipt(), logs: [eventLog] });
+  await expect(verify()).resolves.toBeUndefined();
   expect(getTransaction).not.toHaveBeenCalled();
 });
 
-it.each([
-  ['an empty', ''],
-  ['a bare 0x', '0x'],
-  ['a non-hex', 'note-1']
-])('reads nothing for %s burn note id', async (_name, burnNoteId) => {
-  await expect(scan({ burnNoteId })).resolves.toEqual({});
-  expect(getBlockNumber).not.toHaveBeenCalled();
-  expect(getLogs).not.toHaveBeenCalled();
+it('rejects a receipt with two matching events', async () => {
+  getTransactionReceipt.mockResolvedValue({ ...receipt(), logs: [log(), log()] });
+  await expect(verify()).resolves.toBeUndefined();
 });
 
-it('reads nothing when the head is below fromBlock', async () => {
-  head = 11_991_999n;
-  await expect(scan()).resolves.toEqual({});
-  expect(getLogs).not.toHaveBeenCalled();
+it('rejects a reverted or mismatched receipt', async () => {
+  getTransactionReceipt.mockResolvedValueOnce({ ...receipt(), status: 'reverted' });
+  await expect(verify()).resolves.toBeUndefined();
+  getTransactionReceipt.mockResolvedValueOnce({ ...receipt(), transactionHash: BLOCK_HASH });
+  await expect(verify()).resolves.toBeUndefined();
+});
+
+it('rejects a mint at or before the pre-burn block saved on an older row', async () => {
+  await expect(verify({ afterBlock: 11_899_147n })).resolves.toBeUndefined();
+});
+
+it('rejects a transaction without the burn note ID or from a different block', async () => {
+  getTransaction.mockResolvedValueOnce({ blockHash: BLOCK_HASH, input: '0x1234' });
+  await expect(verify()).resolves.toBeUndefined();
+  getTransaction.mockResolvedValueOnce({ blockHash: TX_HASH, input: `0x1234${NOTE_ID.slice(2)}` });
+  await expect(verify()).resolves.toBeUndefined();
+});
+
+it('does not request a receipt for an invalid burn note ID', async () => {
+  await expect(verify({ burnNoteId: '0x' })).resolves.toBeUndefined();
+  expect(getTransactionReceipt).not.toHaveBeenCalled();
 });
 
 describe('readGatewayPayoutSource', () => {

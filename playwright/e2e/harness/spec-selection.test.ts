@@ -112,13 +112,12 @@ const USDCX_LIVE_SPECS: Array<[file: string, describes: number]> = [
 ];
 /**
  * R21 and R22: every burn to the shared harness Arc key runs `harnessPayoutLeg` (usdcx-legs.ts, unit-tested in
- * arc-usdcx.test.ts), which reads the key right before the burn, and the wallet's saved baseline must equal that read;
+ * arc-usdcx.test.ts), which reads the key right before the burn;
  * the test ends only once the leg's delta-mode payout gate has proven Circle paid exactly this burn, so no run leaves a
  * payout to land in a later run's window. Where each spec calls the leg is live wiring, so its source is pinned here.
  */
 const USDCX_PAYOUT_WIRING: RegExp[] = [
-  /= await harnessPayoutLeg\(step, \{[\s\S]*'burn_via_ui'[\s\S]*'burn_confirmed'[\s\S]*await waitForPayout\(burn, xreserve\.depositor\);/,
-  /keySnapshot: snapshot,/
+  /= await harnessPayoutLeg\(step, \{[\s\S]*'burn_via_ui'[\s\S]*'burn_confirmed'[\s\S]*await waitForPayout\(burn, xreserve\.depositor\);/
 ];
 /**
  * A burn xReserve cannot pay out fails only at the payout gate's deadline and leaves a deferred payout to land in a later

@@ -1,7 +1,6 @@
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 
 import { initiateUsdcxBurn, readUsdcxMinimumBurn } from './burn';
-import { readUsdcxDestinationBalance, readUsdcxDestinationSnapshot } from './destination-status';
 import { validateUsdcxWithdrawal } from './withdrawal';
 
 jest.mock('lib/remote-config/runtime', () => ({
@@ -60,10 +59,6 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => 'mtst1usdcxfaucet',
   getSdkSyncedNativeAssetIdSync: () => (mockNativeVerified ? 'mtst1usdcxfaucet' : null),
   cacheScope: () => mockSourceScope
-}));
-jest.mock('./destination-status', () => ({
-  readUsdcxDestinationBalance: jest.fn(),
-  readUsdcxDestinationSnapshot: jest.fn()
 }));
 jest.mock('./withdrawal', () => ({
   ...jest.requireActual<typeof import('./withdrawal')>('./withdrawal'),
@@ -147,27 +142,16 @@ describe('initiateUsdcxBurn', () => {
     expect(validateUsdcxWithdrawal).toHaveBeenCalledWith('usdcx-faucet', 5042002, 10_000_000n, 20_000_000n);
   });
 
-  it('saves the destination balance through the retrying snapshot read', async () => {
-    const snapshot = { balance: '0', blockNumber: '66303813' };
-    jest.mocked(readUsdcxDestinationSnapshot).mockResolvedValueOnce(snapshot);
-
+  it('saves the burn note and its network for the public withdrawal lookup', async () => {
     await expect(initiateUsdcxBurn(args)).resolves.toBe('burn-row');
 
-    expect(readUsdcxDestinationSnapshot).toHaveBeenCalledWith(
-      5042002,
-      args.destinationAddress,
-      undefined,
-      '0x3600000000000000000000000000000000000000'
-    );
-    expect(readUsdcxDestinationBalance).not.toHaveBeenCalled();
     expect(jest.mocked(initiateBridgedSendTransaction).mock.calls[0]?.[12]).toEqual({
       noteId: 'burn-note-id',
+      sourceNetwork: 'testnet',
       destinationDomain: 26,
       destinationUsdc: '0x3600000000000000000000000000000000000000',
-      payoutFeeAllowance: '100000',
       networkFeeBudget: args.networkFeeBudget,
-      phase: 'pending',
-      destinationBalanceBefore: snapshot
+      phase: 'pending'
     });
   });
 
@@ -193,9 +177,9 @@ describe('initiateUsdcxBurn', () => {
   it('copies only the reviewed budget before asynchronous work can mutate its input', async () => {
     const request = { ...args, networkFeeBudget: { ...args.networkFeeBudget } };
     Object.assign(request.networkFeeBudget, { unreviewed: 'not transaction metadata' });
-    jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+    mockGetAccountProof.mockImplementationOnce(async () => {
       request.networkFeeBudget.maxAmount = '900';
-      return { balance: '0', blockNumber: '1' };
+      return proof(1_000_000n);
     });
     await initiateUsdcxBurn(request);
     expect(jest.mocked(initiateBridgedSendTransaction).mock.calls[0]?.[12]?.networkFeeBudget).toEqual(
@@ -203,10 +187,10 @@ describe('initiateUsdcxBurn', () => {
     );
   });
 
-  it('queues no row if the source scope changes while the destination snapshot is read', async () => {
-    jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+  it('queues no row if the source scope changes while the faucet minimum is read', async () => {
+    mockGetAccountProof.mockImplementationOnce(async () => {
       mockSourceScope = 'rpc-b|testnet';
-      return { balance: '0', blockNumber: '1' };
+      return proof(1_000_000n);
     });
     await expect(initiateUsdcxBurn(args)).rejects.toThrow('usdcxBurnFeeUnavailable');
     expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
@@ -233,14 +217,6 @@ describe('initiateUsdcxBurn', () => {
     await expect(initiateUsdcxBurn(args)).rejects.toThrow(
       `the request creates ${notes.length} own output notes, not one`
     );
-    expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
-  });
-
-  it('queues no row when every snapshot attempt fails', async () => {
-    jest.mocked(readUsdcxDestinationSnapshot).mockRejectedValueOnce(new Error('HTTP request failed. Status: 429'));
-
-    await expect(initiateUsdcxBurn(args)).rejects.toThrow('Status: 429');
-
     expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
   });
 });

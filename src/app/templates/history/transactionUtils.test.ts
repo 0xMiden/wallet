@@ -870,7 +870,7 @@ describe('USDCx payout badge', () => {
       bridgeProvider: 'usdcx',
       bridgeSettledAt: NOW - 3 * HOUR,
       usdcxBurn: {
-        noteId: 'note',
+        noteId: '0x' + 'ab'.repeat(32),
         destinationDomain: 26,
         phase: 'confirmed',
         destinationBalanceBefore: { balance: '0', blockNumber: '100' },
@@ -917,9 +917,9 @@ describe('USDCx payout badge', () => {
     expect(bridgeBadgeStatusOf(restored, NOW)).toBe('burnConfirmed');
   });
 
-  it('a row without a saved snapshot never reads Payout delayed', () => {
+  it('a row without a saved snapshot can read Payout delayed', () => {
     const old = burn({ confirmedAt: NOW - 30 * HOUR, destinationBalanceBefore: undefined });
-    expect(bridgeBadgeStatusOf(old, NOW)).toBe('burnConfirmed');
+    expect(bridgeBadgeStatusOf(old, NOW)).toBe('payoutDelayed');
   });
 
   it('never reads Payout delayed before the burn confirmed', () => {

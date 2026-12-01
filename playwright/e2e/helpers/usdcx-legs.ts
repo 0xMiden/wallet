@@ -367,7 +367,6 @@ export interface ConfirmBurnOptions {
   priorRowIds: ReadonlySet<string>;
   destination: Address;
   /** The harness's read of the key right before the burn (R21); the wallet's saved balance must equal it. */
-  keySnapshot?: { balance: bigint; blockNumber: bigint };
   units: bigint;
   vaultBefore: bigint;
   rpcUrl: string;
@@ -547,17 +546,6 @@ export async function confirmBurn(
         baseFee: ids.baseFee
       });
 
-  // Saved before the burn was queued (burn.ts:103,116-121): the wallet's own baseline for its payout check.
-  const before = burn.destinationBalanceBefore;
-  expect(before?.balance, 'the wallet saved the key balance before the burn').toMatch(/^\d+$/);
-  expect(before?.blockNumber).toMatch(/^[1-9]\d*$/);
-  if (opts.keySnapshot !== undefined && before?.balance !== opts.keySnapshot.balance.toString()) {
-    throw new Error(
-      `the wallet saved ${before?.balance} for the key at ${chain.label} block ${before?.blockNumber}, but the harness read ` +
-        `${opts.keySnapshot.balance} at block ${opts.keySnapshot.blockNumber} right before the burn: something paid ` +
-        'or spent from the key in between, so its payout cannot be proven'
-    );
-  }
   const requiredStages = opts.guardian ? ['creating-proposal', 'signing-proposal'] : [];
   expect(Object.keys(row.stageTimestamps ?? {})).toEqual(expect.arrayContaining(requiredStages));
   expect({
@@ -767,10 +755,10 @@ export async function waitForWalletPayoutConfirmation(opts: {
           // viem's error text quotes the URL; arc.io's carries no project id, so Arc's message is unchanged.
           (error: unknown) => `${chain.walletRpcName} failed: ${redactProjectId(errorText(error))}`
         );
-        const before = JSON.stringify(last?.extraInputs?.usdcxBurn?.destinationBalanceBefore);
+        const revision = last?.extraInputs?.usdcxBurn?.withdrawalRevision ?? 'none';
         return (
-          `Circle paid this burn (harness proof) but the wallet never confirmed it; destinationBalanceBefore ` +
-          `${before}, key balance now ${keyNow}, ${walletRpc}; ${await opts.where()}`
+          `Circle paid this burn (harness proof) but the wallet never confirmed it; withdrawal mapping revision ` +
+          `${revision}, key balance now ${keyNow}, ${walletRpc}; ${await opts.where()}`
         );
       }
     }

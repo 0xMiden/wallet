@@ -473,12 +473,12 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           </DetailRow>
         )}
       </DetailSection>
-      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxWithdrawalNotice')}</p>}
+      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxVerifiedWithdrawalNotice')}</p>}
       {isUsdcx &&
         !transactionFailed &&
         !entry.isUnconfirmed &&
         isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, Date.now(), restoredFromBackup) && (
-          <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutDelayedNotice')}</p>
+          <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutVerificationDelayedNotice')}</p>
         )}
 
       {/* Claim UI is Agglayer-only — Epoch (Fast) auto-settles, so it shows none. */}

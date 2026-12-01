@@ -458,7 +458,7 @@ describe('RouteOptions', () => {
       />
     );
 
-    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxWithdrawalNotice');
+    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxVerifiedWithdrawalNotice');
   });
 
   // Circle took 2.5635 USDC from a Sepolia payout, so no fee bound or payout is promised on any chain.

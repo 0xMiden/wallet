@@ -1491,7 +1491,7 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     transactionHash: hexOf(payoutAt(4).transaction.hash)
   };
   const minted = { transactionHash: payout.transactionHash, blockNumber: '66483823', value: '983600' };
-  const before = { balance: String(HELD), blockNumber: '66483822' };
+  const withdrawalRevision = 257;
   const where = async () => 'route #/ (visible)';
 
   function burnRow(id: string, paid?: { transactionHash: string; blockNumber: string; value: string }): BridgedSendRow {
@@ -1501,9 +1501,7 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
       status: TxStatus.Completed,
       extraInputs: {
         provider: 'usdcx',
-        usdcxBurn: paid
-          ? { ...usdcxBurn, destinationBalanceBefore: before, payout: paid }
-          : { ...usdcxBurn, destinationBalanceBefore: before }
+        usdcxBurn: { ...usdcxBurn, withdrawalRevision, payout: paid }
       }
     };
   }
@@ -1563,7 +1561,7 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     }
   });
 
-  it('names the saved balance, the key now on its endpoints and on arc.io, and the page when the wallet never confirms', async () => {
+  it('reports the mapping revision, current balances, and page when the wallet never confirms', async () => {
     const clock = fakeClock();
     const operator = 'https://arc.example/v2/token-in-path';
     // arc.io lags the operator's endpoint, which already reads the payout.
@@ -1588,8 +1586,8 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
       `the wallet confirming the payout: not reached within ${WALLET_CONFIRM_TIMEOUT_MS} ms; last read {"id":"burn"`
     );
     await expect(failure).rejects.toThrow(
-      `; Circle paid this burn (harness proof) but the wallet never confirmed it; destinationBalanceBefore ` +
-        `${JSON.stringify(before)}, key balance now ${payout.balance}, arc.io reads ${HELD}; route #/ (visible)`
+      `; Circle paid this burn (harness proof) but the wallet never confirmed it; withdrawal mapping revision ` +
+        `${withdrawalRevision}, key balance now ${payout.balance}, arc.io reads ${HELD}; route #/ (visible)`
     );
     await expect(failure).rejects.not.toThrow('token-in-path');
     expect(clock.slept).toEqual(Array(WALLET_CONFIRM_TIMEOUT_MS / 3_000).fill(3_000));

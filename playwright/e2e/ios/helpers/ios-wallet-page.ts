@@ -570,7 +570,7 @@ export class IosWalletPage implements WalletPage {
     const payout = usdcxPayoutRowsText(chain.chainId, opts.amount);
     const routeFees = enText('usdcxMidenFees', { symbol });
     const sponsorshipFee = enText('usdcxSponsorshipFee', { symbol });
-    const notice = enText('usdcxWithdrawalNotice');
+    const notice = enText('usdcxVerifiedWithdrawalNotice');
     const rowsBefore = new Set((await this.readBridgedSendRows()).map(row => row.id));
     fs.mkdirSync(opts.screenshotDir, { recursive: true });
 
