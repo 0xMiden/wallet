@@ -21,9 +21,9 @@ import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { logOperationEnd, type DiagnosticEndOutcome } from 'lib/telemetry/diagnostic-log';
 import { classifyReapStartRelation } from 'lib/telemetry/reap-start-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import { PREFLIGHT_SYNC_REPORTS } from 'lib/telemetry/terminal-report-diagnostics';
 import {
   captureSubmitContext,
-  PREFLIGHT_SYNC_REPORTS,
   reportTransactionFailure,
   type PreflightSyncReport,
   type QueueAgeBucket,
