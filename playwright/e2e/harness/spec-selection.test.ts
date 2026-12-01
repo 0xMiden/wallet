@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import YAML from 'yaml';
 
 import { listPlaywrightTests } from './playwright-list';
 
@@ -2111,6 +2112,15 @@ const jestSharingConfigs = [
   { config: 'playwright.stress.config.ts', spec: 'stress.spec.ts' },
   { config: 'playwright.store-listing.config.ts', spec: 'store-listing.capture.spec.ts' }
 ];
+
+it('runs the offline SDK claim proofs against the checkout in PR CI', () => {
+  const workflow = YAML.parse(readFileSync(resolve(repoRoot, '.github/workflows/pr.yml'), 'utf8'));
+  const harness = workflow.jobs.unit.steps.find((step: { name?: string }) => step.name === 'Check mainnet harness');
+  expect(harness?.run).toMatch(
+    /playwright\/e2e\/helpers\/mainnet-swap-claim\.ts[^\n]*--outfile=node_modules\/\.cache\/nightly-swap-claim\.mjs/
+  );
+  expect(harness?.run).toMatch(/^\s*node --test scripts\/mainnet-swap-claim\.test\.mjs\s*$/m);
+});
 
 describe('configs whose testDir holds Jest suites load only their Playwright specs', () => {
   it.each(jestSharingConfigs)('$config', ({ config, spec }) => {

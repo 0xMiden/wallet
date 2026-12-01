@@ -245,6 +245,47 @@ const runsOnPullRequest = (file: string, all: Job[], job: Job): boolean => {
   });
 };
 
+/** The canary follows the shared install order, but the linked-PR resolvers skip main. */
+const protectsCanaryDispatch = (file: string, text: string, job: Job): boolean => {
+  if (
+    file !== 'e2e-mainnet-wallet-canary.yml' ||
+    job.id !== 'wallet-canary' ||
+    triggers(file, text).join(',') !== 'workflow_dispatch'
+  )
+    return false;
+  const gate = YAML.parse(text).jobs[job.id].if;
+  const protectedDispatch = [
+    "github.event_name == 'workflow_dispatch'",
+    "github.repository == '0xMiden/wallet'",
+    "github.repository_id == '853430876'",
+    "github.ref == 'refs/heads/main'",
+    'github.ref_protected',
+    "github.workflow_ref == '0xMiden/wallet/.github/workflows/e2e-mainnet-wallet-canary.yml@refs/heads/main'",
+    "github.run_attempt == '1'",
+    "((vars.MAINNET_CANARY_POLICY == 'active' && inputs.mode == 'canary') || " +
+      "((vars.MAINNET_CANARY_POLICY == 'active' || vars.MAINNET_CANARY_POLICY == 'recovery-only') && " +
+      "inputs.mode == 'canary-recover'))"
+  ].join(' && ');
+  if (gate !== protectedDispatch) return false;
+  const verification = job.steps.find(step =>
+    step.lines.includes('node scripts/mainnet-wallet-canary-dispatch.mjs verify')
+  );
+  if (!verification || keyOf(verification, 'shell') !== 'bash') return false;
+  return (
+    keyOf(verification, 'if') === undefined &&
+    keyOf(verification, 'continue-on-error') === undefined &&
+    keyOf(verification, 'working-directory') === undefined &&
+    verification.lines.slice(verification.lines.indexOf('run: |') + 1).join('\n') ===
+      'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\nnode scripts/mainnet-wallet-canary-dispatch.mjs verify' &&
+    job.steps
+      .filter(step => [WEB_SDK, GUARDIAN].includes(usesOf(step) ?? '') || installs(step))
+      .every(step =>
+        step.line > verification.line &&
+        (installs(step) ? [INJECTED, NOT_INJECTED].includes(keyOf(step, 'if') ?? '') : keyOf(step, 'if') === undefined)
+      )
+  );
+};
+
 /** Why a job's ceiling cuts off a dispatch that builds its linked PRs from source first, or undefined. */
 const ceilingViolation = (file: string, text: string, job: Job): string | undefined => {
   const ceiling = job.keys['timeout-minutes'];
@@ -252,6 +293,7 @@ const ceilingViolation = (file: string, text: string, job: Job): string | undefi
   const on = triggers(file, text);
   // No ceiling is GitHub's 360 minutes. One the job's own pull request runs inject under already holds the builds.
   if (ceiling === undefined || injects.length === 0 || !on.includes('workflow_dispatch')) return undefined;
+  if (protectsCanaryDispatch(file, text, job)) return undefined;
   const injectsOnPullRequests =
     on.includes('pull_request') &&
     injects.every(step => keyOf(step, 'if') === undefined) &&
@@ -475,6 +517,32 @@ function rewriteShell(script: string, extra: Record<string, string>) {
 describe('every install a push or a dispatch can run injects the linked PRs first', () => {
   it('injects the linked web-sdk and Guardian PRs, in that order, before installing, in every such job', () => {
     expect(workflowFiles.flatMap(file => workflowViolations(file, source(file)))).toEqual([]);
+  });
+
+  it('allows the fixed canary budget only while protected-main verification precedes dependency installation', () => {
+    const file = 'e2e-mainnet-wallet-canary.yml';
+    const candidate = source(file);
+    const failure = (text: string) => {
+      const job = jobs(file, text)[0];
+      if (!job) throw new Error('Missing wallet canary job');
+      return ceilingViolation(file, text, job);
+    };
+    expect(failure(candidate)).toBeUndefined();
+    const mutations = [
+      candidate.replace("github.ref == 'refs/heads/main' &&", "github.ref == 'refs/heads/main' ||"),
+      candidate.replace('on:\n', 'on:\n  push:\n'),
+      candidate.replace(
+        'name: Verify the protected dispatch',
+        'name: Verify the protected dispatch\n        continue-on-error: true'
+      ),
+      candidate.replace('name: Verify the protected dispatch', 'name: Verify the protected dispatch\n        if: false'),
+      candidate.replace('js verify', 'js check-slot'),
+      candidate.replace('name: Inject linked web-sdk PR', 'name: Inject linked web-sdk PR\n        if: always()')
+    ];
+    for (const mutation of mutations) {
+      expect(mutation).not.toBe(candidate);
+      expect(failure(mutation)).toContain('gives a dispatch no more than a push');
+    }
   });
 
   it('keeps Worker service installs outside the linked wallet runtime injection rule', () => {

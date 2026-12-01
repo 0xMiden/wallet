@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [ADD][ci] Add an opt-in one-way wallet canary that records on-chain orders and spendable receipts and reconciles interrupted runs without submitting again.
 - [FIX][mobile] Let Send open Review again after going back to the Amount step (#2487).
 - [FIX][all] Keep the selected Guardian when retrying a recovery after no backup was found.
 - [CHANGE][all] Distinguish which phase of preparing a custom transaction request failed in opt-in crash reports.
