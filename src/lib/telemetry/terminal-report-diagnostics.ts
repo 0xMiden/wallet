@@ -13,7 +13,11 @@ export const PREFLIGHT_SYNC_REPORTS = [
   'waiting_for_lock',
   'sync_started',
   'returned',
-  'threw'
+  'threw',
+  'threw_watchdog',
+  'threw_timeout',
+  'threw_network',
+  'threw_rpc'
 ] as const;
 export type PreflightSyncReport = (typeof PREFLIGHT_SYNC_REPORTS)[number];
 export const QUEUE_HIDDEN_BUCKETS = [

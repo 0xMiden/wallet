@@ -2192,7 +2192,15 @@ const generateTransactionWithProvider = async (
     });
   } catch (error) {
     await syncStarted;
-    await rememberPreflightSync(transaction, 'threw').catch(() => undefined);
+    const category = errorMessageParts(error)
+      .map(classifyError)
+      .find(kind => kind === 'timeout' || kind === 'network' || kind === 'rpc');
+    const step = someInCauseChain(error, isSyncWatchdogEviction)
+      ? 'threw_watchdog'
+      : category
+        ? `threw_${category}`
+        : 'threw';
+    await rememberPreflightSync(transaction, step).catch(() => undefined);
     throw error;
   }
   await syncStarted;

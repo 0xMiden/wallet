@@ -281,7 +281,7 @@ it('serializes only independent closed deadline queue and reap evidence without 
     reason: 'queued_expired',
     queueAdmissionObservation: 'in_progress_gate',
     queueSighting: 'selected',
-    preflightSync: 'entered',
+    preflightSync: 'threw_watchdog',
     queueHidden: 'under_half',
     error: new Error(privateValue)
   });
@@ -303,7 +303,7 @@ it('serializes only independent closed deadline queue and reap evidence without 
   expect(wire).toContain('queueSighting');
   expect(wire).toContain('queue sighting selected');
   expect(wire).toContain('preflightSync');
-  expect(wire).toContain('sync attempt entered');
+  expect(wire).toContain('sync attempt threw_watchdog');
   expect(wire).toContain('queueHidden');
   expect(wire).toContain('queue hidden under_half');
   expect(wire).toContain('reapStartRelation');
