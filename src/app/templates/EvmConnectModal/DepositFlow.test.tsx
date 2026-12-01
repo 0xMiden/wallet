@@ -380,8 +380,26 @@ describe('DepositFlow: the relay service', () => {
     expect(mockServiceEnabled.every(enabled => !enabled)).toBe(true);
   });
 
-  it('waits for the service answer with a spinner, and opens no route before it', () => {
+  it('opens NEAR Intents while the relay loads and keeps the form open when the relay responds', () => {
     mockService = { status: 'loading' };
+    const flowProps = props({ pendingDepositId: undefined });
+    const { rerender } = render(<DepositFlow {...flowProps} />);
+    const nearScreen = screen.getByTestId('near-screen');
+
+    expect(screen.queryByTestId('deposit-near-loading')).not.toBeInTheDocument();
+    expect(nearProps?.pairs.pairs.map(pair => pair.option.id)).toEqual(['near:eth:eth:USDC:miden:usdcx', SOL_PAIR]);
+
+    mockService = SPONSOR;
+    rerender(<DepositFlow {...flowProps} />);
+
+    expect(screen.getByTestId('near-screen')).toBe(nearScreen);
+    expect(screen.queryByTestId('relay-screen')).not.toBeInTheDocument();
+    expect(nearProps?.pairs.pairs.map(pair => pair.option.id)).toEqual(['1:CIRCLE_USDC', '1:ETH', SOL_PAIR]);
+  });
+
+  it('shows a spinner while the relay loads if the NEAR Intents catalog is not ready', () => {
+    mockService = { status: 'loading' };
+    mockCatalogState = { status: 'loading' };
     render(<DepositFlow {...props({ pendingDepositId: undefined })} />);
 
     expect(screen.getByTestId('deposit-near-loading')).toBeInTheDocument();

@@ -108,16 +108,18 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     return depositPairs(relayChoices, relayNetworks, catalog);
   }, [catalog, relayChoices]);
 
-  const [mode, setMode] = useState<FlowMode>(() =>
-    relaySource === null ? { kind: 'near', amount: '' } : { kind: 'relay' }
-  );
+  const [mode, setMode] = useState<FlowMode | null>(null);
+  // Keep the NEAR form open if the relay responds after this form appears.
+  if (mode === null && !relayShown && catalog !== undefined) {
+    setMode({ kind: 'near', amount: '' });
+  }
   // What the relay screen has on screen, for the NEAR Intents route of its pair.
   const [relayForm, setRelayForm] = useState<RelayFormReport | null>(null);
   const handleFormChange = useCallback((form: RelayFormReport) => {
     setRelayForm(form);
     if (form.step === 'amount' || form.step === 'review') setPendingOpen(false);
   }, []);
-  const relayMode = relayShown && (mode.kind === 'relay' || catalogState.status !== 'ready');
+  const relayMode = relayShown && (mode?.kind !== 'near' || catalogState.status !== 'ready');
 
   const relayPair =
     relayForm === null ? undefined : pairOfRelay(pairs, relayTokenChoiceId(relayForm.chainId, relayForm.token));
@@ -189,8 +191,8 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
   );
 
   // The relay screen runs while it has the flow, and also when the NEAR Intents catalogue is not there.
-  if (relaySource !== null && relayShown && (mode.kind === 'relay' || catalog === undefined)) {
-    const opening = mode.kind === 'relay' ? mode.opening : undefined;
+  if (relaySource !== null && relayMode) {
+    const opening = mode?.kind === 'relay' ? mode.opening : undefined;
     return (
       <EvmBridgeDepositScreen
         evmAddress={relaySource.address}
@@ -213,11 +215,8 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     );
   }
 
-  // The service answer is not there yet: wait for it, so the flow does not open on NEAR Intents and then move.
-  if (relaySource !== null && relayService.status === 'loading') return <DepositLoading onBack={onClose} />;
-
   if (nearConfig !== null && catalog !== undefined) {
-    const near = mode.kind === 'near' ? mode : { pairId: undefined, amount: '' };
+    const near = mode?.kind === 'near' ? mode : { pairId: undefined, amount: '' };
     return (
       <NearDepositFlow
         config={nearConfig}
@@ -232,7 +231,9 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     );
   }
 
-  if (catalogState.status === 'loading') return <DepositLoading onBack={onClose} />;
+  if (catalogState.status === 'loading' || (relaySource !== null && relayService.status === 'loading')) {
+    return <DepositLoading onBack={onClose} />;
+  }
 
   return (
     <DepositUnavailable

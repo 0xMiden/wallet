@@ -31,7 +31,7 @@ import { approxFiatAmount } from 'screens/send-flow/amount-format';
 
 import { useBridgeInBalanceCap } from './bridge-in-balance-cap';
 import type { RelayHandover } from './deposit-handover';
-import { type DepositPair, type DepositPairs, firstNearPair } from './deposit-pairs';
+import { type DepositPair, type DepositPairs, firstNearPair, nearPairId } from './deposit-pairs';
 import { arrivalKeyOf, rankRouteOptions, relayRouteNameKey, relayRouteOfId } from './deposit-routes';
 import {
   isNearNoLiquidity,
@@ -73,7 +73,10 @@ export interface NearDepositFlowProps {
 
 /** The pair that the flow shows: the pair with this id when NEAR Intents serves it, else the first such pair. */
 function nearPairOf(pairs: DepositPairs, id: string | undefined): DepositPair | undefined {
-  return pairs.pairs.find(pair => pair.option.id === id && pair.near !== undefined) ?? firstNearPair(pairs);
+  return (
+    pairs.pairs.find(pair => pair.near !== undefined && (pair.option.id === id || nearPairId(pair.near) === id)) ??
+    firstNearPair(pairs)
+  );
 }
 
 /** The relay rows of the route sheet for a pair that the relay also serves: they deliver the typed amount. */
@@ -117,7 +120,10 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const pageActive = usePageActive();
   const layout: DepositLayout = isExtension() ? 'extension' : 'mobile';
 
-  const [pairId, setPairId] = useState(initialPairId);
+  const [pairId, setPairId] = useState(() => {
+    const selection = nearPairOf(pairs, initialPairId)?.near;
+    return selection && nearPairId(selection);
+  });
   const [amount, setAmount] = useState(initialAmount);
   const [refundInput, setRefundInput] = useState('');
   const [step, setStep] = useState<'amount' | 'review'>('amount');
@@ -291,10 +297,11 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         onRelay({ pairId: id, amount });
         return;
       }
-      const nextKind = next.near === undefined ? undefined : resolveSelection(catalog, next.near)?.chain.addressKind;
+      if (next.near === undefined) return;
+      const nextKind = resolveSelection(catalog, next.near)?.chain.addressKind;
       // A refund address of one address kind is never valid on a chain of another kind.
       if (nextKind !== addressKind) setRefundInput('');
-      setPairId(id);
+      setPairId(nearPairId(next.near));
       setSubmitFailed(false);
     },
     [addressKind, amount, catalog, onRelay, pair?.option.id, pairs]

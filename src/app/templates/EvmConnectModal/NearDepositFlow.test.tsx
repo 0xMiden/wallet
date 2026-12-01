@@ -20,7 +20,7 @@ import type { DepositTokenSheetProps } from 'screens/deposit-flow/DepositTokenSh
 import { WalletType } from 'screens/onboarding/types';
 
 import type { BridgeInBalanceCapVerdict } from './bridge-in-balance-cap';
-import type { DepositPairs } from './deposit-pairs';
+import { type DepositPairs, nearPairId } from './deposit-pairs';
 import { NearDepositFlow, type NearDepositFlowProps } from './NearDepositFlow';
 import type { NearDepositQuote, NearDepositQuoteInput } from './useNearDepositQuote';
 
@@ -368,6 +368,31 @@ describe('NearDepositFlow amount step', () => {
   it('opens on the first NEAR Intents pair when the pair it is given has none', () => {
     render(<NearDepositFlow {...props({ initialPairId: '1:ETH' })} />);
     expect(amountProps?.sourceToken.symbol).toBe('USDC');
+  });
+
+  it('keeps the NEAR Intents pair and amount when the relay adds a route for that pair', () => {
+    const shared = PAIRS.pairs.find(pair => pair.option.id === '1:CIRCLE_USDC');
+    const selection = shared?.near;
+    if (shared === undefined || selection === undefined) throw new Error('The shared pair is missing');
+    const nearId = nearPairId(selection);
+    const pairs = {
+      ...PAIRS,
+      pairs: [
+        ...PAIRS.pairs.filter(pair => pair.relay === undefined),
+        { option: { ...shared.option, id: nearId }, near: selection }
+      ]
+    };
+    const flowProps = props({ pairs, initialPairId: nearId });
+    const { rerender } = render(<NearDepositFlow {...flowProps} />);
+
+    const relayPairs = {
+      ...PAIRS,
+      pairs: [...PAIRS.pairs.filter(pair => pair.relay === undefined), ...PAIRS.pairs.filter(pair => pair.relay)]
+    };
+    rerender(<NearDepositFlow {...flowProps} pairs={relayPairs} />);
+
+    expect(lastQuoteInput()).toMatchObject({ amount: '2', route: { chain: { id: 'eth' } } });
+    expect(amountProps?.routeCount).toBe(3);
   });
 
   it('draws nothing when no pair has a NEAR Intents route', () => {
