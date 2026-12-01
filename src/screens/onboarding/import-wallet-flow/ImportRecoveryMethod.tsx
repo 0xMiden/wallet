@@ -87,6 +87,7 @@ export const ImportRecoveryMethodScreen: React.FC<ImportRecoveryMethodScreenProp
   // when the screen opened: a document that lands later must not rewrite a field the user may already have read. A
   // network with none starts on the public account.
   const [defaultEndpoint] = useState<string>(() => getGuardianOptionsForNetwork(network)[0]?.endpoint ?? '');
+  const guardianIsDefault = defaultEndpoint !== '';
   const initialEndpoint = failedGuardianEndpoint ?? defaultEndpoint;
   const [selected, setSelected] = useState<WalletType>(
     initialEndpoint !== '' || guardianOnly ? WalletType.Guardian : WalletType.OnChain
@@ -95,7 +96,9 @@ export const ImportRecoveryMethodScreen: React.FC<ImportRecoveryMethodScreenProp
   const [isCustomizing, setIsCustomizing] = useState(
     () =>
       failedGuardianEndpoint !== undefined &&
-      !getGuardianOptionsForNetwork(network).some(option => sameGuardianEndpoint(failedGuardianEndpoint, option.endpoint))
+      !getGuardianOptionsForNetwork(network).some(option =>
+        sameGuardianEndpoint(failedGuardianEndpoint, option.endpoint)
+      )
   );
   const [dirty, setDirty] = useState(false);
   const [escapeHatchVisible, setEscapeHatchVisible] = useState(false);
