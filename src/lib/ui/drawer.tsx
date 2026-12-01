@@ -260,7 +260,7 @@ function SheetContent({
           'fixed inset-x-0 bottom-0 flex max-h-[80vh] flex-col rounded-t-[28px] bg-page text-body-sm outline-none',
           'pb-[max(env(safe-area-inset-bottom),var(--keyboard-height,0px))] transition-transform',
           HOST_MODAL_LAYER,
-          command && 'dark text-ink',
+          command && 'text-ink',
           // An unanchored sheet in Command is a prompt, so it sits centred as a dialog; the skirt below goes.
           command && 'inset-0 m-auto h-fit w-[min(26rem,calc(100vw-2rem))] rounded-[28px] pb-0 after:hidden',
           className

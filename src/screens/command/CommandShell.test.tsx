@@ -148,6 +148,22 @@ it('renders one active workbench and navigates via the five dock destinations', 
   expect(screen.queryByText('Real send controller')).not.toBeInTheDocument();
 });
 
+it('inherits the wallet theme without forcing dark mode on Command', () => {
+  const rootClasses = document.documentElement.classList;
+  const wasDark = rootClasses.contains('dark');
+  rootClasses.remove('dark');
+  try {
+    render(
+      <CommandShell scope={scope} route={{ kind: 'flow', action: 'send' }}>
+        <div>Send controller</div>
+      </CommandShell>
+    );
+    expect(screen.getByText('Send controller').closest('.dark')).toBeNull();
+  } finally {
+    rootClasses.toggle('dark', wasDark);
+  }
+});
+
 it.each(['pending', 'failed'])('keeps the workbench usable when the backdrop preference read is %s', state => {
   mockBackdropRead = state === 'pending' ? new Promise(() => {}) : new Error('Storage read failed');
   const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});

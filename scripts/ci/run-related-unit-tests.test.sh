@@ -8,9 +8,14 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 cat > "$work/bin/yarn" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$YARN_ARGS"
-for arg in "$@"; do case "$arg" in --outputFile=*) out=${arg#--outputFile=} ;; esac; done
-printf '{"numTotalTestSuites":0}' > "$out"
+printf '%s\n' "$@" >> "$YARN_ARGS"
+for arg in "$@"; do
+  case "$arg" in
+    --listTests) printf '%s\n' "${JEST_SELECTION:-[]}"; exit 0 ;;
+    --outputFile=*) out=${arg#--outputFile=} ;;
+  esac
+done
+printf '{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"wasInterrupted":false}' > "$out"
 STUB
 chmod +x "$work/bin/yarn"
 export PATH="$work/bin:$PATH" YARN_ARGS="$work/args"
@@ -38,4 +43,13 @@ done
 : > "$YARN_ARGS"
 printf '%s\n' src/lib/command-ai/moved-away/redactor.ts | bash scripts/ci/run-related-unit-tests.sh
 grep -qx scripts/command-ai-eval/help-service.test.ts "$YARN_ARGS" || { echo "missed the importers of a deleted file"; exit 1; }
+# The extended dApp suite runs in its own process, with all other selected suites preserved.
+: > "$YARN_ARGS"
+ordinary="$(pwd -P)/scripts/badge-data.test.ts"
+extended="$(pwd -P)/src/lib/miden/back/dapp.extended.test.ts"
+printf '%s\n' src/lib/i18n/index.ts | JEST_SELECTION="[\"$ordinary\",\"$extended\"]" bash scripts/ci/run-related-unit-tests.sh
+[ "$(grep -cx -- --runTestsByPath "$YARN_ARGS")" -eq 2 ]
+grep -qx -- --runInBand "$YARN_ARGS"
+grep -qx -- "$ordinary" "$YARN_ARGS"
+grep -qx -- "$extended" "$YARN_ARGS"
 echo "related unit test selection ok"
