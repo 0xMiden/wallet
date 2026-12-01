@@ -558,6 +558,7 @@ it.each([
     expect(fixture.submit).toHaveBeenCalledTimes(1);
     expect(fixture.orders.size).toBe(1);
     if (stage === 'captured') expect(fixture.settle).toHaveBeenCalledTimes(1);
+    if (stage === 'partial') expect(fixture.settle).toHaveBeenCalledTimes(2);
     expect(fixture.storage[TEST_CONSUME_AUTHORIZATION_KEY]).toBeUndefined();
   } finally {
     fixture.close();
