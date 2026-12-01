@@ -486,17 +486,14 @@ and its Miden network to read the public withdrawal mapping. Refresh that mappin
 while the withdrawal is open. A higher revision can replace the Circle withdrawal ID.
 Ignore results from an older revision or a different burn.
 
-Read Circle's withdrawal status. When Circle reports `finalized`, verify the transaction
-on the destination chain. Require a successful GatewayMinter `AttestationUsed` event
-from the minter and depositor that Arc xReserve reports. Match the token, recipient,
-and a transfer specification hash from Circle. The transaction input must contain
-the burn note ID, and exactly one event must match. Its value must be positive and
-at most the sent amount. Show `Confirmed` with the mint link, received amount, and
-Circle fee. The fee is the difference between the sent and received amounts.
+Match Circle's withdrawal ID and burn note ID to the row. Show `Confirmed` when
+Circle reports `confirmed` or `finalized`. Use Circle's transaction hash for the
+destination link. Keep checking for the hash if Circle omits it. Show the received
+amount and Circle fee only when an older row saved those details.
 
-Show `Payout delayed` after two hours without a verified payout. Continue to check
-open withdrawals. Restored rows show their saved state. Rows confirmed by the
-old balance rule keep `Confirmed` and can use the legacy transaction link lookup.
+Show `Payout delayed` after two hours without Circle confirmation. Continue to
+check open withdrawals. Restored rows show their saved state. Rows confirmed by
+the old balance rule keep `Confirmed` and can use the legacy transaction link lookup.
 The Send flow still uses its fee allowance to reject burns that cannot cover the fee.
 
 Game Coin sale discovery keeps one endpoint/config-scoped scan, with separate bounded historical and newer-block continuations. Each call reads at most eight note bodies, revalidates its remembered live sale first, and shares concurrent same-scope discovery. Scope changes invalidate pending results.

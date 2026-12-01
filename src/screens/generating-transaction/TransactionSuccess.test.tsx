@@ -419,7 +419,7 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('usdcxBurnSubmitted');
-      expect(container.textContent).toContain('usdcxVerifiedWithdrawalNotice');
+      expect(container.textContent).toContain('usdcxCircleWithdrawalNotice');
       expect(container.textContent).not.toContain('Payment Sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
       await act(async () => {

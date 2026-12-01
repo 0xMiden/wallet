@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "Burn submitted",
   "usdcxMidenFees": "$symbol$ fees",
   "usdcxBurnOnly": "Burn only",
-  "usdcxVerifiedWithdrawalNotice": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
+  "usdcxCircleWithdrawalNotice": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
   "usdcxBurnTestNotice": "This test faucet burns USDCx on Miden without a destination payout. The burn note and destination address are public. Published burn notes cannot be reclaimed.",
   "usdcxBurnPending": "Awaiting burn",
   "usdcxBurnConsuming": "Burn processing",

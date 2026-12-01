@@ -91,7 +91,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
           that names the transaction, and the badge's default names a plain send. */}
       <SuccessSummaryPill lhs={amountText} rhs={recipient} fillForArrow={TRANSACTION_COLORS.bridge} />
       <ReceiptRows rows={rows} surface="outline" className="mt-6" />
-      {isUsdcx && <p className="mt-4 text-caption text-muted">{t('usdcxVerifiedWithdrawalNotice')}</p>}
+      {isUsdcx && <p className="mt-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>}
     </TransactionSuccessLayout>
   );
 };

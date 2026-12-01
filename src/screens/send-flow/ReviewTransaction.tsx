@@ -2116,7 +2116,7 @@ export const ReviewTransaction: React.FC = () => {
           )}
           {isUsdcxBurn && (
             <p className="mt-3 px-4 text-caption face-heading text-muted" data-testid="usdcx-burn-notice">
-              {t('usdcxVerifiedWithdrawalNotice')}
+              {t('usdcxCircleWithdrawalNotice')}
             </p>
           )}
           {/* The reassurance about an unclaimed payment is one caption under the card, not a paragraph

@@ -36,7 +36,7 @@ const EN = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/_
 
 describe('enText', () => {
   it('returns the English copy verbatim when it has no placeholder', () => {
-    expect(enText('usdcxVerifiedWithdrawalNotice')).toBe(EN.usdcxVerifiedWithdrawalNotice);
+    expect(enText('usdcxCircleWithdrawalNotice')).toBe(EN.usdcxCircleWithdrawalNotice);
   });
 
   it('replaces every placeholder it is given', () => {
@@ -54,7 +54,7 @@ describe('enText', () => {
   });
 
   it('throws on a value the copy has no placeholder for, so stale copy cannot pass', () => {
-    expect(() => enText('usdcxVerifiedWithdrawalNotice', { symbol: 'USDCX' })).toThrow('has no $symbol$');
+    expect(() => enText('usdcxCircleWithdrawalNotice', { symbol: 'USDCX' })).toThrow('has no $symbol$');
   });
 });
 
@@ -135,8 +135,8 @@ describe('bridgedSendRowOf', () => {
         extraInputs: { ...projected.extraInputs, usdcxBurn: { ...projected.extraInputs.usdcxBurn, payout: recorded } }
       }).extraInputs?.usdcxBurn?.payout;
     expect(paid(payout)).toEqual(payout);
-    // A payout missing a field is not half-typed.
-    expect(paid({ transactionHash: payout.transactionHash, value: payout.value })).toBeUndefined();
+    expect(paid({ transactionHash: payout.transactionHash })).toEqual({ transactionHash: payout.transactionHash });
+    expect(paid({})).toEqual({});
   });
 
   it('reads the latest withdrawal mapping revision', () => {

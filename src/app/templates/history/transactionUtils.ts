@@ -375,8 +375,8 @@ export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
 /**
  * The badge of a bridge row. An unpaid NEAR Intents deposit past its deadline reads Expired. A USDCx deposit stays
  * Pending until its minted note is received. A faucet-confirmed burn must never be labeled
- * as a confirmed destination payout: it reads Confirmed once the payout mint is recorded, and Payout delayed when
- * none arrives within 2 hours. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
+ * as a confirmed destination payout: it reads Confirmed once Circle confirms the withdrawal and Payout delayed
+ * after 2 hours without confirmation. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
  * until a retry or a withdrawal recovers it.
  */
 export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Status {

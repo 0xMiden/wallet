@@ -137,7 +137,7 @@ describe('USDCX_ROUTE_JS', () => {
         pressed,
         cardText: expect.stringContaining('usdcxMidenFees|USDCx'),
         fee: 'usdcxPayoutFeeVaries',
-        notice: 'usdcxVerifiedWithdrawalNotice'
+        notice: 'usdcxCircleWithdrawalNotice'
       });
     }
   );

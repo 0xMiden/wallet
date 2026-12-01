@@ -112,9 +112,7 @@ test('loops the minimum on every mainnet USDCx route', async ({ walletA }) => {
 });
 
 /**
- * Waits until `deadline` for the wallet to record every burn's payout mint, then proves each on chain and logs Circle's
- * fee. The fees of the paid burns are logged before a burn left unpaid or unproven fails the test; when the gateway
- * source cannot be read, each paid burn's fee is logged as the wallet reported it, marked unverified.
+ * Wait for the wallet to record each Circle payout hash. Check the mints on chain and record the fees.
  */
 async function proveMainnetPayouts(
   doc: MainnetUsdcxDocument,
@@ -131,7 +129,7 @@ async function proveMainnetPayouts(
   const observedDeadline = new Date(deadline).toISOString();
   const waitedMinutes = Math.max(0, Math.round((deadline - Date.now()) / 60_000));
   let found = await read();
-  while (found.some(({ usdcxBurn }) => !usdcxBurn?.payout) && Date.now() < deadline) {
+  while (found.some(({ usdcxBurn }) => !usdcxBurn?.payout?.transactionHash) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, Math.min(PAYOUT_POLL_MS, Math.max(0, deadline - Date.now()))));
     found = await read();
   }
@@ -152,8 +150,8 @@ async function proveMainnetPayouts(
         deadlineAt: observedDeadline,
         ...timing()
       });
-    const payout = usdcxBurn?.payout;
-    if (!usdcxBurn || !payout) {
+    const transactionHash = usdcxBurn?.payout?.transactionHash;
+    if (!usdcxBurn || !transactionHash) {
       failedPayout();
       failures.push(
         `${chain}: burn ${usdcxBurn?.noteId ?? `row ${burn.rowId} with no note id`} unpaid after ` +
@@ -163,34 +161,24 @@ async function proveMainnetPayouts(
       );
       continue;
     }
-    if (!isHash(payout.transactionHash)) {
+    if (!isHash(transactionHash)) {
       failedPayout();
-      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded mint ${payout.transactionHash}, not a hash`);
+      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded mint ${transactionHash}, not a hash`);
       continue;
     }
-    if (!/^\d+$/.test(payout.value)) {
-      failedPayout();
-      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded value ${payout.value}, not base units`);
-      continue;
-    }
-    const entry = { chain, burnUnits: LOOP_USDC, transactionHash: payout.transactionHash };
     if (!gateway) {
       failedPayout();
-      recordPayoutFee(
-        { ...entry, suite: 'mainnet-bridge-loop (unverified)', value: BigInt(payout.value) },
-        PAYOUT_SUMMARY
-      );
       continue;
     }
+    const entry = { chain, burnUnits: LOOP_USDC, transactionHash };
     try {
       const { value } = await verifyMainnetPayout({
         chainId: burn.loop.chainId,
-        transactionHash: payout.transactionHash,
+        transactionHash,
         recipient,
         usdc: burn.usdc,
         burnNoteId: usdcxBurn.noteId,
         burnUnits: LOOP_USDC,
-        walletValue: BigInt(payout.value),
         gatewayMinter: gateway.gatewayMinter,
         depositor: gateway.depositor
       });

@@ -499,7 +499,6 @@ export async function burnBackToDepositKey(ctx: BurnHalf): Promise<void> {
       { timeoutMs: 30_000, intervalMs: 1_000 }
     );
     evidence.notes.push(`history pill ${pills.join(' then ')}`);
-    // The receiving-tx link is a best-effort RPC match (CLAUDE.md), so only a link to another transaction fails.
     const linkDeadline = Date.now() + RECEIVING_TX_LINK_MS;
     let links = (await wallet.transactionDetailsView(burned.row.id, chain.explorer)).txLinks;
     while (links.length === 0 && Date.now() < linkDeadline) {
@@ -507,14 +506,10 @@ export async function burnBackToDepositKey(ctx: BurnHalf): Promise<void> {
       links = (await wallet.transactionDetailsView(burned.row.id, chain.explorer)).txLinks;
     }
     expect(
-      links.filter(href => !href.toLowerCase().endsWith(`/tx/${payout.transactionHash.toLowerCase()}`)),
-      'receiving-tx links that name another transaction'
-    ).toEqual([]);
-    evidence.notes.push(
-      links.length === 0
-        ? 'receiving-tx link did not render within 15 s'
-        : 'receiving-tx link is the AttestationUsed transaction'
-    );
+      links.map(href => href.toLowerCase()),
+      'the receiving transaction link'
+    ).toContain(`${chain.explorer.toLowerCase()}/tx/${payout.transactionHash.toLowerCase()}`);
+    evidence.notes.push('receiving-tx link is the AttestationUsed transaction');
     await wallet.navigateHome();
     return at;
   });

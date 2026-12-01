@@ -6,16 +6,23 @@ import * as Repo from 'lib/miden/repo';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { EVM_CHAIN_DEFINITIONS } from 'lib/walletconnect/config';
 
-import { usdcxDestinations } from './constant';
-import { readGatewayPayoutSource, verifyUsdcxPayout } from './payout-proof';
-import { readFinalizedCircleWithdrawal, readUsdcxWithdrawal } from './withdrawal-status-api';
+import { readConfirmedCircleWithdrawal, readUsdcxWithdrawal } from './withdrawal-status-api';
 
 export function isUsdcxPayoutConfirmed(burn: IUsdcxBurn | undefined): boolean {
   return burn?.phase === 'confirmed' && (!!burn.payout || !!burn.destinationBalanceConfirmed);
 }
 
 export function isUsdcxDestinationPending(burn: IUsdcxBurn): boolean {
-  return burn.phase === 'confirmed' && isHash(burn.noteId) && !isUsdcxPayoutConfirmed(burn);
+  return needsUsdcxDestinationCheck(burn) && !burn.payout;
+}
+
+export function needsUsdcxDestinationCheck(burn: IUsdcxBurn): boolean {
+  return (
+    burn.phase === 'confirmed' &&
+    isHash(burn.noteId) &&
+    !burn.destinationBalanceConfirmed &&
+    !burn.payout?.transactionHash
+  );
 }
 
 export const USDCX_PAYOUT_DELAYED_MS = 7_200_000;
@@ -31,7 +38,7 @@ export function isUsdcxPayoutDelayed(
   return since !== undefined && now - since >= USDCX_PAYOUT_DELAYED_MS;
 }
 
-/** Verify the payout for the latest Circle attempt that Miden names for this burn. */
+/** Record the status of the latest Circle withdrawal for this burn. */
 export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
   const extra = tx.extraInputs;
   const burn = extra?.usdcxBurn;
@@ -42,7 +49,7 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
     tx.status !== ITransactionStatus.Completed ||
     extra?.provider !== 'usdcx' ||
     !burn ||
-    !isUsdcxDestinationPending(burn) ||
+    !needsUsdcxDestinationCheck(burn) ||
     !amount ||
     amount <= 0n
   ) {
@@ -76,8 +83,7 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
       !previous ||
       previous.noteId !== burn.noteId ||
       previous.sourceNetwork !== burn.sourceNetwork ||
-      previous.destinationUsdc !== burn.destinationUsdc ||
-      !isUsdcxDestinationPending(previous)
+      !needsUsdcxDestinationCheck(previous)
     ) {
       return;
     }
@@ -93,33 +99,23 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
       if (saved?.revision === lookup.revision && saved.id !== lookup.id) return;
       currentLookup = true;
       if (saved?.revision === lookup.revision) return;
-      return { ...previous, withdrawal: lookup };
+      return {
+        ...previous,
+        withdrawal: lookup,
+        payout: saved?.id === lookup.id ? previous.payout : undefined
+      };
     })
   );
   if (!currentLookup || !lookup.id) return;
 
-  const finalized = await readFinalizedCircleWithdrawal(network, burn.noteId, lookup.id);
-  if (!finalized || getEffectiveNetworkName() !== network) return;
-  const usdc = burn.destinationUsdc ?? usdcxDestinations().get(chainId)?.usdc;
-  if (!usdc) return;
-  const before = burn.destinationBalanceBefore;
-
-  const payout = await verifyUsdcxPayout({
-    ...finalized,
-    chainId,
-    recipient: extra.destinationAddress,
-    usdc,
-    burnNoteId: burn.noteId,
-    amount,
-    afterBlock: before && BigInt(before.blockNumber),
-    source: await readGatewayPayoutSource()
-  });
+  const payout = await readConfirmedCircleWithdrawal(network, burn.noteId, lookup.id);
   if (!payout) return;
 
   let recorded = false;
   await rows.modify(row =>
     updateBurn(row, previous => {
       if (previous.withdrawal?.revision !== lookup.revision || previous.withdrawal.id !== lookup.id) return;
+      if (previous.payout && !payout.transactionHash) return;
       recorded = true;
       return { ...previous, payout };
     })

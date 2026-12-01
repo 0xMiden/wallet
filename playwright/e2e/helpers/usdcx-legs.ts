@@ -1,8 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { isHash, type Address, type Hash, type Hex } from 'viem';
 
-import { formatAmountDisplay, type AmountRounding } from '../../../src/lib/i18n/amount-display';
-
 import {
   arcHost,
   readArcUsdc,
@@ -22,14 +20,7 @@ import {
   walletDiscoveredBaseFee,
   walletDiscoveredNativeFaucetId
 } from './balance-truth';
-import {
-  bridgeOutUsdcx,
-  detailRowValue,
-  enText,
-  readBridgedSendRows,
-  readNativeDisplaySymbol,
-  type BridgedSendRow
-} from './bridge';
+import { bridgeOutUsdcx, enText, readBridgedSendRows, readNativeDisplaySymbol, type BridgedSendRow } from './bridge';
 import {
   describeTransactionRow,
   openHistoryDetails,
@@ -721,15 +712,13 @@ export async function harnessPayoutLeg(
 }
 
 /**
- * Spec 5 step 8b (Q6, a hard gate): the wallet's own destination check records the mint the payout gate proved, the
- * same transaction, block and value. The caller puts the wallet on Home, where the check runs, and keeps its own
- * details-page checks; this returns when the record was first read.
+ * Wait for the wallet to record the transaction hash Circle reports. Compare it with the mint the test found.
  */
 export async function waitForWalletPayoutConfirmation(opts: {
   /** The wallet's bridged-send rows, read the platform's way. */
   readRows: () => Promise<BridgedSendRow[]>;
   rowId: string;
-  payout: Pick<GatewayPayout, 'transactionHash' | 'logBlock' | 'value'>;
+  payout: Pick<GatewayPayout, 'transactionHash'>;
   key: Pick<ArcKey, 'address'>;
   /** The payout chain's reads; their `payoutChain` (Arc when absent) names the wallet's own RPC there. */
   arc: ArcReadDeps;
@@ -742,7 +731,7 @@ export async function waitForWalletPayoutConfirmation(opts: {
   const row = await pollUntil(
     'the wallet confirming the payout',
     async () => (await opts.readRows()).find(candidate => candidate.id === opts.rowId),
-    found => found?.extraInputs?.usdcxBurn?.payout !== undefined,
+    found => found?.extraInputs?.usdcxBurn?.payout?.transactionHash !== undefined,
     {
       timeoutMs: WALLET_CONFIRM_TIMEOUT_MS,
       intervalMs: 3_000,
@@ -764,55 +753,32 @@ export async function waitForWalletPayoutConfirmation(opts: {
     }
   );
   const confirmedAt = clock.now();
-  const recorded = row?.extraInputs?.usdcxBurn?.payout;
+  const recorded = row?.extraInputs?.usdcxBurn?.payout?.transactionHash;
   expect(
-    {
-      transactionHash: recorded?.transactionHash.toLowerCase(),
-      blockNumber: recorded?.blockNumber,
-      value: recorded?.value
-    },
-    `the wallet recorded mint ${recorded?.transactionHash} in ${chain.label} block ${recorded?.blockNumber} of ` +
-      `${recorded?.value}; Circle paid this burn with mint ${payout.transactionHash} in block ${payout.logBlock} of ` +
-      `${payout.value}`
-  ).toEqual({
-    transactionHash: payout.transactionHash.toLowerCase(),
-    blockNumber: String(payout.logBlock),
-    value: String(payout.value)
-  });
-  opts.evidence.ids.walletPayoutValue = String(recorded?.value);
+    recorded?.toLowerCase(),
+    `the wallet recorded mint ${recorded} on ${chain.label}, and the test found mint ${payout.transactionHash}`
+  ).toBe(payout.transactionHash.toLowerCase());
+  opts.evidence.hashes.walletPayout = payout.transactionHash;
   return confirmedAt;
 }
 
 /**
- * Spec 5 step 7: the burn's details read Burn confirmed (or Confirmed once paid), name the chain and link the key.
- * Given the payout the harness proved, they read Confirmed, and the Received and Circle fee rows read that mint's value
- * and the rest of the burn.
+ * Check the burn status, destination chain name, and recipient link in Activity.
  */
 export async function assertBurnDetails(
   wallet: GuardianAwareWalletPage,
   rowId: string,
   destination: Address,
   chain: PayoutChain = ARC_PAYOUT,
-  paid?: Pick<GatewayPayout, 'value' | 'fee'>
+  confirmed = false
 ): Promise<void> {
   await openHistoryDetails(wallet, rowId);
   const page = wallet.page;
   await expect(page.getByTestId('history-status-pill')).toHaveText(
-    paid ? enText('confirmed') : anyOf([enText('usdcxBurnConfirmed'), enText('confirmed')])
+    confirmed ? enText('confirmed') : anyOf([enText('usdcxBurnConfirmed'), enText('confirmed')])
   );
   await expect(page.locator(`a[href="${chain.explorer}/address/${destination}" i]`)).toBeVisible();
   await expect(page.getByText(chain.networkName, { exact: true }).first()).toBeVisible();
-  if (!paid) return;
-  // BridgeClaimSection's own formatting of both amounts.
-  const usdc = (units: bigint, rounding: AmountRounding) =>
-    enText('usdcxPayoutAmount', { amount: formatAmountDisplay(units, { decimals: USDCX_DECIMALS, rounding }) });
-  await expect(detailRowValue(page, enText('usdcxPayoutReceived')), 'the amount Circle paid').toHaveText(
-    usdc(paid.value, 'down')
-  );
-  // BridgeClaimSection draws no fee row for a burn Circle kept nothing of.
-  await expect(detailRowValue(page, enText('usdcxCircleFee')), 'the rest of the burn, which Circle kept').toHaveText(
-    paid.fee > 0n ? [usdc(paid.fee, 'up')] : []
-  );
 }
 
 /** The details pill of `rowId` as it reads once rendered. */
@@ -824,8 +790,7 @@ export async function historyPill(wallet: GuardianAwareWalletPage, rowId: string
 }
 
 /**
- * The receiving-tx link's hash if the open details page renders it within `timeoutMs`, else null. The link is a
- * best-effort RPC match the details page looks up once (Q7), so its absence is recorded, never failed.
+ * Read the payout transaction hash from the explorer link in the details page.
  */
 export async function receivingTxHash(
   page: Page,
@@ -843,9 +808,7 @@ export async function receivingTxHash(
 }
 
 /**
- * Spec 5 step 8b (Q6, a hard gate): the wallet's own destination check, which on an L2 reads the L2 through the
- * WalletConnect RPC no Arc test exercises, confirms the payout the harness proved, and the receiving-tx link, when it
- * renders, names it. `reads` and `chain` are the payout chain's: Arc's for the round trip, the L2's for usdcx-burn-l2.
+ * Check that the wallet confirms the payout and links to the same mint the test found.
  */
 export async function walletConfirmsPayout(
   wallet: GuardianAwareWalletPage,
@@ -867,20 +830,10 @@ export async function walletConfirmsPayout(
     where,
     evidence
   });
-  await assertBurnDetails(wallet, burn.row.id, key.address, chain, payout);
-  // The lookup covers 2000 blocks, about 8.6 min on Arbitrum and 6.7 h on Sepolia's 12 s blocks, in one request on the
-  // wallet's own RPC: an accepted limit, so a missing link is only recorded.
+  await assertBurnDetails(wallet, burn.row.id, key.address, chain, true);
   const linkHash = await receivingTxHash(wallet.page, RECEIVING_TX_LINK_MS, chain);
-  if (linkHash !== null && linkHash !== payout.transactionHash.toLowerCase()) {
-    throw new Error(
-      `the receiving-tx link names ${linkHash}; the AttestationUsed transaction is ${payout.transactionHash}`
-    );
-  }
-  evidence.notes.push(
-    linkHash === null
-      ? 'receiving-tx link did not render within 15 s'
-      : 'receiving-tx link is the AttestationUsed transaction'
-  );
+  expect(linkHash, 'the receiving transaction link').toBe(payout.transactionHash.toLowerCase());
+  evidence.notes.push('receiving-tx link is the AttestationUsed transaction');
   await wallet.navigateHome();
   return confirmedAt;
 }

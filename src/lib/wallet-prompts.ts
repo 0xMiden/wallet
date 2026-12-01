@@ -42,7 +42,11 @@ import { annotateFaucetFailurePhase, FaucetOutcomeUnknownError, mintFromMidenFau
 import { isOneClickTerminalPhase } from 'lib/one-click/expiry';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { TokenPrices } from 'lib/prices';
-import { isUsdcxDestinationPending, pollUsdcxDestination } from 'lib/usdcx/destination-status';
+import {
+  isUsdcxDestinationPending,
+  needsUsdcxDestinationCheck,
+  pollUsdcxDestination
+} from 'lib/usdcx/destination-status';
 
 export enum WalletPromptType {
   Bridge = 'bridge',
@@ -175,7 +179,7 @@ export async function fetchActiveBridgePrompts(accountId: string): Promise<ITran
 const FAILED_UNCONFIRMED_BRIDGE_POLL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // A USDCx burn's destination check may never confirm (an accepted limit in CLAUDE.md), so a Completed USDCx row is
-// checked less often as it ages instead of costing RPC calls on every tick forever. No row is closed by age.
+// checked less often as it ages instead of making requests on every tick. The wallet keeps older rows open.
 const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[] = [
   { olderThanMs: 24 * 60 * 60 * 1000, everyMs: 60 * 60 * 1000 },
   { olderThanMs: 60 * 60 * 1000, everyMs: 5 * 60 * 1000 }
@@ -229,7 +233,7 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
       tx.status !== ITransactionStatus.Completed ||
       !burn ||
       burn.phase === 'discarded' ||
-      (burn.phase === 'confirmed' && !isUsdcxDestinationPending(burn))
+      (burn.phase === 'confirmed' && !needsUsdcxDestinationCheck(burn))
     ) {
       usdcxCheckedAt.delete(tx.id);
       return;

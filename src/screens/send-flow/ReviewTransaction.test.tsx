@@ -1845,7 +1845,7 @@ describe('USDCx burn review', () => {
   it('submits the exact base-unit burn and shows Circle fee as varying, with no payout bound', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('usdcxVerifiedWithdrawalNotice')).toBeInTheDocument();
+    expect(screen.getByText('usdcxCircleWithdrawalNotice')).toBeInTheDocument();
     expect(screen.getByText('networkFeeMax')).toBeInTheDocument();
     expect(screen.getByText('0.000298 USDCX')).toBeInTheDocument();
     expect(useBurnFeeReserve).toHaveBeenCalledWith({ accountPublicKey: 'pubkey-1', destinationChainId: 5042002 });
@@ -1991,7 +1991,7 @@ describe('USDCx burn review', () => {
   it('marks the withdrawal notice for the e2e harness', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxVerifiedWithdrawalNotice');
+    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxCircleWithdrawalNotice');
   });
 
   it('names the native fee asset in the burn fee row, never MIDEN', async () => {

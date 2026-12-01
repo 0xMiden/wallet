@@ -186,8 +186,7 @@ export async function initiateUsdcxBurn(args: {
       destinationDomain: built.destinationDomain,
       phase: 'pending',
       networkFeeBudget,
-      sourceNetwork: originalScope.network,
-      destinationUsdc: destination.usdc
+      sourceNetwork: originalScope.network
     },
     undefined,
     undefined,

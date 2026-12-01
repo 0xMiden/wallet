@@ -149,7 +149,6 @@ describe('initiateUsdcxBurn', () => {
       noteId: 'burn-note-id',
       sourceNetwork: 'testnet',
       destinationDomain: 26,
-      destinationUsdc: '0x3600000000000000000000000000000000000000',
       networkFeeBudget: args.networkFeeBudget,
       phase: 'pending'
     });

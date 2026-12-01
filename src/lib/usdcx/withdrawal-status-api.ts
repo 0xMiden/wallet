@@ -1,4 +1,4 @@
-import { isHash, type Hash } from 'viem';
+import { isHash } from 'viem';
 
 import { CircleStatusUnavailableError, getCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
 import { isRecord } from 'lib/update/guards';
@@ -35,27 +35,19 @@ export async function readUsdcxWithdrawal(network: WithdrawalNetwork, noteId: st
   return undefined;
 }
 
-export async function readFinalizedCircleWithdrawal(network: WithdrawalNetwork, noteId: string, withdrawalId: string) {
+export async function readConfirmedCircleWithdrawal(network: WithdrawalNetwork, noteId: string, withdrawalId: string) {
   const { circle } = PUBLIC_WITHDRAWAL_ENDPOINTS[network];
   const body = await getCircleJson(`${circle}/v1/withdrawal/${withdrawalId}`, WITHDRAWAL_TIMEOUT_MS);
   if (!isRecord(body)) return;
-  const { withdrawalId: id, burnTxId, status, transactionHash, transferSpecHashes } = body;
+  const { withdrawalId: id, burnTxId, status, transactionHash } = body;
   if (
-    status !== 'finalized' ||
+    (status !== 'confirmed' && status !== 'finalized') ||
     typeof id !== 'string' ||
     id.toLowerCase() !== withdrawalId ||
     typeof burnTxId !== 'string' ||
-    burnTxId.toLowerCase() !== noteId.toLowerCase() ||
-    typeof transactionHash !== 'string' ||
-    !isHash(transactionHash) ||
-    !Array.isArray(transferSpecHashes)
+    burnTxId.toLowerCase() !== noteId.toLowerCase()
   ) {
     return;
   }
-  const hashes: Hash[] = [];
-  for (const hash of transferSpecHashes) {
-    if (typeof hash !== 'string' || !isHash(hash)) return;
-    hashes.push(hash);
-  }
-  return hashes.length > 0 ? { transactionHash, transferSpecHashes: hashes } : undefined;
+  return typeof transactionHash === 'string' && isHash(transactionHash) ? { transactionHash } : {};
 }

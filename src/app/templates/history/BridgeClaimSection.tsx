@@ -109,7 +109,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   const isEpoch = entry.bridgeProvider === 'epoch';
   const isUsdcx = entry.bridgeProvider === 'usdcx';
   const destination = entry.bridgeDestinationAddress ?? '';
-  const payout = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout : undefined;
+  const payoutValue = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout?.value : undefined;
   const destinationChain = getChain(
     entry.bridgeAgglayerRoute?.chainId ?? entry.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID
   );
@@ -424,17 +424,17 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             {isUsdcxPayoutConfirmed(entry.usdcxBurn) && (
               <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
             )}
-            {payout && (
+            {payoutValue && (
               <DetailRow label={t('usdcxPayoutReceived')}>
                 {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(BigInt(payout.value), { decimals: USDCX_DECIMALS, rounding: 'down' })
+                  amount: formatAmountDisplay(BigInt(payoutValue), { decimals: USDCX_DECIMALS, rounding: 'down' })
                 })}
               </DetailRow>
             )}
-            {payout && sentAmount !== undefined && sentAmount > BigInt(payout.value) && (
+            {payoutValue && sentAmount !== undefined && sentAmount > BigInt(payoutValue) && (
               <DetailRow label={t('usdcxCircleFee')}>
                 {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(sentAmount - BigInt(payout.value), {
+                  amount: formatAmountDisplay(sentAmount - BigInt(payoutValue), {
                     decimals: USDCX_DECIMALS,
                     rounding: 'up'
                   })
@@ -473,7 +473,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           </DetailRow>
         )}
       </DetailSection>
-      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxVerifiedWithdrawalNotice')}</p>}
+      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>}
       {isUsdcx &&
         !transactionFailed &&
         !entry.isUnconfirmed &&

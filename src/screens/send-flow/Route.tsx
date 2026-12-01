@@ -347,7 +347,7 @@ const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChang
         describedBy="usdcx-burn-notice"
         description={
           <p className="text-caption text-muted" data-testid="usdcx-burn-notice" id="usdcx-burn-notice">
-            {t('usdcxVerifiedWithdrawalNotice')}
+            {t('usdcxCircleWithdrawalNotice')}
           </p>
         }
       />

@@ -60,7 +60,7 @@ function fakeClient(logs: Log[], input: Hex = MINT_INPUT): PayoutReadClient & { 
   const asked: string[] = [];
   return {
     asked,
-    async getTransactionReceipt({ hash }) {
+    async waitForTransactionReceipt({ hash }) {
       asked.push(`receipt ${hash}`);
       return { logs };
     },
@@ -71,14 +71,13 @@ function fakeClient(logs: Log[], input: Hex = MINT_INPUT): PayoutReadClient & { 
   };
 }
 
-const args = (client: PayoutReadClient, walletValue = 4_990_000n) => ({
+const args = (client: PayoutReadClient) => ({
   chainId: 8453,
   transactionHash: MINT,
   recipient: KEY,
   usdc: BASE_USDC,
   burnNoteId: NOTE_ID,
   burnUnits: BURN_UNITS,
-  walletValue,
   gatewayMinter: MINTER,
   depositor: DEPOSITOR,
   client
@@ -89,13 +88,6 @@ describe('verifyMainnetPayout', () => {
     const client = fakeClient([mintLog()]);
     await expect(verifyMainnetPayout(args(client))).resolves.toEqual({ value: 4_990_000n, fee: 10_000n });
     expect(client.asked).toEqual([`receipt ${MINT}`, `transaction ${MINT}`]);
-  });
-
-  it('refuses a value the wallet did not record', async () => {
-    const failure = verifyMainnetPayout(args(fakeClient([mintLog()]), 4_980_000n));
-    await expect(failure).rejects.toThrow(/chain 8453/);
-    await expect(failure).rejects.toThrow(NOTE_ID);
-    await expect(failure).rejects.toThrow(/value 4990000, the wallet recorded 4980000/);
   });
 
   it('refuses a log from another minter', async () => {
@@ -129,11 +121,11 @@ describe('verifyMainnetPayout', () => {
     );
   });
 
-  it('refuses a zero mint and a mint above the burn, even when the wallet recorded it', async () => {
-    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 0n })]), 0n))).rejects.toThrow(
+  it('refuses a zero mint and a mint above the burn', async () => {
+    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 0n })])))).rejects.toThrow(
       /value 0 is not between 1 and the burn's 5000000/
     );
-    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 5_000_001n })]), 5_000_001n))).rejects.toThrow(
+    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 5_000_001n })])))).rejects.toThrow(
       /value 5000001 is not between 1 and the burn's 5000000/
     );
   });
