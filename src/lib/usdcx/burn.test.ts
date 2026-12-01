@@ -1,3 +1,5 @@
+import { Note } from '@miden-sdk/miden-sdk/lazy';
+
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 
 import { initiateUsdcxBurn, readUsdcxMinimumBurn } from './burn';
@@ -32,7 +34,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     FeltArray: jest.fn(),
     FungibleAsset: jest.fn(() => ({ vaultKey: () => felts, intoWord: () => felts })),
     NetworkAccountTarget: jest.fn(() => ({ toAttachment: () => ({}) })),
-    Note: { withAttachments: () => ({ id: () => ({ toString: () => 'burn-note-id' }) }) },
+    Note: { withAttachments: jest.fn(() => ({ id: () => ({ toString: () => 'burn-note-id' }) })) },
     NoteArray: jest.fn(),
     NoteAssets: jest.fn(),
     NoteAttachment: { fromWords: () => ({}) },
@@ -140,6 +142,28 @@ describe('initiateUsdcxBurn', () => {
     mockGetAccountProof.mockResolvedValue(proof(20_000_000n));
     await initiateUsdcxBurn(args);
     expect(validateUsdcxWithdrawal).toHaveBeenCalledWith('usdcx-faucet', 5042002, 10_000_000n, 20_000_000n);
+  });
+
+  it('does not build a burn below 5 USDCx if the faucet minimum read fails', async () => {
+    mockGetAccountProof.mockRejectedValue(new Error('node down'));
+
+    await expect(initiateUsdcxBurn({ ...args, amount: 1_000_000n })).rejects.toThrow('usdcxBurnMinimumUnavailable');
+    expect(Note.withAttachments).not.toHaveBeenCalled();
+    expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not build a burn below 5 USDCx if the proof has no minimum slot', async () => {
+    mockGetAccountProof.mockResolvedValue(proof());
+
+    await expect(initiateUsdcxBurn({ ...args, amount: 4_999_999n })).rejects.toThrow('usdcxBurnMinimumUnavailable');
+    expect(Note.withAttachments).not.toHaveBeenCalled();
+    expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('keeps the submission fallback for a burn of 5 USDCx', async () => {
+    mockGetAccountProof.mockResolvedValue(proof());
+
+    await expect(initiateUsdcxBurn({ ...args, amount: 5_000_000n })).resolves.toBe('burn-row');
   });
 
   it('saves the burn note and its network for the public withdrawal lookup', async () => {

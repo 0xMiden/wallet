@@ -10,8 +10,12 @@ import * as Repo from 'lib/miden/repo';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 
 import { initiateUsdcxBurn } from './burn';
+import { getUsdcxDestination } from './constant';
 
-const mockMinimumProof = jest.fn(async () => ({ getStorageSlotValue: () => undefined }));
+const faucetProof = (minimum?: bigint) => ({
+  getStorageSlotValue: () => (minimum === undefined ? undefined : { toFelts: () => [{ asInt: () => minimum }] })
+});
+const mockMinimumProof = jest.fn(async () => faucetProof());
 const mockOwnNotes = jest.fn(() => [{ id: () => ({ toString: () => 'burn-note-id' }) }]);
 jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   const felts = { toFelts: () => [] };
@@ -146,11 +150,11 @@ function input() {
 }
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockMinimumProof.mockReset().mockResolvedValue({ getStorageSlotValue: () => undefined });
+  mockMinimumProof.mockReset().mockResolvedValue(faucetProof());
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
   changeIntent = () => undefined;
-  fetchMock.mockImplementation(async () => {
+  fetchMock.mockReset().mockImplementation(async () => {
     const intent = payoutIntent();
     changeIntent(intent);
     const body = { batches: [{ burnIntents: [intent] }] };
@@ -177,6 +181,64 @@ it('prepares the exact read-only Circle payout before native admission', async (
   );
   expect(await Repo.transactions.count()).toBe(1);
 });
+
+function smallStandardBurn(destinationChainId: number, maxFee = '11099', payout = '988901') {
+  const request = input();
+  const destination = getUsdcxDestination(destinationChainId);
+  mockMinimumProof.mockResolvedValue(faucetProof(1_000_000n));
+  changeIntent = intent => {
+    intent.maxFee = maxFee;
+    intent.spec.value = payout;
+    intent.spec.destinationDomain = destination.domain;
+    intent.spec.destinationToken = padHex(destination.usdc, { size: 32 });
+  };
+  return { ...request, amount: 1_000_000n, destinationChainId, operation: undefined, checks: undefined };
+}
+
+it.each([
+  { chain: 'Base', chainId: 84532, domain: 6 },
+  { chain: 'Arbitrum', chainId: 421614, domain: 3 }
+])('requires a positive live payout for a small Standard Send to $chain', async ({ chainId, domain }) => {
+  const request = smallStandardBurn(chainId);
+  const id = await initiateUsdcxBurn(request);
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining('/v1/prepare-withdrawal'),
+    expect.objectContaining({
+      body: expect.stringContaining(`"finalDestinationDomain":${domain}`),
+      method: 'POST'
+    })
+  );
+  expect(fetchMock.mock.calls[0]?.[1]?.body).toContain('"valueIncludingFees":"1"');
+  expect((await Repo.transactions.get(id))?.amount).toBe(1_000_000n);
+});
+
+it('keeps the previous Standard Send path for a 5 USDCx burn to Base', async () => {
+  const request = smallStandardBurn(84532);
+
+  await initiateUsdcxBurn({ ...request, amount: 5_000_000n });
+
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(1);
+});
+
+it('refuses a small Standard Send when Circle returns a zero payout', async () => {
+  const request = smallStandardBurn(84532, '1000000', '0');
+
+  await expect(initiateUsdcxBurn(request)).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(0);
+});
+
+it('refuses a small Standard Send when Circle cannot return a quote', async () => {
+  const request = smallStandardBurn(421614);
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+
+  await expect(initiateUsdcxBurn(request)).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(0);
+});
+
 it.each([
   'domain',
   'recipient',

@@ -136,4 +136,6 @@ amount and Circle fee only when an older row saved those details.
 Show `Payout delayed` after two hours without Circle confirmation. Continue to
 check open withdrawals. Restored rows show their saved state. Rows confirmed by
 the old balance rule keep `Confirmed` and can use the legacy transaction link lookup.
-The Send flow still uses its fee allowance to reject burns that cannot cover the fee.
+Require a successful faucet minimum read before creating a burn below 5 USDCx.
+For Base and Arbitrum, also require a live Circle quote with a positive payout for
+those burns. The Send flow uses its fee allowance to reject burns that cannot cover the fee.
