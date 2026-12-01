@@ -23,6 +23,7 @@ import { classifyReapStartRelation } from 'lib/telemetry/reap-start-diagnostics'
 import { reportOperation } from 'lib/telemetry/report-operation';
 import {
   captureSubmitContext,
+  PREFLIGHT_SYNC_REPORTS,
   reportTransactionFailure,
   type PreflightSyncReport,
   type QueueAgeBucket,
@@ -463,7 +464,8 @@ const reportedPreflightSync = (row: ITransaction): PreflightSyncReport => {
   if (
     row.preflightSyncAt === row.initiatedAt &&
     row.preflightSyncSeq === (row.queuedSeq ?? null) &&
-    (step === 'entered' || step === 'returned' || step === 'threw')
+    step !== undefined &&
+    PREFLIGHT_SYNC_REPORTS.includes(step)
   )
     return step;
   return 'not_entered';

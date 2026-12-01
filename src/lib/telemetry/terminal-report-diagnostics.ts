@@ -7,7 +7,14 @@ import {
 
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { REAP_START_RELATIONS, type ReapStartRelation } from './reap-start-diagnostics';
-export const PREFLIGHT_SYNC_REPORTS = ['not_entered', 'entered', 'returned', 'threw'] as const;
+export const PREFLIGHT_SYNC_REPORTS = [
+  'not_entered',
+  'entered',
+  'waiting_for_lock',
+  'sync_started',
+  'returned',
+  'threw'
+] as const;
 export type PreflightSyncReport = (typeof PREFLIGHT_SYNC_REPORTS)[number];
 export const QUEUE_HIDDEN_BUCKETS = [
   'not_measured',

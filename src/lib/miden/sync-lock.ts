@@ -46,8 +46,14 @@ import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS } from 'lib/miden/sd
  * default ceiling unless a timer drives it, in which case it passes the sync
  * ceiling and a label and re-checks its hold after every parking await.
  */
-export const syncUnderBoundedLock = (label?: string): Promise<void> =>
-  withWasmClientLock(async () => midenClientProxy.syncState(), { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label });
+export const syncUnderBoundedLock = (label?: string, onSyncStart?: () => void): Promise<void> =>
+  withWasmClientLock(
+    async () => {
+      onSyncStart?.();
+      return midenClientProxy.syncState();
+    },
+    { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label }
+  );
 
 /**
  * The best-effort sync before a verdict read (#1233): `didDirectSwitchLand`, `verifySendLanded` and

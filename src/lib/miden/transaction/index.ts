@@ -917,12 +917,13 @@ const persistQueueSighting = (
 /** Latest pre-send sync step for this queued incarnation. A failed write does not stop the sync. */
 const rememberPreflightSync = async (
   row: Pick<ITransaction, 'id' | 'initiatedAt' | 'queuedSeq'>,
-  step: 'entered' | 'returned' | 'threw'
+  step: NonNullable<ITransaction['preflightSync']>
 ): Promise<void> => {
   if (!row.id) return;
   const initiatedAt = row.initiatedAt;
   const queuedSeq = row.queuedSeq ?? null;
   await Repo.transactions.where({ id: row.id }).modify(stored => {
+    if (stored.initiatedAt !== initiatedAt || (stored.queuedSeq ?? null) !== queuedSeq) return false;
     stored.preflightSync = step;
     stored.preflightSyncAt = initiatedAt;
     stored.preflightSyncSeq = queuedSeq;
@@ -2183,13 +2184,18 @@ const generateTransactionWithProvider = async (
   // Errors propagate to the loop, which requeues ordinary transient failures
   // while preserving the terminal handling for abandoned operations.
   await setTransactionStage(transaction.id, 'syncing');
-  await rememberPreflightSync(transaction, 'entered').catch(() => undefined);
+  await rememberPreflightSync(transaction, 'waiting_for_lock').catch(() => undefined);
+  let syncStarted: Promise<void> | undefined;
   try {
-    await syncUnderBoundedLock();
+    await syncUnderBoundedLock(undefined, () => {
+      syncStarted = rememberPreflightSync(transaction, 'sync_started').catch(() => undefined);
+    });
   } catch (error) {
+    await syncStarted;
     await rememberPreflightSync(transaction, 'threw').catch(() => undefined);
     throw error;
   }
+  await syncStarted;
   await rememberPreflightSync(transaction, 'returned').catch(() => undefined);
   await assertOwnedNativeBridgeSource(transaction);
 

@@ -17,6 +17,7 @@ import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
   ConsumeEntryPoint,
+  PreflightSyncReport,
   TransactionFailureDiagnostics
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -1131,7 +1132,7 @@ export interface ITransaction {
    * Latest pre-send sync step for this queued incarnation. Bound to `preflightSyncAt` / `preflightSyncSeq`,
    * which are not reported. Not indexed.
    */
-  preflightSync?: 'entered' | 'returned' | 'threw';
+  preflightSync?: Exclude<PreflightSyncReport, 'not_entered'>;
   /** `initiatedAt` the sync step was recorded for. Not reported. */
   preflightSyncAt?: number;
   /** `queuedSeq` the sync step was recorded for, or null when the row had none. Not reported. */
