@@ -910,6 +910,24 @@ describe('closed queue facts without failure text', () => {
     }
   );
 
+  it.each([
+    ['timestamp', 1, 7],
+    ['sequence', 0, 6]
+  ] as const)('omits a persisted preflight phase from an earlier queue %s', async (_field, offset, sequence) => {
+    useRealReporterWithPrivateError();
+    const initiatedAt = SESSION_STARTED_AT - MAX_QUEUED_AGE - 60;
+    await Repo.transactions.put({
+      ...row({ type: 'consume', status: ITransactionStatus.Queued, initiatedAt, queuedSeq: 7 }),
+      preflightSync: 'returned',
+      preflightSyncAt: initiatedAt - offset,
+      preflightSyncSeq: sequence
+    });
+
+    await cancelStaleQueuedTransactions();
+
+    expect(capturedFailure().message).toContain('; sync attempt not_entered;');
+  });
+
   it('reports a closed preflight watchdog failure for the matching queue entry', async () => {
     useRealReporterWithPrivateError();
     const initiatedAt = SESSION_STARTED_AT - MAX_QUEUED_AGE - 60;
