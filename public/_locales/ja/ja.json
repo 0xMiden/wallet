@@ -2365,6 +2365,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "リレーはこのトークンで手数料を受け取らないため、何も送信されていません。お客様の資金は依然として預入アドレスに残っています。",
   "depositFlowRelayGasIncluded": "手数料に含まれるもの",
   "depositFlowRelayFee": "リレー手数料",
+  "depositFlowRelayFeeEstimate": "推定中継手数料",
+  "depositFlowRelayFeeLimit": "最大中継手数料",
   "depositFlowTokenGroupInBread": "Breadへの入金",
   "depositFlowTokenGroupPortal": "ブリッジポータル上で",
   "depositFlowTokenGroupNotYet": "まだ利用不可",

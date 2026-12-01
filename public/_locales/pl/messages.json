@@ -10892,6 +10892,14 @@
     "message": "Opłata za przekazanie",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Szacowana opłata za przekazanie",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maksymalna opłata za przekazanie",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Wpłata w Bread",
     "englishSource": "Deposit in Bread"

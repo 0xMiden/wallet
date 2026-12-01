@@ -2365,6 +2365,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "중개자는 이 토큰으로 수수료를 받지 않으므로, 아무것도 전송되지 않았습니다. 귀하의 자금은 여전히 입금 주소에 남아 있습니다.",
   "depositFlowRelayGasIncluded": "수수료에 포함됨",
   "depositFlowRelayFee": "중계 수수료",
+  "depositFlowRelayFeeEstimate": "예상 중계 수수료",
+  "depositFlowRelayFeeLimit": "최대 중계 수수료",
   "depositFlowTokenGroupInBread": "Bread에 입금하기",
   "depositFlowTokenGroupPortal": "브리지 포털에서",
   "depositFlowTokenGroupNotYet": "아직 이용 불가",
