@@ -2,11 +2,15 @@
 // timer (the Durable Object alarm) then follows each stored transaction to its receipt: it sends the same bytes again,
 // replaces the fee of a slow transaction and cancels a transaction after its batch deadline. One Sender serves one
 // chain. The Durable Object in sender-object.ts wraps this class; the tests give its dependencies.
-import { isHex, keccak256, type TransactionSerializableEIP1559, type TransactionSerializableEIP7702 } from 'viem';
+import {
+  keccak256,
+  parseTransaction,
+  type TransactionSerializableEIP1559,
+  type TransactionSerializableEIP7702
+} from 'viem';
 
 import { maxFeeOf, type BroadcastOutcome, type FeeQuote, type ReceiptStatus, type RelayAuthorization } from './chain';
 import { notConfigured } from './errors';
-import { isRecord } from './http';
 import type { Hex } from './parse';
 import type { Env } from './types';
 
@@ -101,7 +105,7 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
   // `relayer` is the address of the key that signed the row. `sent_hashes` is a JSON array of every hash broadcast for
   // the row. `cancel_hashes` is the JSON array of the hashes in `sent_hashes` that are cancel transactions; a row with
-  // one is cancelling. A final row has no signed bytes and no request, because both hold the user's signature.
+  // one is cancelling. A final row has no signed bytes, because they hold the user's signature.
   `CREATE TABLE IF NOT EXISTS inflight (
     id TEXT PRIMARY KEY,
     evm_address TEXT NOT NULL,
@@ -110,7 +114,6 @@ const SCHEMA = [
     sent_hashes TEXT NOT NULL,
     cancel_hashes TEXT NOT NULL DEFAULT '[]',
     raw_tx TEXT,
-    request TEXT,
     nonce INTEGER NOT NULL,
     max_fee TEXT NOT NULL,
     max_priority_fee TEXT NOT NULL,
@@ -121,24 +124,12 @@ const SCHEMA = [
     created_at INTEGER NOT NULL,
     signed_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    CHECK (state <> 'pending' OR (raw_tx IS NOT NULL AND request IS NOT NULL))
+    CHECK (state <> 'pending' OR raw_tx IS NOT NULL)
   )`,
   "CREATE UNIQUE INDEX IF NOT EXISTS inflight_open_address ON inflight (evm_address) WHERE state = 'pending'",
   // A nonce belongs to one relayer account, so a pending row of an old key can hold the nonce of a new key's row.
   "CREATE UNIQUE INDEX IF NOT EXISTS inflight_pending_nonce ON inflight (relayer, nonce) WHERE state = 'pending'"
 ];
-
-/**
- * What the Sender needs to sign a relay again: the transaction without its nonce and its fees. `data` is the
- * `execute` calldata, which holds every call of the batch in the signed order, the envelope and the user's signature.
- * A fee replacement signs the same `data`, so the replacement executes the same calls.
- */
-interface SignRequest {
-  to: Hex;
-  data: Hex;
-  gas: bigint;
-  authorization: RelayAuthorization | null;
-}
 
 interface Fees {
   maxFeePerGas: bigint;
@@ -152,7 +143,6 @@ interface PendingRow {
   relayer: Hex;
   nonce: number;
   raw: Hex;
-  request: string;
   maxFee: bigint;
   maxPriorityFee: bigint;
   /** Unix seconds. */
@@ -225,13 +215,11 @@ function hashesOf(value: unknown): Hex[] {
 }
 
 function pendingRowOf(row: Record<string, unknown>): PendingRow {
-  if (typeof row.request !== 'string') throw corrupt();
   return {
     id: hexOf(row.id),
     relayer: hexOf(row.relayer),
     nonce: integerOf(row.nonce),
     raw: hexOf(row.raw_tx),
-    request: row.request,
     maxFee: amountOf(row.max_fee),
     maxPriorityFee: amountOf(row.max_priority_fee),
     deadline: integerOf(row.deadline),
@@ -243,31 +231,38 @@ function pendingRowOf(row: Record<string, unknown>): PendingRow {
   };
 }
 
-function requestText({ to, data, gas, authorization }: SignRequest): string {
-  return JSON.stringify({ to, data, gas: gas.toString(), authorization });
-}
+type AuthorizationList = NonNullable<TransactionSerializableEIP7702['authorizationList']>;
 
-function authorizationOf(value: unknown): RelayAuthorization | null {
-  if (value === null) return null;
-  if (!isRecord(value)) throw corrupt();
-  const { address, chainId, nonce, r, s, yParity } = value;
-  if (!isHex(address) || !isHex(r) || !isHex(s)) throw corrupt();
-  return { address, chainId: integerOf(chainId), nonce: integerOf(nonce), r, s, yParity: integerOf(yParity) };
-}
-
-function requestOf(text: string): SignRequest {
-  const value: unknown = JSON.parse(text);
-  if (!isRecord(value)) throw corrupt();
-  const { to, data, gas, authorization } = value;
-  if (!isHex(to) || !isHex(data)) throw corrupt();
-  return { to, data, gas: amountOf(gas), authorization: authorizationOf(authorization) };
-}
-
-function transactionOf(chainId: number, request: SignRequest, nonce: number, fees: Fees): RelayTransaction {
-  const { to, data, gas, authorization } = request;
+function transactionOf(
+  chainId: number,
+  {
+    to,
+    data,
+    gas,
+    authorizationList
+  }: { to: Hex; data: Hex; gas: bigint; authorizationList: AuthorizationList | null },
+  nonce: number,
+  fees: Fees
+): RelayTransaction {
   const fields = { chainId, nonce, to, data, value: 0n, gas, ...fees };
-  if (authorization === null) return { ...fields, type: 'eip1559' };
-  return { ...fields, type: 'eip7702', authorizationList: [authorization] };
+  if (authorizationList === null) return { ...fields, type: 'eip1559' };
+  return { ...fields, type: 'eip7702', authorizationList };
+}
+
+/**
+ * The call of a pending row, decoded from its signed bytes. Only the fields that a fee replacement signs again are
+ * copied, never the parsed object: its `r`, `s`, `v` and `yParity` would serialize as the old signature.
+ */
+function callOf(row: PendingRow): { to: Hex; data: Hex; gas: bigint; authorizationList: AuthorizationList | null } {
+  const parsed = parseTransaction(row.raw);
+  if (parsed.type !== 'eip1559' && parsed.type !== 'eip7702') throw corrupt();
+  const { to, data, gas, chainId, nonce, value } = parsed;
+  if (to === undefined || to === null || data === undefined || gas === undefined || chainId === undefined)
+    throw corrupt();
+  if (nonce !== row.nonce || (value !== undefined && value !== 0n)) throw corrupt();
+  if (parsed.type === 'eip1559') return { to, data, gas, authorizationList: null };
+  if (parsed.authorizationList === undefined || parsed.authorizationList.length === 0) throw corrupt();
+  return { to, data, gas, authorizationList: parsed.authorizationList };
 }
 
 function larger(a: bigint, b: bigint): bigint {
@@ -384,24 +379,28 @@ export class RelaySender {
     const relayer = this.bindRelayer();
 
     const nonce = Math.max(job.chainNonce, this.nextNonce());
-    const request: SignRequest = { to: job.evmAddress, data: job.data, gas: job.gas, authorization: job.authorization };
     const fees: Fees = { maxFeePerGas: job.maxFeePerGas, maxPriorityFeePerGas: job.maxPriorityFeePerGas };
-    const raw = await this.deps.sign(transactionOf(job.chainId, request, nonce, fees));
+    const call = {
+      to: job.evmAddress,
+      data: job.data,
+      gas: job.gas,
+      authorizationList: job.authorization === null ? null : [job.authorization]
+    };
+    const raw = await this.deps.sign(transactionOf(job.chainId, call, nonce, fees));
     const txHash = keccak256(raw);
     const now = this.deps.now();
     // The row and the next nonce commit together, so no nonce is reserved without its signed transaction.
     this.deps.sql.transaction(() => {
       this.deps.sql.run(
-        `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, raw_tx, request, nonce, max_fee,
+        `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, raw_tx, nonce, max_fee,
           max_priority_fee, deadline, state, attempts, created_at, signed_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)`,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)`,
         job.id,
         job.evmAddress,
         relayer,
         txHash,
         JSON.stringify([txHash]),
         raw,
-        requestText(request),
         nonce,
         job.maxFeePerGas.toString(),
         job.maxPriorityFeePerGas.toString(),
@@ -523,11 +522,11 @@ export class RelaySender {
   }
 
   /**
-   * Record the receipt and the final state. Drop the signed bytes and the request, which hold the user's signature.
+   * Record the receipt and the final state. Drop the signed bytes, which hold the user's signature.
    */
   private finish(id: Hex, hash: Hex, state: RelayJobState): void {
     this.deps.sql.run(
-      `UPDATE inflight SET state = ?, tx_hash = ?, raw_tx = NULL, request = NULL, updated_at = ?
+      `UPDATE inflight SET state = ?, tx_hash = ?, raw_tx = NULL, updated_at = ?
         WHERE id = ? AND state = 'pending'`,
       state,
       hash,
@@ -574,13 +573,14 @@ export class RelaySender {
   }
 
   /**
-   * Sign the same request at the same nonce with higher fees, and store it in one statement. Return the bytes to send:
-   * the new bytes, or the old bytes when the signature or the write fails. `next_nonce` does not change.
+   * Decode the stored signed bytes, sign them again at the same nonce with higher fees, and store the result in one
+   * statement. Return the bytes to send: the new bytes, or the old bytes when the decode, the signature or the write
+   * fails. `next_nonce` does not change.
    */
   private async replace(chainId: number, row: PendingRow, quote: FeeQuote): Promise<Hex> {
     try {
       const fees = replacementFees(row, quote);
-      const raw = await this.deps.sign(transactionOf(chainId, requestOf(row.request), row.nonce, fees));
+      const raw = await this.deps.sign(transactionOf(chainId, callOf(row), row.nonce, fees));
       const txHash = keccak256(raw);
       const attempts = row.attempts + 1;
       const now = this.deps.now();
