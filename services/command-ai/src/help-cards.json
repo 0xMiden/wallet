@@ -2385,6 +2385,42 @@
     "sf.partial": {
       "text": "Some history or incoming payments may not come back.",
       "src": ["wallet@6d0acae70:docs/tos/index.md", "wallet@6d0acae70:public/_locales/en/en.json"]
+    },
+    "r.fp.wait": {
+      "text": "Wrong tries add a wait; your wallet is not deleted.",
+      "src": ["wallet@91092a13a:docs/kb/index.html", "wallet@91092a13a:src/app/pages/Unlock.tsx"]
+    },
+    "r.ul.settings": {
+      "text": "Phones set Auto-lock (1, 5, 10 or 30 min) under General in Settings; Passkey unlock is under Security in Settings; the extension locks 10 min after closing.",
+      "src": ["wallet@91092a13a:docs/kb/index.html", "wallet@91092a13a:src/app/pages/Settings.tsx", "wallet@91092a13a:src/app/templates/GeneralSettings.tsx"]
+    },
+    "r.ul.androidface": {
+      "text": "Some Android face unlock is not accepted; use a fingerprint or passcode.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "pay.qrscan": {
+      "text": "On mobile, you can scan a recipient's QR code in Send.",
+      "src": ["wallet@91092a13a:src/screens/send-flow/SelectRecipient.tsx"]
+    },
+    "x.out.circle": {
+      "text": "Circle withdrawals require at least 5 USDCx and cannot be taken back once sent.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "x.rt.routes": {
+      "text": "Fast (about 30 s) uses Epoch on Ethereum, Base, Arbitrum, Polygon or Robinhood; Slow (about 30 min, Ethereum only) uses Ethereum gas; Circle bridges USDC and USDCx on Arc, Ethereum, Base or Arbitrum (1 to 2 min deposit); Bitcoin is not supported.",
+      "src": ["wallet@91092a13a:docs/kb/index.html"]
+    },
+    "x.sw.quote": {
+      "text": "Swap quotes depend on liquidity and are not guaranteed; once filled, switching back needs a new swap.",
+      "src": ["wallet@91092a13a:docs/tos/index.md"]
+    },
+    "m.addrview": {
+      "text": "Open Receive or copy from the top of Home to see your address and account ID.",
+      "src": ["wallet@91092a13a:public/_locales/en/en.json"]
+    },
+    "app.as.confirm": {
+      "text": "The Bread assistant uses AI and never sends, swaps or signs anything without your confirmation.",
+      "src": ["wallet@91092a13a:src/screens/command/CommandAiBar.tsx", "wallet@91092a13a:docs/kb/index.html"]
     }
   },
   "cards": [
@@ -2615,6 +2651,7 @@
       "lead": ["r.fp.stop"],
       "facts": [
         "r.fp.noreset",
+        "r.fp.wait",
         "r.fp.flow",
         "r.fp.check",
         "r.fp.imported",
@@ -2626,7 +2663,7 @@
       "limit": [],
       "required": ["r.fp.stop", "r.fp.flow", "r.fp.check", "r.fp.nowords", "r.fp.imported", "r.rm.partial"],
       "forbid": ["\\bwallet file (is enough|will restore|always restores)\\b"],
-      "answer": "Do not sign out, reset or uninstall yet. Wrong tries only add a wait and do not delete your wallet. Nobody can reset your password or passcode. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your phrase, keys or password here."
+      "answer": "Do not sign out, reset or uninstall yet. Wrong tries add a wait; the wallet is not deleted. Nobody can reset it. \"Forgot password?\" or \"Forgot passcode?\" signs out and restores, replacing this device's wallet. Continue only if you have this wallet's 12 words written down, you are online, and your Guardian is working and has your account. Accounts you added with private keys may not come back from your 12 words. A restore may not bring back every incoming payment or history entry. A current Encrypted Wallet File and its password can restore a standard account, but not from this screen. Without your words, do not sign out; contact support at support.miden.xyz. Never type your recovery phrase, private keys, password or passcode into this chat."
     },
     {
       "id": "reset_reinstall",
@@ -2718,6 +2755,8 @@
         "r.ul.passkey",
         "r.ul.phonelock",
         "r.ul.extlock",
+        "r.ul.settings",
+        "r.ul.androidface",
         "r.ul.forgot",
         "s.limits"
       ],
@@ -2836,7 +2875,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["pay.send", "pay.receive", "pay.privdefault", "n.twosteps"],
+      "facts": ["pay.send", "pay.qrscan", "pay.receive", "pay.privdefault", "n.twosteps"],
       "limit": ["pay.samenet", "pay.testfunds"],
       "required": ["pay.samenet", "pay.testfunds"],
       "forbid": [],
@@ -2866,7 +2905,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["n.what", "n.twosteps", "pay.claimwho", "pay.async"],
+      "facts": ["n.what", "n.twosteps", "pay.claimwho", "pay.async", "p.noteamount", "p.publicsend", "p.validators", "p.services"],
       "limit": ["n.accept"],
       "required": ["n.accept"],
       "forbid": [],
@@ -3157,7 +3196,8 @@
         "p.publicsend",
         "p.public",
         "p.validators",
-        "p.services"
+        "p.services",
+        "p.balance"
       ],
       "limit": [],
       "required": ["p.publicsend", "p.public", "p.validators", "p.services"],
@@ -3256,7 +3296,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.out.how", "x.out.time", "x.out.wait", "x.out.claim", "x.out.public"],
+      "facts": ["x.out.how", "x.out.time", "x.out.wait", "x.out.claim", "x.out.circle", "x.out.public"],
       "limit": ["x.out.less", "x.br.check", "x.out.noback"],
       "required": ["x.out.less", "x.br.check", "x.out.noback"],
       "forbid": [],
@@ -3271,7 +3311,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.rt.picker", "x.rt.diff", "x.rt.est"],
+      "facts": ["x.rt.picker", "x.rt.routes", "x.out.circle", "x.rt.diff", "x.rt.est"],
       "limit": ["x.rt.limit"],
       "required": ["x.rt.limit"],
       "forbid": [],
@@ -3331,7 +3371,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["x.sw.how", "x.sw.what", "x.sw.rate", "x.sw.slip", "x.sw.exact"],
+      "facts": ["x.sw.how", "x.sw.what", "x.sw.quote", "x.sw.rate", "x.sw.slip", "x.sw.exact"],
       "limit": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "required": ["x.sw.partial", "x.sw.public", "p.bridgeswap"],
       "forbid": [],
@@ -3425,7 +3465,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["m.account", "m.accountid", "m.address", "m.addrforms", "m.prefix", "m.typo", "n.what"],
+      "facts": ["m.account", "m.accountid", "m.address", "m.addrview", "m.addrforms", "m.prefix", "m.typo", "n.what"],
       "limit": ["p.public", "m.addrnet"],
       "required": ["p.public", "m.addrnet"],
       "forbid": [],
@@ -3470,7 +3510,7 @@
       "mode": "write",
       "urgent": false,
       "lead": [],
-      "facts": ["m.mainnet", "m.testnet", "m.testreset", "m.code"],
+      "facts": ["m.mainnet", "m.testnet", "m.addrview", "m.testreset", "m.code"],
       "limit": ["m.partner", "m.testlost", "m.switch"],
       "required": ["m.partner", "m.testlost", "m.switch"],
       "forbid": [],
@@ -3500,7 +3540,7 @@
       "mode": "checked",
       "urgent": false,
       "lead": [],
-      "facts": ["app.as.does", "app.as.nostatus", "app.as.local", "app.as.sends", "app.as.context", "app.as.removes"],
+      "facts": ["app.as.does", "app.as.confirm", "app.as.nostatus", "app.as.local", "app.as.sends", "app.as.context", "app.as.removes"],
       "limit": ["app.as.miss", "s.nochat"],
       "required": ["app.as.miss", "s.nochat"],
       "forbid": [],

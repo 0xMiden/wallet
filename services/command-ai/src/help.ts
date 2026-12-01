@@ -317,7 +317,8 @@ export function bareActionIntent(text: string): Record<string, unknown> | undefi
 // Capability questions directed at the assistant that the router sometimes mistakes for a ledger lookup.
 const ASSISTANT_CAPABILITY_Q =
   /\b(?:can|do|does|will)\s+(?:you|this chat|the assistant|bread(?:'s)?\s+assistant)\s+(?:see|read|view|access|know|store|keep|remember|log)\b/i;
-const BREAD_CAPABILITY_Q = /\b(?:can|does|do|will)\s+bread\b/i;
+const BREAD_CAPABILITY_Q =
+  /\b(?:can|does|do|will)\s+bread\s+(?:produce|export|report|track|log|store|keep|block|freeze|reverse|recover|reset|insure|sell|charge|lock|unlock|delete|hide|list|support|allow|offer|have|work|run|see|read|view|access|know)\b/i;
 
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {

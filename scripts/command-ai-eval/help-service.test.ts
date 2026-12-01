@@ -1252,6 +1252,8 @@ describe('card selector', () => {
   it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
     expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
     expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(true);
+    expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
+    expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
   });
 
   it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
@@ -1288,18 +1290,22 @@ describe('card selector', () => {
     expect(needsSelection('set_intent', 'send <AMT_1> USDC to <CONTACT_1>')).toBe(false);
   });
 
-  it('overrides a router help pick with assistant_sees when asked if Bread acts alone', async () => {
+  it.each([
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
+    ['can the guardian move my money without asking me?', 'guardian_funds']
+  ])('does not let actsAloneCards hijack %j away from %s', async (question, expectedId) => {
     const run = setupPair(
-      { result: { op: 'help', cards: ['assistant_limits'] } },
-      { kind: 'card', cards: ['assistant_limits'] }
+      { result: { op: 'help', cards: [expectedId] } },
+      { kind: 'card', cards: [expectedId] },
+      { answers: true, quote: validQuote(expectedId) }
     );
     const { body: replyOut } = await compile(run.service, {
-      redactedText: 'will you send money without asking me',
+      redactedText: question,
       helpContext: null
     });
-    expect(replyOut).toEqual({ output: explainReply(card('assistant_sees')) });
-    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'assistant_sees' });
-    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    expect(replyOut).toEqual({ output: explainReply(card(expectedId)) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {
