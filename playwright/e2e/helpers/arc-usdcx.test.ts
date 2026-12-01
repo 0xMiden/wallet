@@ -132,7 +132,7 @@ describe('usdcx-constants', () => {
     expect(HARNESS_ARC_KEY_FILE).toBe(path.join(os.homedir(), '.miden-e2e', 'arc-keys', 'harness.json'));
   });
 
-  it("sizes the run on the wallet's minimum burn, one 10 USDCx grant and a deposit the wallet claims", () => {
+  it('uses a 5 USDCx test burn, one 10 USDCx grant, and a deposit the wallet claims', () => {
     expect([BURN_UNITS, GRANT_UNITS, GRANT_MARGIN_UNITS, DEPOSIT_UNITS, GAS_RESERVE_UNITS]).toEqual([
       5_000_000n,
       10_000_000n,

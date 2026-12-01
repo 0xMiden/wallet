@@ -81,7 +81,7 @@ beforeEach(() => {
 });
 
 describe('readUsdcxMinimumBurn', () => {
-  it("takes the faucet's minimum when it is larger than 5 USDCx, through its own RPC client", async () => {
+  it("takes the faucet's minimum when it is larger than 1 USDCx, through its own RPC client", async () => {
     mockGetAccountProof.mockResolvedValueOnce(proof(7_000_000n));
     await expect(readUsdcxMinimumBurn()).resolves.toBe(7_000_000n);
     expect(mockGetAccountProof).toHaveBeenCalledWith('usdcx-faucet');
@@ -89,26 +89,26 @@ describe('readUsdcxMinimumBurn', () => {
   });
 
   it.each([
-    ['a smaller faucet minimum', proof(1_000_000n)],
+    ['a smaller faucet minimum', proof(500_000n)],
     ['no faucet minimum', proof()]
-  ])('keeps 5 USDCx for %s', async (_, answer) => {
+  ])('keeps 1 USDCx for %s', async (_, answer) => {
     mockGetAccountProof.mockResolvedValueOnce(answer);
-    await expect(readUsdcxMinimumBurn()).resolves.toBe(5_000_000n);
+    await expect(readUsdcxMinimumBurn()).resolves.toBe(1_000_000n);
   });
 
-  it('keeps 5 USDCx when the read fails', async () => {
+  it('keeps 1 USDCx when the read fails', async () => {
     mockGetAccountProof.mockRejectedValue(new Error('node down'));
-    await expect(readUsdcxMinimumBurn()).resolves.toBe(5_000_000n);
+    await expect(readUsdcxMinimumBurn()).resolves.toBe(1_000_000n);
   });
 
   // A node that accepts the connection and never answers must not hold the burn forever.
-  it('keeps 5 USDCx when the read never answers, after one retry', async () => {
+  it('keeps 1 USDCx when the read never answers, after one retry', async () => {
     jest.useFakeTimers();
     try {
       mockGetAccountProof.mockReturnValue(new Promise(() => {}));
       const outcome = readUsdcxMinimumBurn();
       await jest.advanceTimersByTimeAsync(30_000);
-      await expect(outcome).resolves.toBe(5_000_000n);
+      await expect(outcome).resolves.toBe(1_000_000n);
       expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
       expect(mockFree).not.toHaveBeenCalled();
     } finally {

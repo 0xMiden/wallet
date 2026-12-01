@@ -48,7 +48,7 @@ const BUDGET = {
 } as const;
 
 const SETTLE_WAIT_MS = 120_000;
-/** Each burns its chain's `burnUnits`, following the wallet's 5 USDCx floor. */
+/** Each destination test uses its configured burn amount. */
 const DESTINATIONS: readonly PayoutChain[] = [BASE_SEPOLIA_PAYOUT, ARBITRUM_SEPOLIA_PAYOUT, ETHEREUM_SEPOLIA_PAYOUT];
 
 /**
