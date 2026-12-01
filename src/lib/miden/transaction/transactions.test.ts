@@ -44,6 +44,7 @@ import {
 } from './index';
 import { BridgedSendTransaction, ITransaction, ITransactionStatus, Transaction } from '../db/types';
 import { hasErrorBeforeSubmit } from '../sdk/sdk-error-code';
+import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 import { queueOutgoingTransaction } from '../spending-limits/queue';
 import { SpendingLimitAuthorization } from '../spending-limits/types';
 import { NoteTypeEnum } from '../types';
@@ -2316,6 +2317,10 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
   it('recovers after network outage - full flow', async () => {
     // ---- In-memory DB ----
     const txStore: any[] = [];
+    type PreflightStep = NonNullable<ITransaction['preflightSync']>;
+    const preflightWrites = new Map<string, Array<[PreflightStep, number | undefined, number | null | undefined]>>();
+    const expectPreflightWrites = (tx: ITransaction, ...steps: PreflightStep[]) =>
+      expect(preflightWrites.get(tx.id)).toEqual(steps.map(step => [step, tx.initiatedAt, tx.queuedSeq ?? null]));
     const repoMock = {
       transactions: {
         add: jest.fn(async (tx: any) => {
@@ -2328,7 +2333,14 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
           first: jest.fn(async () => txStore.find(tx => tx.id === query.id)),
           modify: jest.fn(async (fn: (tx: any) => void) => {
             const tx = txStore.find(t => t.id === query.id);
-            if (tx) fn(tx);
+            if (!tx) return;
+            const before = tx.preflightSync;
+            fn(tx);
+            if (tx.preflightSync !== undefined && tx.preflightSync !== before) {
+              const writes = preflightWrites.get(tx.id) ?? [];
+              writes.push([tx.preflightSync, tx.preflightSyncAt, tx.preflightSyncSeq]);
+              preflightWrites.set(tx.id, writes);
+            }
           })
         }))
       }
@@ -2336,7 +2348,10 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
 
     // ---- Network toggle ----
     let networkUp = true;
+    let phaseBeforeLock: ITransaction['preflightSync'];
+    let phaseAtSync: ITransaction['preflightSync'];
     const mockSyncState = jest.fn(async () => {
+      phaseAtSync = txStore.find(tx => tx.id === 'tx-1')?.preflightSync;
       if (!networkUp) throw new Error('Network unreachable');
       return { blockNum: () => 42 };
     });
@@ -2357,7 +2372,12 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
         syncState: mockSyncState,
         newTransaction: mockNewTransaction
       })),
-      withWasmClientLock: jest.fn((cb: () => any) => cb()),
+      withWasmClientLock: jest.fn((cb: () => Promise<unknown>, options?: { watchdogMs?: number }) => {
+        if (options?.watchdogMs === WASM_LOCK_SYNC_WATCHDOG_MS) {
+          phaseBeforeLock = txStore.find(tx => tx.id === 'tx-1')?.preflightSync;
+        }
+        return cb();
+      }),
       withHoldSigner: (_hold: unknown, _signer: unknown, run: () => Promise<unknown>) => run()
     }));
     // The #260 proxy (routed by index.ts's syncState preflight) imports
@@ -2458,6 +2478,9 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     const tx1 = txStore.find((t: any) => t.id === 'tx-1');
     expect(tx1.status).toBe(ITransactionStatus.Completed);
     expect(tx1.transactionId).toBe('mock-tx-hash');
+    expect(phaseBeforeLock).toBe('waiting_for_lock');
+    expect(phaseAtSync).toBe('sync_started');
+    expectPreflightWrites(tx1, 'waiting_for_lock', 'sync_started', 'returned');
     expect(mockSyncState).toHaveBeenCalled();
 
     // ---- Phase 2: Network down, the transaction returns to the queue ----
@@ -2486,6 +2509,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     const requeueFinishedAt = Math.floor(Date.now() / 1000);
     expect(tx2.status).toBe(ITransactionStatus.Queued);
     expect(tx2.preflightSync).toBe('threw_network');
+    expectPreflightWrites(tx2, 'waiting_for_lock', 'sync_started', 'threw_network');
     expect(tx2.stage).toBe('syncing');
     expect(tx2.processingStartedAt).toBeUndefined();
     expect(tx2.stageTimestamps).toBeUndefined();
@@ -2548,6 +2572,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     const tx4 = txStore.find((t: any) => t.id === 'tx-4');
     expect(tx4.status).toBe(ITransactionStatus.Failed);
     expect(tx4.preflightSync).toBe('threw_watchdog');
+    expectPreflightWrites(tx4, 'waiting_for_lock', 'sync_started', 'threw_watchdog');
     // Still 'syncing': the eviction never reached the 'sending' stamp.
     expect(tx4.stage).toBe('syncing');
     // And therefore no permanent crossing, so Retry stays available.
