@@ -7242,6 +7242,14 @@
     "message": "Кнопка «Показати на весь екран»",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Поповнення рахунку без підключення гаманця",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Натомість надсилайте кошти на адресу депозиту",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Вартість токенів без лапок — 1 долар (лише для тестових мереж)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8460,6 +8468,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Ніколи не підключайте гаманець, на якому зберігаються реальні кошти.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Депозит з іншої ланцюга",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Через NEAR Intents, без необхідності підключення гаманця.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Оберіть маршрут",
@@ -10922,6 +10938,14 @@
   "depositFlowRelayFee": {
     "message": "Комісія за ретрансляцію",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Орієнтовна комісія за ретрансляцію",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Максимальна комісія за ретрансляцію",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Депозит у Bread",

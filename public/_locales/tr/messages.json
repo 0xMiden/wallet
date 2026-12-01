@@ -7241,6 +7241,14 @@
     "message": "Tam ekran göster düğmesi",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Cüzdan bağlamadan para yatırma",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Bunun yerine, fonları bir para yatırma adresine gönderin",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Tırnak işareti kullanılmayan tokenlerin değerini 1 $ olarak belirleyin (sadece test ağları için)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8459,6 +8467,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Asla gerçek fonların bulunduğu bir cüzdanı bağlamayın.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Başka bir zincirden para yatırma",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "NEAR Intents aracılığıyla, bağlanacak bir cüzdan gerekmeden.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Bir yol seçin",
@@ -10922,6 +10938,14 @@
   "depositFlowRelayFee": {
     "message": "Aktarım ücreti",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Tahmini aktarım ücreti",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maksimum aktarım ücreti",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Bread'e para yatırma",

@@ -7240,6 +7240,14 @@
     "message": "顯示全螢幕按鈕",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "不連接錢包的存款",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "請將資金發送至存款地址",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "未加引號的代幣價值設為 1 美元（僅限測試網路）",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8458,6 +8466,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "切勿連接存放真實資金的錢包。",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "從另一條鏈存入",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "透過 NEAR Intents 實現，無需連接錢包。",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "選擇路徑",
@@ -10908,6 +10924,14 @@
   "depositFlowRelayFee": {
     "message": "中繼費",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "預估中繼手續費",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "最高中繼手續費",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "在 Bread 中存款",

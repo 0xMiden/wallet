@@ -7242,6 +7242,14 @@
     "message": "Przycisk pełnego ekranu",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Wpłata bez podłączania portfela",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Zamiast tego należy wysłać środki na adres depozytowy",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Wartość tokenów bez cudzysłowów wynosi 1 USD (tylko sieci testowe)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8460,6 +8468,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Nigdy nie podłączaj portfela zawierającego prawdziwe środki.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Wpłata z innego łańcucha",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Za pośrednictwem NEAR Intents, bez konieczności podłączania portfela.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Wybierz trasę",
@@ -10924,6 +10940,14 @@
   "depositFlowRelayFee": {
     "message": "Opłata za przekazanie",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Szacowana opłata za przekazanie",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maksymalna opłata za przekazanie",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Wpłata w Bread",
