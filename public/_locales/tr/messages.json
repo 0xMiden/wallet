@@ -395,9 +395,9 @@
     "message": "Sadece yakma",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "\"Burn confirmed\" (yakma onaylandı), USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\" (onaylandı), hedef USDC bakiyesinin arttığı anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxVerifiedWithdrawalNotice": {
+    "message": "\"Burn confirmed\" (yakma onaylandı), USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\" (onaylandı), cüzdanın USDC ödemesini doğruladığı anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanan bir note geri alınamaz.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Bu test faucet, Miden'de hedef bir ödeme adresi olmadan USDCx'i yakar. Yakma işlemi note ve hedef adres herkese açıktır. Yayınlanan yakma işlemi notes geri alınamaz.",
@@ -493,9 +493,9 @@
     "message": "Ödeme gecikti",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle bu para çekme işlemini henüz gerçekleştirmedi. İşlem otomatik olarak yeniden denenir; hizmet limitinin üzerindeki bir ücret, işlemi geciktirebilir.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Cüzdan hâlâ USDC ödemesini kontrol ediyor.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Alındı",

@@ -395,9 +395,9 @@
     "message": "Burn only",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxVerifiedWithdrawalNotice": {
+    "message": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "This test faucet burns USDCx on Miden without a destination payout. The burn note and destination address are public. Published burn notes cannot be reclaimed.",
@@ -493,9 +493,9 @@
     "message": "Payout delayed",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "The wallet is still checking for the USDC payout.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Received",

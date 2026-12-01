@@ -395,9 +395,9 @@
     "message": "仅限销毁",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "“销毁已确认”表示USDCx已在Miden上被销毁。“已确认”意味着目标地址的USDC余额增加了。用于销毁USDCx的note以及目标地址均为公开信息。已发布的note无法被撤回。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxVerifiedWithdrawalNotice": {
+    "message": "“销毁已确认”指 USDCx 已在 Miden 上被销毁。“已确认”指钱包已验证 USDC 支付。用于销毁 USDCx 的交易note及目标地址均为公开信息。已发布的交易note无法撤回。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "此测试 faucet 在 Miden 上销毁 USDCx，且无支付目的地。销毁记录 note 及目标地址均为公开信息。已发布的销毁记录 notes 无法被追回。",
@@ -493,9 +493,9 @@
     "message": "支付延迟",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle 尚未支付这笔提现。系统会自动重试；若手续费超过服务限额，可能会导致延迟。",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "钱包仍在等待 USDC 的支付。",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "已收到",
