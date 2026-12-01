@@ -3237,14 +3237,15 @@ const runGuardianPipeline = async (
         assertStillHoldingLock(hold, 'while preparing tip execution')
       );
       assertStillHoldingLock(hold, 'before executing at the tip');
-      await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
+      const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
-      return midenClient.client.transactions.executeRequest(accountId, tr);
+      const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      return { executed, canarySubmitDeadline };
     };
     const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
       // Marked only here: a stage the offscreen copy posts never authors the row's stage, so it has none to misread.
-      const executedTx = await executeAtTip().catch((error: unknown) => {
+      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip().catch((error: unknown) => {
         throw reexecuting ? markFailedReexecution(error) : error;
       });
       // Same pre-submit checks as the offscreen copy of this pipeline: an eviction
@@ -3380,7 +3381,7 @@ const runGuardianPipeline = async (
         observe(error, 'proof_evidence');
         throw error;
       }
-      return { executedTx, provenTx, evidence };
+      return { executedTx, provenTx, evidence, canarySubmitDeadline };
     };
     const retractStageBestEffort = async (): Promise<void> => {
       if (!retractSubmittingStage) return;
@@ -3390,7 +3391,7 @@ const runGuardianPipeline = async (
         console.warn('[Guardian] failed to retract submitting stage', retractError);
       }
     };
-    const { executedTx, provenTx } = await withFreshProof({
+    const { executedTx, provenTx, canarySubmitDeadline } = await withFreshProof({
       executeAndProve,
       expirationBlockOf: proven => proven.evidence.expirationBlock,
       readTip: readChainTip,
@@ -3429,13 +3430,13 @@ const runGuardianPipeline = async (
         }
       }
     });
-    if (oneClickRequired) {
-      try {
-        assertOneClickDeadline(oneClickDeadline);
-      } catch (error) {
-        await retractStageBestEffort();
-        throw error;
-      }
+    try {
+      if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+      if (canarySubmitDeadline !== undefined && Date.now() >= canarySubmitDeadline)
+        throw new Error('Wallet canary slot expired before submitting the order');
+    } catch (error) {
+      await retractStageBestEffort();
+      throw error;
     }
     onSubmitCallReached?.();
     const submittedTx = await provenTx.submit();

@@ -204,6 +204,12 @@ jobs:
       - name: Check mainnet harness
         run: |
           yarn jest scripts/mainnet-*.test.ts playwright/e2e/config/mainnet-nightly.test.ts playwright/e2e/harness/spec-selection.test.ts --maxWorkers=2 --watch=false
+          yarn esbuild playwright/e2e/helpers/mainnet-swap-claim.ts --bundle --platform=node --format=esm --alias:@miden-sdk/miden-sdk/lazy=@miden-sdk/miden-sdk --external:@miden-sdk/miden-sdk --outfile=node_modules/.cache/nightly-swap-claim.mjs
+          set -o pipefail
+          {
+            node --test scripts/mainnet-swap-claim.test.mjs
+          } | tee "$RUNNER_TEMP/wallet-swap-claim.tap"
+          grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/wallet-swap-claim.tap"
           yarn lint:e2e
           E2E_NETWORK=mainnet yarn playwright test --config playwright.mainnet.config.ts --list --reporter list
 
