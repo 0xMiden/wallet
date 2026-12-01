@@ -202,21 +202,23 @@ async function sendBatch(fetcher: Fetcher, url: string, calls: RpcCall[], signal
       body: JSON.stringify(calls.map((call, id) => ({ jsonrpc: '2.0', id, ...call }))),
       signal
     });
-    if (!response.ok) throw unavailable();
+    if (!response.ok) throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
     payload = await response.json();
-  } catch {
-    // The error can hold the URL, which is a secret. Do not pass it on.
-    throw unavailable();
+  } catch (error) {
+    if (error instanceof RpcUnavailableError) throw error;
+    // A fetch error can include the private RPC URL. Keep only its type.
+    const errorName = error instanceof TypeError ? 'TypeError' : error instanceof DOMException ? error.name : 'Error';
+    throw new RpcUnavailableError(signal.aborted ? 'RPC request timed out' : `RPC request failed (${errorName})`);
   }
-  if (!Array.isArray(payload)) throw unavailable();
+  if (!Array.isArray(payload)) throw new RpcUnavailableError('RPC response is not a batch');
   const outcomes = new Map<number, RpcOutcome>();
   for (const item of payload) {
-    if (!isRecord(item) || typeof item.id !== 'number') throw unavailable();
+    if (!isRecord(item) || typeof item.id !== 'number') throw new RpcUnavailableError('RPC response has no numeric id');
     outcomes.set(item.id, outcomeOf(item));
   }
   return calls.map((_call, id) => {
     const outcome = outcomes.get(id);
-    if (outcome === undefined) throw unavailable();
+    if (outcome === undefined) throw new RpcUnavailableError(`RPC response is missing batch result ${id}`);
     return outcome;
   });
 }
@@ -488,19 +490,27 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
-    return {
-      delegated: isCaliburDelegation(hexOf(outcomes[0]), chain.calibur),
-      baseFee: nextBaseFee(outcomes[1]),
-      priorityFee: decoded(() => hexToBigInt(hexOf(outcomes[2]))),
-      batchEstimate: gasEstimateOf(outcomes[3]),
-      calibration: {
-        self: calibrationEstimateOf(outcomes[4]),
-        signed: calibrationEstimateOf(outcomes[5]),
-        signedWithAuthorization: calibrationEstimateOf(outcomes[6])
-      },
-      sequence: decodeSequence(hexOf(outcomes[7])),
-      feeTokenDecimals: decimalsFrom(chain, call.feeToken, known, outcomes[8])
-    };
+    try {
+      return {
+        delegated: isCaliburDelegation(hexOf(outcomes[0]), chain.calibur),
+        baseFee: nextBaseFee(outcomes[1]),
+        priorityFee: decoded(() => hexToBigInt(hexOf(outcomes[2]))),
+        batchEstimate: gasEstimateOf(outcomes[3]),
+        calibration: {
+          self: calibrationEstimateOf(outcomes[4]),
+          signed: calibrationEstimateOf(outcomes[5]),
+          signedWithAuthorization: calibrationEstimateOf(outcomes[6])
+        },
+        sequence: decodeSequence(hexOf(outcomes[7])),
+        feeTokenDecimals: decimalsFrom(chain, call.feeToken, known, outcomes[8])
+      };
+    } catch (error) {
+      if (!(error instanceof RpcUnavailableError)) throw error;
+      const rpcErrors = outcomes.flatMap((outcome, index) =>
+        'error' in outcome ? [`batch result ${index}: RPC error ${outcome.error.code}`] : []
+      );
+      throw new RpcUnavailableError(rpcErrors.length > 0 ? rpcErrors.join(', ') : 'RPC quote batch has an invalid result');
+    }
   }
 
   return { readAccount, readRelay, readQuote };
@@ -529,8 +539,16 @@ function estimateOf({ evmAddress, relayer, data, authorization }: RelayCall): Re
   const transaction: Record<string, unknown> = { from: relayer, to: evmAddress, data, value: '0x0' };
   if (authorization !== null) {
     const { address, chainId, nonce, r, s, yParity } = authorization;
+    // The RPC reads the signature values as quantities. Remove leading zeros.
     transaction.authorizationList = [
-      { address, chainId: numberToHex(chainId), nonce: numberToHex(nonce), r, s, yParity: numberToHex(yParity) }
+      {
+        address,
+        chainId: numberToHex(chainId),
+        nonce: numberToHex(nonce),
+        r: numberToHex(hexToBigInt(r)),
+        s: numberToHex(hexToBigInt(s)),
+        yParity: numberToHex(yParity)
+      }
     ];
   }
   return transaction;

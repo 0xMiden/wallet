@@ -74,9 +74,9 @@ function receiptOf(hash: unknown): Record<string, unknown> {
 
 /**
  * A relay wallet client on Sepolia over stub relay services, with a record of each request that viem sends. With
- * `refuseFirstPost`, the relay refuses the first batch that it gets.
+ * `firstPostError`, the relay refuses the first batch that it gets.
  */
-function relayWalletClient({ refuseFirstPost = false }: { refuseFirstPost?: boolean } = {}): {
+function relayWalletClient({ firstPostError }: { firstPostError?: RelayApiError } = {}): {
   client: WalletClient;
   submissions: RelaySubmission[];
   methods: string[];
@@ -105,9 +105,7 @@ function relayWalletClient({ refuseFirstPost = false }: { refuseFirstPost?: bool
     fetchAccount: async () => relayAccount(),
     postRelay: async submission => {
       submissions.push(submission);
-      if (refuseFirstPost && submissions.length === 1) {
-        throw new RelayApiError('simulation_failed', 409, 'the batch fails in simulation');
-      }
+      if (firstPostError !== undefined && submissions.length === 1) throw firstPostError;
       const hash: Hash = `0x${String(submissions.length).padStart(2, '0').repeat(32)}`;
       const { chainId, evmAddress, batchNonce, salt, deadline, calls } = submission;
       const id: Hex = batchDigest(
@@ -190,8 +188,9 @@ describe('the Epoch SDK deposit path through the relay provider', () => {
 
   // After a failed wallet batch, the SDK sends the same calls again one by one (`depositToCompact`). The end of a
   // failed batch is not always known, so the relay provider refuses those sends.
-  it('refuses the single sends that the SDK makes after a failed batch, and signs nothing for them', async () => {
-    const { client, submissions } = relayWalletClient({ refuseFirstPost: true });
+  it('gives the SDK the gas balance error when it tries a single send after a failed batch', async () => {
+    const firstPostError = new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.');
+    const { client, submissions } = relayWalletClient({ firstPostError });
     const account = client.account;
     if (account === undefined) throw new Error('the relay wallet client has no account');
     const batch = { walletClient: client, chainId: sepolia.id, account: RELAY, calls: [approve, deposit] };
@@ -203,7 +202,7 @@ describe('the Epoch SDK deposit path through the relay provider', () => {
         [approve, deposit],
         account
       )
-    ).rejects.toThrow(/sent in a batch/);
+    ).rejects.toThrow(firstPostError.message);
     // Only the refused batch reached the relay.
     expect(submissions).toHaveLength(1);
   });

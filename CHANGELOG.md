@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.4 (TBD)
+
+- [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+- [FIX][all] Show the relay batch error when Epoch tries to send its calls again after a failure.
+
 ## 1.18.3 (TBD)
 
 - [FEAT][all] The Deposit screens now work when the deposit relay is in `deduct` mode, on Agglayer, Epoch and Circle: the review keeps a relay fee reserve out of the typed amount and shows it inside the one bridge fee (twice the relay's estimate of the fee when the relay can give one, on Agglayer and a direct Circle xReserve deposit, but never above the fee limit; else the highest relay fee that the wallet accepts), each relay asks for its quote when the funds arrive, and the wallet signs nothing when the quoted fee is above that reserve. The part of the reserve that the relay does not use stays at the deposit address.
