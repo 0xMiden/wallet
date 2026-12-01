@@ -49,7 +49,7 @@ export function AnswerCardShell({
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(251,146,60,0.12),transparent_58%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--accent-primary)_8%,transparent),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--accent-primary)_12%,transparent),transparent_58%)]"
       />
       <div className="relative flex flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
@@ -78,7 +78,7 @@ export function AnswerCardShell({
               onClick={onDismiss}
               disabled={dismissDisabled}
               aria-label={t('close')}
-              className="grid size-8 shrink-0 place-items-center rounded-full border border-hairline bg-page/70 text-muted transition-colors hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-primary"
+              className="grid size-8 shrink-0 place-items-center rounded-full border border-hairline bg-page/70 text-muted transition-colors hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
               <Icon name={IconName.Close} size="xs" fill="currentColor" aria-hidden="true" />
             </button>

@@ -1396,6 +1396,11 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
           biometricError={biometricError}
           guardianLookupFailure={guardianLookupFailure}
           guardianLookupFailureId={guardianLookupFailureId}
+          failedGuardianEndpoint={
+            guardianLookupFailureId === 'guardianAccountNotFound' || guardianLookupFailureId === 'importHotKeyNoAccount'
+              ? guardianEndpoint
+              : undefined
+          }
           recoveryError={registrationError}
           recoveryErrorId={registrationErrorId}
           guardianProbe={guardianProbeState}

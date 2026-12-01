@@ -1,7 +1,8 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import semver from 'semver';
 
 import { isRecord, isStrictVersion } from './guards';
+import { getNativeUpdateAvailabilityPlugin } from './native-plugin';
 import type { UpdateAvailability, UpdateAvailabilityAdapter } from './types';
 
 interface IOSUpdatePlugin {
@@ -9,13 +10,11 @@ interface IOSUpdatePlugin {
   openAppStore(): Promise<void>;
 }
 
-const NativeUpdateAvailability = registerPlugin<IOSUpdatePlugin>('UpdateAvailability');
-
 export class IOSUpdateAdapter implements UpdateAvailabilityAdapter {
   readonly platform = 'ios' as const;
 
   constructor(
-    private readonly plugin: IOSUpdatePlugin = NativeUpdateAvailability,
+    private readonly plugin: IOSUpdatePlugin = getNativeUpdateAvailabilityPlugin(),
     private readonly getPlatform: () => string = () => Capacitor.getPlatform()
   ) {}
 
