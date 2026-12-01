@@ -910,6 +910,24 @@ describe('closed queue facts without failure text', () => {
     }
   );
 
+  it('reports a closed preflight watchdog failure for the matching queue entry', async () => {
+    useRealReporterWithPrivateError();
+    const initiatedAt = SESSION_STARTED_AT - MAX_QUEUED_AGE - 60;
+    const claim = row({ type: 'consume', status: ITransactionStatus.Queued, initiatedAt, stage: 'syncing' });
+    await Repo.transactions.put({
+      ...claim,
+      preflightSync: 'threw_watchdog',
+      preflightSyncAt: initiatedAt,
+      preflightSyncSeq: null
+    });
+
+    await cancelStaleQueuedTransactions();
+
+    const { message, strings } = capturedFailure();
+    expect(message).toContain('; sync attempt threw_watchdog;');
+    for (const text of privateText) expect(strings).not.toContain(text);
+  });
+
   it('does not expire a row at exactly the queue TTL', async () => {
     const nowMs = Math.floor(Date.now() / 1000) * 1000;
     const clock = jest.spyOn(Date, 'now').mockReturnValue(nowMs);

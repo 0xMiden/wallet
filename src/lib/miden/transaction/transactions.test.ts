@@ -2485,6 +2485,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     const tx2 = txStore.find((t: any) => t.id === 'tx-2');
     const requeueFinishedAt = Math.floor(Date.now() / 1000);
     expect(tx2.status).toBe(ITransactionStatus.Queued);
+    expect(tx2.preflightSync).toBe('threw_network');
     expect(tx2.stage).toBe('syncing');
     expect(tx2.processingStartedAt).toBeUndefined();
     expect(tx2.stageTimestamps).toBeUndefined();
@@ -2546,6 +2547,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     expect(result4).toBe(false);
     const tx4 = txStore.find((t: any) => t.id === 'tx-4');
     expect(tx4.status).toBe(ITransactionStatus.Failed);
+    expect(tx4.preflightSync).toBe('threw_watchdog');
     // Still 'syncing': the eviction never reached the 'sending' stamp.
     expect(tx4.stage).toBe('syncing');
     // And therefore no permanent crossing, so Retry stays available.
