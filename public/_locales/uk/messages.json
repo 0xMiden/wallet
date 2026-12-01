@@ -460,6 +460,14 @@
     "message": "Введіть додатну суму в USDCx з не більше ніж шістьма знаками після коми.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Не вдалося перевірити мінімальну суму для USDCx-faucet. Спробуйте ще раз.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Неможливо перевірити, скільки USDC буде отримано за цим виведенням коштів. Спробуйте ще раз.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Надішліть щонайменше $amount$ USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",

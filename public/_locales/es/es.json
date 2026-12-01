@@ -101,6 +101,8 @@
   "usdcxInvalidDestination": "Introduce una dirección válida en una red compatible para realizar esta retirada.",
   "usdcxUnsupportedFaucet": "Las retiradas de USDCx no están disponibles para este token en esta red.",
   "usdcxInvalidAmount": "Introduce un importe positivo en USDCx con un máximo de seis decimales.",
+  "usdcxBurnMinimumUnavailable": "No se ha podido comprobar el importe mínimo del faucet de USDCx. Inténtalo de nuevo.",
+  "usdcxPayoutQuoteUnavailable": "No se puede comprobar la cantidad de USDC que recibirá esta retirada. Inténtalo de nuevo.",
   "usdcxBelowMinimumBurn": "Envía al menos $amount$ en USDCx.",
   "usdcxFaucetUnavailable": "Aún se desconoce el «faucet» de USDCx. Vuelve a abrir la revisión para intentarlo de nuevo.",
   "usdcxSendMoreThanPayoutFee": "Envía más de $amount$ USDCx a $network$: la comisión de Circle se deduce del pago.",

@@ -101,6 +101,8 @@
   "usdcxInvalidDestination": "Bu para çekme işlemi için desteklenen bir ağda geçerli bir adres girin.",
   "usdcxUnsupportedFaucet": "Bu ağda bu token için USDCx para çekme işlemleri mevcut değildir.",
   "usdcxInvalidAmount": "En fazla altı ondalık basamaklı pozitif bir USDCx tutarı girin.",
+  "usdcxBurnMinimumUnavailable": "USDCx faucet minimum tutarını kontrol edilemiyor. Lütfen tekrar deneyin.",
+  "usdcxPayoutQuoteUnavailable": "Bu para çekme işleminin ne kadar USDC alacağını kontrol edilemiyor. Lütfen tekrar deneyin.",
   "usdcxBelowMinimumBurn": "En az $amount$ USDCx gönderin.",
   "usdcxFaucetUnavailable": "USDCx \"faucet\" henüz bilinmemektedir. Tekrar denemek için incelemeyi yeniden açın.",
   "usdcxSendMoreThanPayoutFee": "$amount$'dan fazla USDCx'i $network$'a gönderin: Circle'ın ücreti ödeme tutarından kesilir.",

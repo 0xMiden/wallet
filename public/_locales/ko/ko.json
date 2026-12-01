@@ -101,6 +101,8 @@
   "usdcxInvalidDestination": "이 출금을 위해 지원되는 네트워크상의 유효한 주소를 입력하십시오.",
   "usdcxUnsupportedFaucet": "이 네트워크에서는 해당 토큰에 대한 USDCx 인출이 지원되지 않습니다.",
   "usdcxInvalidAmount": "소수점 이하 최대 6자리까지의 양수 USDCx 금액을 입력하십시오.",
+  "usdcxBurnMinimumUnavailable": "USDCx faucet의 최소 금액을 확인할 수 없습니다. 다시 시도해 주세요.",
+  "usdcxPayoutQuoteUnavailable": "이번 인출로 얼마나 많은 USDC를 수령하게 될지 확인할 수 없습니다. 다시 시도해 주세요.",
   "usdcxBelowMinimumBurn": "최소 $amount$ USDCx를 전송하십시오.",
   "usdcxFaucetUnavailable": "USDCx faucet에 대해서는 아직 알려진 바가 없습니다. 검토를 다시 열어 재시도해 주십시오.",
   "usdcxSendMoreThanPayoutFee": "$amount$ 이상의 USDCx를 $network$로 전송하세요: Circle의 수수료는 지급 금액에서 공제됩니다.",

@@ -460,6 +460,14 @@
     "message": "소수점 이하 최대 6자리까지의 양수 USDCx 금액을 입력하십시오.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCx faucet의 최소 금액을 확인할 수 없습니다. 다시 시도해 주세요.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "이번 인출로 얼마나 많은 USDC를 수령하게 될지 확인할 수 없습니다. 다시 시도해 주세요.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "최소 $amount$ USDCx를 전송하십시오.",
     "englishSource": "Send at least $amount$ USDCx.",

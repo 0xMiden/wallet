@@ -460,6 +460,14 @@
     "message": "USDCxの正の金額を、小数点以下最大6桁まで入力してください。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCxのfaucetの最低額を確認できませんでした。もう一度お試しください。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "この出金で受け取れるUSDCの金額を確認できません。もう一度お試しください。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "少なくとも$amount$のUSDCxを送金してください。",
     "englishSource": "Send at least $amount$ USDCx.",

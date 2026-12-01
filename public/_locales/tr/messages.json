@@ -460,6 +460,14 @@
     "message": "En fazla altı ondalık basamaklı pozitif bir USDCx tutarı girin.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCx faucet minimum tutarını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Bu para çekme işleminin ne kadar USDC alacağını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "En az $amount$ USDCx gönderin.",
     "englishSource": "Send at least $amount$ USDCx.",

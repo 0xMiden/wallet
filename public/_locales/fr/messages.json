@@ -460,6 +460,15 @@
     "message": "Saisissez un montant positif en USDCx avec au maximum six décimales.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Unable to check the USDCx faucet minimum. Try again.",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Impossible de vérifier le montant en USDC que ce retrait va recevoir. Veuillez réessayer.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Envoyez au moins $amount$ en USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",

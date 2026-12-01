@@ -101,6 +101,8 @@
   "usdcxInvalidDestination": "Geben Sie für diese Auszahlung eine gültige Adresse in einem unterstützten Netzwerk ein.",
   "usdcxUnsupportedFaucet": "USDCx-Auszahlungen sind für diesen Token in diesem Netzwerk nicht verfügbar.",
   "usdcxInvalidAmount": "Geben Sie einen positiven USDCx-Betrag mit maximal sechs Dezimalstellen ein.",
+  "usdcxBurnMinimumUnavailable": "Das Mindestguthaben für den USDCx-faucet kann nicht überprüft werden. Bitte versuchen Sie es erneut.",
+  "usdcxPayoutQuoteUnavailable": "Es kann nicht überprüft werden, wie viel USDC bei dieser Auszahlung gutgeschrieben wird. Bitte versuchen Sie es erneut.",
   "usdcxBelowMinimumBurn": "Senden Sie mindestens $amount$ USDCx.",
   "usdcxFaucetUnavailable": "Der USDCx-faucet ist noch nicht bekannt. Überprüfen Sie den Antrag erneut, um es noch einmal zu versuchen.",
   "usdcxSendMoreThanPayoutFee": "Senden Sie mehr als $amount$ USDCx an $network$: Die Gebühr von Circle wird von der Auszahlung abgezogen.",

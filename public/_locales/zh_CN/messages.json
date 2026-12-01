@@ -460,6 +460,14 @@
     "message": "请输入正数的USDCx金额，小数部分最多保留六位。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "无法验证 USDCx faucet 的最低金额。请重试。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "无法核查本次提现将收到多少USDC。请重试。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "发送至少 $amount$ USDCx。",
     "englishSource": "Send at least $amount$ USDCx.",

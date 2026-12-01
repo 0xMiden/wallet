@@ -101,6 +101,8 @@
   "usdcxInvalidDestination": "Введіть дійсну адресу в підтримуваній мережі для цього виведення коштів.",
   "usdcxUnsupportedFaucet": "Виведення коштів у USDCx для цього токена в цій мережі недоступні.",
   "usdcxInvalidAmount": "Введіть додатну суму в USDCx з не більше ніж шістьма знаками після коми.",
+  "usdcxBurnMinimumUnavailable": "Не вдалося перевірити мінімальну суму для USDCx-faucet. Спробуйте ще раз.",
+  "usdcxPayoutQuoteUnavailable": "Неможливо перевірити, скільки USDC буде отримано за цим виведенням коштів. Спробуйте ще раз.",
   "usdcxBelowMinimumBurn": "Надішліть щонайменше $amount$ USDCx.",
   "usdcxFaucetUnavailable": "faucet USDCx поки що невідомий. Відкрийте перегляд, щоб спробувати ще раз.",
   "usdcxSendMoreThanPayoutFee": "Надіслати понад $amount$ USDCx до $network$: комісія Circle стягується з суми виплати.",
