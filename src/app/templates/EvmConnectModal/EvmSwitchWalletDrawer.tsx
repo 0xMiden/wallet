@@ -20,13 +20,16 @@ interface EvmSwitchWalletDrawerProps {
   ethLoading?: boolean;
   /** Opens the wallet picker to connect (switch to) a different wallet. */
   onConnectAnother: () => void;
+  /** Opens a deposit that needs no wallet (NEAR Intents). Without it the sheet shows no such action. */
+  onOtherChain?: () => void;
 }
 
 /**
  * Bottom-sheet shown from the bridge-deposit wallet header's switch button:
  * lists the currently-connected wallet (logo + name from AppKit's
  * `useWalletInfo`, address, native-ETH balance, selected check) and a
- * "Connect another wallet" action that reopens the wallet picker.
+ * "Connect another wallet" action that reopens the wallet picker. When
+ * `onOtherChain` is set, it also shows the action that opens NEAR Intents.
  */
 export const EvmSwitchWalletDrawer: React.FC<EvmSwitchWalletDrawerProps> = ({
   open,
@@ -34,7 +37,8 @@ export const EvmSwitchWalletDrawer: React.FC<EvmSwitchWalletDrawerProps> = ({
   address,
   ethBalance,
   ethLoading,
-  onConnectAnother
+  onConnectAnother,
+  onOtherChain
 }) => {
   const { t } = useTranslation();
   const { walletInfo } = useWalletInfo('eip155');
@@ -45,6 +49,11 @@ export const EvmSwitchWalletDrawer: React.FC<EvmSwitchWalletDrawerProps> = ({
   const handleConnectAnother = () => {
     onOpenChange(false);
     onConnectAnother();
+  };
+
+  const handleOtherChain = () => {
+    onOpenChange(false);
+    onOtherChain?.();
   };
 
   return (
@@ -85,6 +94,17 @@ export const EvmSwitchWalletDrawer: React.FC<EvmSwitchWalletDrawerProps> = ({
               chevron
               onClick={handleConnectAnother}
             />
+            {onOtherChain !== undefined && (
+              <ListRow
+                accent="receive"
+                title={t('bridgeConnectOtherChainAction')}
+                subtitle={t('bridgeConnectOtherChainHint')}
+                icon={<Icon name={IconName.Globe} fill="currentColor" />}
+                chevron
+                onClick={handleOtherChain}
+                data-testid="switch-wallet-other-chain"
+              />
+            )}
           </ListGroup>
         </div>
       </DrawerContent>

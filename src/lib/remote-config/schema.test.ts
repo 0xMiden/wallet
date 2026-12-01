@@ -401,6 +401,49 @@ describe('features.relayDeposit and the relay section', () => {
   });
 });
 
+describe('the deposit section', () => {
+  const withDeposit = (deposit: ConfigValue) => doc({ deposit });
+
+  it('is left out when absent', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty('deposit');
+  });
+
+  it.each([
+    [{ defaultMode: 'connect-wallet', userSelectable: false }],
+    [{ defaultMode: 'deposit-address', userSelectable: true }],
+    [{ defaultMode: 'deposit-address', userSelectable: false }]
+  ])('reads %j', deposit => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')?.deposit).toEqual(deposit);
+  });
+
+  it('ignores unknown keys', () => {
+    const parsed = parseBridgeConfig(
+      withDeposit({ defaultMode: 'connect-wallet', userSelectable: true, extra: 1 }),
+      'testnet'
+    );
+    expect(parsed?.deposit).toEqual({ defaultMode: 'connect-wallet', userSelectable: true });
+  });
+
+  it.each([
+    ['a null section', null],
+    ['a section that is not an object', 'deposit-address'],
+    ['a section list', [{ defaultMode: 'connect-wallet', userSelectable: false }]],
+    ['an empty section', {}],
+    ['no default mode', { userSelectable: true }],
+    ['no userSelectable', { defaultMode: 'connect-wallet' }],
+    ['an unknown default mode', { defaultMode: 'walletconnect', userSelectable: true }],
+    ['a default mode in another case', { defaultMode: 'Deposit-Address', userSelectable: true }],
+    ['a null default mode', { defaultMode: null, userSelectable: true }],
+    ['a string userSelectable', { defaultMode: 'connect-wallet', userSelectable: 'true' }],
+    ['a number userSelectable', { defaultMode: 'connect-wallet', userSelectable: 1 }],
+    ['a null userSelectable', { defaultMode: 'connect-wallet', userSelectable: null }]
+  ])('rejects %s', (_name, deposit) => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')).toBeNull();
+  });
+});
+
 describe('features.nearIntents', () => {
   it('defaults to false when absent and accepts an explicit true', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.features.nearIntents).toBe(false);

@@ -3,7 +3,14 @@ import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
 import type { DerivedBridgeConfig, DerivedChainConfig } from './derive';
 import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
-import { RELAY_L1_CHAIN_IDS, type BridgeConfig, type RelayChainConfig, type RelayConfig } from './schema';
+import {
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
+  RELAY_L1_CHAIN_IDS,
+  type BridgeConfig,
+  type RelayChainConfig,
+  type RelayConfig
+} from './schema';
 import { bridgeConfigBaseUrl, bridgeConfigUrl } from './source';
 import {
   BridgeConfigUnavailableError,
@@ -15,6 +22,7 @@ import {
   getAgglayerMidenBridge,
   getAgglayerRollupId,
   getBackupBaseUrl,
+  getDepositModeConfig,
   getEarnMarket,
   getEarnVaults,
   getEpochAllocatorUrl,
@@ -24,6 +32,7 @@ import {
   getRelayChain,
   getRelayConfig,
   selectBackupBaseUrl,
+  selectDepositModeConfig,
   selectRelayChain,
   selectRelayConfig,
   selectEarnMarket,
@@ -546,6 +555,29 @@ describe('the deposit-address relay', () => {
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
     expect(getRelayConfig()).toBeNull();
     expect(getRelayChain(11155111)).toBeNull();
+  });
+});
+
+describe('the deposit mode config', () => {
+  const DEPOSIT: DepositModeConfig = { defaultMode: 'deposit-address', userSelectable: true };
+  const on = snapshot({ ...CONFIG, deposit: DEPOSIT });
+
+  it("selects the document's section", () => {
+    expect(selectDepositModeConfig(on)).toEqual(DEPOSIT);
+  });
+
+  it('selects the default while no document is accepted, or while the document has no section', () => {
+    const fallback = { defaultMode: 'connect-wallet', userSelectable: false };
+    expect(DEFAULT_DEPOSIT_MODE_CONFIG).toEqual(fallback);
+    expect(selectDepositModeConfig(EMPTY)).toEqual(fallback);
+    expect(selectDepositModeConfig(snapshot())).toEqual(fallback);
+  });
+
+  it("reads this realm's config without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getDepositModeConfig()).toEqual(DEPOSIT);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getDepositModeConfig()).toEqual(DEFAULT_DEPOSIT_MODE_CONFIG);
   });
 });
 
