@@ -235,6 +235,7 @@ describe('RelaySender alarm', () => {
 });
 
 describe('RelaySender tick', () => {
+  // The state follows the receipt status only.
   it.each(RECEIPTS)('records a %s receipt and drops the signed bytes', async (status, state) => {
     const world = new World();
     const hash = await world.submit();

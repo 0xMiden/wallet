@@ -172,7 +172,7 @@ The alarm runs one tick. A tick does this:
 2. Read every pending row, lowest nonce first, and read the receipt of every hash in `sent_hashes` of every row with `eth_getTransactionReceipt`, in one JSON-RPC batch.
 3. When a fee replacement or a cancel is due for a row without a receipt (below), read the fees once: `eth_feeHistory` and `eth_maxPriorityFeePerGas` in one batch. A failed fee read only stops the replacements and the cancels of this tick.
 4. In the exclusive section, read the pending rows again (a submit can have stored one since step 2) and, for each row:
-   - A receipt for a hash in `cancel_hashes`: state `expired`, whatever the status of the receipt. A receipt for another hash (a signature of the user's batch) with status 1: state `succeeded`. Status 0: state `reverted`. `tx_hash` becomes the mined hash; `raw_tx` becomes null; `updated_at` is now. One `UPDATE` statement.
+   - A receipt for a hash in `cancel_hashes`: state `expired`, whatever the status of the receipt. A receipt for another hash (a signature of the user's batch) with status 1: state `succeeded` (the receipt status is the only input; it does not prove that Calibur ran the batch). Status 0: state `reverted`. `tx_hash` becomes the mined hash; `raw_tx` becomes null; `updated_at` is now. One `UPDATE` statement.
    - No receipt and a cancel is due: sign a cancel transaction at the same nonce with new fees, and store the new hash, bytes and fees, the hash in `sent_hashes` and in `cancel_hashes`, `attempts + 1` and `signed_at` in one `UPDATE` statement. Write one log line. A failed signature keeps the old bytes.
    - No receipt and a fee replacement is due: decode the stored bytes and sign them again with the new fees, and store the new hash, bytes and fees, the hash in `sent_hashes`, `attempts + 1` and `signed_at` in one `UPDATE` statement. Write one log line. A failed signature keeps the old bytes.
    - No receipt otherwise: keep the stored bytes.
@@ -204,6 +204,7 @@ A row of an old relayer key (after a key change) gets no cancel, because the Sen
 - A nonce that another transaction of the relayer account took (the key used outside this service) never gets a receipt for the row: the row stays pending and its address stays busy.
 - A pending row of an old relayer key gets no fee replacement and no cancel, since the Sender cannot sign for it. When its `maxFeePerGas` is below the base fee, it stays pending until the base fee falls below it, and its address stays busy for that time. New relays use the nonces of the new account, so they do not wait for it.
 - The Sender records a receipt at once and keeps no signed bytes after that. A reorganisation that drops the mined transaction leaves the row final.
+- `succeeded` names the receipt, not the batch: the relay transaction was mined with status 1. When the key of the address itself clears or replaces its EIP-7702 delegation after the route read the chain and before inclusion, the type-2 call is a plain call that runs no Calibur code and, in `deduct` mode, no fee call, and the relay still ends `succeeded`. Only that key can do this, the wallet never does, and the relayer's cost is bounded by the gas limit as for any batch. A full proof (the Calibur logs or a sequence check per receipt) is a new mechanism and is not part of this service.
 - All receipt reads of one tick go in one JSON-RPC batch. A provider with a small batch limit can refuse a tick with many pending rows and many replacements.
 
 ## Local run
@@ -276,7 +277,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 → 200 { id, state: "pending" | "succeeded" | "reverted" | "expired", txHash }
 ```
 
-- `state`: `pending` until a transaction of the relay is mined. `succeeded`: the batch was executed. `reverted`: the batch transaction was mined and reverted. `expired`: the batch was not executed and never will be; the Sender cancelled it after its deadline, and `txHash` is the cancel transaction. `succeeded`, `reverted` and `expired` are final.
+- `state`: `pending` until a transaction of the relay is mined. `succeeded`: the relay transaction was mined with status 1; this does not prove that Calibur ran the batch (see the known limits). `reverted`: the batch transaction was mined and reverted. `expired`: the batch was not executed and never will be; the Sender cancelled it after its deadline, and `txHash` is the cancel transaction. `succeeded`, `reverted` and `expired` are final.
 - `calls` has 1 to 8 calls. `to` is not the zero address. `value` is below 2^256. Addresses and data can be in any case.
 - `id` is the EIP-712 digest of the batch, lower case. `txHash` is always present.
 - The server builds the batch from `calls` exactly as the request sends them, in the same order, and never adds, removes or changes a call. The request authenticates itself through the signature; there is no login.

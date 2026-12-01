@@ -196,7 +196,11 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Rela
   }
 }
 
-/** The authorization to send: none when the address already delegates to the pinned Calibur. */
+/**
+ * The authorization to send: none when the address already delegates to the pinned Calibur. The route reads the
+ * delegation once. If the key of the address clears or replaces it before inclusion, the transaction is a plain call
+ * and its receipt still reads as success; the Sender's `succeeded` proves the transaction, not the batch.
+ */
 function authorizationToSend(state: RelayState, supplied: RelayAuthorization | null): RelayAuthorization | null {
   if (state.delegated) return null;
   if (supplied === null) throw stale('The address does not delegate to Calibur. Sign an authorization.');

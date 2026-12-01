@@ -59,6 +59,9 @@ export interface SenderDeps {
 }
 
 /**
+ * `succeeded`: the relay transaction was mined with status 1. This does not prove that Calibur ran the batch: when the
+ * key of the address itself clears or replaces its EIP-7702 delegation after the route read the chain and before
+ * inclusion, the type-2 call runs no Calibur code and, in deduct mode, no fee call. Only that key can do this.
  * `expired`: the batch was not executed and never will be. A cancel transaction took its relayer nonce after the
  * batch deadline, and `txHash` is that cancel transaction.
  */
@@ -184,6 +187,7 @@ function stateOf(value: unknown): RelayJobState {
   }
 }
 
+// The state follows the receipt status only. It names the transaction, not the batch.
 function finalStateOf(status: ReceiptStatus): RelayJobState {
   switch (status) {
     case 'success':
