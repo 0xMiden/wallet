@@ -401,7 +401,16 @@ describe('readRelay', () => {
         to: ADDRESS,
         data: '0xabcd',
         value: '0x0',
-        authorizationList: [{ ...authorization, chainId: '0x2105', nonce: '0x5', yParity: '0x1' }]
+        authorizationList: [
+          {
+            ...authorization,
+            chainId: '0x2105',
+            nonce: '0x5',
+            r: `0x1${'01'.repeat(31)}`,
+            s: `0x2${'02'.repeat(31)}`,
+            yParity: '0x1'
+          }
+        ]
       }
     ]);
   });
@@ -497,7 +506,16 @@ describe('createRpcReader quote read', () => {
             to: CALIBRATION_ADDRESS,
             data: '0xc3c16e',
             value: '0x0',
-            authorizationList: [{ ...authorization, chainId: '0x2105', nonce: '0x0', yParity: '0x0' }]
+            authorizationList: [
+              {
+                ...authorization,
+                chainId: '0x2105',
+                nonce: '0x0',
+                r: `0x1${'01'.repeat(31)}`,
+                s: `0x2${'02'.repeat(31)}`,
+                yParity: '0x0'
+              }
+            ]
           }
         ]
       },
