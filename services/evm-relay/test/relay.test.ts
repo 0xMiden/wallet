@@ -339,6 +339,27 @@ describe('POST /v1/relay', () => {
     await expect(bodyOf(await post(harness, body))).resolves.toEqual({ ...first, id, state: 'succeeded' });
   });
 
+  it('returns the stored relay for the same request whatever its deadline is now', async () => {
+    const harness = harnessFor();
+    const { body, id } = await signed({ deadline: NOW_S + 600 });
+    const first = await bodyOf(await post(harness, body));
+    expect(first).toMatchObject({ id, state: 'pending' });
+
+    // 30 seconds before the deadline, at it and 100 seconds after it.
+    for (const offset of [-30, 0, 100]) {
+      jest.spyOn(Date, 'now').mockReturnValue(NOW_MS + (600 + offset) * 1000);
+      const response = await post(harness, body);
+      expect(response.status).toBe(200);
+      await expect(bodyOf(response)).resolves.toEqual(first);
+      expect(harness.reader.relayCalls).toHaveLength(1);
+      expect(harness.senders.broadcasts).toHaveLength(1);
+      expect(harness.senders.rows(8453)).toHaveLength(1);
+    }
+
+    harness.senders.databases.get(8453)?.run("UPDATE inflight SET state = 'succeeded'");
+    await expect(bodyOf(await post(harness, body))).resolves.toEqual({ ...first, id, state: 'succeeded' });
+  });
+
   it('answers busy with the id of the open relay for another batch of the address', async () => {
     const harness = harnessFor();
     const first = await signed();
@@ -584,8 +605,6 @@ describe('POST /v1/relay refusals', () => {
   const refusals: [string, Mutation, number, string][] = [
     ...malformed.map((entry): [string, Mutation, number, string] => [entry[0], entry[1], 400, 'invalid_request']),
     ['an unknown chain', body => ({ ...body, chainId: 10 }), 400, 'unsupported_chain'],
-    ['a deadline 60 seconds away', body => ({ ...body, deadline: NOW_S + 60 }), 409, 'stale_request'],
-    ['a deadline past 24 hours and the slack', body => ({ ...body, deadline: NOW_S + 86_701 }), 409, 'stale_request'],
     [
       'calls in another order than signed',
       body => ({ ...body, calls: wire([BRIDGE_CALL, APPROVE]) }),
@@ -606,6 +625,22 @@ describe('POST /v1/relay refusals', () => {
     const harness = harnessFor();
     const { body } = await signed();
     expect(await outcomeOf(harness, mutate(body))).toEqual(refused(status, error));
+  });
+
+  it.each([
+    ['60 seconds away', 60],
+    ['1 second away', 1],
+    ['past 24 hours and the slack', 86_701]
+  ])('refuses a new relay with a deadline %s before the chain read', async (_name, seconds) => {
+    const harness = harnessFor();
+    const { body } = await signed({ deadline: NOW_S + seconds });
+    expect(await outcomeOf(harness, body)).toEqual({
+      status: 409,
+      error: 'stale_request',
+      chainReads: 0,
+      limitKeys: ['relay:203.0.113.7', `relay-address:${EVM}`],
+      broadcasts: 0
+    });
   });
 
   it('refuses a signature of another account', async () => {

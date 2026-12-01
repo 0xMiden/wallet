@@ -1,7 +1,7 @@
 // POST /v1/relay: check a signed relay batch, simulate it and hand it to the Sender of its chain. The checks run from
 // the cheapest to the most expensive: the body, the chain, the envelope, the call rules, the signatures, the address
-// rate limit, the stored relay and then the chain read. The route takes the calls as the wallet sends them and never
-// builds a call. It never logs the body, a signature or an RPC URL.
+// rate limit, the stored relay, the deadline of a new relay and then the chain read. The route takes the calls as the
+// wallet sends them and never builds a call. It never logs the body, a signature or an RPC URL.
 import { recoverAuthorizationAddress } from 'viem/utils';
 
 import {
@@ -112,6 +112,10 @@ function parseRequest(body: Record<string, unknown>): RelayRequest {
 function checkEnvelope(request: RelayRequest, relayer: Hex): void {
   if (request.evmAddress === relayer) throw invalidRequest('evmAddress must not be the relayer.');
   if (!isRelayNonce(request.batchNonce)) throw invalidRequest('batchNonce does not have the relay nonce key.');
+}
+
+/** The deadline window judges a new relay only: the Sender answers a stored relay whatever its deadline. */
+function checkDeadline(request: RelayRequest): void {
   const now = Math.floor(Date.now() / 1000);
   if (request.deadline <= now + DEADLINE_MIN_S || request.deadline > now + DEADLINE_MAX_S) {
     throw stale('The deadline is too near or too far. Sign again.');
@@ -247,6 +251,7 @@ export async function relay(context: RequestContext): Promise<Response> {
   const sender = context.senders(chain.chainId);
   const known = await sender.get(id);
   if (known !== null) return answer(known);
+  checkDeadline(request);
 
   const data = encodeExecution(envelope, calls, signature);
   const state = await readChain(context, chain, { evmAddress, relayer, data, authorization: request.authorization });
