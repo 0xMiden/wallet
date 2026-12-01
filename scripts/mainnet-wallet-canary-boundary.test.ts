@@ -567,7 +567,13 @@ it.each([
 it('commits the exact held request before acknowledgement and never re-admits it after restart', async () => {
   jest.spyOn(Date, 'now').mockReturnValue(start + 1000);
   const directory = mkdtempSync(join(tmpdir(), 'wallet-canary-boundary-'));
-  const options = { directory, account, dailyFeeBaseUnits: 600n, dailyLossUsdMicros: 10_000_000n };
+  const options = {
+    directory,
+    account,
+    dailyFeeBaseUnits: 600n,
+    dailyLossUsdMicros: 10_000_000n,
+    maxPrincipalUsdMicros: 1_200_000n
+  };
   let ledger = new MainnetWalletCanaryLedger({ ...options, initialize: true, activationSlot: slotStart });
   const plan = planCanarySwap(planInput);
   const admission = {

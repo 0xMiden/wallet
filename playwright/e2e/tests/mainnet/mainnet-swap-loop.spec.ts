@@ -756,6 +756,7 @@ async function settle(
       signal: canary
         ? AbortSignal.any([controller.signal, AbortSignal.timeout(phaseTimeout(240_000))])
         : controller.signal,
+      ...(canary ? { beforeBrowserRelease: () => canary.beforeClaimRelease(state) } : {}),
       persist: async captured => {
         if (captured.requestCanonicalSha256 === undefined || captured.expiresAt === undefined)
           throw new Error('Missing actual signed native claim authority');

@@ -22,7 +22,7 @@ import {
 } from '@miden-sdk/miden-sdk';
 import { inspectTestMainnetSwapRequest, type TestMainnetSwapScope } from '../../../src/lib/miden/sdk/test-send-request';
 import { withRpcTimeout } from '../../../src/lib/miden-chain/rpc-timeout';
-import type { TransactionRowSnapshot } from './history';
+import { TxStatus, type TransactionRowSnapshot } from './history';
 import { verifyMainnetMidenNoteInclusion } from './mainnet-miden-read';
 import {
   minimumFirstSwapRecoveryReturn,
@@ -130,6 +130,8 @@ export function requireRecoveredCanaryClaimRow(
   ) {
     throw new Error('Original canary claim outcome is unresolved');
   }
+  if (receipt.status !== TxStatus.Completed)
+    throw new Error('Missing exact recovered consume receipt or authorized native fee');
   return receipt;
 }
 

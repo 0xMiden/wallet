@@ -74,7 +74,7 @@ export interface CanaryLedgerOptions {
   account: string;
   dailyFeeBaseUnits: bigint;
   dailyLossUsdMicros: bigint;
-  maxPrincipalUsdMicros?: bigint;
+  maxPrincipalUsdMicros: bigint;
   activationSlot?: string;
   initialize?: true;
   now?: () => number;
@@ -196,7 +196,7 @@ export class MainnetWalletCanaryLedger {
   private readonly account: string;
   private readonly dailyFeeBaseUnits: bigint;
   private readonly dailyLossUsdMicros: bigint;
-  private readonly maxPrincipalUsdMicros: bigint | null;
+  private readonly maxPrincipalUsdMicros: bigint;
   private readonly activation: number;
   private readonly ownedSlots = new Set<number>();
 
@@ -206,13 +206,13 @@ export class MainnetWalletCanaryLedger {
       !ACCOUNT.test(account) ||
       !bounded(dailyFeeBaseUnits, 1n) ||
       !bounded(dailyLossUsdMicros, 1n) ||
-      (maxPrincipalUsdMicros !== undefined && !bounded(maxPrincipalUsdMicros, 1_000_001n))
+      !bounded(maxPrincipalUsdMicros, 1_000_001n)
     )
       throw new Error('Require a dedicated account and explicit wallet canary budget');
     this.account = account;
     this.dailyFeeBaseUnits = dailyFeeBaseUnits;
     this.dailyLossUsdMicros = dailyLossUsdMicros;
-    this.maxPrincipalUsdMicros = maxPrincipalUsdMicros ?? null;
+    this.maxPrincipalUsdMicros = maxPrincipalUsdMicros;
     this.clock = options.now ?? Date.now;
     const current = floorSlot(this.now());
     const activation = options.activationSlot === undefined ? undefined : slotTime(options.activationSlot);
@@ -232,6 +232,7 @@ export class MainnetWalletCanaryLedger {
       )
         throw new Error('Ledger belongs to a different wallet canary account, calendar or budget');
       this.activation = Number(config.activation);
+      this.migrate();
     } catch (error) {
       this.db.close();
       throw error;
@@ -274,6 +275,8 @@ export class MainnetWalletCanaryLedger {
           send_note_id TEXT UNIQUE,
           claim_nonce TEXT UNIQUE,
           claim_note_id TEXT UNIQUE,
+          claim_captured_at INTEGER,
+          claim_release_started_at INTEGER,
           UNIQUE(run_id, run_attempt)
         );
         CREATE UNIQUE INDEX IF NOT EXISTS canary_single_active
@@ -288,6 +291,28 @@ export class MainnetWalletCanaryLedger {
       this.db
         .prepare('INSERT OR IGNORE INTO canary_config VALUES (1, ?, ?, ?, ?, ?)')
         .run(this.account, this.dailyFeeBaseUnits, this.dailyLossUsdMicros, this.maxPrincipalUsdMicros, activation);
+    });
+  }
+
+  /** Existing files gain nullable journal columns only after the account and budget have matched. */
+  private migrate(): void {
+    this.atomic(() => {
+      const names = new Set(
+        this.db
+          .prepare('PRAGMA table_info(canary_slots)')
+          .all()
+          .map(column => {
+            if (typeof column.name !== 'string') throw new Error('Invalid wallet canary ledger schema');
+            return column.name;
+          })
+      );
+      if (!names.has('claim_captured_at'))
+        this.db.exec('ALTER TABLE canary_slots ADD COLUMN claim_captured_at INTEGER');
+      if (!names.has('claim_release_started_at'))
+        this.db.exec('ALTER TABLE canary_slots ADD COLUMN claim_release_started_at INTEGER');
+      this.db.exec(
+        'CREATE INDEX IF NOT EXISTS canary_budget_resolved ON canary_slots(resolved_at, admitted_at)'
+      );
     });
   }
 
@@ -447,20 +472,20 @@ export class MainnetWalletCanaryLedger {
       }
 
       const day = now - (now % DAY_MS);
-      // Charge realized costs to every UTC day the reserved operation occupied.
+      const dayEnd = day + DAY_MS;
+      // Charge a resolved order to each UTC day its admission and resolution overlap.
       const budget = this.one(
         `
         SELECT coalesce(sum(charged_fee), 0) AS fee, coalesce(sum(charged_loss), 0) AS loss
-        FROM canary_slots WHERE admitted_at < ? AND coalesce(resolved_at, ?) >= ?
+        FROM canary_slots WHERE resolved_at >= ? AND admitted_at < ?
       `,
-        day + DAY_MS,
-        now,
-        day
+        day,
+        dayEnd
       );
       if (typeof budget?.fee !== 'bigint' || typeof budget.loss !== 'bigint')
         throw new Error('Wallet canary daily budget could not be checked');
       if (
-        (this.maxPrincipalUsdMicros !== null && principalUsdMicros > this.maxPrincipalUsdMicros) ||
+        principalUsdMicros > this.maxPrincipalUsdMicros ||
         budget.fee + feeReserveBaseUnits > this.dailyFeeBaseUnits ||
         budget.loss + lossReserveUsdMicros > this.dailyLossUsdMicros
       ) {
@@ -626,9 +651,72 @@ export class MainnetWalletCanaryLedger {
         throw new Error('Cannot change the checkpoint for this wallet canary slot');
       this.checkCheckpoint(slot, state, false);
       const claim = state.forwardClaimAuthority;
+      const serialized = JSON.stringify(state);
+      if (slot.checkpoint?.forwardClaimAuthority === undefined && claim) {
+        const captured = this.db
+          .prepare(
+            `
+        UPDATE canary_slots
+        SET checkpoint = ?, claim_nonce = ?, claim_note_id = ?, claim_captured_at = ?
+        WHERE start = ? AND claim_captured_at IS NULL
+      `
+          )
+          .run(serialized, claim.nonce, claim.noteId, this.now(), start);
+        if (captured.changes !== 1) throw new Error('Cannot record the original wallet canary claim');
+        return;
+      }
       this.db
         .prepare('UPDATE canary_slots SET checkpoint = ?, claim_nonce = ?, claim_note_id = ? WHERE start = ?')
-        .run(JSON.stringify(state), claim?.nonce ?? null, claim?.noteId ?? null, start);
+        .run(serialized, claim?.nonce ?? null, claim?.noteId ?? null, start);
+    });
+  }
+
+  claimJournal(slotStart: string): { captured: boolean; releaseStarted: boolean } {
+    const row = this.one(
+      'SELECT claim_captured_at, claim_release_started_at FROM canary_slots WHERE start = ?',
+      slotTime(slotStart)
+    );
+    if (!row) throw new Error('Wallet canary slot does not exist');
+    return {
+      captured: typeof row.claim_captured_at === 'bigint',
+      releaseStarted: typeof row.claim_release_started_at === 'bigint'
+    };
+  }
+
+  recordClaimReleaseStarted(slotStart: string, state: MainnetSwapCheckpoint): void {
+    const start = slotTime(slotStart);
+    this.atomic(() => {
+      const slot = this.requireSlot(start);
+      const claim = state.forwardClaimAuthority;
+      const stored = slot.checkpoint?.forwardClaimAuthority;
+      const presented: unknown = claim === undefined ? undefined : JSON.parse(JSON.stringify(claim));
+      if (!claim || !stored || !isDeepStrictEqual(stored, presented))
+        throw new Error('Canary release starts only for the captured claim');
+      const row = this.one(
+        `
+        SELECT claim_captured_at, claim_nonce, claim_note_id, resolved_at
+        FROM canary_slots WHERE start = ?
+      `,
+        start
+      );
+      if (
+        !row ||
+        row.resolved_at !== null ||
+        row.claim_nonce !== claim.nonce ||
+        row.claim_note_id !== claim.noteId ||
+        typeof row.claim_captured_at !== 'bigint'
+      )
+        throw new Error('Canary release starts only for the captured claim');
+      const stamped = this.db
+        .prepare(
+          `
+        UPDATE canary_slots SET claim_release_started_at = ?
+        WHERE start = ? AND claim_captured_at IS NOT NULL AND claim_release_started_at IS NULL
+          AND claim_nonce = ? AND claim_note_id = ? AND resolved_at IS NULL
+      `
+        )
+        .run(this.now(), start, claim.nonce, claim.noteId);
+      if (stamped.changes !== 1) throw new Error('Canary release starts only for the captured claim');
     });
   }
 

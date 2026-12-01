@@ -144,6 +144,19 @@ jobs:
           done
           read -r result < "$MAINNET_CANARY_RUN_DIR/browser.exit"
           if [ "$result" != 0 ]; then
+            status_file="$MAINNET_CANARY_RUN_DIR/operator-status"
+            if [[ -f "$status_file" && ! -L "$status_file" ]] &&
+              status_bytes=$(stat -c %s -- "$status_file" 2>/dev/null) &&
+              (( status_bytes <= 64 )) &&
+              IFS= read -r operator_status 2>/dev/null < "$status_file" &&
+              (( status_bytes == ${#operator_status} + 1 )); then
+              case "$operator_status" in
+                claim_captured_unreleased|claim_release_started_unproved|claim_release_ambiguous|partial_fill_unresolved)
+                  printf '%s\n' "$operator_status"
+                  exit 1
+                  ;;
+              esac
+            fi
             echo 'Wallet canary did not complete. The ledger retains the original disposition.' >&2
             exit 1
           fi

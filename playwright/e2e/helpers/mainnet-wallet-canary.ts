@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Page } from '@playwright/test';
 
@@ -39,6 +39,7 @@ export type CanaryBrowser = {
   slotEnd: number;
   save: (state: MainnetSwapCheckpoint) => void;
   beforeRelease: (state: MainnetSwapCheckpoint) => void;
+  beforeClaimRelease: (state: MainnetSwapCheckpoint) => void;
   beforeSpend: () => void;
   phaseTimeout: (timeoutMs: number) => number;
   observe: ObserveNightly;
@@ -253,6 +254,37 @@ export async function openCanaryWallet(
   await wallet.triggerSync(true);
 }
 
+const CANARY_CHECKPOINT_BYTES = 65_536;
+
+type CanaryOperatorCode =
+  | 'claim_captured_unreleased'
+  | 'claim_release_started_unproved'
+  | 'claim_release_ambiguous'
+  | 'partial_fill_unresolved';
+
+function writeCanaryOperatorStatus(code: CanaryOperatorCode): void {
+  const directory = process.env.MAINNET_CANARY_RUN_DIR;
+  if (!directory) throw new Error('Wallet canary operator status requires its private run directory');
+  writeFileSync(join(directory, 'operator-status'), `${code}\n`, { flag: 'wx', mode: 0o600 });
+}
+
+function canaryOperatorDisposition(ledger: MainnetWalletCanaryLedger, slot: string): CanaryOperatorCode | undefined {
+  const current = ledger.get(slot);
+  if (!current || current.status === 'usable_receipt') return undefined;
+  const journal = ledger.claimJournal(slot);
+  if (journal.captured && !journal.releaseStarted) return 'claim_captured_unreleased';
+  if (journal.releaseStarted) return 'claim_release_started_unproved';
+  if (current.observed.partial_fill && !current.checkpoint?.forwardClaimAuthority) return 'partial_fill_unresolved';
+  if (current.checkpoint?.forwardClaimAuthority) return 'claim_release_ambiguous';
+  return undefined;
+}
+
+function assertCanaryCheckpointBytes(state: MainnetSwapCheckpoint): void {
+  const bytes = Buffer.byteLength(`${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  if (bytes > CANARY_CHECKPOINT_BYTES)
+    throw new Error(`Wallet canary checkpoint exceeds ${CANARY_CHECKPOINT_BYTES} bytes`);
+}
+
 export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMode, swap: CanarySwapBrowser) {
   const env = process.env;
   const slot = env.MAINNET_CANARY_SLOT;
@@ -286,6 +318,7 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
   });
   const observe = canaryObserver(ledger, slot);
   const snapshot = (state: MainnetSwapCheckpoint) => saveMainnetSwapCheckpoint(checkpointPath, state);
+  const priorOrderIds = new Set<string>();
   const browser: CanaryBrowser = {
     checkpointPath,
     slotEnd,
@@ -296,13 +329,21 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
     phaseTimeout: timeoutMs => (mode === 'canary' ? Math.max(1, Math.min(timeoutMs, slotEnd - Date.now())) : timeoutMs),
     save: state => {
       state.updatedAt = new Date(Date.now()).toISOString();
+      assertCanaryCheckpointBytes(state);
       ledger.saveCheckpoint(slot, state);
       snapshot(state);
     },
     beforeRelease: state => {
       state.updatedAt = new Date(Date.now()).toISOString();
+      assertCanaryCheckpointBytes(state);
+      const signedOrderId = state.forwardRequestAuthority?.orderId;
+      if (signedOrderId !== undefined && priorOrderIds.has(signedOrderId))
+        throw new Error('Signed canary order id is already in retained history');
       ledger.armSend(slot, state);
       snapshot(state);
+    },
+    beforeClaimRelease: state => {
+      ledger.recordClaimReleaseStarted(slot, state);
     },
     unspent: () => ledger.abortBeforeSend(slot, 'preflight_failed'),
     markPartialFill: () => ledger.recordObservation(slot, 'partial_fill'),
@@ -380,10 +421,10 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
         });
         try {
           const known = await swap.evidence(wallet);
-          state = plan.checkpoint(
-            quoted.minimumReceive,
-            known.orders.map(row => row.orderId)
-          );
+          for (const row of known.orders) priorOrderIds.add(row.orderId);
+          state = plan.checkpoint(quoted.minimumReceive, []);
+          const windowFloor = Math.floor(Date.parse(state.createdAt) / 1000) - 30;
+          state.knownOrderIds = known.orders.filter(row => row.initiatedAt >= windowFloor).map(row => row.orderId);
           browser.save(state);
         } catch (error) {
           ledger.abortBeforeSend(slot, error instanceof CanaryQuoteError ? 'quote_unavailable' : 'preflight_failed');
@@ -404,7 +445,20 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
       }
     }
 
-    const result = await swap.settle(wallet, state, 'forward', browser);
+    const unresolvedBeforeProof = mode === 'canary-recover' ? canaryOperatorDisposition(ledger, slot) : undefined;
+    if (unresolvedBeforeProof === 'claim_captured_unreleased' || unresolvedBeforeProof === 'partial_fill_unresolved') {
+      writeCanaryOperatorStatus(unresolvedBeforeProof);
+      throw new Error(`Wallet canary stopped: ${unresolvedBeforeProof}`);
+    }
+
+    let result: Awaited<ReturnType<CanarySwapBrowser['settle']>>;
+    try {
+      result = await swap.settle(wallet, state, 'forward', browser);
+    } catch (error) {
+      const disposition = canaryOperatorDisposition(ledger, slot);
+      if (disposition) writeCanaryOperatorStatus(disposition);
+      throw error;
+    }
     const loss = realizedSwapLoss([
       { before: canaryHolding(state.offer), after: result.now.offer },
       { before: canaryHolding(state.request), after: result.now.request },

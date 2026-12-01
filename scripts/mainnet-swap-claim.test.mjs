@@ -222,6 +222,12 @@ test('reopens the exact completed Guardian claim without retained signed request
     claims.requireRecoveredCanaryClaimRow(authority, evidence, [scope.accountId], rows);
   assert.equal(row.requestBytes, undefined);
   assert.equal(requireRow(claim, payout, [row]), row);
+  for (const status of [0, 3]) {
+    assert.throws(
+      () => requireRow(claim, payout, [{ ...row, status }]),
+      /completed|authorized native fee/i
+    );
+  }
   assert.throws(() => requireRow({ ...claim, walletRowId: undefined }, payout, [row]), /unresolved/);
   assert.throws(() => requireRow(claim, { ...payout, claimedAtBlock: undefined }, [row]), /unresolved/);
   assert.throws(() => requireRow(claim, payout, [{ ...row, id: 'replacement' }]), /unresolved/);
