@@ -192,6 +192,9 @@ export type RecipientValidationStage = (typeof RECIPIENT_VALIDATION_STAGES)[numb
 type TokenScaleProducer = (typeof TOKEN_SCALE_PRODUCERS)[number];
 type InvalidAmountProducer = (typeof INVALID_AMOUNT_PRODUCERS)[number];
 export type GuardianOutageReason = (typeof GUARDIAN_OUTAGE_REASONS)[number];
+const ONE_CLICK_QUOTE_FAILURES = ['no_liquidity', 'invalid_recipient', 'http_refused', 'upstream', 'other'] as const;
+export type OneClickQuoteFailure = (typeof ONE_CLICK_QUOTE_FAILURES)[number];
+
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
   | { kind: 'earn_deposit_submit'; earnDepositSubmitOrigin: EarnDepositSubmitOrigin }
@@ -231,6 +234,7 @@ export type UiEvidenceInput =
       earnPositionsLoadOutcome: EarnPositionsLoadOutcome;
     }
   | { kind: 'burn_fee'; burnFeeFailure: BurnFeeFailure }
+  | { kind: 'one_click_quote'; oneClickQuoteFailure: OneClickQuoteFailure }
   | { kind: 'mainnet_access_check'; mainnetAccessCheckFailure: MainnetAccessCheckFailure; uiFailureKind: UiFailureKind }
   | {
       kind: 'mainnet_access_code_rejection';
@@ -260,6 +264,7 @@ export type UiProducerDiagnostics = {
   tokenScaleProducer?: TokenScaleProducer;
   invalidAmountProducer?: InvalidAmountProducer;
   burnFeeFailure?: BurnFeeFailure;
+  oneClickQuoteFailure?: OneClickQuoteFailure;
   mainnetAccessCheckFailure?: MainnetAccessCheckFailure;
   mainnetAccessCodeRejectionOrigin?: MainnetAccessCodeRejectionOrigin;
   noteClaimFailureOrigin?: NoteClaimFailureOrigin;
@@ -288,6 +293,7 @@ export const UI_PRODUCER_KEYS = [
   'tokenScaleProducer',
   'invalidAmountProducer',
   'burnFeeFailure',
+  'oneClickQuoteFailure',
   'mainnetAccessCheckFailure',
   'mainnetAccessCodeRejectionOrigin',
   'noteClaimFailureOrigin',
@@ -376,6 +382,11 @@ const groups = {
     id: 'usdcxBurnFeeUnavailable',
     surface: 'field',
     fields: { burnFeeFailure: BURN_FEE_FAILURES }
+  },
+  one_click_quote: {
+    id: 'oneClickQuoteUnavailable',
+    surface: 'inline',
+    fields: { oneClickQuoteFailure: ONE_CLICK_QUOTE_FAILURES }
   },
   history_retry: {
     id: 'raw_history_retry_failed',
