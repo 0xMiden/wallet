@@ -11,7 +11,7 @@
  * One rule protects that path. After a `wallet_sendCalls` that failed, a flow can send the same calls again one by
  * one (the Epoch SDK does). The end of the failed batch is not always known, so a second send could run a call two
  * times. The provider thus keeps the calls of each batch that it took, and refuses an `eth_sendTransaction` of one of
- * them, whatever the end of the batch was.
+ * them. If the batch failed, the refusal gives the original error to the caller.
  */
 import { createWalletClient, custom, type Address, type Chain, type Hash, type Hex, type WalletClient } from 'viem';
 
@@ -149,14 +149,14 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
 
   const ownChain = `0x${chainId.toString(16)}`;
-  /** The calls of the batches that `wallet_sendCalls` took, as text, oldest first. See `assertNotBatched`. */
-  const batchedCalls: string[] = [];
-  /** The ids of the batches that succeeded, in lower case, oldest first. The id of a batch is its mined hash. */
+  /** The calls that `wallet_sendCalls` took and the attempts they belong to, newest first. */
+  const batchedCalls: { key: string; attempt: { error?: Error } }[] = [];
+  /** The ids of the batches that succeeded, in lower case. The id of a batch is its mined hash. */
   const batchIds: string[] = [];
 
-  function remember(list: string[], entries: string[]): void {
-    list.push(...entries);
-    list.splice(0, Math.max(0, list.length - MAX_REMEMBERED_BATCH_ENTRIES));
+  function remember<T>(list: T[], entries: T[]): void {
+    list.unshift(...entries);
+    list.splice(MAX_REMEMBERED_BATCH_ENTRIES);
   }
 
   const callText = (call: BatchCall): string => `${call.to.toLowerCase()}:${call.value}:${call.data}`;
@@ -219,7 +219,10 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * known (a lost answer, a job that is still pending), so the same call sent again alone could run two times.
    */
   function assertNotBatched(call: BatchCall): void {
-    if (!batchedCalls.includes(callText(call))) return;
+    const key = callText(call);
+    const stored = batchedCalls.find(entry => entry.key === key);
+    if (stored === undefined) return;
+    if (stored.attempt.error !== undefined) throw stored.attempt.error;
     throw new RelayProviderRpcError(
       RELAY_PROVIDER_UNAUTHORIZED,
       'relay provider: the call was sent in a batch, and it is not sent again alone'
@@ -273,8 +276,15 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    */
   async function sendBatch(params: unknown): Promise<{ id: Hash }> {
     const calls = batchCallsOf(params);
-    remember(batchedCalls, calls.map(callText));
-    const hash = await sendCalls(calls);
+    const attempt: { error?: Error } = {};
+    remember(batchedCalls, calls.map(call => ({ key: callText(call), attempt })));
+    let hash: Hash;
+    try {
+      hash = await sendCalls(calls);
+    } catch (error) {
+      if (error instanceof Error) attempt.error = error;
+      throw error;
+    }
     remember(batchIds, [hash.toLowerCase()]);
     return { id: hash };
   }

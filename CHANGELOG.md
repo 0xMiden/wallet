@@ -3,6 +3,7 @@
 ## 1.18.4 (TBD)
 
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+- [FIX][all] Show the relay batch error when Epoch tries to send its calls again after a failure.
 
 ## 1.18.3 (TBD)
 
