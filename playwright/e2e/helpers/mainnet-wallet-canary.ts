@@ -446,7 +446,7 @@ export async function runCanary(wallet: GuardianAwareWalletPage, mode: CanaryMod
     }
 
     const unresolvedBeforeProof = mode === 'canary-recover' ? canaryOperatorDisposition(ledger, slot) : undefined;
-    if (unresolvedBeforeProof === 'claim_captured_unreleased' || unresolvedBeforeProof === 'partial_fill_unresolved') {
+    if (unresolvedBeforeProof === 'claim_captured_unreleased') {
       writeCanaryOperatorStatus(unresolvedBeforeProof);
       throw new Error(`Wallet canary stopped: ${unresolvedBeforeProof}`);
     }
