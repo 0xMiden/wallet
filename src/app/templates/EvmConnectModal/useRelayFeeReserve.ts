@@ -187,10 +187,12 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     if (entry !== undefined) return estimates[entry.key] ?? { kind: 'pending' };
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
-  const next =
+  const circle = stateOf('usdcx');
+  const reserve =
     gasMode === 'deduct'
-      ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: stateOf('usdcx') })
+      ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
       : RELAY_FEE_RESERVE_OFF;
+  const next = reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
   const last = useRef<RelayFeeReserve>(next);
   if (!sameReserve(last.current, next)) last.current = next;
@@ -198,5 +200,9 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
 }
 
 function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
-  return left.status === right.status && ROUTES.every(route => left.perRelay[route] === right.perRelay[route]);
+  return (
+    left.status === right.status &&
+    left.circleEstimate === right.circleEstimate &&
+    ROUTES.every(route => left.perRelay[route] === right.perRelay[route])
+  );
 }

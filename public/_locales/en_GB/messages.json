@@ -10888,6 +10888,14 @@
     "message": "Relay fee",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Estimated relay fee",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maximum relay fee",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Deposit in Bread",
     "englishSource": "Deposit in Bread"

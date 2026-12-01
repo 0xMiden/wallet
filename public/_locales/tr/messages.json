@@ -10890,6 +10890,14 @@
     "message": "Aktarım ücreti",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Tahmini aktarım ücreti",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maksimum aktarım ücreti",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Bread'e para yatırma",
     "englishSource": "Deposit in Bread"

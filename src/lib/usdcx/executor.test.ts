@@ -21,6 +21,7 @@ import {
   encodeXReserveDepositCalldata,
   isUsdcxExecutorBalanceTooLowError,
   isUsdcxForwardQuoteUnavailableError,
+  quoteExecutorBurnForBudget,
   runUsdcxExecutorDeposit,
   UsdcxExecutorBalanceTooLowError,
   UsdcxExecutorDepositDeps,
@@ -56,6 +57,29 @@ const QUOTE: CctpBurnQuote = {
 };
 /** The quote Circle signs when asked again after the approval. */
 const REQUOTE: CctpBurnQuote = { ...QUOTE, signedQuote: '0x0304' };
+
+describe('quoteExecutorBurnForBudget', () => {
+  it('quotes the burn again after it deducts Circle’s fee', async () => {
+    const quoteBurn = jest
+      .fn<Promise<CctpBurnQuote>, [typeof SOURCE, ReturnType<typeof buildExecutorBurnIntent>]>()
+      .mockResolvedValue(QUOTE);
+    const plan = await quoteExecutorBurnForBudget(1_000_000n, SOURCE, RECIPIENT, DEPOSITOR, quoteBurn);
+
+    expect(quoteBurn.mock.calls.map(([, intent]) => intent.value)).toEqual([1_000_000n, 968_092n]);
+    expect(plan.intent.value + plan.quote.feeTotalAmount).toBe(1_000_000n);
+  });
+
+  it('keeps the smaller burn when the next base unit increases Circle’s fee', async () => {
+    const quoteBurn = jest.fn(async (_source: typeof SOURCE, intent: ReturnType<typeof buildExecutorBurnIntent>) => ({
+      ...QUOTE,
+      feeTotalAmount: intent.value >= 970_000n ? 30_001n : 30_000n
+    }));
+    const plan = await quoteExecutorBurnForBudget(1_000_000n, SOURCE, RECIPIENT, DEPOSITOR, quoteBurn);
+
+    expect(plan.intent.value + plan.quote.feeTotalAmount).toBe(999_999n);
+    expect(quoteBurn).toHaveBeenCalledTimes(3);
+  });
+});
 
 /** Round a byte length up to a 32-byte word, as `abi.encode` pads a `bytes` tail. */
 const ceil32 = (length: number) => Math.ceil(length / 32) * 32;
@@ -191,6 +215,70 @@ function makeDeps(overrides: Partial<UsdcxExecutorDepositDeps> = {}) {
   };
   return { deps, calls };
 }
+
+/** `makeDeps` with a batch signer: the approval and the burn go out as one atomic unit. */
+function makeBatchDeps(overrides: Partial<UsdcxExecutorDepositDeps> = {}) {
+  const made = makeDeps(overrides);
+  const approveAndBurn = jest.fn(async () => {
+    made.calls.push('approveAndBurn');
+    return BURN_HASH;
+  });
+  made.deps.signer = { ...made.deps.signer, approveAndBurn };
+  return { ...made, approveAndBurn };
+}
+
+describe('runUsdcxExecutorDeposit with a batch signer', () => {
+  it('sends the approval of the amount plus the first fee and the burn as one unit, with no approval receipt', async () => {
+    const { deps, calls, approveAndBurn } = makeBatchDeps();
+
+    await expect(runUsdcxExecutorDeposit('row-1', '1.5', MIXED_CASE_RECIPIENT, deps)).resolves.toBe(BURN_HASH);
+
+    expect(calls).toEqual([
+      'isRemoteDomainRegistered',
+      'readAllowance',
+      'readBalance',
+      'quote',
+      'approveAndBurn',
+      'phase:submitting',
+      'receipt:burn',
+      'phase:delivering'
+    ]);
+    const intent = buildExecutorBurnIntent('1.5', SOURCE, MIXED_CASE_RECIPIENT, DEPOSITOR);
+    const facts = {
+      usdcxRemoteRecipient: RECIPIENT,
+      cctp: { sourceDomain: 6, forwarded: true, forwardFee: '31908' }
+    };
+    expect(approveAndBurn).toHaveBeenCalledWith(
+      { spender: SOURCE.tokenMessengerWithFees, value: 1_500_000n + QUOTE.feeTotalAmount },
+      buildDepositForBurnWithHookAndFeesArgs(SOURCE, intent, QUOTE, DEPOSITOR),
+      facts
+    );
+    expect(deps.signer.approve).not.toHaveBeenCalled();
+    expect(deps.signer.depositForBurnWithHookAndFees).not.toHaveBeenCalled();
+    expect(deps.updatePhase).toHaveBeenCalledWith('row-1', 'submitting', { evmTxHash: BURN_HASH, ...facts });
+  });
+
+  it('gives no approval when the allowance covers the amount and the fee', async () => {
+    const { deps, approveAndBurn } = makeBatchDeps({
+      readAllowance: jest.fn(async () => 1_500_000n + QUOTE.feeTotalAmount)
+    });
+
+    await runUsdcxExecutorDeposit('row-1', '1.5', RECIPIENT, deps);
+
+    expect(approveAndBurn).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
+  });
+
+  it('refuses before the send when the balance does not cover the amount and the fee', async () => {
+    const { deps, approveAndBurn } = makeBatchDeps({ readBalance: jest.fn(async () => 1_500_000n) });
+
+    await expect(runUsdcxExecutorDeposit('row-1', '1.5', RECIPIENT, deps)).rejects.toBeInstanceOf(
+      UsdcxExecutorBalanceTooLowError
+    );
+
+    expect(approveAndBurn).not.toHaveBeenCalled();
+    expect(deps.updatePhase).not.toHaveBeenCalled();
+  });
+});
 
 describe('usdcxExecutorFeeShortfall', () => {
   const VALUE = 1_500_000n;

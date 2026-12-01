@@ -2365,6 +2365,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address.",
   "depositFlowRelayGasIncluded": "Included in fee",
   "depositFlowRelayFee": "Relay fee",
+  "depositFlowRelayFeeEstimate": "Estimated relay fee",
+  "depositFlowRelayFeeLimit": "Maximum relay fee",
   "depositFlowTokenGroupInBread": "Deposit in Bread",
   "depositFlowTokenGroupPortal": "On the bridge portal",
   "depositFlowTokenGroupNotYet": "Not available yet",
