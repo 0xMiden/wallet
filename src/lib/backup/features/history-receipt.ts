@@ -140,11 +140,8 @@ const receiptFields: Record<ITransactionType, Shape> = {
         phase: 'string',
         confirmedAt: 'number',
         destinationBalanceConfirmed: fields({ balance: 'decimal', blockNumber: 'decimal' }, ['balance', 'blockNumber']),
-        payout: fields({ transactionHash: 'string', blockNumber: 'decimal', value: 'decimal' }, [
-          'transactionHash',
-          'blockNumber',
-          'value'
-        ])
+        // Circle can supply the hash after it confirms the payout.
+        payout: fields({ transactionHash: 'string', blockNumber: 'decimal', value: 'decimal' })
       },
       ['noteId', 'destinationDomain', 'phase']
     )
