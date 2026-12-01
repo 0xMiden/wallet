@@ -8,7 +8,14 @@ import path from 'node:path';
 import helpFacts from '../../src/lib/command-ai/help-facts.json';
 import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
 import { hasUnsafeSharingAdvice } from '../../services/command-ai/src/help-safety.mjs';
-import { type HelpCard, type HelpDataset, buildHelpPrompt, explainReply } from '../../services/command-ai/src/help';
+import {
+  type HelpCard,
+  type HelpDataset,
+  buildHelpPrompt,
+  cardExclusions,
+  explainReply,
+  pureCardExclusions
+} from '../../services/command-ai/src/help';
 import helpCards from '../../services/command-ai/src/help-cards.json';
 import { DEFAULT_MODEL, SYSTEM_PROMPT } from '../../services/command-ai/src/index';
 import shippedTitles from './help-titles-1.18.2.json';
@@ -351,6 +358,24 @@ it('claims no download for proving on the device', () => {
     'Turning off Delegate Proof Generation builds proofs on your device, which is slower.'
   );
   expect(JSON.stringify(data)).not.toMatch(/download/i);
+});
+
+it('only drops ": card_id" clauses referencing real cards in pureCardExclusions', () => {
+  const knownIds = new Set(data.cards.map(c => c.id));
+  const dropped = data.cards.flatMap(card => {
+    const full = cardExclusions(card);
+    if (!full) return [];
+    const pure = pureCardExclusions(card) ?? '';
+    return full
+      .split(/(?=\bNot:)/)
+      .map(s => s.trim())
+      .filter(clause => clause.length > 0 && !pure.includes(clause));
+  });
+  for (const clause of dropped) {
+    const match = clause.match(/:\s*([a-z][a-z0-9_]*)\.?$/);
+    expect(match).not.toBeNull();
+    expect(knownIds.has(match![1])).toBe(true);
+  }
 });
 
 // Safety, emergency and who-can-see cards are never reworded by the model.

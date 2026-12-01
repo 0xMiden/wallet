@@ -814,8 +814,7 @@ async function handleCompile(
     if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
     const routed = isPerformance ? { op: 'query_performance' } : reply;
     const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
-    const bareAction =
-      routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
+    const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
