@@ -890,6 +890,26 @@ describe('closed queue facts without failure text', () => {
     expect(strings).not.toContain(String(claim.initiatedAt));
   });
 
+  it.each(['waiting_for_lock', 'sync_started'] as const)(
+    'reports the same-incarnation preflight phase %s on queue expiry',
+    async phase => {
+      useRealReporterWithPrivateError();
+      const initiatedAt = SESSION_STARTED_AT - MAX_QUEUED_AGE - 60;
+      await Repo.transactions.put({
+        ...row({ type: 'consume', status: ITransactionStatus.Queued, initiatedAt }),
+        preflightSync: phase,
+        preflightSyncAt: initiatedAt,
+        preflightSyncSeq: null
+      });
+
+      await cancelStaleQueuedTransactions();
+
+      const { message, strings } = capturedFailure();
+      expect(message).toContain(`; sync attempt ${phase};`);
+      for (const text of privateText) expect(strings).not.toContain(text);
+    }
+  );
+
   it('does not expire a row at exactly the queue TTL', async () => {
     const nowMs = Math.floor(Date.now() / 1000) * 1000;
     const clock = jest.spyOn(Date, 'now').mockReturnValue(nowMs);

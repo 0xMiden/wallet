@@ -27,7 +27,12 @@ jest.mock('lib/miden/back/miden-client-proxy', () => ({
   midenClientProxy: { syncState: () => mockSyncState() }
 }));
 
-import { __resetRecoveryCooldownForTests, getCurrentWasmLockHold, isWasmClientBusy } from 'lib/miden/sdk/miden-client';
+import {
+  __resetRecoveryCooldownForTests,
+  getCurrentWasmLockHold,
+  isWasmClientBusy,
+  withWasmClientLock
+} from 'lib/miden/sdk/miden-client';
 import {
   WASM_LOCK_SYNC_WATCHDOG_MS,
   WASM_LOCK_WATCHDOG_MS,
@@ -76,6 +81,26 @@ describe('syncUnderBoundedLock (#777)', () => {
     expect(mockSyncState).toHaveBeenCalledTimes(1);
     expect(busyDuringSync).toBe(true);
     expect(isWasmClientBusy()).toBe(false);
+  });
+
+  it('observes preflight sync starting only after it acquires the WASM lock', async () => {
+    let releaseHold!: () => void;
+    const holder = withWasmClientLock(() => new Promise<void>(resolve => (releaseHold = resolve)));
+    await jest.advanceTimersByTimeAsync(0);
+
+    const onSyncStart = jest.fn();
+    mockSyncState.mockImplementationOnce(async () => {
+      expect(isWasmClientBusy()).toBe(true);
+      expect(onSyncStart).toHaveBeenCalledTimes(1);
+    });
+    const syncing = syncUnderBoundedLock(undefined, onSyncStart);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onSyncStart).not.toHaveBeenCalled();
+    expect(mockSyncState).not.toHaveBeenCalled();
+
+    releaseHold();
+    await holder;
+    await syncing;
   });
 
   it('takes an optional hold label, and keeps only the watchdog when none is given', async () => {
