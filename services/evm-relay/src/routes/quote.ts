@@ -57,6 +57,11 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Quot
     return await context.reader.readQuote(chain, call);
   } catch (error) {
     if (error instanceof RpcUnavailableError) {
+      const { hostname } = new URL(context.request.url);
+      if (hostname === 'localhost' || hostname === '127.0.0.1') {
+        const operation = call.simulateAs === undefined ? 'quote' : 'estimate';
+        console.warn(`evm-relay: ${operation} RPC failed on chain ${chain.chainId}: ${error.message}`);
+      }
       throw new ApiError(502, 'rpc_unavailable', 'The chain RPC does not answer.');
     }
     if (error instanceof ChainIntegrityError) {

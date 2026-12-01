@@ -491,20 +491,24 @@ describe('EIP-5792', () => {
   // The Epoch SDK sends the calls of a failed `wallet_sendCalls` again, one by one. The end of the batch is not always
   // known, so each of those sends could run a call two times.
   describe('a call of a batch, sent again alone', () => {
+    it('is refused with 4100 after a batch succeeds', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+      expect(await failure(sendTransaction(h.provider, wire(APPROVE_CALL)))).toMatchObject({ code: 4100 });
+      expect(h.submissions).toHaveLength(1);
+    });
+
     it.each<[string, JobAnswer]>([
-      ['succeeded', 'succeeded'],
-      ['was refused', new RelayApiError('simulation_failed', 409, 'the batch reverts')],
+      ['was refused', new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.')],
       ['reverted', 'reverted']
-    ])('is refused with 4100 after a batch that %s, and nothing is signed for it', async (_name, post) => {
+    ])('gives the original error after a batch %s, and signs nothing for the single send', async (_name, post) => {
       const h = harness();
       h.posts = [post];
-      await sendBatch(h.provider, [APPROVE_CALL, CALL]).catch(() => undefined);
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
       const signed = h.signRequests.length;
 
       for (const call of [APPROVE_CALL, CALL]) {
-        const error = await failure(sendTransaction(h.provider, wire(call)));
-        expect(error).toBeInstanceOf(RelayProviderRpcError);
-        expect(error).toMatchObject({ code: 4100 });
+        expect(await failure(sendTransaction(h.provider, wire(call)))).toBe(batchError);
       }
       expect(h.signRequests).toHaveLength(signed);
     });
@@ -513,9 +517,10 @@ describe('EIP-5792', () => {
       const h = harness();
       h.posts = [new Error('the answer was lost')];
       h.jobs = [new Error('the read failed')];
-      expect(await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
 
-      expect(await failure(sendTransaction(h.provider, wire(APPROVE_CALL)))).toMatchObject({ code: 4100 });
+      expect(await failure(sendTransaction(h.provider, wire(APPROVE_CALL)))).toBe(batchError);
       expect(h.submissions).toHaveLength(1);
     });
 

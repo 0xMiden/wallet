@@ -12,8 +12,7 @@
  *   `depositNativeAndRegister` with a value of 1 for the native coin. The Epoch SDK sends the approval and the deposit
  *   as ONE EIP-5792 batch through the relay provider, so the estimate is of the two calls in one batch: the one relay
  *   of the route. The calls need the lock settings of the allocator (`useEpochLockConfig`).
- * The Circle executor route has no estimate: its burn must be above Circle's own fee. It keeps the fee limit as its
- * reserve.
+ * The Circle executor estimate uses a small burn with a signed Circle fee quote.
  */
 import { createLockTag, getAllocatorId } from '@epoch-protocol/epoch-intents-sdk';
 import { type Address, encodeFunctionData, formatUnits, type Hex, parseAbi } from 'viem';
@@ -23,9 +22,17 @@ import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
-import { CIRCLE_USDC_DECIMALS, ERC20_APPROVE_ABI, type UsdcxSourceChain, XRESERVE_ABI } from 'lib/usdcx/constant';
+import {
+  CIRCLE_USDC_DECIMALS,
+  ERC20_APPROVE_ABI,
+  TOKEN_MESSENGER_WITH_FEES_ABI,
+  type UsdcxExecutorSource,
+  type UsdcxSourceChain,
+  XRESERVE_ABI
+} from 'lib/usdcx/constant';
 import { buildDepositToRemoteArgs, type DepositToRemoteArgs, type UsdcxApproval } from 'lib/usdcx/deposit';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import type { DepositForBurnWithHookAndFeesArgs } from 'lib/usdcx/executor';
 
 import type { RelayRoute } from './relay-deposit-record';
 
@@ -98,6 +105,20 @@ export function xReserveDepositCalls(
   return approval === null ? [deposit] : [erc20ApproveCall(usdc, approval), deposit];
 }
 
+/** The approval and burn through Circle's fee entry point. */
+export function executorDepositCalls(
+  source: UsdcxExecutorSource,
+  args: DepositForBurnWithHookAndFeesArgs,
+  approval: UsdcxApproval | null
+): BatchCall[] {
+  const burn: BatchCall = {
+    to: source.tokenMessengerWithFees,
+    value: 0n,
+    data: encodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, functionName: 'depositForBurnWithHookAndFees', args })
+  };
+  return approval === null ? [burn] : [erc20ApproveCall(source.usdc, approval), burn];
+}
+
 /** The two deposits of The Compact that the Epoch SDK sends (`buildCompactDepositCallsFromAllowance`). */
 export const COMPACT_DEPOSIT_ABI = parseAbi([
   'function depositERC20AndRegister(address token, bytes12 lockTag, uint256 amount, bytes32 claimHash, bytes32 typehash) returns (uint256)',
@@ -154,6 +175,8 @@ export interface RelayEstimateCallsInput {
   agglayer: AgglayerRecoveryConfig | undefined;
   /** Circle's source on the chain, or undefined when it has none. */
   usdcxSource: UsdcxSourceChain | undefined;
+  /** The executor burn and its approval after Circle quotes the sample. */
+  executorEstimateCalls?: readonly BatchCall[];
   /** The lock settings of the Epoch allocator on the chain, or undefined while they are not known. */
   epochLock: CompactLockConfig | undefined;
 }
@@ -183,7 +206,6 @@ function agglayerEstimateCalls(input: RelayEstimateCallsInput, token: Address): 
 
 function xReserveEstimateCalls(input: RelayEstimateCallsInput): BatchCall[] | undefined {
   const source = input.usdcxSource;
-  // The executor route burns more than Circle's fee, so a tiny amount cannot run: no estimate.
   if (source === undefined || source.route !== 'xreserve') return undefined;
   try {
     const amount = formatUnits(RELAY_ESTIMATE_UNITS, CIRCLE_USDC_DECIMALS);
@@ -221,7 +243,7 @@ export function relayEstimateCallsOf(input: RelayEstimateCallsInput): RelayEstim
         break;
       }
       case 'usdcx': {
-        const usdcxCalls = xReserveEstimateCalls(input);
+        const usdcxCalls = input.executorEstimateCalls ?? xReserveEstimateCalls(input);
         if (usdcxCalls !== undefined) calls.usdcx = usdcxCalls;
         break;
       }

@@ -3,7 +3,7 @@
  * of it, and the relay fee is one more fee. A quote that the wallet can sign needs the funds at the deposit address,
  * so the review keeps a reserve for each relay of the route, in the source token:
  * - the relay estimate of the route times `RELAY_ESTIMATE_MARGIN`, when the relay gives an estimate
- *   (`relay-fee-estimate.ts`: Agglayer, Epoch and a direct Circle xReserve deposit), but never above the fee limit;
+ *   (`relay-fee-estimate.ts`), but never above the fee limit;
  * - else the fee limit: the highest fee that the wallet accepts for one relay (`relayMaxFeeUnits`).
  * Each route bridges the typed amount less the reserve. At the send, each relay asks for its quote and refuses a fee
  * above the reserve of one relay (`relayFeeHooks`). In `sponsor` mode the reserve is 0 and nothing changes.
@@ -25,6 +25,7 @@ import type { RelaySendFee } from 'lib/evm-relay/provider';
 import { quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
+import type { ExecutorBurnPlan } from 'lib/usdcx/executor';
 
 import type { RelayRoute } from './relay-deposit-record';
 
@@ -46,6 +47,8 @@ export interface RelayFeeReserve {
   status: RelayFeeReserveStatus;
   /** 0 unless the status is `ready`. Null while the first estimate of the route is in flight. */
   perRelay: Readonly<Record<RelayRoute, bigint | null>>;
+  /** The Circle relay estimate before the wallet adds its reserve margin. */
+  circleEstimate?: bigint;
 }
 
 const ZERO_PER_RELAY: RelayFeeReserve['perRelay'] = { agglayer: 0n, epoch: 0n, usdcx: 0n };
@@ -60,8 +63,7 @@ export const RELAY_ESTIMATE_MARGIN = 2n;
 
 /**
  * The estimate of one route:
- * - `none`: the route has no estimate (the Circle executor route, the Epoch route with no lock settings): it keeps
- *   the fee limit;
+ * - `none`: the route has no estimate. It keeps the fee limit;
  * - `pending`: its first estimate is in flight, or its calls are not known yet;
  * - `fee`: the estimated fee of one relay;
  * - `failed`: the estimate failed for a reason other than the price: the route keeps the fee limit;
@@ -165,6 +167,8 @@ export interface RelayArrivalFees {
   paidUnits: bigint;
   /** The signed fee of the one relay that is still to send. */
   fee: RelayReviewedFee;
+  /** The final Circle burn and its signed forwarding fee. */
+  circleBurn?: ExecutorBurnPlan;
 }
 
 /** A pending deposit as the reserve reads it. The id is not necessary for a record that has no exact fees. */
@@ -332,6 +336,8 @@ export interface RelayFeeHooksInput {
    * (`RelayArrivalFees.fee`). The route amount was made from this fee, so the send must pay exactly this fee or less.
    */
   prepared?: RelayReviewedFee;
+  /** The message to show when a new lower fee changes the prepared burn budget. */
+  preparedAmountChangedText?: string;
   /** Tests replace the quote and the clock (ms). */
   quote?: typeof quoteRelayFee;
   now?: () => number;
@@ -380,6 +386,9 @@ function preparedFeeFor(input: RelayFeeHooksInput, address: `0x${string}`, prepa
     }
     const checked = await checkedQuoteOf(input, address, calls);
     if (checked.fee > prepared.amount) throw refused();
+    if (checked.fee < prepared.amount && input.preparedAmountChangedText !== undefined) {
+      throw new Error(input.preparedAmountChangedText);
+    }
     used = true;
     return relayQuoteFee(checked);
   };
