@@ -84,6 +84,7 @@ class World {
   sendOutcome: BroadcastOutcome = 'accepted';
   sendError: Error | null = null;
   signError: Error | null = null;
+  scheduleError: Error | null = null;
   /** The stored `raw_tx` of every row at the start of each broadcast. */
   readonly storedAtSend: unknown[][] = [];
   signDelayMs = 0;
@@ -126,6 +127,7 @@ class World {
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
+        if (this.scheduleError !== null) throw this.scheduleError;
         this.alarm = atMs;
         this.schedules.push(atMs);
       },
@@ -203,6 +205,32 @@ describe('RelaySender alarm', () => {
     world.alarm = START;
     await world.submit();
     expect(world.schedules).toEqual([START + T]);
+  });
+
+  it('rejects a submit that cannot arm the alarm, stores nothing, and stores the row on the next submit', async () => {
+    const world = new World();
+    world.scheduleError = new Error('The alarm is down');
+    await expect(world.submit()).rejects.toThrow('The alarm is down');
+    expect(world.rows()).toEqual([]);
+    expect(world.meta('next_nonce')).toBeUndefined();
+    expect(world.sent).toEqual([]);
+
+    world.scheduleError = null;
+    await world.submit();
+    expect(world.rows()).toHaveLength(1);
+    expect(world.rows()[0]).toMatchObject({ nonce: 5, state: 'pending' });
+    expect(world.schedules).toEqual([START + T]);
+    expect(world.sent).toHaveLength(1);
+  });
+
+  it('arms again when the same id is submitted while a pending row has no alarm', async () => {
+    const world = new World();
+    await world.submit();
+    world.alarm = null;
+    await world.submit();
+    expect(world.schedules).toEqual([START + T, START + T]);
+    expect(world.rows()).toHaveLength(1);
+    expect(world.sent).toHaveLength(1);
   });
 });
 

@@ -328,7 +328,8 @@ export class RelaySender {
   async submit(job: SubmitJob): Promise<SubmitOutcome> {
     const { outcome, raw } = await this.exclusive(async () => {
       const stored = await this.store(job);
-      await this.armIfIdle();
+      // A new row armed the alarm before it committed. The known and busy paths heal a pending row without an alarm.
+      if (stored.raw === null) await this.armIfIdle();
       return stored;
     });
     if (raw !== null) await this.send(job.chainId, job.id, raw);
@@ -388,6 +389,8 @@ export class RelaySender {
     };
     const raw = await this.deps.sign(transactionOf(job.chainId, call, nonce, fees));
     const txHash = keccak256(raw);
+    // Arm before the commit: a failure to arm rejects the submit while it still owes nothing.
+    await this.armUnlessFuture();
     const now = this.deps.now();
     // The row and the next nonce commit together, so no nonce is reserved without its signed transaction.
     this.deps.sql.transaction(() => {
@@ -415,11 +418,19 @@ export class RelaySender {
   }
 
   /**
-   * Arm the alarm when a pending row exists and no alarm is armed. An alarm at or before now counts as not armed: it
-   * can be the running one, which ends without a new alarm when its tick saw no pending row. Runs inside `exclusive`.
+   * Arm the alarm when a pending row exists and no alarm is armed. Runs inside `exclusive`.
    */
   private async armIfIdle(): Promise<void> {
     if (!this.hasPending()) return;
+    await this.armUnlessFuture();
+  }
+
+  /**
+   * Arm the alarm unless one is armed after now. An alarm at or before now counts as not armed: it can be the running
+   * one, which ends without a new alarm when its tick saw no pending row, so an early arm is harmless. Runs inside
+   * `exclusive`.
+   */
+  private async armUnlessFuture(): Promise<void> {
     const armed = await this.deps.alarmAt();
     const now = this.deps.now();
     if (armed !== null && armed > now) return;

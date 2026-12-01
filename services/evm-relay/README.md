@@ -155,8 +155,8 @@ No Sender is deployed yet, so the schema has no migration: `CREATE TABLE IF NOT 
 4. Read the address of the current relayer key. When it is not `meta.relayer`, delete `next_nonce` and store the new address (see the key change below).
 5. `nonce = max(the relayer's pending nonce that the route read, next_nonce)`.
 6. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes.
-7. In one storage transaction, insert the row with the signed bytes and set `next_nonce = nonce + 1`.
-8. When a pending row exists and no alarm is armed after now, arm the alarm 30 seconds ahead.
+7. When no alarm is armed after now, arm the alarm 30 seconds ahead. A failure to arm rejects the submit before anything is stored.
+8. In one storage transaction, insert the row with the signed bytes and set `next_nonce = nonce + 1`.
 9. Only then broadcast with `eth_sendRawTransaction`. "already known" counts as success. A failed broadcast does not fail the request and does not delete the row; the timer sends the same bytes again.
 10. Return `{ id, state: "pending", txHash }`.
 
