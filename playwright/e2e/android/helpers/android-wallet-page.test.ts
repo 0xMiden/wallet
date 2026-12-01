@@ -79,3 +79,137 @@ describe('AndroidWalletPage.waitForCreatedWalletReady', () => {
     });
   });
 });
+
+function createTestPage(evalJs: (js: string) => Promise<unknown>): AndroidWalletPage {
+  return new AndroidWalletPage({
+    cdp: { eval: evalJs } as unknown as CdpSession,
+    emulator: {} as EmulatorControl,
+    serial: 'emulator-5554',
+    packageName: 'com.miden.bread'
+  });
+}
+
+async function flushFakeTimersUntilSettled<T>(promise: Promise<T>, stepMs = 500, maxMs = 150_000): Promise<T> {
+  let settled = false;
+  promise.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    }
+  );
+  for (let elapsed = 0; elapsed < maxMs && !settled; elapsed += stepMs) {
+    await jest.advanceTimersByTimeAsync(stepMs);
+  }
+  return promise;
+}
+
+describe('AndroidWalletPage.claimAllNotes', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('injects synthetic metadata for known faucet ids before draining pending claims', async () => {
+    const scripts: string[] = [];
+    let clickedAcceptAll = false;
+    const page = createTestPage(async (js: string) => {
+      scripts.push(js);
+      if (js.includes('typeof window.__TEST_HEX_TO_BECH32_FAUCET__')) return true;
+      if (js.includes('var conv = window.__TEST_HEX_TO_BECH32_FAUCET__')) {
+        return { before: [], injected: ['mtst1faucet'], after: ['mtst1faucet'] };
+      }
+      if (js.includes('b.click(); return true;')) {
+        clickedAcceptAll = true;
+        return true;
+      }
+      if (js.includes('pending-activity-row')) {
+        return {
+          onPending: true,
+          rows: clickedAcceptAll ? 0 : 1,
+          acceptAll: clickedAcceptAll ? 'absent' : 'idle',
+          loading: false
+        };
+      }
+      return null;
+    });
+
+    jest.useFakeTimers();
+    await flushFakeTimersUntilSettled(page.claimAllNotes(180_000, ['0xdeadbeef']));
+
+    const metadataScript = scripts.find(s => s.includes('var conv = window.__TEST_HEX_TO_BECH32_FAUCET__'));
+    expect(metadataScript).toBeDefined();
+    expect(metadataScript).toContain('["0xdeadbeef"]');
+    expect(metadataScript).toContain("symbol: 'TST'");
+    expect(clickedAcceptAll).toBe(true);
+  });
+});
+
+describe('AndroidWalletPage.sendTokens', () => {
+  afterEach(() => jest.useRealTimers());
+
+  function buildSendEval(options: { submitDetaches: boolean; bodyText?: string }) {
+    const scripts: string[] = [];
+    const evalJs = jest.fn(async (js: string) => {
+      scripts.push(js);
+      if (js.includes('!document.querySelector(\'[data-testid="send-review-submit"]\')')) {
+        return options.submitDetaches;
+      }
+      if (js.includes('var el = document.querySelector("body")')) {
+        return options.bodyText ?? '';
+      }
+      if (js.includes("return 'clicked'")) return 'clicked';
+      if (js.includes('return true') || js.includes('return !!document') || js.includes('return typeof')) {
+        return true;
+      }
+      return null;
+    });
+    return { evalJs, scripts };
+  }
+
+  it('scopes selectors under send-flow and resolves once submit detaches', async () => {
+    const { evalJs, scripts } = buildSendEval({ submitDetaches: true });
+    const page = createTestPage(evalJs);
+
+    jest.useFakeTimers();
+    await flushFakeTimersUntilSettled(
+      page.sendTokens({ recipientAddress: 'mtst1recipient', amount: '500', isPrivate: false, tokenSymbol: 'TST' })
+    );
+
+    expect(
+      scripts.some(s => s.includes(JSON.stringify('[data-testid="send-flow"] [data-testid="send-recipient-input"]')))
+    ).toBe(true);
+    expect(
+      scripts.some(s => s.includes(JSON.stringify('[data-testid="send-flow"] [data-testid="send-amount-input"]')))
+    ).toBe(true);
+    expect(scripts.some(s => s.includes('__TEST_SET_SHARE_PRIVATELY__(false)'))).toBe(true);
+  });
+
+  it('throws loudly when the page renders an error surface and submit stays attached', async () => {
+    const { evalJs } = buildSendEval({ submitDetaches: false, bodyText: 'Error: Insufficient funds' });
+    const page = createTestPage(evalJs);
+
+    jest.useFakeTimers();
+    const rejected = page
+      .sendTokens({ recipientAddress: 'mtst1recipient', amount: '500', isPrivate: true, tokenSymbol: 'TST' })
+      .catch((error: unknown) => error);
+    const error = await flushFakeTimersUntilSettled(rejected);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('AndroidWalletPage.sendTokens: the wallet rendered an error surface');
+    expect((error as Error).message).toContain('Error: Insufficient funds');
+  });
+
+  it('throws a stuck-submit error when submit stays attached without error copy', async () => {
+    const { evalJs } = buildSendEval({ submitDetaches: false, bodyText: 'Generating proof...' });
+    const page = createTestPage(evalJs);
+
+    jest.useFakeTimers();
+    const rejected = page
+      .sendTokens({ recipientAddress: 'mtst1recipient', amount: '250', isPrivate: false, tokenSymbol: 'TST' })
+      .catch((error: unknown) => error);
+    const error = await flushFakeTimersUntilSettled(rejected);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('submit button was still attached 120s after clicking it');
+    expect((error as Error).message).toContain('Generating proof...');
+  });
+});

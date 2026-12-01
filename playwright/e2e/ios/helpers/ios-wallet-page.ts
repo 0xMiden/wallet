@@ -17,7 +17,7 @@ import {
   usdcxPayoutRowsText,
   type BridgedSendRow
 } from '../../helpers/bridge';
-import { claimFromPendingList } from '../../helpers/claim-drain';
+import { claimFromPendingList, injectTestMetadataForFaucets } from '../../helpers/claim-drain';
 import { SEPOLIA_NETWORK } from '../../helpers/contact-network';
 import {
   CONFIRMATION_SUBMIT,
@@ -1103,45 +1103,7 @@ export class IosWalletPage implements WalletPage {
    * storage, so we feed the faucet ids in from the test side.
    */
   private async injectTestMetadataForFaucets(hexFaucetIds: string[]): Promise<void> {
-    if (hexFaucetIds.length === 0) return;
-    // The wallet's `parseNotes` (`src/lib/miden/front/claimable-notes.ts:61`)
-    // stores `faucetId` in bech32 form (e.g. `mtst1a...`), not hex.
-    // `attachMetadataToNotes` keys the metadata lookup by that bech32 form.
-    // The CLI hands us a hex account id (e.g. `0xba55e5...`), so we need to
-    // do the conversion in the same way the wallet does, by calling into
-    // the loaded SDK's `Address.fromAccountId(id, 'BasicWallet').toBech32(networkId)`.
-    // We use `evaluateAsync` with the wallet's already-loaded SDK module —
-    // the dynamic `import('@miden-sdk/miden-sdk/lazy')` hits the module
-    // cache instantly because the wallet already imported it at boot.
-    const hexJson = JSON.stringify(hexFaucetIds);
-    // Poll for the hex→bech32 hook to be exposed — it's set asynchronously
-    // when the wallet boots (the SDK eager-import in store/index.ts under
-    // MIDEN_E2E_TEST). On a freshly-installed app the SDK chunk takes a few
-    // seconds to resolve, so the hook may not be ready when we navigate.
-    const start = Date.now();
-    let hookReady = false;
-    while (Date.now() - start < 60_000) {
-      const ready = await this.cdp
-        .eval<boolean>(`return typeof window.__TEST_HEX_TO_BECH32_FAUCET__ === 'function';`)
-        .catch(() => false);
-      if (ready) {
-        hookReady = true;
-        break;
-      }
-      await sleep(500);
-    }
-    if (!hookReady) {
-      // eslint-disable-next-line no-console
-      console.log('[injectTestMetadataForFaucets] hook never exposed; skipping');
-      return;
-    }
-    const result = await this.cdp
-      .eval<
-        { before: string[]; injected: string[]; after: string[] } | { error: string }
-      >(`var conv = window.__TEST_HEX_TO_BECH32_FAUCET__; var bech32 = ${hexJson}.map(hex => conv(hex)); var injected = {}; for (var i = 0; i < bech32.length; i++) injected[bech32[i]] = { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }; var s = window.__TEST_STORE__; if (!s) return { error: 'no __TEST_STORE__' }; var st = s.getState(); var before = Object.keys(st.assetsMetadata || {}); if (typeof st.setAssetsMetadata === 'function') { st.setAssetsMetadata(injected); } else { s.setState({ assetsMetadata: Object.assign({}, st.assetsMetadata || {}, injected) }); } var after = Object.keys(s.getState().assetsMetadata || {}); return { before: before, injected: bech32, after: after };`)
-      .catch((e: Error) => ({ error: e.message }));
-    // eslint-disable-next-line no-console
-    console.log(`[injectTestMetadataForFaucets] hex=${hexJson} -> ${JSON.stringify(result)}`);
+    return injectTestMetadataForFaucets(js => this.cdp.eval(js), hexFaucetIds);
   }
 
   // ── Send Flow ─────────────────────────────────────────────────────────────

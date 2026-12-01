@@ -708,7 +708,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       return dispatch === undefined ? [] : [`${file} ${job.id}: push ${push}, dispatch ${dispatch}`];
     });
     expect(ceilings).toEqual([
-      'e2e-android.yml android-e2e: push 60, dispatch 105',
+      'e2e-android.yml android-e2e: push 105, dispatch 150',
       'e2e-blockchain.yml chrome-devnet: push 60, dispatch 90',
       'e2e-blockchain.yml chrome-testnet: push 60, dispatch 90',
       'e2e-blockchain.yml chrome-guardian-devnet: push 90, dispatch 120',

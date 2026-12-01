@@ -268,3 +268,61 @@ export async function claimFromPendingList(page: MobileClaimPage, options: Mobil
   await pumpProveTimings();
   await page.navigateHome();
 }
+
+export interface InjectTestMetadataOptions {
+  pollMs?: number;
+  intervalMs?: number;
+}
+
+/**
+ * Stuff synthetic metadata into the wallet's Zustand `assetsMetadata` for the given hex faucet
+ * ids. On mobile there is no `chrome.storage.local` fallback to populate metadata for custom test
+ * faucets, so the test injects synthetic `TST` metadata after `__TEST_HEX_TO_BECH32_FAUCET__` is
+ * exposed so `attachMetadataToNotes` does not drop incoming notes.
+ */
+export async function injectTestMetadataForFaucets(
+  evalJs: (js: string) => Promise<unknown>,
+  hexFaucetIds: string[],
+  opts: InjectTestMetadataOptions = {}
+): Promise<void> {
+  if (hexFaucetIds.length === 0) return;
+
+  const pollMs = opts.pollMs ?? 60_000;
+  const intervalMs = opts.intervalMs ?? 500;
+  const hexJson = JSON.stringify(hexFaucetIds);
+
+  const start = Date.now();
+  let hookReady = false;
+  while (Date.now() - start < pollMs) {
+    const ready = await evalJs(`return typeof window.__TEST_HEX_TO_BECH32_FAUCET__ === 'function';`)
+      .then(Boolean)
+      .catch(() => false);
+    if (ready) {
+      hookReady = true;
+      break;
+    }
+    await sleep(intervalMs);
+  }
+  if (!hookReady) {
+    // eslint-disable-next-line no-console
+    console.log('[injectTestMetadataForFaucets] hook never exposed; skipping');
+    return;
+  }
+
+  const result = await evalJs(
+    `var conv = window.__TEST_HEX_TO_BECH32_FAUCET__; ` +
+      `var bech32 = ${hexJson}.map(hex => conv(hex)); ` +
+      `var injected = {}; ` +
+      `for (var i = 0; i < bech32.length; i++) injected[bech32[i]] = { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }; ` +
+      `var s = window.__TEST_STORE__; ` +
+      `if (!s) return { error: 'no __TEST_STORE__' }; ` +
+      `var st = s.getState(); ` +
+      `var before = Object.keys(st.assetsMetadata || {}); ` +
+      `if (typeof st.setAssetsMetadata === 'function') { st.setAssetsMetadata(injected); } ` +
+      `else { s.setState({ assetsMetadata: Object.assign({}, st.assetsMetadata || {}, injected) }); } ` +
+      `var after = Object.keys(s.getState().assetsMetadata || {}); ` +
+      `return { before: before, injected: bech32, after: after };`
+  ).catch((e: Error) => ({ error: e.message }));
+  // eslint-disable-next-line no-console
+  console.log(`[injectTestMetadataForFaucets] hex=${hexJson} -> ${JSON.stringify(result)}`);
+}
