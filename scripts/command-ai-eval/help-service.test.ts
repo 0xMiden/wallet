@@ -1251,7 +1251,9 @@ describe('card selector', () => {
 
   it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
     expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
-    expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(true);
+    expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(
+      true
+    );
     expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
     expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
   });

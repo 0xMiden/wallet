@@ -362,17 +362,19 @@ it('claims no download for proving on the device', () => {
 
 it('only drops ": card_id" clauses referencing real cards in pureCardExclusions', () => {
   const knownIds = new Set(data.cards.map(c => c.id));
-  for (const card of data.cards) {
+  const dropped = data.cards.flatMap(card => {
     const full = cardExclusions(card);
-    if (!full) continue;
+    if (!full) return [];
     const pure = pureCardExclusions(card) ?? '';
-    for (const clause of full.split(/(?=\bNot:)/).map(s => s.trim()).filter(Boolean)) {
-      if (!pure.includes(clause)) {
-        const match = clause.match(/:\s*([a-z][a-z0-9_]*)\.?$/);
-        expect(match).not.toBeNull();
-        expect(knownIds.has(match![1])).toBe(true);
-      }
-    }
+    return full
+      .split(/(?=\bNot:)/)
+      .map(s => s.trim())
+      .filter(clause => clause.length > 0 && !pure.includes(clause));
+  });
+  for (const clause of dropped) {
+    const match = clause.match(/:\s*([a-z][a-z0-9_]*)\.?$/);
+    expect(match).not.toBeNull();
+    expect(knownIds.has(match![1])).toBe(true);
   }
 });
 

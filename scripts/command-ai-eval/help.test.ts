@@ -244,7 +244,9 @@ describe('answer check helpers', () => {
 
   it('drops ": card_id" routing redirects from pureCardExclusions', () => {
     expect(pureCardExclusions(card('a', 'write', false, 'topic summary'))).toBeUndefined();
-    expect(pureCardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))).toBeUndefined();
+    expect(
+      pureCardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))
+    ).toBeUndefined();
     expect(
       pureCardExclusions(card('c', 'write', false, 'topic summary. Not: pure gap. Not: other topic: other_card'))
     ).toBe('Not: pure gap.');
