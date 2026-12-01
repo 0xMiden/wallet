@@ -23,12 +23,13 @@ import {
   MAX_EARN_VAULT_ABOUT_LENGTH,
   MAX_EARN_VAULT_NAME_LENGTH
 } from './schema';
+import { BRIDGE_CONFIG_CACHE_SCOPE } from './source';
 import { parseSwapPairs, type SwapPairs } from './swap-pairs';
 import type { EarnMarket } from './values';
 
 /** `bridge_config_derived_v2:<network>`, holding a DerivedBridgeConfig, which records its document version. */
 export function bridgeConfigDerivedKey(network: string): string {
-  return `bridge_config_derived_v2:${network}`;
+  return `${BRIDGE_CONFIG_CACHE_SCOPE}bridge_config_derived_v2:${network}`;
 }
 
 // Stored values are checked again like any other untrusted input. Derivation writes ids and addresses in lowercase,
