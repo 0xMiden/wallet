@@ -67,7 +67,7 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
   await page.goto(`chrome-extension://${id}/${entry}#/history?filter=all&view=list`);
   expect(await page.evaluate(() => chrome.extension.inIncognitoContext)).toBe(false);
   await page
-    .waitForFunction(() => Boolean(window.__TEST_STORE__), { timeout: 45_000 })
+    .waitForFunction(() => Boolean(window.__TEST_STORE__?.getState().isInitialized), { timeout: 45_000 })
     .catch(async error => {
       const body = await page
         .locator('body')
@@ -86,6 +86,7 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
     };
     const store = window.__TEST_STORE__;
     if (!store) throw new Error('Build with MIDEN_E2E_TEST=true');
+    chrome?.storage?.local?.remove?.('fresh_install');
     // Fixture is frontend state only: the empty backend remains locked/idle.
     store.setState({ status: 2, isInitialized: true, accounts: [account], currentAccount: account });
     window.history.replaceState(null, '', `${window.location.pathname}#/history?filter=all&view=list`);
@@ -96,6 +97,10 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
     }
   }
   await page.bringToFront();
+  const gotIt = page.getByRole('button', { name: 'Got it' });
+  if (await gotIt.isVisible().catch(() => false)) {
+    await gotIt.click();
+  }
   const row = page.getByRole('radiogroup', { name: 'Activity filters' });
   await expect(row).toBeVisible();
   await expect(row.getByRole('radio')).toHaveText(['All', 'Pending', 'Transfer', 'Swap', 'Earn', 'Others']);
