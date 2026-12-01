@@ -10921,6 +10921,14 @@
     "message": "中继费",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "预计中继费",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "最高中继费",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "在 Bread 中存款",
     "englishSource": "Deposit in Bread"

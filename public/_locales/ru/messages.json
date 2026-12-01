@@ -10925,6 +10925,14 @@
     "message": "Комиссия за ретрансляцию",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Ориентировочная комиссия за ретрансляцию",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Максимальная комиссия за ретрансляцию",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Депозит в Bread",
     "englishSource": "Deposit in Bread"

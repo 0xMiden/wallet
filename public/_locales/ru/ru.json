@@ -2366,6 +2366,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "Релей не взимает комиссию в этом токене, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе хранения.",
   "depositFlowRelayGasIncluded": "Включено в комиссию",
   "depositFlowRelayFee": "Комиссия за ретрансляцию",
+  "depositFlowRelayFeeEstimate": "Ориентировочная комиссия за ретрансляцию",
+  "depositFlowRelayFeeLimit": "Максимальная комиссия за ретрансляцию",
   "depositFlowTokenGroupInBread": "Депозит в Bread",
   "depositFlowTokenGroupPortal": "На портале моста",
   "depositFlowTokenGroupNotYet": "Пока недоступно",

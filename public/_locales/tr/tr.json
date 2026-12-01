@@ -2368,6 +2368,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "Relay, ücretini bu token üzerinden almadığından hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
   "depositFlowRelayGasIncluded": "Ücrete dahil olanlar",
   "depositFlowRelayFee": "Aktarım ücreti",
+  "depositFlowRelayFeeEstimate": "Tahmini aktarım ücreti",
+  "depositFlowRelayFeeLimit": "Maksimum aktarım ücreti",
   "depositFlowTokenGroupInBread": "Bread'e para yatırma",
   "depositFlowTokenGroupPortal": "Köprü portalında",
   "depositFlowTokenGroupNotYet": "Henüz mevcut değil",

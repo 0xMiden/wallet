@@ -2360,6 +2360,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "Der Vermittler zieht seine Gebühr nicht in diesem Token ein, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin auf Ihrer Einzahlungsadresse.",
   "depositFlowRelayGasIncluded": "In der Gebühr enthalten",
   "depositFlowRelayFee": "Relay-Gebühr",
+  "depositFlowRelayFeeEstimate": "Geschätzte Relay-Gebühr",
+  "depositFlowRelayFeeLimit": "Maximale Relay-Gebühr",
   "depositFlowTokenGroupInBread": "Einzahlung bei Bread",
   "depositFlowTokenGroupPortal": "Auf dem Bridge-Portal",
   "depositFlowTokenGroupNotYet": "Noch nicht verfügbar",

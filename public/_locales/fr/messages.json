@@ -10925,6 +10925,14 @@
     "message": "Frais de relais",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Frais de relais estimés",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Frais de relais maximaux",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Dépôt sur Bread",
     "englishSource": "Deposit in Bread"

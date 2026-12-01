@@ -2362,6 +2362,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "El intermediario no cobra su comisión en este token, por lo que no se ha enviado nada. Tus fondos siguen estando en tu dirección de depósito.",
   "depositFlowRelayGasIncluded": "Incluido en la comisión",
   "depositFlowRelayFee": "Comisión de retransmisión",
+  "depositFlowRelayFeeEstimate": "Comisión de retransmisión estimada",
+  "depositFlowRelayFeeLimit": "Comisión máxima de retransmisión",
   "depositFlowTokenGroupInBread": "Depósito en Bread",
   "depositFlowTokenGroupPortal": "En el portal del puente",
   "depositFlowTokenGroupNotYet": "Aún no disponible",

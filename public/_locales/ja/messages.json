@@ -10921,6 +10921,14 @@
     "message": "リレー手数料",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "推定中継手数料",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "最大中継手数料",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Breadへの入金",
     "englishSource": "Deposit in Bread"

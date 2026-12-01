@@ -10929,6 +10929,14 @@
     "message": "Comisión de retransmisión",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Comisión de retransmisión estimada",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Comisión máxima de retransmisión",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Depósito en Bread",
     "englishSource": "Deposit in Bread"

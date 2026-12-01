@@ -10921,6 +10921,14 @@
     "message": "중계 수수료",
     "englishSource": "Relay fee"
   },
+  "depositFlowRelayFeeEstimate": {
+    "message": "예상 중계 수수료",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "최대 중계 수수료",
+    "englishSource": "Maximum relay fee"
+  },
   "depositFlowTokenGroupInBread": {
     "message": "Bread에 입금하기",
     "englishSource": "Deposit in Bread"

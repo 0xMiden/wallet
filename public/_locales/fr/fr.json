@@ -2366,6 +2366,8 @@
   "depositFlowRelayFeeTokenNotAccepted": "Le relais ne prélève pas ses frais dans ce jeton ; rien n’a donc été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt.",
   "depositFlowRelayGasIncluded": "Inclus dans les frais",
   "depositFlowRelayFee": "Frais de relais",
+  "depositFlowRelayFeeEstimate": "Frais de relais estimés",
+  "depositFlowRelayFeeLimit": "Frais de relais maximaux",
   "depositFlowTokenGroupInBread": "Dépôt sur Bread",
   "depositFlowTokenGroupPortal": "Sur le portail Bridge",
   "depositFlowTokenGroupNotYet": "Pas encore disponible",
