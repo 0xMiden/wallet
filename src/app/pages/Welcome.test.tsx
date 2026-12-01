@@ -5246,6 +5246,7 @@ describe('hot-key import flow', () => {
     await dispatch({ id: 'confirmation' });
 
     expect(mockFlowProps.current.guardianLookupFailure).toBe('importHotKeyNoAccount');
+    expect(mockFlowProps.current.failedGuardianEndpoint).toBe(ENDPOINT);
   });
 
   it('backs out of the key screen to seed entry, and re-entering seed entry drops the pasted key', async () => {
