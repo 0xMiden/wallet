@@ -3,6 +3,7 @@
 ## 1.18.4 (TBD)
 
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+- [FIX][all] Estimate the relay fee for Circle deposits and apply the signed relay fee when the wallet sizes the burn.
 - [FIX][all] Show the relay batch error when Epoch tries to send its calls again after a failure.
 
 ## 1.18.3 (TBD)

@@ -3,6 +3,7 @@ import {
   concatHex,
   encodeAbiParameters,
   encodeFunctionData,
+  formatUnits,
   Hash,
   Hex,
   isAddress,
@@ -24,6 +25,7 @@ import {
   CCTP_EXECUTOR_PAYLOAD_VERSION,
   CCTP_FORWARD_HOOK_NAME,
   CCTP_HOOK_VERSION,
+  CIRCLE_USDC_DECIMALS,
   USDCX_DEPOSIT_HOOK_DATA,
   USDCX_DEPOSIT_MAX_FEE,
   UsdcxDomainNotRegisteredError,
@@ -236,6 +238,36 @@ export function quoteExecutorBurn(source: UsdcxExecutorSource, intent: ExecutorB
   });
 }
 
+export interface ExecutorBurnPlan {
+  intent: ExecutorBurnIntent;
+  quote: CctpBurnQuote;
+}
+
+/** Find a signed burn quote that spends the source budget, including Circle's fee. */
+export async function quoteExecutorBurnForBudget(
+  budget: bigint,
+  source: UsdcxExecutorSource,
+  recipient: Hex,
+  depositor: Address,
+  quoteBurn = quoteExecutorBurn,
+  initialFee = 0n
+): Promise<ExecutorBurnPlan> {
+  let amount = budget - initialFee;
+  let rounded: ExecutorBurnPlan | undefined;
+  for (let attempt = 0; attempt < 4 && amount > 0n; attempt += 1) {
+    const intent = buildExecutorBurnIntent(formatUnits(amount, CIRCLE_USDC_DECIMALS), source, recipient, depositor);
+    const quote = await quoteBurn(source, intent);
+    const remainder = budget - amount - quote.feeTotalAmount;
+    if (remainder === 0n) return { intent, quote };
+    // Circle can round a fee up by one unit when the burn grows by one unit.
+    if (remainder === 1n) rounded = { intent, quote };
+    if (remainder === -1n && rounded?.intent.value === amount - 1n) return rounded;
+    amount += remainder;
+  }
+  if (rounded !== undefined) return rounded;
+  throw new UsdcxForwardQuoteUnavailableError('Circle did not quote a burn within the deposit budget');
+}
+
 /** Build the forwarded burn from its intent and the quote Circle signed for it. */
 export function buildDepositForBurnWithHookAndFeesArgs(
   source: UsdcxExecutorSource,
@@ -295,6 +327,8 @@ export interface UsdcxExecutorDepositDeps {
   updatePhase: typeof updateBridgedReceivePhase;
   /** Circle's quote for the forwarded burn; `quoteExecutorBurn` unless a test supplies one. */
   fetchQuote?: (intent: ExecutorBurnIntent) => Promise<CctpBurnQuote>;
+  /** The burn and quote sized to the funds left after the relay fee. */
+  preparedBurn?: ExecutorBurnPlan;
   owned?: OwnedUsdcxDeposit;
 }
 
@@ -330,6 +364,7 @@ export async function runUsdcxExecutorDeposit(
     waitForReceipt,
     updatePhase,
     fetchQuote = intent => quoteExecutorBurn(source, intent),
+    preparedBurn,
     owned
   }: UsdcxExecutorDepositDeps
 ): Promise<Hash> {
@@ -350,6 +385,17 @@ export async function runUsdcxExecutorDeposit(
 
   const quoteOrFail = async (): Promise<CctpBurnQuote> => {
     try {
+      if (preparedBurn !== undefined) {
+        const prepared = preparedBurn.intent;
+        if (
+          prepared.value !== intent.value ||
+          prepared.destinationCaller !== intent.destinationCaller ||
+          prepared.hookData !== intent.hookData
+        ) {
+          throw new Error('The prepared Circle quote is for a different burn');
+        }
+        return preparedBurn.quote;
+      }
       const quote = await fetchQuote(intent);
       if (original && ownership)
         ownership.assertUsdcxDepositTerms(original, trackingTxId, amount, remoteRecipient, source, depositor, quote);
@@ -389,7 +435,8 @@ export async function runUsdcxExecutorDeposit(
   }
 
   const burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, intent, quote, depositor);
-  const deadline = original ? await validateCctpBurnQuote(source.domain, source.irisApi, burnArgs, quote) : undefined;
+  const deadline =
+    original || preparedBurn ? await validateCctpBurnQuote(source.domain, source.irisApi, burnArgs, quote) : undefined;
   await assertCurrent();
   if (deadline !== undefined && performance.now() >= deadline)
     throw new UsdcxForwardQuoteUnavailableError('the reviewed quote expires before the burn can be signed');

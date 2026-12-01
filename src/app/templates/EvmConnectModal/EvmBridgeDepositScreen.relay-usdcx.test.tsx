@@ -150,6 +150,7 @@ let mockFee = 20_000n;
 let mockQuoteRefused = false;
 jest.mock('lib/usdcx/cctp', () => ({
   ...jest.requireActual<typeof import('lib/usdcx/cctp')>('lib/usdcx/cctp'),
+  validateCctpBurnQuote: async () => performance.now() + 120_000,
   fetchCctpBurnQuote: async (): Promise<CctpBurnQuote> => {
     if (mockQuoteRefused) throw new Error('refused');
     return { signedQuote: '0x0102', feeTotalAmount: mockFee, expiresAt: 4_000_000_000 };
@@ -270,7 +271,7 @@ jest.mock('lib/walletconnect/native', () => ({
 jest.mock('lib/walletconnect/receipt', () => ({
   EvmTransactionRevertedError: jest.requireActual('lib/walletconnect/receipt').EvmTransactionRevertedError,
   waitForEvmReceipt: jest.fn().mockResolvedValue(undefined),
-  readEvmErc20Allowance: jest.fn()
+  readEvmErc20Allowance: async () => mockAllowance
 }));
 jest.mock('lib/walletconnect/config', () => ({
   ...jest.requireActual('lib/walletconnect/config'),
@@ -802,23 +803,20 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       );
     });
 
-    it('burns the typed amount less the reserve and the Circle fee, and pays the checked relay fee', async () => {
-      mockQuoteRelayFee.mockResolvedValue(checkedQuote(30_000n));
+    it('burns the typed amount less the checked relay fee and the Circle fee', async () => {
+      const relayFee = 30_000n;
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(relayFee));
       await depositArrives(AMOUNT);
 
       const [approve, burn] = sentCalls();
-      // The approval covers the burn and the Circle fee: the typed amount less the reserve.
       expect(decodeFunctionData({ abi: ERC20_APPROVE_ABI, data: approve?.data ?? '0x' }).args).toEqual([
         getAddress(MESSENGER),
-        AMOUNT - RESERVE
+        AMOUNT - relayFee
       ]);
       const decoded = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: burn?.data ?? '0x' });
-      expect(decoded.args?.[0]).toBe(AMOUNT - RESERVE - FEE);
-      expect(mockQuoteRelayFee).toHaveBeenCalledWith(RELAY_SOURCE, CHAIN_ID, [approve, burn], {
-        address: CIRCLE_USDC,
-        decimals: 6
-      });
-      expect(reviewedFees).toEqual([30_000n]);
+      expect(decoded.args?.[0]).toBe(AMOUNT - relayFee - FEE);
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+      expect(reviewedFees).toEqual([relayFee]);
     });
 
     it('signs and sends nothing when the quoted fee is above the reserve', async () => {
@@ -829,9 +827,8 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       await depositArrives(AMOUNT);
 
       expect(events).toEqual([]);
-      expect(failedWrites()).toEqual([
-        ['bridge-tx', 'failed', expect.objectContaining({ error: 'depositFlowRelayFeeAboveReserve' })]
-      ]);
+      expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+      expect(screen.getByText('depositFlowRelayFeeAboveReserve')).toBeInTheDocument();
     });
   });
 

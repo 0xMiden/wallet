@@ -378,6 +378,12 @@ describe('relayFeeHooks', () => {
       await expect(refusal).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
     });
 
+    it('refuses a lower replacement fee when the Circle burn already uses the prepared fee', async () => {
+      const quote = jest.fn().mockResolvedValue(checkedQuote(20_000n));
+      const { feeFor } = prepared(quote, BOUNDARY_MS, { preparedAmountChangedText: 'terms changed' });
+      await expect(feeFor?.([CALL])).rejects.toThrow('terms changed');
+    });
+
     it('refuses a second send after the prepared fee', async () => {
       const quote = jest.fn();
       const { feeFor } = prepared(quote, BOUNDARY_MS - 1);

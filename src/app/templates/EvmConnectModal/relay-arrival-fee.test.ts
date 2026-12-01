@@ -1,4 +1,5 @@
-import { type Address, decodeFunctionData, getAddress } from 'viem';
+import { type Address, decodeFunctionData, getAddress, type Hex } from 'viem';
+import { baseSepolia } from 'viem/chains';
 
 import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer/constant';
 import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
@@ -8,7 +9,8 @@ import { type quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/e
 import type { RelaySource } from 'lib/evm-relay/source';
 import { FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE } from 'lib/evm-relay/testing';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
-import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
+import { ERC20_APPROVE_ABI, getUsdcxExecutorSource } from 'lib/usdcx/constant';
+import { buildExecutorBurnIntent, type ExecutorBurnPlan, type quoteExecutorBurnForBudget } from 'lib/usdcx/executor';
 
 import {
   approvalThresholdOf,
@@ -31,6 +33,9 @@ jest.mock('lib/agglayer', () => ({
   }
 }));
 jest.mock('lib/usdcx/deposit-target', () => ({ usdcxRemoteRecipientFor: () => `0x${'ab'.repeat(32)}` }));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => jest.requireActual('lib/remote-config/testing/fixture').testBridgeSnapshot()
+}));
 
 const DESTINATION: Address = '0x00000000000000000000000000000000000000a1';
 const BRIDGE: Address = '0x00000000000000000000000000000000000000b2';
@@ -299,6 +304,35 @@ describe('priceRelayArrival: Epoch', () => {
     const fees = await priceRelayArrival(epochInput(fake, { knownCompact: `0x${COMPACT.slice(2).toUpperCase()}` }));
 
     expect(fees?.route).toBe('epoch');
+  });
+});
+
+describe('priceRelayArrival: Circle', () => {
+  it('uses the signed relay fee to increase the burn and quotes Circle for the new amount', async () => {
+    const fake = fakes({ fees: [36_760n] });
+    const source = getUsdcxExecutorSource(baseSepolia.id);
+    const recipient: Hex = `0x${'ab'.repeat(32)}`;
+    const circleFee = 29_008n;
+    const planExecutorBurn = jest.fn<Promise<ExecutorBurnPlan>, Parameters<typeof quoteExecutorBurnForBudget>>(
+      async budget => {
+        const originalIntent = buildExecutorBurnIntent('0.1', source, recipient, RELAY_ADDRESS);
+        return {
+          intent: { ...originalIntent, value: budget - circleFee },
+          quote: { signedQuote: '0xab', feeTotalAmount: circleFee }
+        };
+      }
+    );
+    const fees = await priceRelayArrival(input(fake, {
+      route: 'usdcx',
+      usdcxSource: source,
+      deposit: { id: 'deposit-1', amountBaseUnits: '1000000', feeReserveBaseUnits: '50000' },
+      effects: { ...fake.effects, planExecutorBurn }
+    }));
+
+    expect(planExecutorBurn.mock.calls.map(([budget]) => budget)).toEqual([950_000n, 963_240n]);
+    expect(fees?.fee.amount).toBe(36_760n);
+    expect(fees?.circleBurn?.intent.value).toBe(934_232n);
+    expect(quotedCalls(fake, 0)).toHaveLength(2);
   });
 });
 

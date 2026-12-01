@@ -21,6 +21,7 @@ import {
   encodeXReserveDepositCalldata,
   isUsdcxExecutorBalanceTooLowError,
   isUsdcxForwardQuoteUnavailableError,
+  quoteExecutorBurnForBudget,
   runUsdcxExecutorDeposit,
   UsdcxExecutorBalanceTooLowError,
   UsdcxExecutorDepositDeps,
@@ -56,6 +57,29 @@ const QUOTE: CctpBurnQuote = {
 };
 /** The quote Circle signs when asked again after the approval. */
 const REQUOTE: CctpBurnQuote = { ...QUOTE, signedQuote: '0x0304' };
+
+describe('quoteExecutorBurnForBudget', () => {
+  it('quotes the burn again after it deducts Circle’s fee', async () => {
+    const quoteBurn = jest
+      .fn<Promise<CctpBurnQuote>, [typeof SOURCE, ReturnType<typeof buildExecutorBurnIntent>]>()
+      .mockResolvedValue(QUOTE);
+    const plan = await quoteExecutorBurnForBudget(1_000_000n, SOURCE, RECIPIENT, DEPOSITOR, quoteBurn);
+
+    expect(quoteBurn.mock.calls.map(([, intent]) => intent.value)).toEqual([1_000_000n, 968_092n]);
+    expect(plan.intent.value + plan.quote.feeTotalAmount).toBe(1_000_000n);
+  });
+
+  it('keeps the smaller burn when the next base unit increases Circle’s fee', async () => {
+    const quoteBurn = jest.fn(async (_source: typeof SOURCE, intent: ReturnType<typeof buildExecutorBurnIntent>) => ({
+      ...QUOTE,
+      feeTotalAmount: intent.value >= 970_000n ? 30_001n : 30_000n
+    }));
+    const plan = await quoteExecutorBurnForBudget(1_000_000n, SOURCE, RECIPIENT, DEPOSITOR, quoteBurn);
+
+    expect(plan.intent.value + plan.quote.feeTotalAmount).toBe(999_999n);
+    expect(quoteBurn).toHaveBeenCalledTimes(3);
+  });
+});
 
 /** Round a byte length up to a 32-byte word, as `abi.encode` pads a `bytes` tail. */
 const ceil32 = (length: number) => Math.ceil(length / 32) * 32;
