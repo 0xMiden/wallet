@@ -278,7 +278,10 @@ jest.mock('./SelectRecipient', () => ({
         <button data-testid="sr-addcontact" ref={props.addContactAnchorRef} onClick={props.onAddContact} />
         <button data-testid="sr-selectrecent" onClick={() => props.onSelectRecent(props.recents[0])} />
         {props.onScan && <button data-testid="sr-scan" ref={props.scanAnchorRef} onClick={props.onScan} />}
-        {props.onPaste && <button data-testid="sr-paste" onClick={props.onPaste} />}
+        {props.onPaste && !props.address && <button data-testid="sr-paste" onClick={props.onPaste} />}
+        {!props.isValidAddress && (
+          <button data-testid="sr-network-miden" onClick={() => props.onSelectNetwork('miden')} />
+        )}
         {props.networks.map((network: { id: string }) => (
           <button
             key={network.id}
@@ -939,6 +942,9 @@ describe('Command Send uses the real SendManager form', () => {
     try {
       const view = render(command('initial'));
       fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0' } });
+      const partial = destinations();
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
       await typeRecipient('0x');
       const incomplete = destinations();
       await typeRecipient(evmAddress);
@@ -959,6 +965,7 @@ describe('Command Send uses the real SendManager form', () => {
       });
 
       expect({
+        partial,
         incomplete,
         matching,
         networklessContact,
@@ -966,6 +973,7 @@ describe('Command Send uses the real SendManager form', () => {
         resolvedMiden,
         remounted: destinations()
       }).toEqual({
+        partial: { live: 'sepolia', saved: 'sepolia' },
         incomplete: { live: 'sepolia', saved: 'sepolia' },
         matching: { live: 'sepolia', saved: 'sepolia' },
         networklessContact: { live: 'sepolia', saved: 'sepolia' },
@@ -977,6 +985,66 @@ describe('Command Send uses the real SendManager form', () => {
       resolveMidenNameMock.mockReset();
       jest.useRealTimers();
     }
+  });
+
+  it.each([
+    { network: 'solana', displayed: '' },
+    { network: 'miden', displayed: '' },
+    { network: 'sepolia', displayed: 'sepolia' }
+  ])('reconciles $network when malformed EVM text is pasted into Command Send', ({ network, displayed }) => {
+    isMobileMock.mockReturnValue(false);
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    render(bridgeCommand());
+
+    fireEvent.click(screen.getByTestId(`sr-network-${network}`));
+    fireEvent.input(screen.getByTestId('sr-input'), { inputType: 'insertFromPaste', target: { value: '0x' } });
+
+    expect(screen.getByTestId('sr-network').textContent).toBe(displayed);
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('clears a stale Solana selection from the restored Command draft', () => {
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+
+    function RestoredSend() {
+      const { readDraft, writeDraft } = useCommandDrafts();
+      const draft = readDraft('send');
+      if (!draft) {
+        return (
+          <button
+            onClick={() =>
+              writeDraft('send', {
+                amount: '7',
+                recipientAddress: '0xrecipient',
+                tokenId: 'T1',
+                bridgeNetwork: 'solana'
+              })
+            }
+          >
+            Restore Send
+          </button>
+        );
+      }
+      return (
+        <>
+          <SendFlow isLoading={false} />
+          <output data-testid="draft-destination">{draft.bridgeNetwork}</output>
+        </>
+      );
+    }
+
+    render(
+      <CommandShell
+        scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <RestoredSend />
+      </CommandShell>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Send' }));
+
+    expect(screen.getByTestId('draft-destination')).toBeEmptyDOMElement();
   });
 
   it('enables the Command NEAR Intents preview only for a valid recipient on the selected network', () => {
@@ -1794,8 +1862,12 @@ describe('recipient address entry', () => {
       renderFlow();
 
       fireEvent.click(screen.getByTestId('sr-network-base-sepolia'));
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0' } });
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0xrecipient' } });
+      type('0');
+      stopTyping();
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+      expect(screen.getByTestId('sr-network')).toHaveTextContent('base-sepolia');
+
+      type('0xrecipient');
 
       expect(screen.getByTestId('sr-network')).toHaveTextContent('base-sepolia');
     } finally {
@@ -1931,6 +2003,91 @@ describe('recipient address entry', () => {
 
     expect(screen.getByTestId('sr-address')).toHaveTextContent('me-pk');
     expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
+  });
+
+  it('clears an incompatible network after pasting a valid EVM address', async () => {
+    const address = `0x${'1'.repeat(40)}`;
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: address });
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-solana'));
+    expect(screen.getByTestId('sr-address')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^solana$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(address);
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '' } });
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    { network: 'solana', displayed: '' },
+    { network: 'miden', displayed: '' },
+    { network: 'sepolia', displayed: 'sepolia' }
+  ])(
+    'reconciles $network after pasting malformed EVM text from the native clipboard',
+    async ({ network, displayed }) => {
+      clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: '0x' });
+      mockNearIntentsNetworks = [SOLANA_NETWORK];
+      renderFlow();
+
+      fireEvent.click(screen.getByTestId(`sr-network-${network}`));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('sr-paste'));
+      });
+
+      expect(screen.getByTestId('sr-network').textContent).toBe(displayed);
+      expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+    }
+  );
+
+  it('clears a Solana selection when malformed EVM text is pasted into the stepped Send textarea', () => {
+    isMobileMock.mockReturnValue(false);
+    isValidMidenAddressMock.mockReturnValue(false);
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-solana'));
+    fireEvent.input(screen.getByTestId('sr-input'), { inputType: 'insertFromPaste', target: { value: '0x' } });
+
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('clears a stale Solana selection when a valid EVM recipient is restored from a compact draft', () => {
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    setSendDraft({ amount: '7', recipientAddress: '0xrecipient', tokenId: 'T1', bridgeNetwork: 'solana' });
+    renderFlow();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+
+    type('0');
+
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
+  it('clears the previous network after pasting unrecognized text', async () => {
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: 'not an address' });
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^sepolia$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('not an address');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
   });
 
   it('leaves the address untouched when the clipboard is empty or unreadable', async () => {

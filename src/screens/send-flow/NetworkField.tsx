@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkLogo } from 'components/NetworkChip';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -21,6 +22,7 @@ export interface NetworkFieldProps {
   networks?: readonly NetworkOption[];
   /** Omit the chain to offer every configured destination before the address is valid. */
   chain?: AddressChain;
+  includeMiden?: boolean;
   network?: BridgeNetworkId;
   requireSelection?: boolean;
   onSelect: (network: BridgeNetworkId) => void;
@@ -29,6 +31,7 @@ export interface NetworkFieldProps {
 
 export const NetworkField: React.FC<NetworkFieldProps> = ({
   chain,
+  includeMiden = false,
   network,
   requireSelection = false,
   onSelect,
@@ -43,14 +46,19 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
   const rowRef = useRef<HTMLButtonElement>(null);
   const kind = chain === undefined ? undefined : sendNetworkKind(chain);
   const offered: readonly NetworkOption[] = networks ?? BRIDGE_NETWORKS;
-  const options = chain === undefined ? offered : offered.filter(option => (option.kind ?? 'evm') === kind);
+  const options =
+    chain === undefined
+      ? includeMiden
+        ? [{ id: 'miden', name: t('miden') }, ...offered]
+        : offered
+      : offered.filter(option => (option.kind ?? 'evm') === kind);
   const selected = options.find(option => option.id === network);
   const canPick = chain === undefined || kind === 'evm';
   const needsSelection = canPick && requireSelection && selected === undefined;
   const choosable = canPick && (options.length > 1 || (options.length === 1 && needsSelection));
   const single = options.length === 1 && !needsSelection ? options[0] : undefined;
   const destination = selected ?? single;
-  const isMiden = chain === 'miden';
+  const isMiden = chain === 'miden' || destination?.id === 'miden';
 
   return (
     <div data-testid={`${testIdPrefix}-network-options`}>
@@ -59,7 +67,13 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
         <ListRow
           ref={rowRef}
           title={isMiden ? t('miden') : (destination?.name ?? t('selectNetwork'))}
-          avatar={<NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />}
+          avatar={
+            includeMiden && !isMiden && !destination ? (
+              <Icon name={IconName.Globe} size="lg" className="text-muted" aria-hidden="true" />
+            ) : (
+              <NetworkLogo kind={isMiden ? 'miden' : 'ethereum'} network={destination?.id} size="md" />
+            )
+          }
           onClick={choosable ? () => setOpen(true) : undefined}
           chevron={choosable}
           accent="send"
@@ -88,7 +102,9 @@ export const NetworkField: React.FC<NetworkFieldProps> = ({
                   variant="choice"
                   key={option.id}
                   title={option.name}
-                  avatar={<NetworkLogo kind="ethereum" network={option.id} size="md" />}
+                  avatar={
+                    <NetworkLogo kind={option.id === 'miden' ? 'miden' : 'ethereum'} network={option.id} size="md" />
+                  }
                   checked={network === option.id}
                   accent="send"
                   className={dropdown ? 'rounded-xl before:hidden' : undefined}
