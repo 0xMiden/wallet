@@ -88,7 +88,13 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
     if (!store) throw new Error('Build with MIDEN_E2E_TEST=true');
     chrome?.storage?.local?.remove?.('fresh_install');
     // Fixture is frontend state only: the empty backend remains locked/idle.
-    store.setState({ status: 2, isInitialized: true, accounts: [account], currentAccount: account });
+    store.setState({
+      status: 2,
+      isInitialized: true,
+      accounts: [account],
+      currentAccount: account,
+      settings: store.getState().settings ?? { contacts: [] }
+    });
     window.history.replaceState(null, '', `${window.location.pathname}#/history?filter=all&view=list`);
   }, WalletType.OffChain);
   for (const openPage of context.pages()) {
