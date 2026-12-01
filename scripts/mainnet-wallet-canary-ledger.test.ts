@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 import type { MainnetSwapCheckpoint } from '../playwright/e2e/helpers/mainnet-swap-checkpoint';
@@ -152,6 +153,38 @@ describe('durable one-direction wallet canary admissions', () => {
     ledger.close();
     ledger = new MainnetWalletCanaryLedger(handoff);
   }
+
+  it('requires a principal ceiling when initializing the ledger', () => {
+    const withoutCeiling: Partial<CanaryLedgerOptions> = { ...handoff, directory: join(directory, 'uncapped') };
+    delete withoutCeiling.maxPrincipalUsdMicros;
+    expect(() => {
+      const uncapped: MainnetWalletCanaryLedger = Reflect.construct(MainnetWalletCanaryLedger, [
+        { ...withoutCeiling, initialize: true }
+      ]);
+      uncapped.close();
+    }).toThrow('Require a dedicated account and explicit wallet canary budget');
+  });
+
+  it('uses a range lookup for daily budget charges on a reopened ledger', () => {
+    restart();
+    const prepare = jest.spyOn(DatabaseSync.prototype, 'prepare');
+    const connection = new DatabaseSync(join(directory, 'one-way-slots.sqlite'), { readOnly: true });
+    try {
+      expect(ledger.admit(request(now, 123)).kind).toBe('admitted');
+      const query = prepare.mock.calls.find(([sql]) => sql.includes('sum(charged_fee)'))?.[0];
+      if (!query) throw new Error('Admission did not check the daily budget');
+      const parameters = Array.from(query.matchAll(/\?/g), () => now);
+      const plan = connection
+        .prepare('EXPLAIN QUERY PLAN ' + query)
+        .all(...parameters)
+        .map(row => row.detail);
+      expect(plan).toEqual(expect.arrayContaining([expect.stringMatching(/SEARCH canary_slots.*canary_budget_resolved/)]));
+      expect(plan).not.toEqual(expect.arrayContaining([expect.stringMatching(/SCAN canary_slots/)]));
+    } finally {
+      prepare.mockRestore();
+      connection.close();
+    }
+  });
 
   it('admits exactly twelve independent frozen orders during a healthy hour', () => {
     const submissions = [];
@@ -426,6 +459,22 @@ describe('durable one-direction wallet canary admissions', () => {
     expect(ledger.admit(original).kind).toBe('elapsed_slot');
     now += DAY;
     expect(ledger.admit(request(now, 125)).kind).toBe('admitted');
+  });
+
+  it('leaves the next UTC fee budget free when the previous order resolves one millisecond before midnight', () => {
+    ledger.close();
+    rmSync(join(directory, 'one-way-slots.sqlite'));
+    now = START + DAY - SLOT;
+    handoff = { ...handoff, activationSlot: iso(now), dailyFeeBaseUnits: 100n };
+    ledger = new MainnetWalletCanaryLedger({ ...handoff, initialize: true });
+    const original = request(now, 123);
+    expect(ledger.admit(original).kind).toBe('admitted');
+    arm(ledger, original);
+    now = START + DAY - 1;
+    ledger.recordSubmission(original.slotStart);
+    ledger.finishCancellation(original.slotStart, { feeBaseUnits: 60n, lossUsdMicros: 0n }, 'reclaimed');
+    now += 1;
+    expect(ledger.admit(request(now, 124)).kind).toBe('admitted');
   });
 
   it('requires explicit provisioning, a private file and consistent operator caps', () => {

@@ -255,6 +255,30 @@ describe('dedicated wallet canary workflow', () => {
     expect(actionText).not.toContain('roundtrip.json');
   });
 
+  it.each([
+    ['claim_captured_unreleased', true],
+    ['claim_release_started_unproved', true],
+    ['claim_release_ambiguous', true],
+    ['partial_fill_unresolved', true],
+    ['claim_captured_unreleased\nprivate diagnostic text', false]
+  ])('prints only an allowlisted operator failure status (%s)', (message, allowed) => {
+    const browserWait: string = job.steps.find(
+      (step: { name?: string }) => step.name === 'Wait for the browser result'
+    ).run;
+    writeFileSync(join(directory, 'browser.exit'), '1\n');
+    writeFileSync(join(directory, 'operator-status'), message + '\n', { mode: 0o600 });
+    const result = spawnSync('bash', ['-c', browserWait], {
+      env: { ...process.env, MAINNET_CANARY_RUN_DIR: directory },
+      encoding: 'utf8'
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      allowed ? message : 'Wallet canary did not complete. The ledger retains the original disposition.'
+    );
+    expect(result.stdout).not.toContain('private diagnostic text');
+    if (!allowed) expect(result.stdout).not.toContain('claim_captured_unreleased');
+  });
+
   it('uses a valid shell launcher with inherited wallet locking and no retry', () => {
     const path = 'scripts/run-mainnet-wallet-canary.sh';
     const launcher = readFileSync(path, 'utf8');

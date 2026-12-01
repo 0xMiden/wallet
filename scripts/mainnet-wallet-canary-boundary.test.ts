@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { releaseMainnetSendAuthorization } from '../playwright/e2e/helpers/mainnet-send-authorization';
 import { saveMainnetSwapCheckpoint } from '../playwright/e2e/helpers/mainnet-swap-checkpoint';
@@ -20,7 +21,7 @@ import { MainnetWalletCanaryLedger } from '../playwright/e2e/helpers/mainnet-wal
 import { planCanarySwap } from '../playwright/e2e/helpers/mainnet-wallet-canary-plan';
 import { openCanaryWallet, runCanary, type CanaryBrowser } from '../playwright/e2e/helpers/mainnet-wallet-canary';
 import type { GuardianAwareWalletPage } from '../playwright/e2e/fixtures/two-wallets';
-import type { MainnetSwapCheckpoint } from '../playwright/e2e/helpers/mainnet-swap-checkpoint';
+import type { MainnetSwapCheckpoint, SwapOrderEvidence } from '../playwright/e2e/helpers/mainnet-swap-checkpoint';
 import { TEST_SEND_AUTHORIZATION_KEY } from '../src/lib/miden/sdk/test-send-authorization';
 import { TEST_CONSUME_AUTHORIZATION_KEY } from '../src/lib/miden/sdk/test-consume-authorization';
 import {
@@ -143,7 +144,7 @@ it('prices one chosen direction and reserves the whole exposed principal and bot
   expect(() => planCanarySwap({ ...planInput, now: start + 300_001 })).toThrow(/valuation/);
 });
 
-it('reconciles an included unpaid order and submits one distinct order in each slot of a healthy hour', async () => {
+function canaryFixture() {
   const directory = mkdtempSync(join(tmpdir(), 'wallet-canary-restart-'));
   const readReport = () =>
     JSON.parse(readFileSync(join(process.env.MAINNET_CANARY_REPORT_DIR!, WALLET_CANARY_REPORT_FILENAME), 'utf8'));
@@ -154,6 +155,7 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     MAINNET_CANARY_LOCK_HELD: 'true',
     MAINNET_CANARY_SLOT: slotStart,
     MAINNET_CANARY_STATE_DIR: directory,
+    MAINNET_CANARY_RUN_DIR: directory,
     MAINNET_CANARY_CHECKPOINT_PATH: join(directory, 'checkpoint.json'),
     MAINNET_CANARY_REPORT_DIR: join(directory, 'first'),
     E2E_WALLET_B_PROFILE: join(directory, 'profile'),
@@ -177,15 +179,15 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     GITHUB_RUN_ID: planInput.runId,
     GITHUB_RUN_ATTEMPT: '1'
   });
-  new MainnetWalletCanaryLedger({
+  const ledgerOptions = {
     directory,
     account,
-    initialize: true,
     activationSlot: slotStart,
     dailyFeeBaseUnits: 600n,
     dailyLossUsdMicros: 10_000_000n,
     maxPrincipalUsdMicros: 1_200_000n
-  }).close();
+  };
+  new MainnetWalletCanaryLedger({ ...ledgerOptions, initialize: true }).close();
 
   const storage: Record<string, unknown> = {};
   const chrome = {
@@ -254,6 +256,16 @@ it('reconciles an included unpaid order and submits one distinct order in each s
       );
     }
   );
+  const claimFor = (state: MainnetSwapCheckpoint) => ({
+    noteId: noteId('claim', state),
+    sha256: 'e'.repeat(64),
+    canonicalSha256: 'f'.repeat(64),
+    requestCanonicalSha256: '0'.repeat(64),
+    nonce: '22222222-2222-4222-8222-' + state.sourceRunId.padStart(12, '0'),
+    expiresAt: Date.now() + 240_000,
+    amount: state.principal,
+    walletRowId: '33333333-3333-4333-8333-' + state.sourceRunId.padStart(12, '0')
+  });
   const settle = jest.fn(
     async (_: GuardianAwareWalletPage, state: MainnetSwapCheckpoint, leg: string, control: CanaryBrowser) => {
       expect(leg).toBe('forward');
@@ -269,16 +281,7 @@ it('reconciles an included unpaid order and submits one distinct order in each s
       }
       if (reconciling) expect(storage[TEST_SEND_AUTHORIZATION_KEY]).toBeUndefined();
       expect(storage[`${TEST_CONSUME_AUTHORIZATION_KEY}_required`]).toEqual({ status: 'blocked' });
-      const claim = {
-        noteId: noteId('claim', state),
-        sha256: 'e'.repeat(64),
-        canonicalSha256: 'f'.repeat(64),
-        requestCanonicalSha256: '0'.repeat(64),
-        nonce: '22222222-2222-4222-8222-' + state.sourceRunId.padStart(12, '0'),
-        expiresAt: Date.now() + 240_000,
-        amount: state.principal,
-        walletRowId: '33333333-3333-4333-8333-' + state.sourceRunId.padStart(12, '0')
-      };
+      const claim = claimFor(state);
       state.forwardClaimAuthority = claim;
       state.paidFees = '1';
       control.save(state);
@@ -303,6 +306,39 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     submit,
     settle
   };
+  return {
+    directory,
+    readReport,
+    clock,
+    fetch,
+    storage,
+    credential,
+    fixturePassword,
+    unlockWallet,
+    wallet,
+    orders,
+    submit,
+    settle,
+    browser,
+    claimFor,
+    openLedger: () => new MainnetWalletCanaryLedger(ledgerOptions),
+    lockWallet: () => {
+      locked = true;
+    },
+    close: () => {
+      for (const [key, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+}
+
+it('reconciles an included unpaid order and submits one distinct order in each slot of a healthy hour', async () => {
+  const fixture = canaryFixture();
+  const { directory, readReport, clock, fetch, storage, credential, fixturePassword } = fixture;
+  const { unlockWallet, wallet, orders, submit, browser } = fixture;
   try {
     await expect(runCanary(wallet, 'canary', browser)).rejects.toThrow(/included, unpaid/);
     expect(unlockWallet).toHaveBeenCalledTimes(1);
@@ -320,7 +356,7 @@ it('reconciles an included unpaid order and submits one distinct order in each s
 
     clock.mockReturnValue(start + 301_000);
     process.env.MAINNET_CANARY_REPORT_DIR = join(directory, 'recover');
-    locked = true;
+    fixture.lockWallet();
     await runCanary(wallet, 'canary-recover', browser);
     expect(unlockWallet).toHaveBeenCalledTimes(2);
     const recovered = readReport();
@@ -359,7 +395,7 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     expect(orders.size).toBe(13);
     expect(unlockWallet).toHaveBeenCalledTimes(2);
 
-    locked = true;
+    fixture.lockWallet();
     const incorrect = 'synthetic rejected input';
     writeFileSync(credential, incorrect, { mode: 0o600 });
     const nextSlot = healthyHour + 12 * 300_000;
@@ -373,11 +409,158 @@ it('reconciles an included unpaid order and submits one distinct order in each s
     expect(JSON.stringify(blocked)).not.toContain(incorrect);
     expect(submit).toHaveBeenCalledTimes(13);
   } finally {
-    for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    fixture.close();
+  }
+});
+
+function completedOrder(orderId: string, secondsBeforeSlot: number): SwapOrderEvidence {
+  return {
+    id: 'row-' + orderId,
+    orderId,
+    account,
+    offeredFaucet: offer.faucetId,
+    requestedFaucet: request.faucetId,
+    offer: planInput.principal.toString(),
+    minimumReceive: '1100000',
+    initiatedAt: start / 1000 - secondsBeforeSlot
+  };
+}
+
+it.each([2_500, 4_097])('keeps the signed canary checkpoint bounded after %i historical orders', async count => {
+  const fixture = canaryFixture();
+  try {
+    const recent = completedOrder('4000', 1);
+    const old = Array.from({ length: count }, (_, index) =>
+      completedOrder((10_000_000_000_000_000_000n + BigInt(index)).toString(), 31)
+    );
+    const browser = { ...fixture.browser, evidence: async () => ({ orders: [...old, recent] }) };
+    await expect(runCanary(fixture.wallet, 'canary', browser)).rejects.toThrow(/included, unpaid/);
+    const bytes = readFileSync(join(fixture.directory, 'checkpoint.json'));
+    expect(bytes.length).toBeLessThanOrEqual(65_536);
+    const ledger = fixture.openLedger();
+    try {
+      expect(ledger.get(slotStart)?.checkpoint).toMatchObject({
+        knownOrderIds: [recent.orderId],
+        forwardRequestAuthority: { orderId: planInput.runId }
+      });
+    } finally {
+      ledger.close();
     }
-    rmSync(directory, { recursive: true, force: true });
+  } finally {
+    fixture.close();
+  }
+});
+
+it('rejects an oversized authorization snapshot before recording the send intent', async () => {
+  const fixture = canaryFixture();
+  try {
+    const prepared = planCanarySwap(planInput).checkpoint(1_100_000n, []);
+    const count = Math.floor((65_536 - Buffer.byteLength(JSON.stringify(prepared, null, 2)) - 64) / 28);
+    const recent = Array.from({ length: count }, (_, index) =>
+      completedOrder((10_000_000_000_000_000_000n + BigInt(index)).toString(), 1)
+    );
+    const browser = { ...fixture.browser, evidence: async () => ({ orders: recent }) };
+    await expect(runCanary(fixture.wallet, 'canary', browser)).rejects.toThrow(/checkpoint|bytes|size|limit|bound/i);
+    const ledger = fixture.openLedger();
+    try {
+      const checkpoint = ledger.get(slotStart)?.checkpoint;
+      expect(checkpoint?.knownOrderIds).toHaveLength(count);
+      expect(checkpoint?.forwardRequestAuthority).toBeUndefined();
+      expect(ledger.get(slotStart)?.submittedAt).toBeUndefined();
+    } finally {
+      ledger.close();
+    }
+    expect(fixture.orders.size).toBe(0);
+    expect(fixture.storage[TEST_SEND_AUTHORIZATION_KEY]).toBeUndefined();
+  } finally {
+    fixture.close();
+  }
+});
+
+it('refuses an old order ID omitted from the checkpoint before arming the signed request', async () => {
+  const fixture = canaryFixture();
+  try {
+    const old = completedOrder(planInput.runId, 31);
+    const browser = { ...fixture.browser, evidence: async () => ({ orders: [old] }) };
+    await expect(runCanary(fixture.wallet, 'canary', browser)).rejects.toThrow(/order|checkpoint/i);
+    const ledger = fixture.openLedger();
+    try {
+      const checkpoint = ledger.get(slotStart)?.checkpoint;
+      expect(checkpoint?.knownOrderIds).toEqual([]);
+      expect(checkpoint?.forwardRequestAuthority).toBeUndefined();
+    } finally {
+      ledger.close();
+    }
+    expect(fixture.orders.size).toBe(0);
+    expect(fixture.storage[TEST_SEND_AUTHORIZATION_KEY]).toBeUndefined();
+  } finally {
+    fixture.close();
+  }
+});
+
+it.each([
+  ['captured', 'claim_captured_unreleased'],
+  ['legacy', 'claim_release_ambiguous'],
+  ['release-started', 'claim_release_started_unproved'],
+  ['partial', 'partial_fill_unresolved']
+])('reports %s without consuming the original canary reservation', async (stage, expected) => {
+  const fixture = canaryFixture();
+  const operatorStatus = join(fixture.directory, 'operator-status');
+  try {
+    fixture.settle.mockImplementation(async (_, state, _leg, control) => {
+      control.observe({ outcome: 'included' }, { key: 'inclusion', origin: 'sdk_read', status: 'passed' });
+      if (stage === 'partial') {
+        control.markPartialFill();
+      } else if (!state.forwardClaimAuthority) {
+        const claim = fixture.claimFor(state);
+        state.forwardClaimAuthority = claim;
+        control.save(state);
+        fixture.storage[TEST_CONSUME_AUTHORIZATION_KEY] = { ...claim, accountId: account, status: 'waiting' };
+        fixture.storage[`${TEST_CONSUME_AUTHORIZATION_KEY}_required`] = { accountId: account, nonce: claim.nonce };
+        if (stage === 'release-started') {
+          const beforeClaimRelease: unknown = Reflect.get(control, 'beforeClaimRelease');
+          if (typeof beforeClaimRelease === 'function') beforeClaimRelease(state);
+        }
+      }
+      throw new Error('fixture did not prove a completed claim');
+    });
+    await expect(runCanary(fixture.wallet, 'canary', fixture.browser)).rejects.toThrow(
+      'fixture did not prove a completed claim'
+    );
+    if (existsSync(operatorStatus)) unlinkSync(operatorStatus);
+    if (stage === 'legacy') {
+      const connection = new DatabaseSync(join(fixture.directory, 'one-way-slots.sqlite'));
+      try {
+        const columns = connection.prepare('PRAGMA table_info(canary_slots)').all();
+        if (columns.some(column => column.name === 'claim_captured_at')) {
+          connection.exec('UPDATE canary_slots SET claim_captured_at = NULL, claim_release_started_at = NULL');
+        }
+      } finally {
+        connection.close();
+      }
+    }
+    fixture.clock.mockReturnValue(start + 301_000);
+    process.env.GITHUB_RUN_ID = '900002';
+    process.env.MAINNET_CANARY_REPORT_DIR = join(fixture.directory, 'recover');
+    await expect(runCanary(fixture.wallet, 'canary-recover', fixture.browser)).rejects.toThrow();
+    expect(existsSync(operatorStatus) ? readFileSync(operatorStatus, 'utf8') : undefined).toBe(expected + '\n');
+    const ledger = fixture.openLedger();
+    try {
+      expect(ledger.active()).toMatchObject({
+        status: 'submitted',
+        slotStart,
+        feeReserveBaseUnits: 60n,
+        lossReserveUsdMicros: 1_100_060n
+      });
+    } finally {
+      ledger.close();
+    }
+    expect(fixture.submit).toHaveBeenCalledTimes(1);
+    expect(fixture.orders.size).toBe(1);
+    if (stage === 'captured') expect(fixture.settle).toHaveBeenCalledTimes(1);
+    expect(fixture.storage[TEST_CONSUME_AUTHORIZATION_KEY]).toBeUndefined();
+  } finally {
+    fixture.close();
   }
 });
 
