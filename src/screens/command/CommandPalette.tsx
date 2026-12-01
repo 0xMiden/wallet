@@ -113,9 +113,13 @@ export function CommandPalette({
               key={action}
               type="button"
               onClick={() => choose(action)}
-              className="group flex w-full items-center gap-3 rounded-xl p-2.5 text-left text-body text-ink hover:bg-fill aria-selected:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+              className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left text-body text-ink hover:bg-fill aria-selected:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-hairline bg-fill text-accent-tint-ink group-aria-selected:border-accent-tint-ink dark:group-aria-selected:border-hairline">
+              <span
+                className={`grid size-9 shrink-0 place-items-center rounded-xl border bg-fill text-accent-tint-ink ${
+                  index === selected ? 'border-accent-tint-ink dark:border-hairline' : 'border-hairline'
+                }`}
+              >
                 <Icon name={icon} size="sm" aria-hidden="true" />
               </span>
               <span>{t(action === 'bridge' ? 'commandBridge' : action)}</span>

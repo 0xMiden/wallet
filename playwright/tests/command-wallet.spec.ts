@@ -795,6 +795,10 @@ test('compact launcher opens the real Command workspace and preserves a minimize
     await expect(search).toBeFocused();
     await search.press('ArrowDown');
     await expect(activeAction).toBeInViewport({ ratio: 1 });
+    await expect(activeAction.locator('span').first()).toHaveCSS(
+      'border-color',
+      theme === 'light' ? 'rgb(30, 77, 183)' : 'rgba(255, 255, 255, 0.09)'
+    );
     await expect(palette).toHaveCSS('background-color', background);
     await expect(palette).toHaveCSS('color', foreground);
     await captureCommand(command, info, `command-palette-${theme}-1440x1000`);
