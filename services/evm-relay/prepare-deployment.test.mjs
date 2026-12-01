@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -283,4 +284,22 @@ test('refuses a config whose rate limits, Sender binding or migration are missin
   ]) {
     assert.throws(() => renderRelease(config, vars), /RELAY_SENDER/);
   }
+});
+
+test('the pull-request workflow runs for every directory outside the service that the Worker compiles', () => {
+  const repo = join(SERVICE, '..', '..');
+  const workflow = readFileSync(join(repo, '.github', 'workflows', 'evm-relay.yml'), 'utf8');
+  const paths = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(match => match[1]);
+  const covered = file => paths.some(path => path.endsWith('/**') && file.startsWith(path.slice(0, -2)));
+  const sources = readdirSync(join(SERVICE, 'src'), { recursive: true }).filter(file => file.endsWith('.ts'));
+  const outside = new Set();
+  for (const source of sources) {
+    const absolute = join(SERVICE, 'src', source);
+    for (const [, specifier] of readFileSync(absolute, 'utf8').matchAll(/from '(\.[^']+)'/g)) {
+      const target = relative(repo, resolve(dirname(absolute), specifier));
+      if (!target.startsWith(`services${sep}evm-relay${sep}`)) outside.add(target.split(sep).join('/'));
+    }
+  }
+  assert.ok(outside.size > 0);
+  for (const target of outside) assert.ok(covered(`${target}/`), `no paths entry covers ${target}`);
 });
