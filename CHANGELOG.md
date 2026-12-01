@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][mobile] Let Send open Review again after going back to the Amount step (#2487).
 - [FIX][all] Keep the selected Guardian when retrying a recovery after no backup was found.
 - [CHANGE][all] Distinguish which phase of preparing a custom transaction request failed in opt-in crash reports.
 - [FIX][all] Improve Bread assistant help card routing, answer verification, and card copy across recovery, privacy, bridge, swap, and assistant topics (#2455).
