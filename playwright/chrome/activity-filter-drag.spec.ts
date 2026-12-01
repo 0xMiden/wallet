@@ -59,16 +59,21 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`chrome-extension://${id}/${entry}`);
+  // OpenInFullPage closes an uninitialized compact sidepanel while opening onboarding in fullpage.html.
+  // Keep sidepanel.html open here so TabLayout renders the 400px pane where filters overflow.
+  await page.addInitScript(() => {
+    window.close = () => {};
+  });
+  await page.goto(`chrome-extension://${id}/${entry}#/history?filter=all&view=list`);
   expect(await page.evaluate(() => chrome.extension.inIncognitoContext)).toBe(false);
   await page
-    .getByTestId('onboarding-welcome')
-    .waitFor({ timeout: 45_000 })
+    .waitForFunction(() => Boolean(window.__TEST_STORE__), { timeout: 45_000 })
     .catch(async error => {
-      throw new Error(
-        `Activity fixture startup failed: ${await page.locator('body').innerText()} | ${errors.join('; ')}`,
-        { cause: error }
-      );
+      const body = await page
+        .locator('body')
+        .innerText()
+        .catch(() => '<closed>');
+      throw new Error(`Activity fixture startup failed: ${body} | ${errors.join('; ')}`, { cause: error });
     });
   await page.evaluate(walletType => {
     const account: WalletAccount = {
@@ -85,6 +90,12 @@ async function activity(context: BrowserContext, id: string, entry = 'sidepanel.
     store.setState({ status: 2, isInitialized: true, accounts: [account], currentAccount: account });
     window.history.replaceState(null, '', `${window.location.pathname}#/history?filter=all&view=list`);
   }, WalletType.OffChain);
+  for (const openPage of context.pages()) {
+    if (openPage !== page && openPage.url().includes('fullpage.html')) {
+      await openPage.close().catch(() => {});
+    }
+  }
+  await page.bringToFront();
   const row = page.getByRole('radiogroup', { name: 'Activity filters' });
   await expect(row).toBeVisible();
   await expect(row.getByRole('radio')).toHaveText(['All', 'Pending', 'Transfer', 'Swap', 'Earn', 'Others']);
