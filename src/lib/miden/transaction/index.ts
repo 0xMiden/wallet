@@ -927,6 +927,7 @@ const rememberPreflightSync = async (
     stored.preflightSync = step;
     stored.preflightSyncAt = initiatedAt;
     stored.preflightSyncSeq = queuedSeq;
+    return undefined;
   });
 };
 
@@ -2195,7 +2196,7 @@ const generateTransactionWithProvider = async (
     const category = errorMessageParts(error)
       .map(classifyError)
       .find(kind => kind === 'timeout' || kind === 'network' || kind === 'rpc');
-    const step = someInCauseChain(error, isSyncWatchdogEviction)
+    const step: NonNullable<ITransaction['preflightSync']> = someInCauseChain(error, isSyncWatchdogEviction)
       ? 'threw_watchdog'
       : category
         ? `threw_${category}`
