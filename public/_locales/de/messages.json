@@ -395,9 +395,9 @@
     "message": "Nur verbrennen",
     "englishSource": "Burn only"
   },
-  "usdcxVerifiedWithdrawalNotice": {
-    "message": "„Burn confirmed“ bedeutet, dass USDCx auf Miden verbrannt wurde. „Confirmed“ bedeutet, dass die Wallet die USDC-Auszahlung verifiziert hat. Die note, die das USDCx verbrennt, und die Zieladresse sind öffentlich. Eine veröffentlichte note kann nicht zurückgenommen werden.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "„Burn confirmed“ bedeutet, dass USDCx auf Miden verbrannt wurde. „Confirmed“ bedeutet, dass Circle die Auszahlung als bestätigt meldet. Die note, die den USDCx verbrennt, und die Zieladresse sind öffentlich. Eine veröffentlichte note kann nicht zurückgenommen werden.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Dieser Test-faucet verbrennt USDCx auf Miden, ohne dass eine Auszahlung an ein Ziel erfolgt. Die Verbrennungs-note und die Zieladresse sind öffentlich einsehbar. Veröffentlichte Verbrennungs-notes können nicht zurückgefordert werden.",

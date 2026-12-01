@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "Queima enviada",
   "usdcxMidenFees": "Taxas de $symbol$",
   "usdcxBurnOnly": "Apenas queimar",
-  "usdcxVerifiedWithdrawalNotice": "“Burn confirmed” significa que o USDCx foi queimado no Miden. “Confirmed” significa que a carteira verificou o pagamento do USDC. A note que queima o USDCx e o endereço de destino são públicos. Uma note publicada não pode ser recuperada.",
+  "usdcxCircleWithdrawalNotice": "“Queima confirmada” significa que o USDCx foi queimado na Miden. “Confirmada” significa que a Circle reporta a retirada como confirmada. A note que queima o USDCx e o endereço de destino são públicos. Uma note publicada não pode ser recuperada.",
   "usdcxBurnTestNotice": "Este teste faucet queima USDCx na Miden sem um pagamento de destino. A queima note e o endereço de destino são públicos. A queima publicada notes não pode ser recuperada.",
   "usdcxBurnPending": "Aguardando queima",
   "usdcxBurnConsuming": "Processamento de queima",

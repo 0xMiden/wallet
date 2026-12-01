@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "Demande de destruction soumise",
   "usdcxMidenFees": "Frais $symbol$",
   "usdcxBurnOnly": "Brûler uniquement",
-  "usdcxVerifiedWithdrawalNotice": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que le portefeuille a vérifié le versement d’USDC. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
+  "usdcxCircleWithdrawalNotice": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que Circle signale le retrait comme confirmé. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
   "usdcxBurnTestNotice": "Ce faucet de test brûle des USDCx sur Miden sans versement vers une destination. La note de destruction et l’adresse de destination sont publiques. Les notes de destruction publiées ne peuvent pas être récupérées.",
   "usdcxBurnPending": "En attente de destruction",
   "usdcxBurnConsuming": "Traitement de la destruction",

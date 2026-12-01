@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "Einreichung zum Verbrennen",
   "usdcxMidenFees": "$symbol$-Gebühren",
   "usdcxBurnOnly": "Nur verbrennen",
-  "usdcxVerifiedWithdrawalNotice": "„Burn confirmed“ bedeutet, dass USDCx auf Miden verbrannt wurde. „Confirmed“ bedeutet, dass die Wallet die USDC-Auszahlung verifiziert hat. Die note, die das USDCx verbrennt, und die Zieladresse sind öffentlich. Eine veröffentlichte note kann nicht zurückgenommen werden.",
+  "usdcxCircleWithdrawalNotice": "„Burn confirmed“ bedeutet, dass USDCx auf Miden verbrannt wurde. „Confirmed“ bedeutet, dass Circle die Auszahlung als bestätigt meldet. Die note, die den USDCx verbrennt, und die Zieladresse sind öffentlich. Eine veröffentlichte note kann nicht zurückgenommen werden.",
   "usdcxBurnTestNotice": "Dieser Test-faucet verbrennt USDCx auf Miden, ohne dass eine Auszahlung an ein Ziel erfolgt. Die Verbrennungs-note und die Zieladresse sind öffentlich einsehbar. Veröffentlichte Verbrennungs-notes können nicht zurückgefordert werden.",
   "usdcxBurnPending": "Warten auf die Vernichtung",
   "usdcxBurnConsuming": "Bearbeitung von Verbrennungen",

@@ -395,9 +395,9 @@
     "message": "僅限銷毀",
     "englishSource": "Burn only"
   },
-  "usdcxVerifiedWithdrawalNotice": {
-    "message": "「銷毀已確認」表示 USDCx 已在 Miden 上被銷毀。「已確認」表示錢包已驗證 USDC 的支付。用於銷毀 USDCx 的交易note 及其目的地地址均為公開資訊。已發布的交易note 無法被撤回。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "「Burn confirmed」表示 USDCx 已在 Miden 上被銷毀。「Confirmed」表示 Circle 已將該筆提領報告為已確認。用於銷毀 USDCx 的交易note 及其目的地地址均為公開資訊。已發布的交易note 無法被撤回。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "此測試 faucet 將在 Miden 上銷毀 USDCx，且無指定支付目的地。銷毀記錄 note 及目的地地址均為公開資訊。已發布的銷毀記錄 notes 無法被追回。",

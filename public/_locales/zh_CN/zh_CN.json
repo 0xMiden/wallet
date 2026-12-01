@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "已提交销毁请求",
   "usdcxMidenFees": "$symbol$手续费",
   "usdcxBurnOnly": "仅限销毁",
-  "usdcxVerifiedWithdrawalNotice": "“销毁已确认”指 USDCx 已在 Miden 上被销毁。“已确认”指钱包已验证 USDC 支付。用于销毁 USDCx 的交易note及目标地址均为公开信息。已发布的交易note无法撤回。",
+  "usdcxCircleWithdrawalNotice": "“销毁已确认”指 USDCx 已在 Miden 上被销毁。“已确认”指 Circle 报告该提现已确认。用于销毁 USDCx 的交易note及目标地址均为公开信息。已发布的交易note无法撤回。",
   "usdcxBurnTestNotice": "此测试 faucet 在 Miden 上销毁 USDCx，且无支付目的地。销毁记录 note 及目标地址均为公开信息。已发布的销毁记录 notes 无法被追回。",
   "usdcxBurnPending": "待销毁",
   "usdcxBurnConsuming": "销毁处理",

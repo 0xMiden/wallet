@@ -395,9 +395,9 @@
     "message": "소각 전용",
     "englishSource": "Burn only"
   },
-  "usdcxVerifiedWithdrawalNotice": {
-    "message": "'소각 확인(Burn confirmed)'은 Miden에서 USDCx가 소각되었음을 의미합니다. '확인(Confirmed)'은 지갑이 USDC 지급을 검증했음을 의미합니다. USDCx를 소각하는 note와 수신 주소는 공개됩니다. 공개된 note는 되찾을 수 없습니다.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the wallet verified the USDC payout. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "'Burn confirmed'는 Miden에서 USDCx가 소각되었음을 의미합니다. 'Confirmed'는 Circle이 해당 인출을 확인된 것으로 보고했음을 의미합니다. USDCx를 소각하는 note와 수신 주소는 공개됩니다. 공개된 note는 되찾을 수 없습니다.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "이 테스트 faucet는 Miden에서 수취처 없이 USDCx를 소각합니다. 소각 내역 note 및 수취 주소는 공개되어 있습니다. 게시된 소각 내역 notes은 되찾을 수 없습니다.",

@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "Заявка на спалення подана",
   "usdcxMidenFees": "Комісії $symbol$",
   "usdcxBurnOnly": "Тільки спалення",
-  "usdcxVerifiedWithdrawalNotice": "«Burn confirmed» означає, що USDCx було спалено на Miden. «Confirmed» означає, що гаманець підтвердив виплату USDC. Нота (note), яка спалює USDCx, та адреса призначення є публічними. Опубліковану ноту неможливо повернути.",
+  "usdcxCircleWithdrawalNotice": "«Burn confirmed» означає, що USDCx було спалено на Miden. «Confirmed» означає, що Circle повідомляє про виведення коштів як підтверджене. Нота (note), яка спалює USDCx, та адреса призначення є публічними. Опубліковану ноту неможливо повернути.",
   "usdcxBurnTestNotice": "Цей тест faucet спалює USDCx на Miden без виплати на адресу призначення. Процес спалювання note та адреса призначення є публічними. Опубліковані дані про спалювання notes не можна повернути.",
   "usdcxBurnPending": "Очікують спалення",
   "usdcxBurnConsuming": "Обробка спалювання",

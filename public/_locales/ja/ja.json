@@ -86,7 +86,7 @@
   "usdcxBurnSubmitted": "バーンが送信されました",
   "usdcxMidenFees": "$symbol$の手数料",
   "usdcxBurnOnly": "バーン（焼却）のみ",
-  "usdcxVerifiedWithdrawalNotice": "「Burn confirmed」とは、USDCxがMiden上でバーンされたことを意味します。「Confirmed」とは、ウォレットがUSDCの払い出しを確認したことを意味します。USDCxをバーンするnoteと宛先アドレスは公開されています。公開されたnoteは取り戻すことができません。",
+  "usdcxCircleWithdrawalNotice": "「Burn confirmed」とは、USDCxがMiden上でバーンされたことを意味します。「Confirmed」とは、Circleがその引き出しを確定済みとして報告したことを意味します。USDCxをバーンするnoteと宛先アドレスは公開されています。公開されたnoteは取り戻すことができません。",
   "usdcxBurnTestNotice": "このテスト faucet は、Miden上でUSDCxを焼却し、支払先への送金は行いません。焼却 note および宛先アドレスは公開されています。公開された焼却 notes は取り戻すことはできません。",
   "usdcxBurnPending": "バーン待ち",
   "usdcxBurnConsuming": "バーン処理",
