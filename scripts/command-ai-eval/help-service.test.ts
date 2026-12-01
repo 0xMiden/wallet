@@ -11,6 +11,7 @@ import { redactPrompt } from '../../src/lib/command-ai/redactor';
 import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
 import {
   type HelpDataset,
+  answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
   SELECT_SCHEMA,
@@ -907,6 +908,23 @@ describe('card selector', () => {
     });
   });
 
+  it('omits ": card_id" routing redirects from NOT_COVERED_BY_THIS_CARD in answersInput', () => {
+    const redirectOnly = JSON.parse(answersInput('lost my phone', null, card('lost_device')));
+    expect(redirectOnly).toEqual({
+      message: 'lost my phone',
+      previousHelpTopic: null,
+      ANSWER: card('lost_device').answer
+    });
+
+    const mixed = JSON.parse(answersInput('are chats private', null, card('assistant_privacy')));
+    expect(mixed).toEqual({
+      message: 'are chats private',
+      previousHelpTopic: null,
+      ANSWER: card('assistant_privacy').answer,
+      NOT_COVERED_BY_THIS_CARD: 'Not: whether chats train the AI model.'
+    });
+  });
+
   it('says it cannot diagnose when a problem card misses the question', async () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['accept_stuck'] } },
@@ -1229,6 +1247,67 @@ describe('card selector', () => {
   it('evaluates repeated conversational question prefixes without backtracking', () => {
     expect(needsSelection('set_intent', `ok${'\t\thi'.repeat(30)}`)).toBe(false);
     expect(needsSelection('set_intent', 'ok\t\thi, how do i withdraw')).toBe(true);
+  });
+
+  it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
+    expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(
+      true
+    );
+    expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
+    expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
+  });
+
+  it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+  });
+
+  it('includes TOPIC_MISMATCH only when previousHelpTopic differs from the card topic', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_down'] } },
+      { kind: 'card', cards: ['guardian_down'] },
+      { answers: false, quote: '' }
+    );
+    await compile(run.service, { redactedText: 'and if they shut down', helpContext: 'Privacy' });
+    const check = body(run.fetchMock, 2);
+    expect(JSON.parse(check.messages[1].content)).toEqual({
+      message: 'and if they shut down',
+      previousHelpTopic: 'Privacy',
+      TOPIC_MISMATCH: 'previous topic was Privacy; this card is Pending',
+      ANSWER: card('guardian_down').answer
+    });
+
+    const sameTopic = JSON.parse(answersInput('and if they shut down', 'Pending', card('guardian_down')));
+    expect(sameTopic).not.toHaveProperty('TOPIC_MISMATCH');
+  });
+
+  it('keeps send commands with a negated placeholder address out of help selection', () => {
+    expect(needsSelection('set_intent', 'send <AMT_1> ETH to <ADDR_1> not <ADDR_1>')).toBe(false);
+    expect(needsSelection('set_intent', 'my password is not working')).toBe(true);
+  });
+
+  it('routes shorthand "r ..." questions to help selection without affecting commands', () => {
+    expect(needsSelection('set_intent', 'r my msgs to u private')).toBe(true);
+    expect(needsSelection('set_intent', 'send <AMT_1> USDC to <CONTACT_1>')).toBe(false);
+  });
+
+  it.each([
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
+    ['can the guardian move my money without asking me?', 'guardian_funds']
+  ])('does not let actsAloneCards hijack %j away from %s', async (question, expectedId) => {
+    const run = setupPair(
+      { result: { op: 'help', cards: [expectedId] } },
+      { kind: 'card', cards: [expectedId] },
+      { answers: true, quote: validQuote(expectedId) }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: question,
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card(expectedId)) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {
