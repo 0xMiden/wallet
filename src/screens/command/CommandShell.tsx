@@ -114,7 +114,7 @@ export function CommandShell({
             <Dialog.Root open={paletteOpen} onOpenChange={setPaletteOpen}>
               <div
                 data-testid="command-shell"
-                className="dark relative flex h-full min-h-0 w-full flex-col bg-page text-ink"
+                className="relative flex h-full min-h-0 w-full flex-col bg-page text-ink"
               >
                 <CommandHeader scope={scope} />
                 <CommandAiPlanBanner scope={scope} route={route} />

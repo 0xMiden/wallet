@@ -487,7 +487,7 @@ export function CommandAiBar({
       <form
         onSubmit={handleSubmit}
         aria-busy={busy}
-        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-primary/60 focus-within:ring-2 focus-within:ring-accent-primary/20 command-ai-wave${busy ? ' command-ai-wave-busy' : ''}`}
+        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-tint-ink focus-within:ring-2 focus-within:ring-accent-tint-ink dark:focus-within:border-accent-primary/60 dark:focus-within:ring-accent-primary/20 command-ai-wave${busy ? ' command-ai-wave-busy' : ''}`}
       >
         {expanded && turns.length > 0 && (
           <div
@@ -552,7 +552,7 @@ export function CommandAiBar({
             aria-label={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             title={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             onClick={() => setExpanded(prev => !prev)}
-            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-primary"
+            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <Icon
               name={expanded ? IconName.ChevronUp : IconName.ChevronDown}
@@ -567,7 +567,7 @@ export function CommandAiBar({
             data-testid="command-ai-submit"
             disabled={busy || input.trim().length === 0}
             aria-busy={busy}
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent-primary px-4 text-body font-medium text-page transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent-tint-ink px-4 text-body font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary dark:in-[[data-network=testnet]]:bg-accent-tint-ink disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <span>{t('commandAiSendButton')}</span>
             <Icon name={IconName.ArrowRight} size="sm" aria-hidden="true" />
@@ -580,7 +580,7 @@ export function CommandAiBar({
             disabled={busy}
             aria-expanded={helpAnswer !== null}
             aria-controls="command-ai-help"
-            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-primary"
+            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             {t('commandAiHelpBrowse')}
           </button>
@@ -704,7 +704,7 @@ export function CommandAiBar({
                     <span
                       className={`grid size-7 shrink-0 place-items-center rounded-full text-caption font-bold ${
                         isActive
-                          ? 'bg-accent-primary text-page'
+                          ? 'bg-accent-tint-ink text-page dark:bg-accent-primary'
                           : isDone
                             ? 'bg-accent-receive-ink text-page'
                             : 'border border-hairline bg-fill text-muted'
@@ -738,7 +738,7 @@ export function CommandAiBar({
                   data-testid={`command-ai-plan-step-${step.index}`}
                   className={`rounded-2xl border ${
                     isActive
-                      ? 'border-accent-primary/60 bg-accent-tint/55'
+                      ? 'border-accent-tint-ink bg-accent-tint/55 dark:border-accent-primary/60'
                       : isDone
                         ? 'border-accent-receive-ink/30 bg-page/65'
                         : 'border-hairline bg-page/55'
@@ -754,7 +754,7 @@ export function CommandAiBar({
                         hapticLight();
                         planCtx.reopenActiveStep();
                       }}
-                      className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary`}
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary`}
                     >
                       {content}
                     </button>
@@ -776,7 +776,7 @@ export function CommandAiBar({
                   data-testid={`command-ai-chip-${chip.id}`}
                   disabled={busy}
                   onClick={() => planCtx.selectPlanChip(chip, getWalletContext())}
-                  className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
+                  className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
                 />
               ))}
             </div>
@@ -789,7 +789,7 @@ export function CommandAiBar({
                 data-testid="command-ai-plan-stop"
                 onClick={planCtx.stopPlan}
                 disabled={busy}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/75 px-3.5 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/75 px-3.5 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 {t('commandAiPlanStop')}
               </button>
@@ -799,7 +799,7 @@ export function CommandAiBar({
                   data-testid="command-ai-plan-continue"
                   onClick={() => planCtx.advanceToNextStep(getWalletContext())}
                   disabled={busy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent-primary px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent-tint-ink px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
                 >
                   <span>
                     {t(
@@ -837,7 +837,7 @@ export function CommandAiBar({
                 data-testid={`command-ai-chip-${chip.id}`}
                 disabled={busy}
                 onClick={() => handleChipClick(chip)}
-                className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               />
             ))}
           </div>
@@ -916,7 +916,7 @@ export function CommandAiBar({
                 type="button"
                 data-testid="command-ai-fallback-open"
                 onClick={() => navigate(COMMAND_DESTINATIONS[errorState.fallbackAction!])}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-hairline bg-page/85 px-3.5 text-body-sm font-medium text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-hairline bg-page/85 px-3.5 text-body-sm font-medium text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 <span>{t('commandAiOpenNativeForm')}</span>
                 <Icon name={IconName.ArrowRight} size="xs" aria-hidden="true" />
