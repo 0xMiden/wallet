@@ -36,16 +36,27 @@ async function captureCommand(page: Page, info: TestInfo, name: string): Promise
   await info.attach(name, { path: screenshot, contentType: 'image/png' });
 }
 
-async function captureCompactSend(page: Page, info: TestInfo, name: string): Promise<void> {
+async function captureCompactSend(page: Page, info: TestInfo, name: string, selectedBackground: string): Promise<void> {
   const actions = page.locator('[data-home-actions="true"]');
   await actions.getByRole('tab', { name: 'Send', exact: true }).click();
-  await expect(page.locator('[data-home-page="send"]:not([inert])')).toBeInViewport({ ratio: 0.95 });
+  const send = page.locator('[data-home-page="send"]:not([inert])');
+  await expect(send).toBeInViewport({ ratio: 0.95 });
+  const network = send.getByTestId('send-network-picker');
+  await expect(network).toHaveText('Miden');
   await expect(page.locator('[data-home-page="overview"]')).toHaveAttribute('inert', '');
   const launcherOutsideHome = page
     .getByRole('button', { name: 'Open fullscreen' })
     .and(page.locator('button:not([data-home-page="overview"][inert] button)'));
   await expect(launcherOutsideHome).toHaveCount(0);
   await captureCommand(page, info, name);
+  await network.click();
+  const picker = page.getByRole('dialog', { name: 'Select network' });
+  const selected = picker.getByTestId('send-network-miden');
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect(selected).toHaveCSS('background-color', selectedBackground);
+  await captureCommand(page, info, `${name}-miden-picker`);
+  await picker.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(picker).toBeHidden();
   await actions.getByRole('tab', { name: 'Home', exact: true }).click();
 }
 
@@ -527,6 +538,8 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   const popup = await openPopup(extensionContext, extensionId);
   await expect(popup.getByRole('button', { name: 'Open fullscreen' })).toHaveCount(0);
   const popupUrl = `chrome-extension://${extensionId}/popup.html`;
+  await popup.evaluate(() => localStorage.setItem('theme_setting', 'light'));
+  await popup.reload({ waitUntil: 'domcontentloaded' });
   await popup.goto(`${popupUrl}#/settings/advanced-settings`);
   const fullscreenSetting = popup.getByRole('button', { name: 'Show fullscreen button' });
   await expect(fullscreenSetting).toHaveAttribute('aria-pressed', 'false');
@@ -550,7 +563,8 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await expect(popup.getByRole('button', { name: 'Open fullscreen' })).toHaveCount(1);
   await expect(popup.getByTestId('command-shell')).toHaveCount(0);
   await captureCommand(popup, info, 'command-compact-launcher-360x600');
-  await captureCompactSend(popup, info, 'command-popup-send-360x600');
+  await expect(popup.locator('html')).not.toHaveClass(/\bdark\b/);
+  await captureCompactSend(popup, info, 'command-popup-send-360x600', 'rgb(236, 239, 242)');
   await launcher.hover();
   await expect(launcher).toHaveCSS('translate', /-2px/);
   await captureCommand(popup, info, 'command-compact-launcher-hover-360x600');
@@ -782,7 +796,7 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await sidebar.mouse.move(0, 0);
   await expect(sidebar.locator('html')).toHaveClass(/dark/);
   await captureCommand(sidebar, info, 'command-sidebar-dark-reduced-motion-360x800');
-  await captureCompactSend(sidebar, info, 'command-sidebar-send-dark-360x800');
+  await captureCompactSend(sidebar, info, 'command-sidebar-send-dark-360x800', 'rgb(39, 43, 45)');
   await sidebar.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await sidebar.evaluate(() => localStorage.setItem('theme_setting', 'light'));
   await sidebar.reload({ waitUntil: 'domcontentloaded' });
@@ -863,6 +877,27 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
     await expect(dropdown).toBeInViewport({ ratio: 1 });
     await expect(sheet).toHaveCount(0);
   };
+
+  await command.setViewportSize({ width: 390, height: 844 });
+  await command.goto(`chrome-extension://${extensionId}/fullpage.html#/send`);
+  for (const theme of ['light', 'dark'] as const) {
+    await command.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+    await command.evaluate(value => localStorage.setItem('theme_setting', value), theme);
+    await command.reload({ waitUntil: 'domcontentloaded' });
+    await expect(command.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
+    const network = command.getByTestId('command-send-composer').getByTestId('send-network-picker');
+    await expect(network).toHaveText('Miden');
+    await captureCommand(command, info, `command-send-miden-default-${theme}-preference`);
+    await network.click();
+    await expectDropdown(network);
+    const selected = dropdown.getByTestId('send-network-miden');
+    await expect(selected).toHaveAttribute('aria-pressed', 'true');
+    await expect(selected).toHaveCSS('background-color', 'rgb(39, 43, 45)');
+    await captureCommand(command, info, `command-send-miden-picker-${theme}-preference`);
+    await command.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+  }
+
   for (const viewport of [
     { width: 1440, height: 1000 },
     { width: 390, height: 844 }
@@ -884,7 +919,7 @@ test('Command pickers open as dropdowns under their controls, never as bottom sh
 
     await composer.getByTestId('send-recipient-input').fill(`0x${'1'.repeat(40)}`);
     const network = composer.getByTestId('send-network-picker');
-    await expect(network).toBeVisible();
+    await expect(network).toHaveText('Select network');
     await captureCommand(command, info, `command-dropdown-network-closed-${size}`);
     await network.click();
     await expectDropdown(network);
