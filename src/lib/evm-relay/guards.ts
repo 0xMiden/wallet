@@ -6,11 +6,18 @@
  */
 import type { Address, Hex } from 'viem';
 
-import type { RelayChainConfig } from 'lib/remote-config/schema';
+import type { RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
 import { lowerAddress } from './parse';
-import type { RelayAccount, RelayFeeEstimate, RelayFeeQuoteProof, RelayJob, RelayQuote } from './types';
+import type {
+  RelayAccount,
+  RelayFeeEstimate,
+  RelayFeeQuoteProof,
+  RelayJob,
+  RelayQuote,
+  RelayService
+} from './types';
 
 function sameHex(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
@@ -63,6 +70,16 @@ export function assertRelayAccountMatches(account: RelayAccount, chain: RelayCha
   }
 }
 
+/**
+ * Throws `RelayMismatchError` unless the service names the configured executor: the same rule that
+ * `assertRelayAccountMatches` applies to an account. The executor of the config is the same on every chain.
+ */
+export function assertRelayServiceMatches(service: RelayService, relay: Pick<RelayConfig, 'executor'>): void {
+  if (!sameHex(service.executor, relay.executor)) {
+    throw new RelayMismatchError('relay: the executor is not the configured executor');
+  }
+}
+
 /** A token in lower case. Throws a `TypeError` for a value that is not an address: it is a defect of the caller. */
 export function relayFeeToken(token: Address): Address {
   const lower = lowerAddress(token);
@@ -101,6 +118,29 @@ export function relayFeeMicroUsd(amount: bigint, tokenValue: RelayFeeTokenValue)
   if (priceMicroUsd <= 0n) throw new TypeError('relay: the price of the fee token is not valid');
   const unit = 10n ** BigInt(decimals);
   return (amount * priceMicroUsd + unit - 1n) / unit;
+}
+
+/**
+ * The highest fee of ONE batch that the wallet accepts on the chain, in base units of the fee token: the fee limit
+ * of the chain (`maxFeeMicroUsd`) at the wallet's price of the token, rounded down. So `relayFeeMicroUsd` of the
+ * result is never above the limit. The result is 0 when the limit buys less than one base unit. Decimals out of
+ * range, a price that is not above 0 or a limit that is not a safe integer of 0 or more is a `TypeError`: it is a
+ * defect of the caller.
+ */
+export function relayMaxFeeUnits(
+  chain: Pick<RelayChainConfig, 'maxFeeMicroUsd'>,
+  tokenValue: RelayFeeTokenValue
+): bigint {
+  const { decimals, priceMicroUsd } = tokenValue;
+  const { maxFeeMicroUsd } = chain;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > MAX_FEE_TOKEN_DECIMALS) {
+    throw new TypeError('relay: the decimals of the fee token are not valid');
+  }
+  if (priceMicroUsd <= 0n) throw new TypeError('relay: the price of the fee token is not valid');
+  if (!Number.isSafeInteger(maxFeeMicroUsd) || maxFeeMicroUsd < 0) {
+    throw new TypeError('relay: the fee limit of the chain is not valid');
+  }
+  return (BigInt(maxFeeMicroUsd) * 10n ** BigInt(decimals)) / priceMicroUsd;
 }
 
 /**
