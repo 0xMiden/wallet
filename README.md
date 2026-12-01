@@ -226,7 +226,8 @@ yarn format
 
 No E2E suite runs on a push to `main` or `next`. Pull requests keep their own E2E checks; the suites that used to run after every merge run on a schedule instead:
 
-- **Release E2E** (`release-e2e.yml`), the release E2E jobs: dispatches the seventeen suites (`bread-connect-sdks`, `e2e-android`, `e2e-blockchain`, `e2e-bridge`, `e2e-bridge-in`, `e2e-dapp`, `e2e-dapp-browser`, `e2e-multi-device` with its 10-minute hold tests, `e2e-resilience`, `e2e-telemetry`, `e2e-usdcx`, `e2e-usdcx-live`, `pr-compile-surfaces`, `pr-e2e-bridge-guardian`, `pr-e2e-earn`, `pr-e2e-guardian-lifecycle`, `pr-e2e-swap`) and `e2e-upgrade`, which updates a mainnet wallet from the previous full release and checks that every account and balance survives, against `main` every night at 02:13 UTC, against a full release's tag when it is published, and against any branch or tag by hand. A release candidate does not start it automatically: test one by hand, with a dispatch on its tag or Next E2E (devnet). Its nightly leaves `e2e-usdcx-live` and `e2e-resilience` to their own crons (03:17 and 05:00 UTC).
+- **Release E2E** (`release-e2e.yml`), the release E2E jobs: dispatches the eighteen suites (`bread-connect-sdks`, `e2e-android`, `e2e-blockchain`, `e2e-bridge`, `e2e-bridge-in`, `e2e-dapp`, `e2e-dapp-browser`, `e2e-multi-device` with its 10-minute hold tests, `e2e-resilience`, `e2e-telemetry`, `e2e-usdcx`, `e2e-usdcx-live`, `pr-compile-surfaces`, `pr-e2e-bridge-guardian`, `pr-e2e-earn`, `pr-e2e-force-update`, `pr-e2e-guardian-lifecycle`, `pr-e2e-swap`) and `e2e-upgrade`, which updates a mainnet wallet from the previous full release and checks that every account and balance survives, against `main` every night at 02:13 UTC, against a full release's tag when it is published, and against any branch or tag by hand. A release candidate does not start it automatically: test one by hand, with a dispatch on its tag or Next E2E (devnet). Its nightly leaves `e2e-usdcx-live` and `e2e-resilience` to their own crons (03:17 and 05:00 UTC).
+- **nightly-e2e** (`nightly-e2e.yml`): runs `main`'s full unit suite, coverage (95% gate), mock-e2e and Local E2E every night at 02:00 UTC, and by hand. Release E2E dispatches it on its ref (except on its own nightly) and fails unless it passes; the coverage badges read its runs on `main`.
 - **Next E2E (devnet)** (`next-e2e-devnet.yml`): dispatches `next`'s own `e2e-blockchain.yml` on devnet every night at 01:31 UTC.
 - **E2E Mainnet Nightly** (`e2e-mainnet-nightly.yml`): the mainnet round trips on two reused accounts, every night at 05:30 UTC.
 
@@ -236,6 +237,7 @@ Each suite runs as its own run on its own workflow page, and that run records th
 gh workflow run release-e2e.yml --ref main -f ref=main               # every release suite, against main
 gh workflow run release-e2e.yml --ref main -f ref=v1.17.6            # the same, against a tag
 gh workflow run next-e2e-devnet.yml --ref main                       # next's suite on devnet
+gh workflow run nightly-e2e.yml --ref main                           # unit suite, coverage, mock-e2e, Local E2E
 gh workflow run e2e-blockchain.yml --ref main -f network=testnet     # one suite on its own
 ```
 

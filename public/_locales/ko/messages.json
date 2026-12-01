@@ -8124,6 +8124,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "수정 필요",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "이 지갑 버전($currentVersion$)은 더 이상 지원되지 않습니다. 지갑을 계속 사용하려면 $requiredVersion$ 이상으로 업데이트하십시오.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "이 지갑 버전($currentVersion$)은 더 이상 지원되지 않습니다. 지갑을 계속 사용하려면 $requiredVersion$ 이상 버전을 설치하십시오.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Google Play 열기",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "지출 한도",
     "englishSource": "Spending limits"

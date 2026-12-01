@@ -8126,6 +8126,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Потрібне оновлення",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Ця версія гаманця ($currentVersion$) більше не підтримується. Оновіть гаманець до версії $requiredVersion$ або новішої, щоб продовжувати ним користуватися.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Ця версія гаманця ($currentVersion$) більше не підтримується. Встановіть версію $requiredVersion$ або новішу, щоб продовжувати користуватися гаманцем.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Відкрити Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Ліміти витрат",
     "englishSource": "Spending limits"

@@ -99,6 +99,13 @@ const capturedMessage = (index: number): string => {
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
 
+const AUTH_PREPARATION_FAILURE_PHASE_VALUES = [
+  'hold_check',
+  'request_deserialize',
+  'auth_observation',
+  'request_rebuild'
+];
+
 const THROWN_CLASS_VALUES = [
   'wasm_runtime_error',
   'type_error',
@@ -222,6 +229,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     FAILURE_PLATFORMS,
     FAILURE_POINTS,
     AUTH_PREPARATIONS,
+    AUTH_PREPARATION_FAILURE_PHASE_VALUES,
     AUTH_LAYOUTS,
     COMMITMENT_MATCHES,
     ACCOUNT_AUTH_CODES,
@@ -2258,6 +2266,11 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ['submit crossing', () => SUBMIT_CROSSINGS, () => policyText("The attempt's submit crossing")],
   ['submit record', () => [...SUBMIT_RECORDS, 'unavailable'], () => policyText('The startup check')],
   ['outcome', () => FAILURE_OUTCOMES, () => policyParagraph('Handled transaction failures are also reported')],
+  [
+    'authentication preparation failure phase',
+    () => AUTH_PREPARATION_FAILURE_PHASE_VALUES,
+    () => policyText('The authentication preparation failure phase')
+  ],
   ...Object.entries(IDENTITY_TEXT).map(
     ([identity, text]): PolicyRow => [`reported identity ${identity}`, () => [identity], text]
   )
@@ -2405,7 +2418,7 @@ it.each([
 });
 
 it('the privacy policy states the Guardian HTTP status range and its fallback', () => {
-  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(crashReportPolicy())?.[0] ?? '';
+  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(policyText('A guardian refusal'))?.[0] ?? '';
   expect(sentence).toMatch(/\b100\b[^.]*\b599\b/);
   expect(sentence).toContain('`other`');
 });
