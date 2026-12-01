@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.4 (TBD)
+
+- [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+
 ## 1.18.3 (TBD)
 
 - [CHANGE][all] A deposit through the relay in `deduct` mode no longer leaves a part of the relay fee reserve at the deposit address, on Agglayer and Epoch: when the funds arrive, the wallet gets the exact relay fee (a signed quote) and bridges the typed amount less that fee, so the user receives more than the review showed and never less. An Epoch deposit now sends its approval and its deposit as one relayed transaction with one fee, not two: the relay provider answers EIP-5792, and it refuses the single sends that the Epoch SDK makes after a failed batch. The wallet goes on with an Epoch deposit only when the allocator names the Compact address that the wallet knows, and it checks the Epoch terms against a reviewed amount that grows with the larger deposit.
