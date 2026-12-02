@@ -316,7 +316,7 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     renderLayout();
     expect(screen.getByTestId('action-bar')).toBeInTheDocument();
     // Nothing pads the row down from the top of the pane: the bar's own 4px is the whole gap.
-    expect(screen.getByTestId('action-bar').parentElement!.className).toBe('shrink-0 relative z-10');
+    expect(screen.getByTestId('action-bar').parentElement!.className).toBe('shrink-0 relative z-10 pb-2');
     expect(screen.getByTestId('home-panes')).toBeInTheDocument();
     expect(screen.queryByTestId('child-content')).toBeNull();
   });
@@ -334,12 +334,12 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     mockLocation.pathname = '/';
     mockPlatform.isMobile = true;
     const { unmount } = renderLayout();
-    expect(screen.getByTestId('action-bar')).toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').parentElement).toHaveClass('bg-action-bar');
     unmount();
 
     mockPlatform.isMobile = false;
     renderLayout();
-    expect(screen.getByTestId('action-bar')).not.toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').parentElement).not.toHaveClass('bg-action-bar');
   });
 
   it('hides the action bar and renders children for non-home routes', () => {
