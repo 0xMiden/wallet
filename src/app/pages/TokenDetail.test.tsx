@@ -10,6 +10,7 @@ import {
   TEST_BRIDGE_CONFIG_SNAPSHOT,
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
+import { deferred } from 'lib/epoch/testing/earn-locks';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest, normalizedFaucetId } from 'lib/miden/swap/tokens';
@@ -1372,15 +1373,39 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-price-change')).toBeInTheDocument();
     });
 
-    it('does not show a previous range under the newly selected timeframe', () => {
-      const { rerender } = renderPage();
-      expect(screen.getByTestId('line-chart')).toBeInTheDocument();
+    it('does not show a previous range under the newly selected timeframe', async () => {
+      const hour = deferred<{ series: KlineSeries; provider: 'binance' }>();
+      const now = Date.now();
+      const candles = (start: number, end: number) => ({
+        provider: 'binance' as const,
+        series: {
+          stepMs: 60_000,
+          points: [
+            { time: now - 60_000, value: start },
+            { time: now, value: end }
+          ]
+        }
+      });
+      configure();
+      mockReadStorage.mockResolvedValue(null);
+      mockUseRetryableSWR.mockImplementation(jest.requireActual<typeof import('lib/swr')>('lib/swr').useRetryableSWR);
+      mockFetchSourcedKlineSeries.mockImplementation((_symbol, timeframe) =>
+        timeframe === '1D' ? Promise.resolve(candles(10, 20)) : hour.promise
+      );
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <TokenDetail tokenId={TOKEN_ID} />
+        </SWRConfig>
+      );
+      await waitFor(() => expect(screen.getByTestId('yaxis')).toHaveAttribute('data-domain', '[9.5,20.5]'));
 
-      configure({ klineLoading: true });
-      rerender(<TokenDetail tokenId={TOKEN_ID} />);
       fireEvent.click(screen.getByTestId('token-detail-timeframe-1H'));
+      await waitFor(() => expect(mockFetchSourcedKlineSeries).toHaveBeenCalledWith('ETH', '1H', 'binance'));
       expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument();
       expect(screen.getByTestId('token-detail-price').querySelector('[data-slot="skeleton"]')).not.toBeNull();
+
+      await act(async () => hour.resolve(candles(30, 40)));
+      await waitFor(() => expect(screen.getByTestId('yaxis')).toHaveAttribute('data-domain', '[29.5,40.5]'));
     });
 
     it.each([
