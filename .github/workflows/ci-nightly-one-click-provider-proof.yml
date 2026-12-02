@@ -1,0 +1,19 @@
+name: Mainnet nightly provider regression proof
+on:
+  push:
+    branches: [ci/nightly-one-click-provider-red, ci/nightly-one-click-provider-green]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: warp-ubuntu-2404-x64-16x
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Check nightly provider, signed quote selection and loopback server
+        run: |
+          yarn jest --runTestsByPath scripts/mainnet-loop-config.test.ts scripts/mainnet-loop-config-server.test.ts scripts/mainnet-loop-config-source.test.ts scripts/mainnet-near-plan.test.ts --maxWorkers=2 --watch=false
