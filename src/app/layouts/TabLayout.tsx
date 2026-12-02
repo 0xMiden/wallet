@@ -28,6 +28,7 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
+import { HeaderRule } from 'components/ui/HeaderRule';
 import { usePreset } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
@@ -357,14 +358,14 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // The Home pane holds the stacked Home pages for every home-group route.
   panesRef.current[activeTab] = showActionBar ? (
     <>
-      <div ref={actionDiscovery.ref} className="shrink-0 relative z-10" data-home-actions="true">
-        <SegmentedActionBar
-          items={actionItems}
-          activeId={activeAction}
-          onChange={handleActionChange}
-          // Mobile only: the band continues up through the status bar (see data-home-band above).
-          className={isMobile() ? 'bg-action-bar' : undefined}
-        />
+      <div
+        ref={actionDiscovery.ref}
+        // The mobile band continues up through the status bar (see data-home-band above).
+        className={classNames('shrink-0 relative z-10 pb-2', isMobile() && 'bg-action-bar')}
+        data-home-actions="true"
+      >
+        <SegmentedActionBar items={actionItems} activeId={activeAction} onChange={handleActionChange} />
+        <HeaderRule className="mx-4" />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
         <HomePanes />
