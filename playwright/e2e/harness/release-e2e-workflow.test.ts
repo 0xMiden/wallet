@@ -4,7 +4,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { NIGHTLY_SUITE, RELEASE_SUITES, selectSuitesForEvent } from '../../../scripts/ci/release-e2e-gate.mjs';
+import {
+  NIGHTLY_SUITE,
+  RELEASE_SUITES,
+  runReleaseE2eGate,
+  selectSuitesForEvent
+} from '../../../scripts/ci/release-e2e-gate.mjs';
 
 // The release E2E jobs run nightly and on demand instead of on every push (#1714). These pin the dispatch lists to
 // the suites, and keep a push trigger from coming back on any E2E workflow.
@@ -62,6 +67,11 @@ const EXPECTED_RELEASE_SUITES = [
 ];
 
 describe('Release E2E', () => {
+  it('serializes Release E2E parents in one fixed group', () => {
+    expect(RELEASE).toMatch(/^concurrency: release-e2e$/m);
+    expect(RELEASE).not.toMatch(/^ +concurrency:|^ +(?:queue|cancel-in-progress):/m);
+  });
+
   it('runs nightly, by dispatch on a ref that defaults to main, and when a release is published', () => {
     const on = onBlock(RELEASE).join('\n');
     expect(on).toMatch(/^ {2}schedule:\n {4}- cron: '13 2 \* \* \*'$/m);
@@ -158,6 +168,100 @@ describe('Next E2E (devnet)', () => {
 });
 
 describe('Release E2E gate on nightly-e2e and all active suites', () => {
+  const headSha = '1234567890abcdef1234567890abcdef12345678';
+  const repo = '0xMiden/wallet';
+  const runView = ['run', 'view', '1001', '--repo', repo, '--json', 'status,conclusion,headSha'];
+  const unavailable = new Error('::error:: ${{ secrets.GH_TOKEN }} ghp_dummycredential **bold** HTTP 999 HTTP 503');
+
+  async function pollReleaseChild(
+    views: Array<Error | { status: string; conclusion: string | null; headSha: string }>
+  ) {
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    let clock = 0;
+    let viewIndex = 0;
+    const result = await runReleaseE2eGate({
+      repo,
+      ref: 'main',
+      event: 'schedule',
+      request: '',
+      suites: [{ file: 'e2e-blockchain.yml', args: ['-f', 'network=testnet'] }],
+      gh: async (args: string[]) => {
+        calls.push(args);
+        if (args[1] === `repos/${repo}/commits/main`) return { stdout: headSha };
+        if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('not a tag');
+        if (args[1] === `repos/${repo}/actions/workflows/e2e-blockchain.yml/dispatches`) {
+          return { stdout: JSON.stringify({ workflow_run_id: 1001 }) };
+        }
+        if (args[0] === 'run' && args[1] === 'view') {
+          const response = views[Math.min(viewIndex++, views.length - 1)];
+          if (response instanceof Error) throw response;
+          return { stdout: JSON.stringify(response) };
+        }
+        throw new Error('unexpected gate command');
+      },
+      now: () => clock,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      log: () => {},
+      warn: (warning: string) => warnings.push(warning),
+      dispatchDelayMs: 0,
+      pollIntervalMs: 100,
+      waitTimeoutMs: 250
+    });
+    const runCalls = calls.filter(([command]) => command === 'run');
+    const diagnostics = [result.summary, ...warnings, JSON.stringify(result.failures)].join('\n');
+    return { result, runCalls, warnings, diagnostics };
+  }
+
+  it('records a fixed run lookup category and validated HTTP code without CLI text', async () => {
+    const { result, runCalls, warnings, diagnostics } = await pollReleaseChild([unavailable]);
+    expect(result.failures[0].detail).toBe('run lookup failed (HTTP 503)');
+    expect(result.failures[0].status).toBe('timed out (unknown); run lookup failed (HTTP 503)');
+    expect(result.summary).toContain('**timed out (unknown); run lookup failed (HTTP 503)**');
+    expect(warnings).toContainEqual(
+      expect.stringContaining('e2e-blockchain.yml timed out (unknown); run lookup failed (HTTP 503)')
+    );
+    expect(runCalls).toEqual([runView, runView, runView]);
+    expect(diagnostics).not.toMatch(/ghp_|\$\{\{|\*\*bold\*\*|::error::|999/);
+
+    const noCode = await pollReleaseChild([new Error('ghp_dummycredential HTTP 099 HTTP 600 HTTP 5031')]);
+    expect(noCode.result.failures[0].detail).toBe('run lookup failed');
+    expect(noCode.diagnostics).not.toMatch(/ghp_|099|600|5031/);
+
+    const stderr = await pollReleaseChild([
+      Object.assign(new Error('command failed'), { stderr: 'gh: Not Found (HTTP 404) ghp_dummycredential' })
+    ]);
+    expect(stderr.result.failures[0].detail).toBe('run lookup failed (HTTP 404)');
+    expect(stderr.diagnostics).not.toMatch(/ghp_|Not Found|command failed/);
+
+    const stdout = await pollReleaseChild([
+      Object.assign(new Error('command failed'), { stderr: 'ghp_dummycredential', stdout: Buffer.from('HTTP 500') })
+    ]);
+    expect(stdout.result.failures[0].detail).toBe('run lookup failed (HTTP 500)');
+    expect(stdout.diagnostics).not.toMatch(/ghp_|command failed/);
+  });
+
+  it('clears a lookup error on a valid poll', async () => {
+    const pending = await pollReleaseChild([
+      unavailable,
+      { status: 'in_progress', conclusion: null, headSha },
+      new Error('::error:: ghp_dummycredential HTTP 404')
+    ]);
+    expect(pending.result.failures[0].detail).toBe('run lookup failed (HTTP 404)');
+    expect(pending.result.summary).toContain('**timed out (in_progress); run lookup failed (HTTP 404)**');
+    expect(pending.runCalls).toEqual([runView, runView, runView]);
+    expect(pending.diagnostics).not.toMatch(/503|ghp_|::error::/);
+
+    const completed = await pollReleaseChild([unavailable, { status: 'completed', conclusion: 'success', headSha }]);
+    expect(completed.result.passed).toBe(true);
+    expect(completed.result.entries[0]).toHaveProperty('lookupError', null);
+    expect(completed.warnings).toEqual([]);
+    expect(completed.runCalls).toEqual([runView, runView]);
+    expect(completed.diagnostics).not.toMatch(/run lookup failed|503|ghp_|::error::/);
+  });
+
   it('dispatches nightly-e2e on the ref for a dispatch or a full release, leaving the nightly to its own cron', () => {
     expect(RELEASE_SUITES.map(suite => suite.file)).not.toContain('nightly-e2e.yml');
     const selected = selectSuitesForEvent('workflow_dispatch', 'release-e2e 1-1');
