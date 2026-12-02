@@ -3,9 +3,9 @@
  */
 import type { Page } from '@playwright/test';
 import fs from 'fs';
+import { JSDOM } from 'jsdom';
 import os from 'os';
 import path from 'path';
-import { JSDOM } from 'jsdom';
 import { formatUnits } from 'viem';
 import { sepolia } from 'viem/chains';
 
