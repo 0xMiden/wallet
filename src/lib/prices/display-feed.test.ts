@@ -24,6 +24,7 @@ function useStoredFeed() {
   jest.mocked(putToStorage).mockImplementation(async (key, value) => {
     stored.set(key, JSON.parse(JSON.stringify(value)));
   });
+  return stored;
 }
 
 beforeEach(() => {
@@ -142,6 +143,28 @@ it('retains a quote stored by another realm after a more recent write fails', as
     ETH: eth,
     SOL: sol,
     BTC: { ...market, observedAt: NOW + 3 }
+  });
+});
+
+it('stops displaying a previously saved quote after confirmed deletion', async () => {
+  const storage = useStoredFeed();
+  await writeDisplayFeed('mainnet', { BTC: market }, ['GC'], 'list-a', NOW);
+  storage.delete('display_feed_v1:mainnet');
+
+  await expect(readDisplayFeed('mainnet', NOW + 1, 'list-a')).resolves.toEqual({});
+  expect(feedFoundNoQuote('mainnet', 'GC', NOW + 1)).toBe(false);
+});
+
+it('does not restore deleted quotes when saving a partial new feed', async () => {
+  const storage = useStoredFeed();
+  await writeDisplayFeed('mainnet', { BTC: market }, [], 'list-a', NOW);
+  storage.delete('display_feed_v1:mainnet');
+
+  await writeDisplayFeed('mainnet', { ETH: market }, [], 'list-a', NOW + 1);
+  _resetDisplayFeedForTest();
+
+  await expect(readDisplayFeed('mainnet', NOW + 2, 'list-a')).resolves.toEqual({
+    ETH: { ...market, observedAt: NOW + 1 }
   });
 });
 
