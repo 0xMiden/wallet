@@ -1,4 +1,6 @@
 /**
+ * @jest-environment node
+ *
  * Tests for network-request classification.
  *
  * These pin the behaviour the service-worker wrapper's inline copy of these
@@ -140,6 +142,31 @@ it('writes only aggregate Reown RPC attempts across context relaunches', () => {
     expect(readCounts(file)).toEqual({ total: 4, byChain: { '1': 3, '84532': 1 } });
     expect(readCounts(join(dir, 'reown-rpc-counts-B.json'))).toEqual({ total: 0, byChain: {} });
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('counts one WalletConnect POST when URL.parse is absent', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reown-rpc-counts-'));
+  const parseDescriptor = Object.getOwnPropertyDescriptor(URL, 'parse');
+  try {
+    Object.defineProperty(URL, 'parse', { configurable: true, value: undefined });
+    const file = join(dir, 'reown-rpc-counts-A.json');
+    const context = new EventEmitter();
+    createReownRpcCounter(file)(context);
+
+    expect(() => {
+      context.emit('request', { method: () => 'POST', url: () => 'invalid URL' });
+      context.emit('request', {
+        method: () => 'POST',
+        url: () => 'https://rpc.walletconnect.org/v1?chainId=eip155:1&projectId=example-key'
+      });
+    }).not.toThrow();
+    context.emit('close');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ total: 1, byChain: { '1': 1 } });
+  } finally {
+    if (parseDescriptor) Object.defineProperty(URL, 'parse', parseDescriptor);
+    else Reflect.deleteProperty(URL, 'parse');
     rmSync(dir, { recursive: true, force: true });
   }
 });
