@@ -130,6 +130,7 @@ export async function bridgeEthToMiden(args: {
   rollupId: number;
   midenAddress: string;
   wei: bigint;
+  onMined: (hash: Hex) => void;
 }): Promise<Hex> {
   const { publicClient, wallet, account } = clientFor(args.chain, args.rpcUrl, args.key);
   const request = {
@@ -155,6 +156,7 @@ export async function bridgeEthToMiden(args: {
   const receipt = await publicClient.waitForTransactionReceipt({ hash }).catch(() => {
     throw new Error('Could not confirm the AggLayer deposit on Ethereum');
   });
+  args.onMined(hash);
   if (receipt.status !== 'success') throw new Error('AggLayer deposit reverted on Ethereum');
   return hash;
 }
