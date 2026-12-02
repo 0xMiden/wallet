@@ -582,6 +582,36 @@ describe('useTokenSparkline', () => {
     expect(putToStorage).not.toHaveBeenCalled();
   });
 
+  it('bounds durable candle storage across markets and restores the latest chart offline', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const now = Date.now();
+    const stepMs = 86_400_000;
+    const points = Array.from({ length: 366 }, (_, index) => ({
+      time: now - (365 - index) * stepMs,
+      value: 100 + index / 100
+    }));
+    jest.mocked(fetchKlineSeries).mockResolvedValue({ stepMs, points });
+
+    for (let index = 0; index < 48; index += 1) {
+      const chart = openSparkline(`MARKET${index}`, '1Y');
+      await waitFor(() => expect(chart.result.current).toHaveLength(points.length));
+      chart.unmount();
+    }
+
+    const storedLength = Array.from(storage).reduce(
+      (sum, [key, value]) => sum + key.length + JSON.stringify(value).length,
+      0
+    );
+    expect(storedLength).toBeLessThanOrEqual(512 * 1024);
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+    const reopened = openSparkline('MARKET47', '1Y');
+    await waitFor(() => expect(reopened.result.current).toEqual(points.map(point => point.value)));
+  });
+
   it('expires the open sparkline when refresh keeps failing past the display window', async () => {
     jest.useFakeTimers();
     const now = Date.now();
