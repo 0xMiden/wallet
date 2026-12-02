@@ -445,9 +445,9 @@ describe('a broadcast claim whose receipt wait rejects', () => {
   beforeEach(() => {
     mockWriteContract.mockReset();
     mockWaitForReceipt.mockReset();
-    jest.spyOn(globalThis, 'fetch').mockImplementation(
-      async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 })
-    );
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 }));
   });
 
   afterEach(() => {
@@ -539,7 +539,7 @@ describe('AggLayer nightly deposit', () => {
   beforeEach(() => {
     mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
     mockWriteContract.mockReset().mockResolvedValue(CLAIM);
-    mockWaitForReceipt.mockReset().mockResolvedValue({ status: 'success' });
+    mockWaitForReceipt.mockReset().mockResolvedValue({ transactionHash: CLAIM, status: 'success' });
     recordMined.mockReset();
   });
 
@@ -585,7 +585,7 @@ describe('AggLayer nightly deposit', () => {
   });
 
   it('rejects a mined revert before returning a deposit hash', async () => {
-    mockWaitForReceipt.mockResolvedValue({ status: 'reverted' });
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
     await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
     expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
   });
@@ -597,12 +597,24 @@ describe('AggLayer nightly deposit', () => {
   });
 
   it('records the original hash for a mined revert before rejecting', async () => {
-    mockWaitForReceipt.mockResolvedValue({ status: 'reverted' });
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
     await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
     expect(recordMined).toHaveBeenCalledTimes(1);
     expect(recordMined).toHaveBeenCalledWith(CLAIM);
-    expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0);
+    expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0
+    );
   });
+
+  it.each(['success', 'reverted'])(
+    'rejects a replacement receipt with %s status without recording the submitted hash',
+    async status => {
+      mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status });
+      await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('keeps RPC details private when the deposit receipt cannot be read', async () => {
     mockWaitForReceipt.mockRejectedValue(new Error('private RPC details'));

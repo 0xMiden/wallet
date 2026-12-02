@@ -156,6 +156,9 @@ export async function bridgeEthToMiden(args: {
   const receipt = await publicClient.waitForTransactionReceipt({ hash }).catch(() => {
     throw new Error('Could not confirm the AggLayer deposit on Ethereum');
   });
+  if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+    throw new Error('Could not confirm the AggLayer deposit on Ethereum');
+  }
   args.onMined(hash);
   if (receipt.status !== 'success') throw new Error('AggLayer deposit reverted on Ethereum');
   return hash;
