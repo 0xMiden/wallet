@@ -1,10 +1,14 @@
 import React from 'react';
 
-import { act, render, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { SWRConfig } from 'swr';
+
+import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 
 import { fetchBasketPrices } from './basket-nav';
+import type { KlineSeries, Timeframe } from './binance';
 import { writeDisplayFeed } from './display-feed';
-import { fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
+import { fetchKlineData, fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
 import { PriceProvider, useBasketSparkline, useTokenSparkline } from './index';
 import { writeUsdPriceCache } from './usd';
 
@@ -53,6 +57,10 @@ jest.mock('lib/miden/swap/tokens', () => ({
   normalizedFaucetId: (id: string) => id
 }));
 jest.mock('lib/miden/front', () => ({ useMidenContext: () => mockWallet }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(async () => null),
+  putToStorage: jest.fn(async () => undefined)
+}));
 jest.mock('./feed', () => ({
   fetchTokenPrices: jest.fn(async () => ({})),
   fetchKlineData: jest.fn(),
@@ -96,7 +104,10 @@ beforeEach(() => {
   mockDecimals = null;
   mockSymbols = null;
   jest.mocked(hasNoUsdMarket).mockReturnValue(false);
+  jest.mocked(fetchKlineData).mockReset();
   jest.mocked(fetchKlineSeries).mockReset();
+  jest.mocked(fetchFromStorage).mockReset().mockResolvedValue(null);
+  jest.mocked(putToStorage).mockReset().mockResolvedValue(undefined);
   jest.mocked(fetchTokenPrices).mockClear();
   jest.mocked(fetchBasketPrices).mockClear();
   jest.mocked(writeUsdPriceCache).mockClear();
@@ -462,6 +473,65 @@ describe('useTokenSparkline', () => {
       expect.any(Function),
       expect.objectContaining({ refreshInterval: 300000, dedupingInterval: 60000 })
     );
+  });
+
+  it('restores matching candles after reopen while fresh data is still pending', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const { useRetryableSWR } = jest.requireActual<typeof import('lib/swr')>('lib/swr');
+    mockUseRetryableSWR.mockImplementation(useRetryableSWR);
+
+    const stepMs = 3_600_000;
+    const warm: KlineSeries = {
+      stepMs,
+      points: [
+        { time: Date.now() - stepMs, value: 10 },
+        { time: Date.now(), value: 12 }
+      ]
+    };
+    const fresh: KlineSeries = {
+      stepMs,
+      points: [
+        { time: warm.points[0]!.time, value: 15 },
+        { time: warm.points[1]!.time, value: 17 }
+      ]
+    };
+    let resolveLive: (value: KlineSeries) => void = () => undefined;
+    const delayedLive = new Promise<KlineSeries>(resolve => {
+      resolveLive = resolve;
+    });
+    const readLive = jest.fn().mockResolvedValueOnce(warm).mockReturnValue(delayedLive);
+    jest.mocked(fetchKlineSeries).mockImplementation(readLive);
+    jest
+      .mocked(fetchKlineData)
+      .mockImplementation(async (symbol, timeframe) => (await readLive(symbol, timeframe)).points);
+
+    function openSparkline(symbol: string, timeframe: Timeframe) {
+      const realm = new Map();
+      return renderHook(() => useTokenSparkline(symbol, timeframe), {
+        wrapper: ({ children }) => <SWRConfig value={{ provider: () => realm }}>{children}</SWRConfig>
+      });
+    }
+
+    const first = openSparkline('BTC', '1W');
+    await waitFor(() => expect(first.result.current).toEqual([10, 12]));
+    first.unmount();
+
+    const reopened = openSparkline('BTC', '1W');
+    const anotherSymbol = openSparkline('ETH', '1W');
+    const anotherRange = openSparkline('BTC', '1D');
+    await waitFor(() => expect(readLive).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(reopened.result.current).toEqual([10, 12]));
+    expect(anotherSymbol.result.current).toEqual([]);
+    expect(anotherRange.result.current).toEqual([]);
+
+    await act(async () => {
+      resolveLive(fresh);
+    });
+    await waitFor(() => expect(reopened.result.current).toEqual([15, 17]));
   });
 });
 

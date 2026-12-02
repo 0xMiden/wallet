@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
-import { fetchFromStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import type { TokenPriceInfo } from './binance';
@@ -13,9 +13,9 @@ import {
   selectDisplayQuotes,
   useCachedDisplayQuotes
 } from './display-cache';
-import { _resetDisplayFeedForTest, peekPriceListKey } from './display-feed';
+import { _resetDisplayFeedForTest, peekPriceListKey, writeDisplayFeed } from './display-feed';
 
-jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn() }));
+jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn(), putToStorage: jest.fn() }));
 // The network and list revision a mounted reader subscribes to.
 let mockNetwork = 'mainnet';
 let mockListKey: string | undefined = '';
@@ -41,6 +41,7 @@ beforeEach(() => {
   mockNetwork = 'mainnet';
   mockListKey = '';
   _resetDisplayFeedForTest();
+  jest.mocked(putToStorage).mockReset().mockResolvedValue(undefined);
 });
 
 it('returns cached market prices up to a day old without inventing a daily change', async () => {
@@ -123,6 +124,23 @@ it('keeps the newer of a stored basket quote and a market-cache entry', async ()
     price: 100,
     kind: 'market'
   });
+});
+
+it('prefers persisted display movement to an equally recent spend-cache price', async () => {
+  const seconds = 1_000_000;
+  const observedAt = seconds * 1000;
+  const eth = quote(100, observedAt, 'market', -5);
+  const stored = new Map<string, unknown>([
+    ['usd_price_cache', { ETH: { priceMicro: '100000000', fetchedAt: seconds } }]
+  ]);
+  jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    stored.set(key, value);
+  });
+  await writeDisplayFeed('mainnet', { ETH: eth }, [], 'list-a', observedAt);
+
+  _resetDisplayFeedForTest();
+  expect((await readCachedDisplayQuotes(seconds, 'mainnet', 'list-a')).ETH).toEqual(eth);
 });
 
 it('serves the basket stored for the subscribed network and list', async () => {

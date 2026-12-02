@@ -17,23 +17,78 @@ const NOW = 1_700_000_000_000;
 const market = { price: 3000, change24h: 1, percentageChange24h: 1, kind: 'market' as const };
 const basket = { price: 1.5, change24h: 0, percentageChange24h: 0, kind: 'basket' as const };
 
+function useStoredFeed() {
+  const stored = new Map<string, unknown>();
+  jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    stored.set(key, value);
+  });
+}
+
 beforeEach(() => {
   _resetDisplayFeedForTest();
   jest.mocked(fetchFromStorage).mockReset().mockResolvedValue(undefined);
-  jest.mocked(putToStorage).mockClear();
+  jest.mocked(putToStorage).mockReset().mockResolvedValue(undefined);
 });
 
-it('remembers a run: basket values to show, and what no market quotes, but never an asset it priced', async () => {
+it('remembers which assets no market quotes, excluding assets it priced', async () => {
   await writeDisplayFeed('mainnet', { ETH: market, BLUEDW: basket }, ['GC', 'ETH'], 'list-a', NOW);
-  expect(putToStorage).toHaveBeenCalledWith('display_feed_v1:mainnet', {
-    fetchedAt: NOW,
-    baskets: { BLUEDW: 1.5 },
-    unquoted: ['GC'],
-    listKey: 'list-a'
-  });
+  expect(putToStorage).toHaveBeenCalledWith(
+    'display_feed_v1:mainnet',
+    expect.objectContaining({ fetchedAt: NOW, unquoted: ['GC'], listKey: 'list-a' })
+  );
   expect(feedFoundNoQuote('mainnet', 'GC', NOW)).toBe(true);
   expect(feedFoundNoQuote('mainnet', 'ETH', NOW)).toBe(false);
   expect(feedFoundNoQuote('testnet', 'GC', NOW)).toBe(false);
+});
+
+it('restores both market movement fields and the quote source after reopening', async () => {
+  useStoredFeed();
+  const eth = {
+    ...market,
+    provider: 'binance' as const,
+    observedAt: NOW - 1,
+    change24h: -4,
+    percentageChange24h: -0.13
+  };
+  await writeDisplayFeed('mainnet', { ETH: eth }, [], 'list-a', NOW);
+
+  _resetDisplayFeedForTest();
+  const quotes = await readDisplayFeed('mainnet', NOW + 1, 'list-a');
+  expect(quotes.ETH).toEqual(eth);
+});
+
+it('restores a basket composition and movement only on the matching network and list', async () => {
+  useStoredFeed();
+  const blue = {
+    ...basket,
+    observedAt: NOW,
+    change24h: -0.1,
+    percentageChange24h: -6.25,
+    composition: [
+      { faucetId: 'eth-faucet', symbol: 'IETH', priceSymbol: 'ETH', weight: 0.75 },
+      { faucetId: 'btc-faucet', symbol: 'IBTC', priceSymbol: 'BTC', weight: 0.25 }
+    ]
+  };
+  await writeDisplayFeed('mainnet', { BLUEDW: blue }, [], 'list-a', NOW);
+
+  _resetDisplayFeedForTest();
+  expect((await readDisplayFeed('testnet', NOW + 1, 'list-a')).BLUEDW).toBeUndefined();
+  expect((await readDisplayFeed('mainnet', NOW + 1, 'list-b')).BLUEDW).toBeUndefined();
+  expect((await readDisplayFeed('mainnet', NOW + 1, 'list-a')).BLUEDW).toEqual(blue);
+});
+
+it('keeps the last market and basket quotes through an empty refresh after reopening', async () => {
+  useStoredFeed();
+  const eth = { ...market, observedAt: NOW };
+  const blue = { ...basket, observedAt: NOW };
+  await writeDisplayFeed('mainnet', { ETH: eth, BLUEDW: blue }, [], 'list-a', NOW);
+
+  _resetDisplayFeedForTest();
+  await writeDisplayFeed('mainnet', {}, [], 'list-a', NOW + 1);
+
+  _resetDisplayFeedForTest();
+  await expect(readDisplayFeed('mainnet', NOW + 2, 'list-a')).resolves.toEqual({ ETH: eth, BLUEDW: blue });
 });
 
 it('reads a stored run into the realm and forgets it after the display window', async () => {
