@@ -510,7 +510,6 @@ describe('a broadcast claim whose receipt wait rejects', () => {
   });
 });
 
-
 describe('AggLayer nightly deposit', () => {
   const zero = '0x0000000000000000000000000000000000000000';
   const sender = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
@@ -542,7 +541,7 @@ describe('AggLayer nightly deposit', () => {
   it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
     await expect(deposit()).resolves.toBe(CLAIM);
     expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
-    const [request] = mockEstimateContractGas.mock.calls[0];
+    const request = mockEstimateContractGas.mock.calls[0]?.[0];
     expect(request).toMatchObject({
       account: expect.objectContaining({ address: sender }),
       address: getAddress(BRIDGE),

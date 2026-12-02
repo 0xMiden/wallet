@@ -3,6 +3,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { ERC20_ABI } from './arc-usdcx';
 import type { ClaimReceipt, ExitStep } from './mainnet-agglayer-exit';
+import { AGGLAYER_TX_GAS } from './mainnet-bridge-plan';
 import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import { midenAddrToEvmAddr } from '../../../src/lib/agglayer/contract';
 import type { AgglayerDeposit, AgglayerMerkleProof } from '../../../src/lib/agglayer/status';
@@ -130,15 +131,31 @@ export async function bridgeEthToMiden(args: {
   midenAddress: string;
   wei: bigint;
 }): Promise<Hex> {
-  const { publicClient, wallet } = clientFor(args.chain, args.rpcUrl, args.key);
-  const hash = await wallet.writeContract({
+  const { publicClient, wallet, account } = clientFor(args.chain, args.rpcUrl, args.key);
+  const request = {
+    account,
     address: args.bridge,
     abi: AGGLAYER_BRIDGE_ABI,
     functionName: 'bridgeAsset',
     args: [args.rollupId, midenAddrToEvmAddr(args.midenAddress), args.wei, ZERO, true, '0x'],
     value: args.wei
+  } as const;
+  const estimate = await publicClient.estimateContractGas(request).catch(() => {
+    throw new Error('Could not estimate gas for the AggLayer deposit');
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  if (estimate <= 0n) throw new Error('AggLayer deposit gas estimate is invalid');
+
+  // The exit-root update can require more gas when Ethereum state changes after estimation.
+  const gas = estimate + (estimate + 3n) / 4n;
+  if (gas > AGGLAYER_TX_GAS) throw new Error('AggLayer deposit gas exceeds the nightly reserve');
+
+  const hash = await wallet.writeContract({ ...request, gas }).catch(() => {
+    throw new Error('Could not submit the AggLayer deposit');
+  });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash }).catch(() => {
+    throw new Error('Could not confirm the AggLayer deposit on Ethereum');
+  });
+  if (receipt.status !== 'success') throw new Error('AggLayer deposit reverted on Ethereum');
   return hash;
 }
 
