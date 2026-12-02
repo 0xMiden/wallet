@@ -133,13 +133,11 @@ function parseDisplayFeed(value: unknown): DisplayFeed | undefined {
   };
 }
 
-async function loadRemembered(network: string): Promise<DisplayFeed | undefined> {
-  let stored: DisplayFeed | undefined;
-  try {
-    stored = parseDisplayFeed(await fetchFromStorage<unknown>(displayFeedKey(network)));
-  } catch {
-    // An unreadable record leaves what this realm already knows.
-  }
+async function readStoredFeed(network: string): Promise<DisplayFeed | undefined> {
+  return parseDisplayFeed(await fetchFromStorage<unknown>(displayFeedKey(network)));
+}
+
+function rememberLatestFeed(network: string, stored: DisplayFeed | undefined): DisplayFeed | undefined {
   const now = Date.now();
   const cached = remembered.get(network);
   const current = cached && cached.fetchedAt <= now ? cached : undefined;
@@ -149,7 +147,8 @@ async function loadRemembered(network: string): Promise<DisplayFeed | undefined>
 }
 
 export async function readDisplayFeed(network: string, now: number, listKey: string): Promise<TokenPrices> {
-  const feed = await loadRemembered(network);
+  const stored = await readStoredFeed(network).catch(() => undefined);
+  const feed = rememberLatestFeed(network, stored);
   if (!feed) return {};
   return Object.fromEntries(
     Object.entries(feed.quotes).filter(
@@ -168,7 +167,10 @@ export async function writeDisplayFeed(
 ): Promise<void> {
   const key = displayFeedKey(network);
   const updated = await inStorageTurn(key, async () => {
-    const previous = await loadRemembered(network);
+    // A failed read does not establish that it is safe to replace the stored feed.
+    const stored = await readStoredFeed(network).catch(() => null);
+    if (stored === null) return false;
+    const previous = rememberLatestFeed(network, stored);
     if (previous && previous.fetchedAt > fetchedAt) return false;
 
     const notQuoted = new Set(unquoted.filter(symbol => !(symbol in prices)));
@@ -192,8 +194,12 @@ export async function writeDisplayFeed(
     }
 
     const feed = { fetchedAt, quotes, unquoted: [...notQuoted], ...(listKey !== undefined ? { listKey } : {}) };
+    try {
+      await putToStorage(key, feed);
+    } catch {
+      return false;
+    }
     remembered.set(network, feed);
-    await putToStorage(key, feed).catch(() => undefined);
     return true;
   });
   if (updated) await mutate(displayCacheKey(network, listKey ?? ''));
