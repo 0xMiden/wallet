@@ -514,6 +514,7 @@ describe('AggLayer nightly deposit', () => {
   const zero = '0x0000000000000000000000000000000000000000';
   const sender = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
   const wei = 1_000_000_000_000n;
+  const recordSubmission = jest.fn();
   const chain = defineChain({
     id: 1,
     name: 'Ethereum',
@@ -521,21 +522,25 @@ describe('AggLayer nightly deposit', () => {
     rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
   });
 
-  const deposit = () =>
-    bridgeEthToMiden({
-      key: `0x${'11'.repeat(32)}`,
+  const deposit = () => {
+    const options = {
+      key: `0x${'11'.repeat(32)}` as const,
       chain,
       rpcUrl: 'http://127.0.0.1:8545',
       bridge: getAddress(BRIDGE),
       rollupId: 30,
       midenAddress: 'fixture',
-      wei
-    });
+      wei,
+      onSubmitted: recordSubmission
+    };
+    return bridgeEthToMiden(options);
+  };
 
   beforeEach(() => {
     mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
     mockWriteContract.mockReset().mockResolvedValue(CLAIM);
     mockWaitForReceipt.mockReset().mockResolvedValue({ status: 'success' });
+    recordSubmission.mockReset();
   });
 
   it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
@@ -589,6 +594,16 @@ describe('AggLayer nightly deposit', () => {
     mockWriteContract.mockRejectedValue(new Error('private RPC details'));
     await expect(deposit()).rejects.toThrow(/^Could not submit the AggLayer deposit$/);
     expect(mockWaitForReceipt).not.toHaveBeenCalled();
+  });
+
+  it('records the original broadcast hash before an unreadable receipt', async () => {
+    mockWaitForReceipt.mockImplementation(async () => {
+      expect(recordSubmission).toHaveBeenCalledWith(CLAIM);
+      return Promise.reject(new Error('private RPC details'));
+    });
+    await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+    expect(recordSubmission).toHaveBeenCalledTimes(1);
+    expect(recordSubmission).toHaveBeenCalledWith(CLAIM);
   });
 
   it('keeps RPC details private when the deposit receipt cannot be read', async () => {
