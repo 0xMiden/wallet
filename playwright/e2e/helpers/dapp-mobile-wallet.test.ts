@@ -13,12 +13,18 @@ import {
   readRows,
   rowUnits,
   selectAccount,
+  waitForMobileSendOutput,
   waitForQueueDrained,
   type MobileWallet
 } from './dapp-mobile-wallet';
 import { TxStatus, type TransactionRowSnapshot } from './history';
 import { CURRENT_ACCOUNT_ROWS_JS, stashAndPoll } from './mobile-store-reads';
 import { db } from '../../../src/lib/miden/repo';
+
+const mockLoadWasmMidenSdk = jest.fn();
+jest.mock('./wasm-sdk.mjs', () => ({
+  loadWasmMidenSdk: (...args: unknown[]) => mockLoadWasmMidenSdk(...args)
+}));
 
 // A wallet whose webview runs each body as a function body over `win`; its first `failures` evals fail as a bridge
 // reattach does.
@@ -552,6 +558,42 @@ describe('the sent output note', () => {
     expect(() => assertSendOutputVisibility({ ...row, resultBytes: undefined }, 'private', sdkWith())).toThrow(
       'missing transaction result bytes'
     );
+  });
+
+  it('loads the shared WASM SDK via loadWasmMidenSdk in waitForMobileSendOutput and propagates missing-glue errors', async () => {
+    await db.table('transactions').clear();
+    mockLoadWasmMidenSdk.mockReset();
+
+    const sender = 'mtst1sender';
+    const recipient = 'mtst1recipient';
+    await db.table('transactions').put({
+      id: 'send-1',
+      type: 'send',
+      accountId: sender,
+      secondaryAccountId: recipient,
+      amount: '25000000000',
+      status: TxStatus.Completed,
+      outputNoteIds: [noteId],
+      resultBytes: Uint8Array.of(1, 2, 3)
+    });
+
+    const sdk = sdkWith(output(noteId, NoteType.Private));
+    mockLoadWasmMidenSdk.mockResolvedValue(sdk);
+
+    const wallet = walletOver({});
+    const send = {
+      sender,
+      recipient,
+      amount: 25_000_000_000n,
+      visibility: 'private' as const,
+      previousIds: new Set<string>()
+    };
+    await waitForMobileSendOutput(wallet, send);
+    await waitForMobileSendOutput(wallet, send);
+    expect(mockLoadWasmMidenSdk).toHaveBeenCalledTimes(2);
+
+    mockLoadWasmMidenSdk.mockRejectedValueOnce(new Error('SDK WASM glue is missing'));
+    await expect(waitForMobileSendOutput(wallet, send)).rejects.toThrow('SDK WASM glue is missing');
   });
 });
 

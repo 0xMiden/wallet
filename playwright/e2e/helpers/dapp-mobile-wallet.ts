@@ -1,7 +1,3 @@
-import { readFile, readdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
 import { toBaseUnits } from './balance-truth';
 import { buildPendingSampleScript, type PendingSample } from './claim-drain';
 import {
@@ -33,6 +29,7 @@ import {
   type MobileNativeAsset
 } from './mobile-store-reads';
 import type { GuardianAuthInfo, GuardianOperatorView } from './wallet-page';
+import { loadWasmMidenSdk } from './wasm-sdk.mjs';
 import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 import type { DappDriverTarget } from '../harness/dapp-browser-driver';
 
@@ -372,16 +369,6 @@ export function assertSendOutputVisibility(
   if (actual !== expected) throw new Error(`send note visibility: expected ${expected}, got ${actual}`);
 }
 
-async function loadSendEvidenceSdk(): Promise<SendEvidenceSdk> {
-  // Match the USDCx oracle's WASM bootstrap so source-linked SDKs need no native addon.
-  const sdkDir = resolve(__dirname, '../../../node_modules/@miden-sdk/miden-sdk/dist/st');
-  const cargo = (await readdir(sdkDir)).find(name => /^Cargo-.*\.js$/.test(name));
-  if (!cargo) throw new Error('send: SDK WASM glue is missing');
-  const wasm = await import(pathToFileURL(resolve(sdkDir, cargo)).href);
-  await wasm.__wbg_init({ module_or_path: await readFile(new URL(wasm.__wasm_url)) });
-  return import(pathToFileURL(resolve(sdkDir, 'index.js')).href);
-}
-
 export async function waitForMobileSendOutput(
   wallet: MobileWallet,
   send: { sender: string; recipient: string; amount: bigint; visibility: SendVisibility; previousIds: ReadonlySet<string> }
@@ -400,7 +387,7 @@ export async function waitForMobileSendOutput(
     );
     if (completed.length > 1) throw new Error('send: multiple new completed sends match');
     if (completed[0]) {
-      const sdk = await beforeMobileDeadline(deadline, 'the send evidence SDK load', loadSendEvidenceSdk);
+      const sdk = await beforeMobileDeadline(deadline, 'the send evidence SDK load', loadWasmMidenSdk);
       assertSendOutputVisibility(completed[0], send.visibility, sdk);
       return;
     }
