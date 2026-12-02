@@ -45,35 +45,21 @@ test.describe('Token Detail and Activity Navigation', () => {
     await steps.step(
       'open_token_detail_from_home',
       async () => {
-        await walletA.navigateHome();
-        await expect(walletA.page.getByTestId('command-shell')).toBeVisible();
-        const assetsList = walletA.page.locator('[aria-label="Assets"]');
-        await expect(assetsList).toBeVisible();
-        await expect(assetsList).toContainText('TST');
+        await walletA.page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/`, {
+          waitUntil: 'domcontentloaded'
+        });
+        const assetsList = walletA.page.getByTestId('asset-list');
+        await expect(assetsList).toBeVisible({ timeout: 30_000 });
+        await expect(assetsList).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 
-        tokenId = await walletA.page.evaluate(address => {
-          const st = (
-            window as unknown as {
-              __TEST_STORE__?: {
-                getState: () => {
-                  balances?: Record<string, Array<{ tokenId?: string; metadata?: { symbol?: string } }>>;
-                  assetsMetadata?: Record<string, { symbol?: string }>;
-                };
-              };
-            }
-          ).__TEST_STORE__?.getState();
-          const list = st?.balances?.[address] ?? [];
-          const meta = st?.assetsMetadata ?? {};
-          const row = list.find(t => {
-            const sym = t.metadata?.symbol || (t.tokenId ? meta[t.tokenId]?.symbol : '');
-            return (sym || '').toUpperCase() === 'TST';
-          });
-          return row?.tokenId ?? '';
-        }, addressA!);
-        expect(tokenId).toMatch(/^m[a-z]{1,4}1/);
-        await walletA.navigateTo(`/token-detail/${tokenId}`);
+        const tstRow = assetsList.locator('button', { hasText: /\bTST\b/ }).first();
+        await expect(tstRow).toBeVisible({ timeout: 30_000 });
+        await tstRow.click();
 
         await expect(walletA.page).toHaveURL(/#\/token-detail\/m[a-z]{1,4}1[^/?#]+/);
+        const urlMatch = /#\/token-detail\/(m[a-z]{1,4}1[^/?#]+)/.exec(walletA.page.url());
+        tokenId = urlMatch?.[1] ?? '';
+        expect(tokenId).toMatch(/^m[a-z]{1,4}1/);
 
         const hero = walletA.page.getByTestId('token-detail-hero');
         await expect(hero).toBeVisible();
