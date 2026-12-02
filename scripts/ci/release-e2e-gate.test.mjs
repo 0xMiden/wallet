@@ -6,28 +6,12 @@ import {
   RELEASE_SUITES,
   evaluateResults,
   formatSummaryMarkdown,
-  parseSuiteManifest,
   runReleaseE2eGate,
   selectSuitesForEvent
 } from './release-e2e-gate.mjs';
 
 const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678';
 const OTHER_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
-
-test('parseSuiteManifest skips blanks and comments and extracts workflow + flags', () => {
-  const parsed = parseSuiteManifest(`
-    # comment
-    e2e-android.yml -f network=testnet
-
-    e2e-multi-device.yml -f long_holds=true
-    e2e-stress.yml
-  `);
-  assert.deepEqual(parsed, [
-    { file: 'e2e-android.yml', args: ['-f', 'network=testnet'] },
-    { file: 'e2e-multi-device.yml', args: ['-f', 'long_holds=true'] },
-    { file: 'e2e-stress.yml', args: [] }
-  ]);
-});
 
 test('selectSuitesForEvent skips cron-owned suites only on schedule and includes all 21 on dispatch/release', () => {
   const scheduled = selectSuitesForEvent('schedule', 'release-e2e 1-1');

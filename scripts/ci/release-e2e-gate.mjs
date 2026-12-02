@@ -36,17 +36,6 @@ const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 
-export function parseSuiteManifest(text) {
-  return text
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(line => line.length > 0 && !line.startsWith('#'))
-    .map(line => {
-      const [file, ...args] = line.split(/\s+/);
-      return { file, args };
-    });
-}
-
 export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES) {
   const all = [...suites, { ...NIGHTLY_SUITE, args: ['-f', `request=${request}`] }];
   return all.map(suite => {
