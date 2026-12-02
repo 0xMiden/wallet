@@ -107,6 +107,44 @@ it('updates only newly observed quotes and does not renew retained quote expiry'
   });
 });
 
+it('does not discard another realm’s saved quote when a storage read rejects', async () => {
+  useStoredFeed();
+  const btc = { ...market, observedAt: NOW };
+  await writeDisplayFeed('mainnet', { BTC: btc }, [], 'list-a', NOW);
+  _resetDisplayFeedForTest();
+  jest.mocked(fetchFromStorage).mockRejectedValueOnce(new Error('read unavailable'));
+
+  await writeDisplayFeed('mainnet', { ETH: market }, [], 'list-a', NOW + 1);
+
+  _resetDisplayFeedForTest();
+  expect((await readDisplayFeed('mainnet', NOW + 2, 'list-a')).BTC).toEqual(btc);
+});
+
+it('retains a quote stored by another realm after a more recent write fails', async () => {
+  useStoredFeed();
+  const storageKey = 'display_feed_v1:mainnet';
+  const eth = { ...market, observedAt: NOW };
+  const sol = { ...market, observedAt: NOW + 1 };
+  await writeDisplayFeed('mainnet', { ETH: eth }, [], 'list-a', NOW);
+  jest.mocked(putToStorage).mockRejectedValueOnce(new Error('write unavailable'));
+  await writeDisplayFeed('mainnet', { BTC: market }, [], 'list-a', NOW + 2);
+  await putToStorage(storageKey, {
+    fetchedAt: NOW + 1,
+    quotes: { ETH: eth, SOL: sol },
+    unquoted: [],
+    listKey: 'list-a'
+  });
+
+  await writeDisplayFeed('mainnet', { BTC: market }, [], 'list-a', NOW + 3);
+
+  _resetDisplayFeedForTest();
+  await expect(readDisplayFeed('mainnet', NOW + 4, 'list-a')).resolves.toEqual({
+    ETH: eth,
+    SOL: sol,
+    BTC: { ...market, observedAt: NOW + 3 }
+  });
+});
+
 it('does not invent movement or composition from incomplete persisted data', async () => {
   jest.mocked(fetchFromStorage).mockResolvedValue({
     fetchedAt: NOW,
