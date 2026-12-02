@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 
+import { useSWRConfig } from 'swr';
+
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { useRetryableSWR } from 'lib/swr';
 import { isRecord } from 'lib/update/guards';
@@ -105,8 +107,10 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
   const requested = symbols?.filter(symbol => /^[A-Z0-9]{1,30}$/.test(symbol)) ?? [];
   const key = requested.length > 0 ? [timeframe, year, ...requested] : null;
   const seriesKey = (symbol: string) => `${symbol}:${year ?? timeframe}`;
-  const { data: cached, mutate: updateCache } = useRetryableSWR(
-    key && ['cached-display-klines', ...key],
+  const cachedKey = key && ['cached-display-klines', ...key];
+  const { mutate } = useSWRConfig();
+  const { data: cached } = useRetryableSWR(
+    cachedKey,
     async () => {
       const stored = await readCache().catch(() => undefined);
       const now = Date.now();
@@ -132,8 +136,12 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
       );
       const series = new Map<string, SavedSeries>();
       for (const [symbol, value] of entries) if (value) series.set(symbol, value);
-      if (series.size > 0)
-        await updateCache(previous => new Map([...(previous ?? []), ...series]), { revalidate: false });
+      if (cachedKey && series.size > 0) {
+        // A late response still belongs to the chart range it requested.
+        await mutate<Map<string, SavedSeries>>(cachedKey, previous => new Map([...(previous ?? []), ...series]), {
+          revalidate: false
+        });
+      }
       return series;
     },
     { suspense: false, refreshInterval: 5 * 60_000, dedupingInterval: 60_000 }
