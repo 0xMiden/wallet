@@ -52,7 +52,7 @@ test.describe('Token Detail and Activity Navigation', () => {
         await expect(assetsList).toBeVisible({ timeout: 30_000 });
         await expect(assetsList).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 
-        const tstRow = assetsList.locator('button', { hasText: /\bTST\b/ }).first();
+        const tstRow = assetsList.getByRole('button', { name: /\bTST\b/ }).first();
         await expect(tstRow).toBeVisible({ timeout: 30_000 });
         await tstRow.click();
 
