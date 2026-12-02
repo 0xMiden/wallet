@@ -5,6 +5,7 @@ import { SWRConfig } from 'swr';
 
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
 import type { TokenPriceInfo } from './binance';
 import {
@@ -140,7 +141,7 @@ it('prefers persisted display movement to an equally recent spend-cache price', 
   await writeDisplayFeed('mainnet', { ETH: eth }, [], 'list-a', observedAt);
 
   _resetDisplayFeedForTest();
-  expect((await readCachedDisplayQuotes(seconds, 'mainnet', 'list-a')).ETH).toEqual(eth);
+  expect((await readCachedDisplayQuotes(seconds, MIDEN_NETWORK_NAME.MAINNET, 'list-a')).ETH).toEqual(eth);
 });
 
 it('serves the basket stored for the subscribed network and list', async () => {
