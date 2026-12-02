@@ -17,3 +17,20 @@ jobs:
       - name: Check nightly provider, signed quote selection and loopback server
         run: |
           yarn jest --runTestsByPath scripts/mainnet-loop-config.test.ts scripts/mainnet-loop-config-server.test.ts scripts/mainnet-loop-config-source.test.ts scripts/mainnet-near-plan.test.ts --maxWorkers=2 --watch=false
+      - name: Start the bundled server with the current public configuration
+        run: |
+          yarn esbuild playwright/e2e/helpers/mainnet-loop-config.ts --bundle --platform=node --format=esm --external:@miden-sdk/miden-sdk --outfile=node_modules/.cache/nightly-loop-config.mjs
+          node --test scripts/mainnet-loop-config-cli.test.mjs
+          env_file=$(mktemp)
+          E2E_NETWORK=mainnet GITHUB_ENV="$env_file" node scripts/mainnet-loop-config-server.mjs &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$env_file"' EXIT
+          for attempt in {1..20}; do
+            if [ -s "$env_file" ]; then break; fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          config_url=$(sed -n 's/^MIDEN_REMOTE_CONFIG_URL=//p' "$env_file")
+          [[ "$config_url" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+          curl --fail --silent --show-error --max-time 5 "$config_url/mainnet.json" |
+            jq -e '.network == "mainnet" and .features.nearIntents == true and .nearIntents.serviceUrl == "https://1click.chaindefuser.com" and (.nearIntents.chains | length > 0)'
