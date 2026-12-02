@@ -69,6 +69,17 @@ describe('installFetchInstrumentation - SDK 0.17 note-transport traffic', () => 
     expect(forwarded).toEqual([recordedBody()]);
   });
 
+  it.each([
+    ['https://rpc.mainnet.miden.io/miden.node.v1.NodeService/GetAccount', 'rpc'],
+    ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover']
+  ])('captures the mainnet request %s as %s', async (url, category) => {
+    await fetch(new Request(url, { method: 'POST', body: new Uint8Array([1]) }));
+
+    const lines = capturedLines();
+    expect(lines).toEqual([expect.objectContaining({ url, category })]);
+    expect(reqBodyOf(lines[0])).toBeUndefined();
+  });
+
   it('captures a 0.17 FetchNotes as transport but carries no body for it', async () => {
     const url = `http://127.0.0.1:9999/${SERVICE}/FetchNotes`;
 
