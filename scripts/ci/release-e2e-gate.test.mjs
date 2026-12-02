@@ -6,7 +6,6 @@ import {
   RELEASE_SUITES,
   evaluateResults,
   formatSummaryMarkdown,
-  matchDispatchedRun,
   parseSuiteManifest,
   runReleaseE2eGate,
   selectSuitesForEvent
@@ -44,87 +43,6 @@ test('selectSuitesForEvent skips cron-owned suites only on schedule and includes
     const nightly = selected.find(item => item.file === NIGHTLY_SUITE.file);
     assert.deepEqual(nightly?.args, ['-f', 'request=release-e2e 42-1']);
   }
-});
-
-test('matchDispatchedRun matches nightly-e2e by displayTitle and targetSha', () => {
-  const runs = [
-    { databaseId: 10, displayTitle: 'nightly-e2e other-run', headSha: TARGET_SHA, createdAt: '2026-12-01T02:00:00Z' },
-    {
-      databaseId: 11,
-      displayTitle: 'nightly-e2e release-e2e 99-1',
-      headSha: TARGET_SHA,
-      createdAt: '2026-12-01T02:01:00Z'
-    }
-  ];
-  const matched = matchDispatchedRun({
-    file: 'nightly-e2e.yml',
-    targetSha: TARGET_SHA,
-    request: 'release-e2e 99-1',
-    dispatchStartedAtMs: Date.parse('2026-12-01T02:00:30Z'),
-    existingRunIds: new Set([10]),
-    runs
-  });
-  assert.equal(matched.kind, 'matched');
-  assert.equal(matched.run.databaseId, 11);
-
-  const mismatched = matchDispatchedRun({
-    file: 'nightly-e2e.yml',
-    targetSha: TARGET_SHA,
-    request: 'release-e2e 99-1',
-    dispatchStartedAtMs: Date.parse('2026-12-01T02:00:30Z'),
-    existingRunIds: new Set(),
-    runs: [
-      {
-        databaseId: 12,
-        displayTitle: 'nightly-e2e release-e2e 99-1',
-        headSha: OTHER_SHA,
-        createdAt: '2026-12-01T02:01:00Z'
-      }
-    ]
-  });
-  assert.equal(mismatched.kind, 'candidate_sha_mismatch');
-  assert.equal(mismatched.run.databaseId, 12);
-});
-
-test('matchDispatchedRun ignores pre-existing IDs and stale timestamps and prefers exact headSha', () => {
-  const dispatchStartedAtMs = Date.parse('2026-12-01T02:13:00Z');
-  const runs = [
-    { databaseId: 100, headSha: TARGET_SHA, createdAt: '2026-12-01T02:13:05Z' },
-    { databaseId: 101, headSha: TARGET_SHA, createdAt: '2026-12-01T02:12:00Z' },
-    { databaseId: 102, headSha: OTHER_SHA, createdAt: '2026-12-01T02:13:04Z' },
-    { databaseId: 103, headSha: TARGET_SHA, createdAt: '2026-12-01T02:13:06Z' }
-  ];
-  const matched = matchDispatchedRun({
-    file: 'e2e-android.yml',
-    targetSha: TARGET_SHA,
-    request: 'release-e2e 1-1',
-    dispatchStartedAtMs,
-    existingRunIds: new Set([100]),
-    runs
-  });
-  assert.equal(matched.kind, 'matched');
-  assert.equal(matched.run.databaseId, 103);
-
-  const onlyWrongSha = matchDispatchedRun({
-    file: 'e2e-android.yml',
-    targetSha: TARGET_SHA,
-    request: 'release-e2e 1-1',
-    dispatchStartedAtMs,
-    existingRunIds: new Set([100]),
-    runs: [runs[0], runs[1], runs[2]]
-  });
-  assert.equal(onlyWrongSha.kind, 'candidate_sha_mismatch');
-  assert.equal(onlyWrongSha.run.databaseId, 102);
-
-  const pending = matchDispatchedRun({
-    file: 'e2e-android.yml',
-    targetSha: TARGET_SHA,
-    request: 'release-e2e 1-1',
-    dispatchStartedAtMs,
-    existingRunIds: new Set([100]),
-    runs: [runs[0], runs[1]]
-  });
-  assert.equal(pending.kind, 'pending');
 });
 
 test('evaluateResults and formatSummaryMarkdown cover success and all failure states', () => {
@@ -197,84 +115,51 @@ test('evaluateResults and formatSummaryMarkdown cover success and all failure st
   assert.match(md, /\| \[e2e-telemetry\.yml\]\(https:\/\/gh\/53\) \| `123456789` \| success \|/);
 });
 
-test('runReleaseE2eGate dispatches, discovers with retries, polls past transient errors, and passes when all succeed', async () => {
+test('runReleaseE2eGate preserves dispatch inputs and polls exact IDs through transient errors', async () => {
   const suites = [
     { file: 'e2e-android.yml', args: ['-f', 'network=testnet'] },
-    { file: 'e2e-stress.yml', args: [], cronOwned: true }
+    { file: 'e2e-multi-device.yml', args: ['-f', 'long_holds=true'] }
   ];
-  let clock = Date.parse('2026-12-01T02:13:00Z');
+  let clock = 0;
   const calls = [];
-  const listCounts = new Map();
+  const dispatches = [];
   const viewCounts = new Map();
   const warnings = [];
   const logs = [];
 
-  const gh = async args => {
-    calls.push(args);
-    if (args[0] === 'api' && args[1] === 'repos/0xMiden/wallet/commits/main') {
-      return { stdout: `${TARGET_SHA}\n`, stderr: '' };
-    }
-    if (args[0] === 'api' && args[1] === 'repos/0xMiden/wallet/git/ref/tags/main') {
-      throw new Error('not a tag');
-    }
-    if (args[0] === 'run' && args[1] === 'list') {
-      const wf = args[args.indexOf('--workflow') + 1];
-      const n = (listCounts.get(wf) ?? 0) + 1;
-      listCounts.set(wf, n);
-      if (n === 1) {
-        return { stdout: JSON.stringify([{ databaseId: 900 }]), stderr: '' };
-      }
-      if (wf === 'e2e-android.yml' && n === 2) {
-        return { stdout: '[]', stderr: '' };
-      }
-      const id = wf === 'e2e-android.yml' ? 1001 : wf === 'e2e-stress.yml' ? 1002 : 1003;
-      return {
-        stdout: JSON.stringify([
-          {
-            databaseId: id,
-            displayTitle: wf === 'nightly-e2e.yml' ? 'nightly-e2e release-e2e 5-1' : wf,
-            headSha: TARGET_SHA,
-            createdAt: '2026-12-01T02:13:01Z',
-            status: 'queued',
-            conclusion: null
-          }
-        ]),
-        stderr: ''
-      };
-    }
-    if (args[0] === 'workflow' && args[1] === 'run') {
-      return { stdout: '', stderr: '' };
-    }
-    if (args[0] === 'run' && args[1] === 'view') {
-      const id = args[2];
-      const n = (viewCounts.get(id) ?? 0) + 1;
-      viewCounts.set(id, n);
-      if (id === '1001' && n === 1) {
-        throw new Error('502 Bad Gateway');
-      }
-      if (n < 2) {
-        return { stdout: JSON.stringify({ status: 'in_progress', conclusion: null, headSha: TARGET_SHA }), stderr: '' };
-      }
-      return {
-        stdout: JSON.stringify({
-          status: 'completed',
-          conclusion: 'success',
-          headSha: TARGET_SHA,
-          url: `https://github.com/0xMiden/wallet/actions/runs/${id}`
-        }),
-        stderr: ''
-      };
-    }
-    throw new Error(`Unexpected gh call: ${args.join(' ')}`);
-  };
-
   const result = await runReleaseE2eGate({
     repo: '0xMiden/wallet',
-    ref: 'main',
-    event: 'workflow_dispatch',
+    ref: 'v1.18.4',
+    event: 'release',
     request: 'release-e2e 5-1',
     suites,
-    gh,
+    gh: async (args, { timeoutMs }) => {
+      calls.push(timeoutMs);
+      if (args[0] === 'api' && args[1].endsWith('/commits/v1.18.4')) {
+        return { stdout: `${TARGET_SHA}\n` };
+      }
+      if (args[0] === 'api' && args[1].endsWith('/git/ref/tags/v1.18.4')) {
+        return { stdout: '' };
+      }
+      if (args[0] === 'api' && args[1].endsWith('/dispatches')) {
+        dispatches.push(args.slice(1));
+        return { stdout: JSON.stringify({ workflow_run_id: 1000 + dispatches.length }) };
+      }
+      if (args[0] === 'run' && args[1] === 'view') {
+        const id = args[2];
+        const n = (viewCounts.get(id) ?? 0) + 1;
+        viewCounts.set(id, n);
+        if (id === '1001' && n === 1) throw new Error('502 Bad Gateway');
+        return {
+          stdout: JSON.stringify({
+            status: n < 2 ? 'in_progress' : 'completed',
+            conclusion: n < 2 ? null : 'success',
+            headSha: TARGET_SHA
+          })
+        };
+      }
+      throw new Error(`Unexpected gh call: ${args.join(' ')}`);
+    },
     sleep: async ms => {
       clock += ms;
     },
@@ -282,22 +167,43 @@ test('runReleaseE2eGate dispatches, discovers with retries, polls past transient
     log: msg => logs.push(msg),
     warn: msg => warnings.push(msg),
     dispatchDelayMs: 0,
-    discoveryPollMs: 1,
-    discoveryTimeoutMs: 1000,
     pollIntervalMs: 1,
-    waitTimeoutMs: 1000
+    waitTimeoutMs: 60_000
   });
 
   assert.equal(result.passed, true);
-  assert.equal(result.isTag, false);
+  assert.equal(result.isTag, true);
   assert.deepEqual(warnings, []);
-  const dispatched = calls.filter(c => c[0] === 'workflow' && c[1] === 'run').map(c => c.slice(2));
-  assert.deepEqual(dispatched, [
-    ['e2e-android.yml', '--repo', '0xMiden/wallet', '--ref', 'main', '-f', 'network=testnet'],
-    ['e2e-stress.yml', '--repo', '0xMiden/wallet', '--ref', 'main'],
-    ['nightly-e2e.yml', '--repo', '0xMiden/wallet', '--ref', 'main', '-f', 'request=release-e2e 5-1']
+  const options = [
+    '--method',
+    'POST',
+    '-H',
+    'X-GitHub-Api-Version: 2026-03-10',
+    '-f',
+    'ref=v1.18.4'
+  ];
+  assert.deepEqual(dispatches, [
+    ['repos/0xMiden/wallet/actions/workflows/e2e-android.yml/dispatches', ...options, '-f', 'inputs[network]=testnet'],
+    [
+      'repos/0xMiden/wallet/actions/workflows/e2e-multi-device.yml/dispatches',
+      ...options,
+      '-f',
+      'inputs[long_holds]=true'
+    ],
+    [
+      'repos/0xMiden/wallet/actions/workflows/nightly-e2e.yml/dispatches',
+      ...options,
+      '-f',
+      'inputs[request]=release-e2e 5-1'
+    ]
   ]);
-  assert.match(result.summary, /^### Release E2E on branch `main`, head 123456789 at dispatch, workflow_dispatch/m);
+  assert.deepEqual([...viewCounts.entries()], [
+    ['1001', 2],
+    ['1002', 2],
+    ['1003', 2]
+  ]);
+  assert.ok(calls.every(timeoutMs => timeoutMs === 30_000));
+  assert.match(result.summary, /^### Release E2E on tag `v1\.18\.4` \(123456789\), release/m);
   assert.ok(logs.some(l => l.includes('Release E2E progress:')));
 });
 
@@ -317,19 +223,9 @@ test('runReleaseE2eGate fails when any child suite fails and skips cron-owned su
     if (args[0] === 'api' && args[1] === 'repos/0xMiden/wallet/git/ref/tags/main') {
       throw new Error('not a tag');
     }
-    if (args[0] === 'run' && args[1] === 'list') {
-      const wf = args[args.indexOf('--workflow') + 1];
-      if (!dispatched.includes(wf)) return { stdout: '[]', stderr: '' };
-      return {
-        stdout: JSON.stringify([
-          { databaseId: 2001, headSha: TARGET_SHA, createdAt: '2026-12-01T02:13:01Z', status: 'in_progress' }
-        ]),
-        stderr: ''
-      };
-    }
-    if (args[0] === 'workflow' && args[1] === 'run') {
-      dispatched.push(args[2]);
-      return { stdout: '', stderr: '' };
+    if (args[0] === 'api' && args[1].endsWith('/dispatches')) {
+      dispatched.push(args[1].split('/').at(-2));
+      return { stdout: JSON.stringify({ workflow_run_id: 2001 }) };
     }
     if (args[0] === 'run' && args[1] === 'view') {
       return {
@@ -359,13 +255,12 @@ test('runReleaseE2eGate fails when any child suite fails and skips cron-owned su
     log: () => {},
     warn: msg => warnings.push(msg),
     dispatchDelayMs: 0,
-    discoveryPollMs: 1,
-    discoveryTimeoutMs: 1000,
     pollIntervalMs: 1,
     waitTimeoutMs: 1000
   });
 
   assert.deepEqual(dispatched, ['e2e-android.yml']);
+  assert.match(result.summary, /^### Release E2E on branch `main`, head 123456789 at dispatch, schedule/m);
   assert.equal(result.passed, false);
   assert.match(result.summary, /\| e2e-stress\.yml \| - \| its own nightly cron \|/);
   assert.match(result.summary, /\| nightly-e2e\.yml \| - \| its own nightly cron \|/);
@@ -376,8 +271,7 @@ test('runReleaseE2eGate fails when any child suite fails and skips cron-owned su
   assert.ok(warnings.some(w => w.includes('e2e-android.yml failure on main')));
 });
 
-test('runReleaseE2eGate flags sha mismatch and rejects invalid refs', async () => {
-  let clock = Date.parse('2026-12-01T02:13:00Z');
+test('runReleaseE2eGate rejects invalid refs', async () => {
   const warnings = [];
   await assert.rejects(() =>
     runReleaseE2eGate({
@@ -393,84 +287,182 @@ test('runReleaseE2eGate flags sha mismatch and rejects invalid refs', async () =
     })
   );
   assert.ok(warnings.some(w => w.includes('does-not-exist does not name a commit')));
+});
 
-  const mismatchWarnings = [];
-  const dispatched = new Set();
-  const res = await runReleaseE2eGate({
-    repo: '0xMiden/wallet',
+async function runDispatchFixture({
+  responses,
+  childStatus = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' },
+  setupMs = 0,
+  firstPollMs = 0,
+  expectedDispatches = responses.length
+}) {
+  const repo = '0xMiden/wallet';
+  const start = Date.parse('2026-12-01T02:13:00Z');
+  const suites = ['e2e-android.yml', 'e2e-telemetry.yml']
+    .slice(0, responses.length)
+    .map(file => ({ file, args: [] }));
+  const dispatched = [];
+  const polls = [];
+  const timeouts = [];
+  const unexpected = [];
+  let elapsed = 0;
+  let listCalls = 0;
+  const output = value => ({ stdout: JSON.stringify(value) });
+
+  const result = await runReleaseE2eGate({
+    repo,
     ref: 'main',
-    event: 'workflow_dispatch',
-    request: 'r-2',
-    suites: [{ file: 'e2e-telemetry.yml', args: [] }],
-    gh: async args => {
-      if (args[0] === 'api' && args[1].includes('/commits/')) return { stdout: `${TARGET_SHA}\n`, stderr: '' };
-      if (args[0] === 'api' && args[1].includes('/git/ref/tags/')) throw new Error('not a tag');
-      if (args[0] === 'workflow' && args[1] === 'run') {
-        dispatched.add(args[2]);
-        return { stdout: '', stderr: '' };
+    event: 'schedule',
+    suites,
+    gh: async (args, { timeoutMs } = {}) => {
+      timeouts.push(timeoutMs);
+      const [command, subcommand, argument] = args;
+      if (command === 'api' && subcommand.includes('/commits/')) {
+        elapsed += setupMs / 2;
+        return { stdout: TARGET_SHA };
       }
-      if (args[0] === 'run' && args[1] === 'list') {
-        const wf = args[args.indexOf('--workflow') + 1];
-        if (!dispatched.has(wf)) return { stdout: '[]', stderr: '' };
-        if (wf === 'nightly-e2e.yml') {
-          return {
-            stdout: JSON.stringify([
-              {
-                databaseId: 3002,
-                displayTitle: 'nightly-e2e r-2',
-                headSha: TARGET_SHA,
-                createdAt: '2026-12-01T02:13:01Z',
-                status: 'completed',
-                conclusion: 'success',
-                url: 'https://gh/3002'
-              }
-            ]),
-            stderr: ''
-          };
-        }
-        return {
-          stdout: JSON.stringify([
-            {
-              databaseId: 3001,
-              headSha: OTHER_SHA,
-              createdAt: '2026-12-01T02:13:01Z',
-              status: 'completed',
-              conclusion: 'success',
-              url: 'https://gh/3001'
-            }
-          ]),
-          stderr: ''
-        };
+      if (command === 'api' && subcommand.includes('/git/ref/tags/')) throw new Error('not a tag');
+      const dispatchFile =
+        command === 'api'
+          ? args.join(' ').match(/\/actions\/workflows\/([^/ ]+)\/dispatches/)?.[1]
+          : command === 'workflow' && subcommand === 'run'
+            ? argument
+            : undefined;
+      if (dispatchFile) {
+        if (dispatched.length === 0) elapsed += setupMs / 2;
+        dispatched.push(dispatchFile);
+        const response = responses[suites.findIndex(suite => suite.file === dispatchFile)];
+        return response === undefined ? { stdout: '' } : output(response);
       }
-      if (args[0] === 'run' && args[1] === 'view') {
-        return {
-          stdout: JSON.stringify({
-            status: 'completed',
-            conclusion: 'success',
+      if (command === 'run' && subcommand === 'list') {
+        listCalls++;
+        if (args.includes('databaseId')) return output([]);
+        const file = args[args.indexOf('--workflow') + 1];
+        const index = suites.findIndex(suite => suite.file === file);
+        return output([
+          {
+            databaseId: 9001 + index,
             headSha: TARGET_SHA,
-            url: 'https://gh/3002'
-          }),
-          stderr: ''
-        };
+            createdAt: new Date(start + elapsed).toISOString(),
+            status: childStatus.status,
+            conclusion: childStatus.status === 'completed' ? 'success' : null
+          }
+        ]);
       }
+      const runId =
+        command === 'run' && subcommand === 'view'
+          ? argument
+          : command === 'api'
+            ? args.join(' ').match(/\/actions\/runs\/(\d+)\b/)?.[1]
+            : undefined;
+      if (runId) {
+        polls.push([Number(runId), elapsed]);
+        if (polls.length === 1) elapsed += firstPollMs;
+        const status = Number(runId) < 9001 ? childStatus : { ...childStatus, headSha: TARGET_SHA };
+        return output({ ...status, head_sha: status.headSha });
+      }
+      unexpected.push(args);
       throw new Error(`Unexpected gh call: ${args.join(' ')}`);
     },
+    now: () => start + elapsed,
     sleep: async ms => {
-      clock += ms;
+      elapsed += ms;
     },
-    now: () => clock,
     log: () => {},
-    warn: msg => mismatchWarnings.push(msg),
+    warn: () => {},
     dispatchDelayMs: 0,
-    discoveryPollMs: 1,
-    discoveryTimeoutMs: 2,
-    pollIntervalMs: 1,
+    pollIntervalMs: 100,
     waitTimeoutMs: 100
   });
-  assert.equal(res.passed, false);
-  assert.deepEqual(
-    res.failures.map(f => [f.file, f.status]),
-    [['e2e-telemetry.yml', 'sha mismatch']]
-  );
-  assert.ok(mismatchWarnings.some(w => w.includes('e2e-telemetry.yml tested')));
+
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(dispatched, suites.slice(0, expectedDispatches).map(suite => suite.file));
+  return { result, elapsed, polls, listCalls, timeouts };
+}
+
+test('runReleaseE2eGate rejects missing or invalid dispatch IDs despite a successful same-SHA run', async t => {
+  for (const [name, response] of [
+    ['empty response', undefined],
+    ['missing ID', {}],
+    ['zero ID', { workflow_run_id: 0 }],
+    ['string ID', { workflow_run_id: '1001' }],
+    ['unsafe ID', { workflow_run_id: Number.MAX_SAFE_INTEGER + 1 }]
+  ]) {
+    await t.test(name, async () => {
+      const { result, polls, listCalls } = await runDispatchFixture({ responses: [response] });
+      assert.equal(result.passed, false, 'a successful same-SHA run cannot stand in for the dispatch response');
+      assert.deepEqual(polls, []);
+      assert.equal(listCalls, 0);
+      assert.match(result.summary, /\*\*not dispatched\*\*/);
+    });
+  }
+});
+
+test('runReleaseE2eGate uses only the returned dispatch ID and validates its terminal result', async t => {
+  for (const [conclusion, headSha, verdict] of [
+    ['success', TARGET_SHA, null],
+    ['failure', TARGET_SHA, 'failure'],
+    ['cancelled', TARGET_SHA, 'cancelled'],
+    ['success', OTHER_SHA, 'sha mismatch']
+  ]) {
+    await t.test(verdict ?? 'success', async () => {
+      const { result, polls, listCalls } = await runDispatchFixture({
+        responses: [{ workflow_run_id: 1001 }],
+        childStatus: { status: 'completed', conclusion, headSha }
+      });
+      assert.equal(result.passed, verdict === null);
+      assert.deepEqual(polls.map(([id]) => id), [1001]);
+      assert.equal(listCalls, 0);
+      assert.match(result.summary, /\/actions\/runs\/1001\)/);
+      if (verdict) assert.ok(result.failures[0].status.startsWith(verdict));
+    });
+  }
+});
+
+test('runReleaseE2eGate rejects the same run ID returned for distinct dispatches', async () => {
+  const { result, polls } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1001 }]
+  });
+  assert.equal(result.passed, false);
+  assert.deepEqual(polls, [[1001, 0]]);
+  assert.match(result.summary, /\| e2e-telemetry\.yml \| - \| \*\*not dispatched\*\*/);
+});
+
+test('runReleaseE2eGate includes setup and dispatch in its total deadline', async () => {
+  const { result, elapsed, timeouts } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }],
+    childStatus: { headSha: TARGET_SHA, status: 'in_progress', conclusion: null },
+    setupMs: 70
+  });
+  assert.ok(elapsed <= 100, `the 100 ms gate budget took ${elapsed} ms`);
+  assert.deepEqual(timeouts, [100, 65, 65, 30]);
+  assert.equal(result.passed, false);
+  assert.match(result.summary, /\/actions\/runs\/1001\).*\*\*timed out \(in_progress\)\*\*/);
+});
+
+test('runReleaseE2eGate marks suites that could not start before the deadline', async () => {
+  const { result, elapsed, polls } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+    setupMs: 100,
+    expectedDispatches: 1
+  });
+  assert.equal(elapsed, 100);
+  assert.deepEqual(polls, []);
+  assert.equal(result.passed, false);
+  assert.match(result.summary, /\/actions\/runs\/1001\).*timed out/);
+  assert.match(result.summary, /\| e2e-telemetry\.yml \| - \| \*\*not dispatched \(deadline expired\)\*\*/);
+});
+
+test('runReleaseE2eGate does not start another poll after the deadline expires mid-lap', async () => {
+  const { result, elapsed, polls } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+    childStatus: { headSha: TARGET_SHA, status: 'in_progress', conclusion: null },
+    setupMs: 70,
+    firstPollMs: 30
+  });
+  assert.ok(polls.every(([, startedAt]) => startedAt < 100), `polls started at ${JSON.stringify(polls)}`);
+  assert.deepEqual(polls, [[1001, 70]]);
+  assert.ok(elapsed <= 100, `the 100 ms gate budget took ${elapsed} ms`);
+  assert.equal(result.passed, false);
+  assert.match(result.summary, /\/actions\/runs\/1002\).*timed out/);
 });

@@ -4,6 +4,7 @@
 import { AndroidWalletPage } from './android-wallet-page';
 import type { CdpSession } from './cdp-bridge';
 import type { EmulatorControl } from './emulator-control';
+import { buildClickAcceptAllScript } from '../../helpers/claim-drain';
 import { fakeConfirmationApp, type CreateAttemptOutcome } from '../../helpers/confirmation-app-fake';
 
 // A create whose first sync failed sat on Confirmation's failure screen until the Ready wait ran out, as on iOS.
@@ -108,38 +109,63 @@ async function flushFakeTimersUntilSettled<T>(promise: Promise<T>, stepMs = 500,
 describe('AndroidWalletPage.claimAllNotes', () => {
   afterEach(() => jest.useRealTimers());
 
-  it('injects synthetic metadata for known faucet ids before draining pending claims', async () => {
-    const scripts: string[] = [];
-    let clickedAcceptAll = false;
-    const page = createTestPage(async (js: string) => {
-      scripts.push(js);
-      if (js.includes('typeof window.__TEST_HEX_TO_BECH32_FAUCET__')) return true;
-      if (js.includes('var conv = window.__TEST_HEX_TO_BECH32_FAUCET__')) {
-        return { before: [], injected: ['mtst1faucet'], after: ['mtst1faucet'] };
+  it.each(['setAssetsMetadata', 'setState'])('writes metadata through %s before the first Accept All attempt', async path => {
+    const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
+    const faucet = 'mtst1faucet';
+    type MetadataByFaucet = Record<string, typeof existing>;
+    const state: { assetsMetadata: MetadataByFaucet; setAssetsMetadata?: (metadata: MetadataByFaucet) => void } = {
+      assetsMetadata: { existing }
+    };
+    if (path === 'setAssetsMetadata') {
+      state.setAssetsMetadata = metadata => {
+        state.assetsMetadata = { ...state.assetsMetadata, ...metadata };
+      };
+    }
+    const win = {
+      location: { hash: '#/' },
+      __TEST_HEX_TO_BECH32_FAUCET__: jest.fn(() => faucet),
+      __TEST_STORE__: {
+        getState: () => state,
+        setState: (next: Pick<typeof state, 'assetsMetadata'>) => Object.assign(state, next)
       }
-      if (js.includes('b.click(); return true;')) {
-        clickedAcceptAll = true;
-        return true;
-      }
-      if (js.includes('pending-activity-row')) {
-        return {
-          onPending: true,
-          rows: clickedAcceptAll ? 0 : 1,
-          acceptAll: clickedAcceptAll ? 'absent' : 'idle',
-          loading: false
-        };
-      }
-      return null;
+    };
+    let claimed = false;
+    const acceptAll = {
+      getAttribute: () => null,
+      click: jest.fn(() => {
+        claimed = true;
+      })
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-testid="pending-row-accept-all"]' &&
+        !claimed &&
+        state.assetsMetadata[faucet]?.symbol === 'TST'
+          ? acceptAll
+          : null,
+      querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    let metadataAtFirstAttempt: MetadataByFaucet | undefined;
+    const clickScript = buildClickAcceptAllScript();
+    const page = createTestPage(async js => {
+      if (js === clickScript) metadataAtFirstAttempt ??= { ...state.assetsMetadata };
+      // eslint-disable-next-line no-new-func
+      return new Function('window', 'location', 'document', js)(win, win.location, document);
     });
 
     jest.useFakeTimers();
-    await flushFakeTimersUntilSettled(page.claimAllNotes(180_000, ['0xdeadbeef']));
+    const outcome = await flushFakeTimersUntilSettled(
+      page.claimAllNotes(180_000, ['0xdeadbeef']).then(() => 'claimed', (error: unknown) => error)
+    );
 
-    const metadataScript = scripts.find(s => s.includes('var conv = window.__TEST_HEX_TO_BECH32_FAUCET__'));
-    expect(metadataScript).toBeDefined();
-    expect(metadataScript).toContain('["0xdeadbeef"]');
-    expect(metadataScript).toContain("symbol: 'TST'");
-    expect(clickedAcceptAll).toBe(true);
+    expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xdeadbeef');
+    expect(metadataAtFirstAttempt).toEqual({
+      existing,
+      [faucet]: { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }
+    });
+    expect(outcome).toBe('claimed');
+    expect(acceptAll.click).toHaveBeenCalledTimes(1);
+    expect(win.location.hash).toBe('#/');
   });
 });
 
@@ -165,13 +191,13 @@ describe('AndroidWalletPage.sendTokens', () => {
     return { evalJs, scripts };
   }
 
-  it('scopes selectors under send-flow and resolves once submit detaches', async () => {
+  it.each([false, true])('scopes send selectors and passes isPrivate=%s before submitting', async isPrivate => {
     const { evalJs, scripts } = buildSendEval({ submitDetaches: true });
     const page = createTestPage(evalJs);
 
     jest.useFakeTimers();
     await flushFakeTimersUntilSettled(
-      page.sendTokens({ recipientAddress: 'mtst1recipient', amount: '500', isPrivate: false, tokenSymbol: 'TST' })
+      page.sendTokens({ recipientAddress: 'mtst1recipient', amount: '500', isPrivate, tokenSymbol: 'TST' })
     );
 
     expect(
@@ -180,7 +206,10 @@ describe('AndroidWalletPage.sendTokens', () => {
     expect(
       scripts.some(s => s.includes(JSON.stringify('[data-testid="send-flow"] [data-testid="send-amount-input"]')))
     ).toBe(true);
-    expect(scripts.some(s => s.includes('__TEST_SET_SHARE_PRIVATELY__(false)'))).toBe(true);
+    const setter = `window.__TEST_SET_SHARE_PRIVATELY__(${isPrivate}); return null;`;
+    const submit = scripts.findIndex(s => s.includes('send-review-submit') && s.includes('el.click();'));
+    expect(scripts.filter(s => s.includes('window.__TEST_SET_SHARE_PRIVATELY__('))).toEqual([setter]);
+    expect(scripts.indexOf(setter)).toBeLessThan(submit);
   });
 
   it('throws loudly when the page renders an error surface and submit stays attached', async () => {

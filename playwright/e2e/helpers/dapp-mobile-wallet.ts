@@ -1,3 +1,7 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import { toBaseUnits } from './balance-truth';
 import { buildPendingSampleScript, type PendingSample } from './claim-drain';
 import {
@@ -309,9 +313,13 @@ export async function nativeAsset(wallet: MobileWallet, timeoutMs: number): Prom
   }
 }
 
-/** Every transaction row, read from IndexedDB with history.ts's own projection, as the iOS page object reads them. */
-export async function readRows(wallet: MobileWallet, deadline?: Deadline): Promise<TransactionRowSnapshot[]> {
-  const query: TransactionRowsQuery = { dbName: TX_DB, storeName: TX_STORE };
+/** Read transaction rows from the mobile IndexedDB using the shared history projection. */
+export async function readRows(
+  wallet: MobileWallet,
+  deadline?: Deadline,
+  options?: Pick<TransactionRowsQuery, 'type' | 'withBytes'>
+): Promise<TransactionRowSnapshot[]> {
+  const query: TransactionRowsQuery = { ...options, dbName: TX_DB, storeName: TX_STORE };
   const rows = await ridingOut(() =>
     stashAndPoll<TransactionRowSnapshot[] | null>(
       evalOf(wallet, deadline),
@@ -322,6 +330,82 @@ export async function readRows(wallet: MobileWallet, deadline?: Deadline): Promi
   );
   if (rows === null) throw new HarnessFault('the mobile transaction store is missing');
   return rows;
+}
+
+type SendVisibility = 'public' | 'private';
+
+interface SendOutput {
+  id(): { toString(): string };
+  metadata(): { noteType(): number };
+}
+
+interface SendEvidenceSdk {
+  NoteType: { Public: number; Private: number };
+  TransactionResult: {
+    deserialize(bytes: Uint8Array): { executedTransaction(): { userOutputNotes(): SendOutput[] } };
+  };
+}
+
+export function assertSendOutputVisibility(
+  row: TransactionRowSnapshot,
+  expected: SendVisibility,
+  sdk: SendEvidenceSdk
+): void {
+  const [noteId] = row.outputNoteIds ?? [];
+  if (!noteId || row.outputNoteIds?.length !== 1) throw new Error('send: expected one persisted output note ID');
+  if (!row.resultBytes) throw new Error('send: missing transaction result bytes');
+  const bytes = Buffer.from(row.resultBytes, 'base64');
+  if (bytes.toString('base64') !== row.resultBytes) throw new Error('send: invalid transaction result bytes');
+
+  let types: number[];
+  try {
+    types = sdk.TransactionResult.deserialize(new Uint8Array(bytes))
+      .executedTransaction()
+      .userOutputNotes()
+      .filter(note => note.id().toString() === noteId)
+      .map(note => note.metadata().noteType());
+  } catch {
+    throw new Error('send: could not decode transaction result');
+  }
+  if (types.length !== 1) throw new Error('send: expected one decoded note matching the persisted output note ID');
+  const actual = types[0] === sdk.NoteType.Public ? 'public' : types[0] === sdk.NoteType.Private ? 'private' : 'unknown';
+  if (actual !== expected) throw new Error(`send note visibility: expected ${expected}, got ${actual}`);
+}
+
+async function loadSendEvidenceSdk(): Promise<SendEvidenceSdk> {
+  // Match the USDCx oracle's WASM bootstrap so source-linked SDKs need no native addon.
+  const sdkDir = resolve(__dirname, '../../../node_modules/@miden-sdk/miden-sdk/dist/st');
+  const cargo = (await readdir(sdkDir)).find(name => /^Cargo-.*\.js$/.test(name));
+  if (!cargo) throw new Error('send: SDK WASM glue is missing');
+  const wasm = await import(pathToFileURL(resolve(sdkDir, cargo)).href);
+  await wasm.__wbg_init({ module_or_path: await readFile(new URL(wasm.__wasm_url)) });
+  return import(pathToFileURL(resolve(sdkDir, 'index.js')).href);
+}
+
+export async function waitForMobileSendOutput(
+  wallet: MobileWallet,
+  send: { sender: string; recipient: string; amount: bigint; visibility: SendVisibility; previousIds: ReadonlySet<string> }
+): Promise<void> {
+  const deadline = deadlineIn(120_000, 'completed mobile send');
+  const amount = send.amount.toString();
+  for (;;) {
+    const rows = await readRows(wallet, deadline, { type: 'send', withBytes: true });
+    const completed = rows.filter(
+      row =>
+        !send.previousIds.has(row.id) &&
+        row.accountId === send.sender &&
+        row.secondaryAccountId === send.recipient &&
+        row.amount === amount &&
+        row.status === TxStatus.Completed
+    );
+    if (completed.length > 1) throw new Error('send: multiple new completed sends match');
+    if (completed[0]) {
+      const sdk = await beforeMobileDeadline(deadline, 'the send evidence SDK load', loadSendEvidenceSdk);
+      assertSendOutputVisibility(completed[0], send.visibility, sdk);
+      return;
+    }
+    await beforeMobileDeadline(deadline, 'the wait for a new matching completed send', () => sleep(2_000));
+  }
 }
 
 // Rows still in flight: an Unconfirmed one waits for the node's verdict and can still land (#1081).

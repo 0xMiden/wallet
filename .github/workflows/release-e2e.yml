@@ -20,9 +20,9 @@ name: Release E2E
 # the tag.
 #
 # The orchestrator (scripts/ci/release-e2e-gate.mjs) starts every active suite
-# via `gh workflow run --ref`, discovers each created run matching the resolved
-# commit SHA, polls all active runs until completion, writes a consolidated table
-# to GITHUB_STEP_SUMMARY, and fails unless every active suite passes. On the
+# through the workflow dispatch API. It polls the returned run IDs, checks each
+# run's commit SHA, and writes a consolidated table to GITHUB_STEP_SUMMARY.
+# Every active suite must pass within the shared 345-minute budget. On the
 # 02:13 UTC nightly schedule, the four suites that run on their own nightly crons
 # (nightly-e2e at 02:00, e2e-usdcx-live at 03:17, e2e-stress at 04:00, and
 # e2e-resilience at 05:00 UTC) are skipped; on workflow_dispatch and full
@@ -67,6 +67,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}
-          # nightly-e2e names its run after this, which is how the gate matches the run it started.
+          # nightly-e2e includes this label in its run name for operators.
           REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}
         run: node scripts/ci/release-e2e-gate.mjs

@@ -76,7 +76,10 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain('run: node scripts/ci/release-e2e-gate.mjs');
     expect(RELEASE).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
     expect(RELEASE).toMatch(/^ {4}timeout-minutes: 360$/m);
-    expect(GATE_SCRIPT).toContain("['workflow', 'run', entry.file, '--repo', repo, '--ref', ref, ...entry.args]");
+    expect(GATE_SCRIPT).toContain('`repos/${repo}/actions/workflows/${entry.file}/dispatches`');
+    expect(GATE_SCRIPT).toContain('X-GitHub-Api-Version: 2026-03-10');
+    expect(GATE_SCRIPT).not.toContain('return_run_details');
+    expect(GATE_SCRIPT).toContain('const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;');
     expect(GATE_SCRIPT).toContain('::error title=Release E2E::could not dispatch ${entry.file} on ${ref}');
   });
 
@@ -167,8 +170,10 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
     );
   });
 
-  it('correlates nightly-e2e by title, polls every active suite to completion, and fails unless all succeeded', () => {
-    expect(GATE_SCRIPT).toContain('const expectedTitle = `nightly-e2e ${request}`;');
+  it('polls dispatched run IDs, checks their SHAs, and fails unless all active suites succeed', () => {
+    expect(GATE_SCRIPT).toContain('?.workflow_run_id');
+    expect(GATE_SCRIPT).toContain('String(entry.run.databaseId)');
+    expect(GATE_SCRIPT).toContain('entry.shaMismatch = headSha !== targetSha;');
     expect(GATE_SCRIPT).toContain("entry.run.status !== 'completed'");
     expect(GATE_SCRIPT).toContain("entry.run.conclusion !== 'success'");
     expect(GATE_SCRIPT).toContain('if (!result.passed) {');

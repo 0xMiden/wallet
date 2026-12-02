@@ -32,11 +32,9 @@ export const NIGHTLY_SUITE = { file: 'nightly-e2e.yml', args: [], cronOwned: tru
 
 const DEFAULT_GH_TIMEOUT_MS = 30_000;
 const DEFAULT_DISPATCH_DELAY_MS = 250;
-const DEFAULT_DISCOVERY_POLL_MS = 10_000;
-const DEFAULT_DISCOVERY_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
-const CREATED_CLOCK_SKEW_MS = 10_000;
+const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 
 export function parseSuiteManifest(text) {
   return text
@@ -59,34 +57,6 @@ export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES) {
   });
 }
 
-export function matchDispatchedRun({ file, targetSha, request, dispatchStartedAtMs, existingRunIds, runs }) {
-  const expectedTitle = `nightly-e2e ${request}`;
-  const candidates = (Array.isArray(runs) ? runs : []).filter(run => {
-    if (!run || typeof run.databaseId !== 'number') return false;
-    if (file === NIGHTLY_SUITE.file) {
-      return run.displayTitle === expectedTitle;
-    }
-    if (existingRunIds.has(run.databaseId)) return false;
-    const createdMs = Date.parse(run.createdAt ?? '');
-    if (Number.isFinite(createdMs) && createdMs < dispatchStartedAtMs - CREATED_CLOCK_SKEW_MS) {
-      return false;
-    }
-    return true;
-  });
-
-  const exact = candidates.find(run => run.headSha === targetSha);
-  if (exact) {
-    return { kind: 'matched', run: exact };
-  }
-
-  const mismatch = candidates[0];
-  if (mismatch) {
-    return { kind: 'candidate_sha_mismatch', run: mismatch };
-  }
-
-  return { kind: 'pending' };
-}
-
 export function evaluateResults(entries, targetSha) {
   const failures = [];
   for (const entry of entries) {
@@ -94,7 +64,7 @@ export function evaluateResults(entries, targetSha) {
     if (!entry.dispatched) {
       failures.push({
         file: entry.file,
-        status: 'not dispatched',
+        status: entry.error === DISPATCH_DEADLINE_ERROR ? 'not dispatched (deadline expired)' : 'not dispatched',
         detail: entry.error || 'workflow dispatch failed',
         url: null
       });
@@ -145,7 +115,7 @@ export function evaluateResults(entries, targetSha) {
 }
 
 export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries }) {
-  const shortSha = targetSha.slice(0, 9);
+  const shortSha = targetSha ? targetSha.slice(0, 9) : 'unresolved commit';
   const heading = isTag
     ? `### Release E2E on tag \`${ref}\` (${shortSha}), ${event}`
     : `### Release E2E on branch \`${ref}\`, head ${shortSha} at dispatch, ${event}`;
@@ -165,7 +135,8 @@ export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries })
       continue;
     }
     if (!entry.dispatched) {
-      lines.push(`| ${entry.file} | - | **not dispatched** |`);
+      const status = entry.error === DISPATCH_DEADLINE_ERROR ? 'not dispatched (deadline expired)' : 'not dispatched';
+      lines.push(`| ${entry.file} | - | **${status}** |`);
       continue;
     }
     if (!entry.run) {
@@ -195,11 +166,12 @@ export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries })
 }
 
 export function createDefaultGhRunner({ token, timeoutMs = DEFAULT_GH_TIMEOUT_MS } = {}) {
-  return async args => {
+  return async (args, { timeoutMs: callTimeoutMs = timeoutMs } = {}) => {
     const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
     const { stdout, stderr } = await execFileAsync('gh', args, {
       env,
-      timeout: timeoutMs,
+      timeout: Math.min(timeoutMs, callTimeoutMs),
+      killSignal: 'SIGKILL',
       maxBuffer: 16 * 1024 * 1024
     });
     return { stdout, stderr };
@@ -217,12 +189,10 @@ export async function runReleaseE2eGate({
   suites = RELEASE_SUITES,
   gh,
   sleep = defaultSleep,
-  now = () => Date.now(),
+  now = () => performance.now(),
   log = message => console.log(message),
   warn = message => console.error(message),
   dispatchDelayMs = DEFAULT_DISPATCH_DELAY_MS,
-  discoveryPollMs = DEFAULT_DISCOVERY_POLL_MS,
-  discoveryTimeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
   waitTimeoutMs = DEFAULT_WAIT_TIMEOUT_MS
 }) {
@@ -232,25 +202,38 @@ export async function runReleaseE2eGate({
   if (!request && event !== 'schedule') throw new Error('REQUEST is required for non-schedule runs');
   if (!gh) throw new Error('gh runner is required');
 
-  let targetSha;
+  const deadline = now() + waitTimeoutMs;
+  const remainingMs = () => Math.max(0, Math.floor(deadline - now()));
+  const runGh = args => {
+    const timeoutMs = Math.min(DEFAULT_GH_TIMEOUT_MS, remainingMs());
+    if (timeoutMs === 0) throw new Error('Release E2E deadline expired');
+    return gh(args, { timeoutMs });
+  };
+  const pause = async ms => {
+    const duration = Math.min(ms, remainingMs());
+    if (duration > 0) await sleep(duration);
+  };
+
+  let targetSha = '';
   try {
-    const { stdout } = await gh(['api', `repos/${repo}/commits/${ref}`, '--jq', '.sha']);
+    const { stdout } = await runGh(['api', `repos/${repo}/commits/${ref}`, '--jq', '.sha']);
     targetSha = stdout.trim();
+    if (!targetSha) throw new Error(`Resolved empty commit SHA for ${ref}`);
   } catch (error) {
-    warn(`::error title=Release E2E::${ref} does not name a commit in ${repo}`);
-    throw error;
-  }
-  if (!targetSha) {
-    warn(`::error title=Release E2E::${ref} does not name a commit in ${repo}`);
-    throw new Error(`Resolved empty commit SHA for ${ref}`);
+    if (remainingMs() > 0) {
+      warn(`::error title=Release E2E::${ref} does not name a commit in ${repo}`);
+      throw error;
+    }
   }
 
   let isTag = false;
-  try {
-    await gh(['api', `repos/${repo}/git/ref/tags/${ref}`, '--silent']);
-    isTag = true;
-  } catch {
-    isTag = false;
+  if (remainingMs() > 0) {
+    try {
+      await runGh(['api', `repos/${repo}/git/ref/tags/${ref}`, '--silent']);
+      isTag = true;
+    } catch {
+      isTag = false;
+    }
   }
 
   const plan = selectSuitesForEvent(event, request, suites);
@@ -258,8 +241,6 @@ export async function runReleaseE2eGate({
     file: item.file,
     args: item.args,
     skippedReason: item.skippedReason ?? null,
-    existingRunIds: new Set(),
-    dispatchStartedAtMs: 0,
     dispatched: false,
     error: null,
     run: null,
@@ -268,158 +249,91 @@ export async function runReleaseE2eGate({
 
   for (const entry of entries) {
     if (entry.skippedReason) continue;
-    try {
-      const { stdout } = await gh([
-        'run',
-        'list',
-        '--repo',
-        repo,
-        '--workflow',
-        entry.file,
-        '--event',
-        'workflow_dispatch',
-        '--limit',
-        '20',
-        '--json',
-        'databaseId'
-      ]);
-      const existing = JSON.parse(stdout || '[]');
-      for (const item of existing) {
-        if (typeof item?.databaseId === 'number') entry.existingRunIds.add(item.databaseId);
-      }
-    } catch {
-      // Best effort: createdAt + targetSha still prevent matching unrelated historical runs.
+    if (remainingMs() === 0) {
+      entry.error = DISPATCH_DEADLINE_ERROR;
+      continue;
     }
 
-    entry.dispatchStartedAtMs = now();
+    const args = [
+      'api',
+      `repos/${repo}/actions/workflows/${entry.file}/dispatches`,
+      '--method',
+      'POST',
+      '-H',
+      'X-GitHub-Api-Version: 2026-03-10',
+      '-f',
+      `ref=${ref}`
+    ];
+    for (let i = 1; i < entry.args.length; i += 2) {
+      const flag = entry.args[i];
+      const separator = flag.indexOf('=');
+      args.push('-f', `inputs[${flag.slice(0, separator)}]=${flag.slice(separator + 1)}`);
+    }
     try {
-      await gh(['workflow', 'run', entry.file, '--repo', repo, '--ref', ref, ...entry.args]);
+      const { stdout } = await runGh(args);
+      const id = JSON.parse(stdout || '{}')?.workflow_run_id;
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error('workflow dispatch returned no valid run ID');
+      }
+      if (entries.some(other => other.run?.databaseId === id)) {
+        throw new Error(`workflow dispatch returned duplicate run ID ${id}`);
+      }
       entry.dispatched = true;
-      log(`Dispatched ${entry.file} on ${ref} (${targetSha.slice(0, 9)})`);
+      entry.run = { databaseId: id, status: 'unknown', url: `${serverUrl}/${repo}/actions/runs/${id}` };
+      log(`Dispatched ${entry.file} on ${ref} (${targetSha.slice(0, 9)}): ${entry.run.url}`);
     } catch (error) {
-      entry.dispatched = false;
       entry.error = error instanceof Error ? error.message : String(error);
       warn(`::error title=Release E2E::could not dispatch ${entry.file} on ${ref}`);
     }
-    if (dispatchDelayMs > 0) await sleep(dispatchDelayMs);
+    await pause(dispatchDelayMs);
   }
 
-  const discoveryDeadline = now() + discoveryTimeoutMs;
-  while (true) {
-    const unresolved = entries.filter(e => !e.skippedReason && e.dispatched && !e.run);
-    if (unresolved.length === 0) break;
-
-    for (const entry of unresolved) {
-      try {
-        const { stdout } = await gh([
-          'run',
-          'list',
-          '--repo',
-          repo,
-          '--workflow',
-          entry.file,
-          '--event',
-          'workflow_dispatch',
-          '--limit',
-          '20',
-          '--json',
-          'databaseId,displayTitle,headSha,createdAt,status,conclusion,url'
-        ]);
-        const runs = JSON.parse(stdout || '[]');
-        const match = matchDispatchedRun({
-          file: entry.file,
-          targetSha,
-          request,
-          dispatchStartedAtMs: entry.dispatchStartedAtMs,
-          existingRunIds: entry.existingRunIds,
-          runs
-        });
-        if (match.kind === 'matched') {
-          entry.run = {
-            ...match.run,
-            url: match.run.url || `${serverUrl}/${repo}/actions/runs/${match.run.databaseId}`
-          };
-          entry.shaMismatch = false;
-          log(`Tracking ${entry.file}: ${entry.run.url}`);
-        } else if (match.kind === 'candidate_sha_mismatch') {
-          entry.latestMismatchRun = {
-            ...match.run,
-            url: match.run.url || `${serverUrl}/${repo}/actions/runs/${match.run.databaseId}`
-          };
-          if (entry.file === NIGHTLY_SUITE.file) {
-            entry.run = entry.latestMismatchRun;
-            entry.shaMismatch = true;
-          }
-        }
-      } catch {
-        // Retry discovery on the next iteration.
-      }
-    }
-
-    const stillUnresolved = entries.filter(e => !e.skippedReason && e.dispatched && !e.run);
-    if (stillUnresolved.length === 0 || now() >= discoveryDeadline) break;
-    await sleep(discoveryPollMs);
-  }
-
-  for (const entry of entries) {
-    if (!entry.skippedReason && entry.dispatched && !entry.run && entry.latestMismatchRun) {
-      entry.run = entry.latestMismatchRun;
-      entry.shaMismatch = true;
-    }
-    if (!entry.skippedReason && entry.dispatched && !entry.run) {
-      warn(`::error title=Release E2E::found no ${entry.file} run on ${ref}`);
-    } else if (entry.shaMismatch) {
-      warn(
-        `::error title=Release E2E::${entry.file} tested ${entry.run.headSha}, expected ${targetSha}: ${entry.run.url}`
-      );
-    }
-  }
-
-  const waitDeadline = now() + waitTimeoutMs;
-  while (true) {
-    const pending = entries.filter(
-      e => !e.skippedReason && e.dispatched && e.run && !e.shaMismatch && e.run.status !== 'completed'
-    );
-    if (pending.length === 0 || now() >= waitDeadline) break;
+  const isPending = entry => entry.run && !entry.shaMismatch && entry.run.status !== 'completed';
+  while (remainingMs() > 0) {
+    const pending = entries.filter(isPending);
+    if (pending.length === 0) break;
 
     for (const entry of pending) {
+      if (remainingMs() === 0) break;
       try {
-        const { stdout } = await gh([
+        const { stdout } = await runGh([
           'run',
           'view',
           String(entry.run.databaseId),
           '--repo',
           repo,
           '--json',
-          'status,conclusion,headSha,url'
+          'status,conclusion,headSha'
         ]);
+        if (now() > deadline) break;
         const updated = JSON.parse(stdout);
-        entry.run = {
-          ...entry.run,
-          ...updated,
-          url: updated.url || entry.run.url
-        };
+        const { status, conclusion } = updated;
+        if (typeof status !== 'string') continue;
+        const headSha = typeof updated.headSha === 'string' ? updated.headSha : '';
+        Object.assign(entry.run, { status, conclusion, headSha });
+        entry.shaMismatch = headSha !== targetSha;
+        if (entry.shaMismatch) {
+          const tested = headSha || 'unknown';
+          warn(
+            `::error title=Release E2E::${entry.file} tested ${tested}, expected ${targetSha}: ${entry.run.url}`
+          );
+        }
       } catch {
-        // Transient API error: retry on next poll.
+        // The run may be unavailable immediately after dispatch. Retry this ID on the next poll.
       }
     }
 
-    const stillRunning = entries.filter(
-      e => !e.skippedReason && e.dispatched && e.run && !e.shaMismatch && e.run.status !== 'completed'
-    );
-    const completedCount = entries.filter(
-      e => !e.skippedReason && e.dispatched && e.run && !e.shaMismatch && e.run.status === 'completed'
-    ).length;
+    const stillRunning = entries.filter(isPending);
+    if (stillRunning.length === 0 || remainingMs() === 0) break;
+    const completedCount = entries.filter(e => !e.shaMismatch && e.run?.status === 'completed').length;
     const totalActive = entries.filter(e => !e.skippedReason).length;
     const failedSoFar = entries.filter(
-      e => !e.skippedReason && e.dispatched && e.run && e.run.status === 'completed' && e.run.conclusion !== 'success'
+      e => e.shaMismatch || (e.run?.status === 'completed' && e.run.conclusion !== 'success')
     ).length;
-
-    if (stillRunning.length === 0 || now() >= waitDeadline) break;
     log(
       `Release E2E progress: ${completedCount}/${totalActive} completed (${failedSoFar} non-success); waiting on ${stillRunning.map(e => e.file).join(', ')}`
     );
-    await sleep(pollIntervalMs);
+    await pause(pollIntervalMs);
   }
 
   const summary = formatSummaryMarkdown({ ref, targetSha, isTag, event, entries });

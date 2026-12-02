@@ -1,3 +1,5 @@
+import { toBaseUnits } from '../../helpers/balance-truth';
+import { readRows, waitForMobileSendOutput } from '../../helpers/dapp-mobile-wallet';
 import { expect, test } from '../fixtures/two-emulators';
 
 test.describe('Private Note Send (Android)', () => {
@@ -40,11 +42,20 @@ test.describe('Private Note Send (Android)', () => {
     await steps.step(
       'send_private_note_a_to_b',
       async () => {
+        const amount = '250';
+        const previousIds = new Set((await readRows(walletA, undefined, { type: 'send' })).map(row => row.id));
         await walletA.sendTokens({
           recipientAddress: addressB!,
-          amount: '250',
+          amount,
           tokenSymbol: 'TST',
           isPrivate: true
+        });
+        await waitForMobileSendOutput(walletA, {
+          sender: addressA!,
+          recipient: addressB!,
+          amount: toBaseUnits(amount, 8),
+          visibility: 'private',
+          previousIds
         });
       },
       {

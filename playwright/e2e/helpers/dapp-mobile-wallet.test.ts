@@ -9,6 +9,7 @@ import { CellDeadlineExceeded, DappCellRunner, deadlineIn, HarnessFault, type Jo
 import { registryOf } from './dapp-known-bugs';
 import {
   accountRows,
+  assertSendOutputVisibility,
   readRows,
   rowUnits,
   selectAccount,
@@ -469,6 +470,24 @@ describe('the balance rows', () => {
 });
 
 describe('the transaction rows', () => {
+  it('projects send output evidence only for an explicit send query', async () => {
+    const outputNoteIds = ['0x' + '12'.repeat(32)];
+    await db.table('transactions').bulkPut([
+      { id: 'claim', type: 'consume', status: TxStatus.Completed },
+      { id: 'send', type: 'send', status: TxStatus.Completed, outputNoteIds, resultBytes: Uint8Array.of(1, 2, 3) }
+    ]);
+    const wallet = walletOver({});
+
+    const defaults = await readRows(wallet);
+    expect(defaults.map(row => row.id)).toEqual(['claim', 'send']);
+    expect(defaults[1]).not.toHaveProperty('resultBytes');
+    expect(defaults[1]).not.toHaveProperty('outputNoteIds');
+
+    await expect(readRows(wallet, undefined, { type: 'send', withBytes: true })).resolves.toEqual([
+      expect.objectContaining({ id: 'send', status: TxStatus.Completed, outputNoteIds, resultBytes: 'AQID' })
+    ]);
+  });
+
   it('asks a failed row read again instead of failing the read', async () => {
     await db.table('transactions').put({ id: 'tx-1', type: 'send', status: TxStatus.Completed });
     await expect(readRows(walletOver({}, 1))).resolves.toEqual([
@@ -478,6 +497,61 @@ describe('the transaction rows', () => {
 
   it('fails on the third failed read in a row', async () => {
     await expect(readRows(walletOver({}, 3))).rejects.toThrow('inspector reattached');
+  });
+});
+
+describe('the sent output note', () => {
+  const noteId = '0x' + '12'.repeat(32);
+  const otherId = '0x' + '34'.repeat(32);
+  const row = { id: 'send', type: 'send', status: TxStatus.Completed, outputNoteIds: [noteId], resultBytes: 'AQID' };
+  const NoteType = { Private: 0, Public: 1 } as const;
+  const output = (id: string, type: number) => ({
+    id: () => ({ toString: () => id }),
+    metadata: () => ({ noteType: () => type })
+  });
+  const sdkWith = (...notes: ReturnType<typeof output>[]) => ({
+    NoteType,
+    TransactionResult: {
+      deserialize: jest.fn(() => ({ executedTransaction: () => ({ userOutputNotes: () => notes }) }))
+    }
+  });
+
+  it.each([
+    ['private', NoteType.Public, NoteType.Private, 'public'],
+    ['public', NoteType.Private, NoteType.Public, 'private']
+  ] as const)('rejects a send expected to be %s when its stored note has the opposite type', (expected, actual, decoy, name) => {
+    const sdk = sdkWith(output(otherId, decoy), output(noteId, actual));
+    expect(() => assertSendOutputVisibility(row, expected, sdk)).toThrow(`expected ${expected}, got ${name}`);
+  });
+
+  it.each([
+    ['private', NoteType.Private],
+    ['public', NoteType.Public]
+  ] as const)('accepts a matching %s note and decodes the persisted result bytes', (visibility, noteType) => {
+    const sdk = sdkWith(output(noteId, noteType));
+    expect(() => assertSendOutputVisibility(row, visibility, sdk)).not.toThrow();
+    expect(sdk.TransactionResult.deserialize).toHaveBeenCalledWith(Uint8Array.of(1, 2, 3));
+  });
+
+  it.each([[], [noteId, otherId]].map(ids => [ids]))('rejects missing or ambiguous persisted output IDs', outputNoteIds => {
+    expect(() => assertSendOutputVisibility({ ...row, outputNoteIds }, 'private', sdkWith())).toThrow(
+      'expected one persisted output note ID'
+    );
+  });
+
+  it.each([[], [output(noteId, NoteType.Private), output(noteId, NoteType.Private)]].map(notes => [notes]))(
+    'rejects missing or ambiguous decoded note IDs',
+    notes => {
+      expect(() => assertSendOutputVisibility(row, 'private', sdkWith(...notes))).toThrow(
+        'expected one decoded note matching the persisted output note ID'
+      );
+    }
+  );
+
+  it('rejects a send without result bytes', () => {
+    expect(() => assertSendOutputVisibility({ ...row, resultBytes: undefined }, 'private', sdkWith())).toThrow(
+      'missing transaction result bytes'
+    );
   });
 });
 
