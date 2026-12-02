@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.
 - [FIX][ci] Serialize Release E2E runs and report child run lookup failures with a safe diagnostic.
 - [ADD][ci] Add an opt-in one-way wallet canary that records on-chain orders and spendable receipts and reconciles interrupted runs without submitting again.
 - [FIX][mobile] Let Send open Review again after going back to the Amount step (#2487).
