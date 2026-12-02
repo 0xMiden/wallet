@@ -62,8 +62,15 @@ export function createReownRpcCounter(outputFile: string) {
     // Chromium does not surface to Playwright are outside the count.
     context.on('request', request => {
       if (request.method() !== 'POST') return;
-      const url = URL.parse(request.url());
-      if (url?.origin !== 'https://rpc.walletconnect.org' || url.pathname !== '/v1' || url.username || url.password)
+      const requestUrl = request.url();
+      let url: URL;
+      try {
+        url = new URL(requestUrl);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_INVALID_URL') return;
+        throw error;
+      }
+      if (url.origin !== 'https://rpc.walletconnect.org' || url.pathname !== '/v1' || url.username || url.password)
         return;
       const chainIds = url.searchParams.getAll('chainId');
       const chainId = chainIds.length === 1 ? /^eip155:([1-9][0-9]{0,31})$/.exec(chainIds[0] ?? '')?.[1] : undefined;
