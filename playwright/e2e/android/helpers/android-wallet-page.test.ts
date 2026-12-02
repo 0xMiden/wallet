@@ -264,7 +264,7 @@ describe('AndroidWalletPage.getAccountAddress', () => {
   it('reads receive-address-full without concatenating adjacent network labels', async () => {
     const page = pageWithDom({
       '[data-testid="receive-address-full"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6w' },
-      '[data-testid="receive-page"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6wMiden' }
+      '[data-testid="receive-page"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6wtestnet' }
     });
 
     await expect(page.getAccountAddress()).resolves.toBe('mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6w');
