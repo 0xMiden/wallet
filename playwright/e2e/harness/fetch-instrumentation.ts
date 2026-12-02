@@ -13,17 +13,17 @@ export const installFetchInstrumentation = (prefix: string): void => {
   const origFetch: typeof fetch = g.fetch.bind(g);
   // Mirrors network-capture's classification; serialized functions cannot import it.
   const HOST_PATTERN =
-    /\/miden\.note_transport\.v1\.NoteTransportService\/|rpc\.(testnet|devnet)\.miden\.io|tx-prover\.(testnet|devnet)\.miden\.io|transport\.miden\.io|(localhost|127\.0\.0\.1):(57291|57292|5005[12])/;
+    /\/miden\.note_transport\.v1\.NoteTransportService\/|rpc\.(testnet|devnet|mainnet)\.miden\.io|tx-prover\.(testnet|devnet|mainnet)\.miden\.io|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):(57291|57292|5005[12])/;
 
   function classify(url: string): string {
     if (
-      /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.miden\.io|(localhost|127\.0\.0\.1):57292/.test(
+      /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):57292/.test(
         url
       )
     )
       return 'transport';
-    if (/rpc\.(testnet|devnet)\.miden\.io|(localhost|127\.0\.0\.1):57291/.test(url)) return 'rpc';
-    if (/tx-prover\.(testnet|devnet)\.miden\.io|(localhost|127\.0\.0\.1):5005[12]/.test(url)) return 'prover';
+    if (/rpc\.(testnet|devnet|mainnet)\.miden\.io|(localhost|127\.0\.0\.1):57291/.test(url)) return 'rpc';
+    if (/tx-prover\.(testnet|devnet|mainnet)\.miden\.io|(localhost|127\.0\.0\.1):5005[12]/.test(url)) return 'prover';
     return 'other';
   }
 

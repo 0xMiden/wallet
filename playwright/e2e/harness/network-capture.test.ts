@@ -69,6 +69,9 @@ describe('classifyUrl — other categories keep working', () => {
     ['http://localhost:57291/rpc.Api/SyncState', 'rpc'],
     ['http://127.0.0.1:57291/rpc.Api/SyncState', 'rpc'],
     ['https://tx-prover.testnet.miden.io/prove', 'prover'],
+    ['https://rpc.mainnet.miden.io/miden.node.v1.NodeService/GetAccount', 'rpc'],
+    ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover'],
+    ['https://transport.mainnet.miden.io/', 'transport'],
     ['http://localhost:50052/prove', 'prover'],
     ['http://127.0.0.1:50052/prove', 'prover']
   ])('classifies %s as %s', (url, expected) => {
