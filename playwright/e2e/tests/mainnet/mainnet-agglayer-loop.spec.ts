@@ -135,7 +135,7 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
   const target = { rollupId: CEDAR_ROLLUP_ID, address: evm.address };
   await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
   const ethBefore = await vaultBalance(walletA.page, 'ETH');
-  const depositTx = await observedStage(
+  await observedStage(
     deposit,
     { key: 'submission', origin: 'sdk_read', errorCode: 'submission_failed' },
     () =>
@@ -146,10 +146,10 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
         bridge: AGGLAYER_BRIDGE,
         rollupId: CEDAR_ROLLUP_ID,
         midenAddress: address,
-        wei: AGGLAYER_LOOP_WEI
+        wei: AGGLAYER_LOOP_WEI,
+        onMined: depositTx => record({ depositTx, depositAt: iso() })
       })
   );
-  record({ depositTx, depositAt: iso() });
   // Sync and claim until the balance rises above what the account held before this night's deposit.
   await observedStage(
     deposit,

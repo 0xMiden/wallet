@@ -22,11 +22,13 @@ import {
 import {
   AgglayerClaimNotSentError,
   AgglayerClaimPendingError,
+  bridgeEthToMiden,
   claimAgglayerOnEthereum,
   SELF_CLAIM_ATTEMPTS,
   shouldBroadcastClaim
 } from './mainnet-bridge-evm';
 
+const mockEstimateContractGas = jest.fn();
 const mockWriteContract = jest.fn();
 const mockWaitForReceipt = jest.fn();
 
@@ -34,7 +36,10 @@ jest.mock('viem', () => {
   const actual = jest.requireActual<typeof import('viem')>('viem');
   return {
     ...actual,
-    createPublicClient: () => ({ waitForTransactionReceipt: mockWaitForReceipt }),
+    createPublicClient: () => ({
+      estimateContractGas: mockEstimateContractGas,
+      waitForTransactionReceipt: mockWaitForReceipt
+    }),
     createWalletClient: () => ({ writeContract: mockWriteContract })
   };
 });
@@ -440,9 +445,9 @@ describe('a broadcast claim whose receipt wait rejects', () => {
   beforeEach(() => {
     mockWriteContract.mockReset();
     mockWaitForReceipt.mockReset();
-    jest.spyOn(globalThis, 'fetch').mockImplementation(
-      async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 })
-    );
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 }));
   });
 
   afterEach(() => {
@@ -502,5 +507,119 @@ describe('a broadcast claim whose receipt wait rejects', () => {
     await expect(claim()).rejects.toBeInstanceOf(AgglayerClaimNotSentError);
     await expect(claim()).rejects.toBeInstanceOf(AgglayerClaimNotSentError);
     expect(mockWriteContract).not.toHaveBeenCalled();
+  });
+});
+
+describe('AggLayer nightly deposit', () => {
+  const zero = '0x0000000000000000000000000000000000000000';
+  const sender = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
+  const wei = 1_000_000_000_000n;
+  const recordMined = jest.fn();
+  const chain = defineChain({
+    id: 1,
+    name: 'Ethereum',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
+  });
+
+  const deposit = () => {
+    const options = {
+      key: `0x${'11'.repeat(32)}` as const,
+      chain,
+      rpcUrl: 'http://127.0.0.1:8545',
+      bridge: getAddress(BRIDGE),
+      rollupId: 30,
+      midenAddress: 'fixture',
+      wei,
+      onMined: recordMined
+    };
+    return bridgeEthToMiden(options);
+  };
+
+  beforeEach(() => {
+    mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
+    mockWriteContract.mockReset().mockResolvedValue(CLAIM);
+    mockWaitForReceipt.mockReset().mockResolvedValue({ transactionHash: CLAIM, status: 'success' });
+    recordMined.mockReset();
+  });
+
+  it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
+    await expect(deposit()).resolves.toBe(CLAIM);
+    expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
+    const request = mockEstimateContractGas.mock.calls[0]?.[0];
+    expect(request).toMatchObject({
+      account: expect.objectContaining({ address: sender }),
+      address: getAddress(BRIDGE),
+      functionName: 'bridgeAsset',
+      args: [30, zero, wei, zero, true, '0x'],
+      value: wei
+    });
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    expect(mockWriteContract).toHaveBeenCalledWith({ ...request, gas: 236_737n });
+    expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
+    expect(recordMined.mock.calls).toEqual([[CLAIM]]);
+  });
+
+  it('accepts a padded gas limit equal to the reserved gas', async () => {
+    mockEstimateContractGas.mockResolvedValue(480_000n);
+    await expect(deposit()).resolves.toBe(CLAIM);
+    expect(mockWriteContract).toHaveBeenCalledWith(expect.objectContaining({ gas: 600_000n }));
+  });
+
+  it('refuses a deposit when the padded gas would exceed the reserve', async () => {
+    mockEstimateContractGas.mockResolvedValue(480_001n);
+    await expect(deposit()).rejects.toThrow('AggLayer deposit gas exceeds the nightly reserve');
+    expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(mockWaitForReceipt).not.toHaveBeenCalled();
+  });
+
+  it('refuses a nonpositive estimate', async () => {
+    mockEstimateContractGas.mockResolvedValue(0n);
+    await expect(deposit()).rejects.toThrow('AggLayer deposit gas estimate is invalid');
+    expect(mockWriteContract).not.toHaveBeenCalled();
+  });
+
+  it('refuses a deposit when gas estimation fails and keeps RPC details private', async () => {
+    mockEstimateContractGas.mockRejectedValue(new Error('private RPC details'));
+    await expect(deposit()).rejects.toThrow(/^Could not estimate gas for the AggLayer deposit$/);
+    expect(mockWriteContract).not.toHaveBeenCalled();
+  });
+
+  it('rejects a mined revert before returning a deposit hash', async () => {
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
+    await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+    expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
+  });
+
+  it('keeps RPC details private when the deposit broadcast fails', async () => {
+    mockWriteContract.mockRejectedValue(new Error('private RPC details'));
+    await expect(deposit()).rejects.toThrow(/^Could not submit the AggLayer deposit$/);
+    expect(mockWaitForReceipt).not.toHaveBeenCalled();
+  });
+
+  it('records the original hash for a mined revert before rejecting', async () => {
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
+    await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+    expect(recordMined).toHaveBeenCalledTimes(1);
+    expect(recordMined).toHaveBeenCalledWith(CLAIM);
+    expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
+  it.each(['success', 'reverted'])(
+    'rejects a replacement receipt with %s status without recording the submitted hash',
+    async status => {
+      mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status });
+      await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('keeps RPC details private when the deposit receipt cannot be read', async () => {
+    mockWaitForReceipt.mockRejectedValue(new Error('private RPC details'));
+    await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+    expect(recordMined).not.toHaveBeenCalled();
   });
 });
