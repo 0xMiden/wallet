@@ -451,7 +451,8 @@ describe('AssetRow', () => {
     fireEvent.click(item);
   });
 
-  it('draws the sparkline by default, fetched for the price symbol', () => {
+  it('draws the sparkline by default, fetched for the price symbol and provider', () => {
+    tokenPrices = { BTC: priceInfo({ provider: 'kraken' }) };
     render(<AssetRow asset={makeAsset()} tokenPrices={tokenPrices} />);
 
     expect(screen.getByTestId('sparkline')).toBeInTheDocument();

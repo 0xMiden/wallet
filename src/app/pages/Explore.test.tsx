@@ -17,7 +17,7 @@ import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
-import { _resetDisplayFeedForTest, writeDisplayFeed } from 'lib/prices/display-feed';
+import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
@@ -937,7 +937,7 @@ describe('Explore', () => {
     });
 
     // Gamecoin on mainnet: listed, but no exchange quotes it. A fresh document cannot know that until its own feed run.
-    it('waits for the feed on a listed token no run has ruled out, and not once the last run did', async () => {
+    it('waits for a listed token until the feed rules it out, then waits again if the verdict is deleted', async () => {
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       mockRealBalance = true;
       mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
@@ -950,10 +950,16 @@ describe('Explore', () => {
       const view = await renderExplore();
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
 
-      await writeDisplayFeed(getEffectiveNetworkName(), {}, ['GC']);
+      const network = getEffectiveNetworkName();
+      await writeDisplayFeed(network, {}, ['GC']);
       try {
         view.rerender(<Explore />);
         expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+
+        mockReadStorage.mockResolvedValueOnce(null);
+        await readDisplayFeed(network, Date.now(), '');
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
       } finally {
         _resetDisplayFeedForTest();
       }
