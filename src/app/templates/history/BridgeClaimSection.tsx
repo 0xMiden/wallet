@@ -3,6 +3,7 @@ import React, { FC, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
+import { TokenValue } from 'components/TokenValue';
 import { Button } from 'components/ui/Button';
 import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
@@ -380,7 +381,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   }, [reclaimNoteId, reclaimAccountSelected, entry.address, t]);
 
   return (
-    <div className="mt-6 mb-4">
+    <div className="mb-4">
       <DetailSection title={t('bridgeDetails')}>
         <DetailRow label={t('route')}>
           {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
@@ -426,19 +427,23 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             )}
             {payout && (
               <DetailRow label={t('usdcxPayoutReceived')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(BigInt(payout.value), { decimals: USDCX_DECIMALS, rounding: 'down' })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(BigInt(payout.value), { decimals: USDCX_DECIMALS, rounding: 'down' })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
             {payout && sentAmount !== undefined && sentAmount > BigInt(payout.value) && (
               <DetailRow label={t('usdcxCircleFee')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(sentAmount - BigInt(payout.value), {
-                    decimals: USDCX_DECIMALS,
-                    rounding: 'up'
-                  })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(sentAmount - BigInt(payout.value), {
+                      decimals: USDCX_DECIMALS,
+                      rounding: 'up'
+                    })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
             <DetailRow label={t('usdcxBurnNoteId')}>

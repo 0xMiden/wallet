@@ -8,7 +8,7 @@ import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { TokenLogo } from 'components/TokenLogo';
+import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { getDateFnsLocale } from 'lib/i18n';
@@ -18,14 +18,6 @@ import { truncateHash } from 'utils/string';
 
 import { TransactionSuccessProps, useReceiptFeeText } from './TransactionSuccessLayout';
 import { SwapPairHero, useSwapSides } from '../../swap-flow/SwapPairHero';
-
-/** A receipt value led by its token's small logo, as the review's amounts are. */
-const TokenValue: FC<{ faucetId: string | undefined; children: React.ReactNode }> = ({ faucetId, children }) => (
-  <span className="inline-flex items-center gap-1.5">
-    <TokenLogo faucetId={faucetId} size="sm" className="size-5!" />
-    {children}
-  </span>
-);
 
 /**
  * A swap's receipt: the pair as the hero, what was offered and roughly what comes back, then a

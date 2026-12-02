@@ -43,7 +43,6 @@ import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 // Imported after the mocks so the module graph is wired to the stubs.
 import { getHistoryDetailsSectionPolicy, HistoryDetails } from './HistoryDetails';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
-import { TRANSACTION_COLORS } from './transactionUtils';
 import { useTransactionActions } from './useTransactionActions';
 
 // The bridged price entries the testnet config names (the manual mock beside the module).
@@ -1676,10 +1675,8 @@ describe('HistoryDetails', () => {
       extraInputs: { previousGuardianEndpoint: 'https://old', newGuardianEndpoint: 'https://new' }
     });
     await renderAndLoad();
-    const summary = screen.getByTestId('guardian-change-summary');
-    expect(summary).toHaveAttribute('data-kind', 'switch');
-    expect(within(summary).getByText('old')).toBeInTheDocument();
-    expect(within(summary).getByText('new')).toBeInTheDocument();
+    expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('new');
+    expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('old');
   });
 
   // Recovered rows carry `recovered`, `restoredFromBackup` and `recovery` together, and a display
@@ -2155,15 +2152,12 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
-      const summary = screen.getByTestId('guardian-change-summary');
-      expect(summary).toHaveAttribute('data-kind', 'switch');
-      // A logo tile per side, each resolved from its own endpoint.
-      expect(screen.getAllByTestId('guardian-logo-tile')).toHaveLength(2);
-      expect(within(summary).getByText('LambdaClass')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getByText('from')).toBeInTheDocument();
-      expect(within(summary).getByText('to')).toBeInTheDocument();
+      // One heading reads "Guardian switched to" and the new operator; the old one is the caption under it.
+      const hero = screen.getByRole('heading', { level: 2 });
+      expect(hero).toHaveTextContent('guardianSwitchedTo');
+      expect(hero).toHaveTextContent('OpenZeppelin');
+      expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('LambdaClass');
+      expect(screen.queryByTestId('guardian-logo-tile')).toBeNull();
 
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByTestId('tx-icon')).toBeNull();
@@ -2186,11 +2180,9 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      const summary = screen.getByTestId('guardian-change-summary');
-      // The unknown side keeps the generic avatar rather than borrowing a brand.
-      expect(within(summary).getByText('unknown')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getAllByTestId('guardian-avatar')).toHaveLength(1);
+      // With no recorded source the hero names the new operator and leaves out the "from" caption.
+      expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('OpenZeppelin');
+      expect(screen.queryByTestId('guardian-switch-from')).toBeNull();
       expect(rowByLabel('txIdLabel')?.textContent).toContain('tx-1');
     });
 
@@ -2225,7 +2217,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedTo');
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByText('guardianSwitchSubmittedChip')).toBeNull();
     });
@@ -2529,10 +2521,10 @@ describe('HistoryDetails', () => {
       // Notes section: created count = outputNoteIds length.
       expect(rowByLabel('created')?.textContent).toBe('1');
 
-      // Transfer details and Notes are separated using the transaction icon accent.
+      // Transfer details and Notes are separated by the neutral fill rule, whatever the type.
       const dividers = screen.getAllByTestId('history-section-divider');
       expect(dividers).toHaveLength(2);
-      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: TRANSACTION_COLORS.send }));
+      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: 'var(--ds-fill)' }));
 
       // Not a swap → no order-tracking card.
       expect(screen.queryByTestId('swap-order-card')).not.toBeInTheDocument();
