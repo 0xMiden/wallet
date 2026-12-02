@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
 - [FIX][all] Match the divider below the Home action bar to the other wallet tabs (#2501).
 - [ADD][ci] Record per-wallet Reown RPC attempt totals by EVM chain in Chrome E2E artifacts (#2498).
 - [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.

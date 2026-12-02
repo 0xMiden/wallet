@@ -15,10 +15,12 @@ permissions:
   # The linked-PR injections list a dispatched branch's open pull request and read its description.
   pull-requests: read
 jobs:
-  # The name keeps the FULL ternary (#1071), so a stacked pull request's skipped job never reports the required
-  # name. A by-hand workflow_dispatch run is built against the linked PRs that the branch's open pull request names.
+  # The name is literal text, because it is the required check name. GitHub does not evaluate the name expression
+  # of a job that its `if` skips: it reports the expression text as the check name, and the required name stays
+  # missing on every pull request. A by-hand workflow_dispatch run is built against the linked PRs that the
+  # branch's open pull request names.
   chrome-local:
-    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'next') && 'local-e2e (chrome)' || 'local-e2e (chrome) (stacked)' }}
+    name: local-e2e (chrome)
     if: github.event_name != 'pull_request'
     # The full suite imports the published Linux napi module, which has no ARM64
     # build. 8 vCPU, not 2: on x64-2x this job was still past 40m with specs
