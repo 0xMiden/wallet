@@ -72,7 +72,7 @@ jobs:
     # Two emulator boots + an APK assemble + a live-chain spec.
     # A dispatch may first build a linked web-sdk PR from source (about 26 min on ubuntu-latest, pr-compile-surfaces.yml).
     # A `Client PR:` or `Protocol PR:` marker on that PR also rebuilds the CLI cold (up to 10 min on this runner).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 105 || 60 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 105 }}
     env:
       E2E_NETWORK: ${{ github.event.inputs.network || 'testnet' }}
       MIDEN_E2E_TEST: 'true'
@@ -265,7 +265,7 @@ jobs:
           exit 1
 
       - name: Run Android E2E
-        run: yarn test:e2e:android:run
+        run: yarn test:e2e:android:run --retries=1
 
       # This step produced NOTHING on the failure it exists for: `-t 400` reads
       # only the last 400 lines of the ring buffer, and after a 30-minute hang

@@ -43,11 +43,14 @@ function makeSendPage(
     waitForError?: string;
     countError?: string;
     requestedSymbol?: { symbol: string; tokenId: string };
+    pickerTestIds?: { initial: string[]; afterWait?: string[] };
   } = {}
 ): { page: Page; clickedTokenIds: string[] } {
   const appearOnWait = opts.appearOnWait ?? [];
   const present = new Set(tokenIds);
   const clickedTokenIds: string[] = [];
+  const pickerMounted = [...(opts.pickerTestIds?.initial ?? [])];
+  let pickerWaited = false;
   const noopLocator = {
     waitFor: jest.fn(async () => undefined),
     fill: jest.fn(async () => undefined),
@@ -62,23 +65,66 @@ function makeSendPage(
       return this;
     }
   };
+  const pickerLocator = (selector: string) => {
+    const excluded = new Set<string>();
+    for (const m of selector.matchAll(/:not\(\[data-testid=([^\]]+)\]\)/g)) {
+      excluded.add(JSON.parse(m[1]!) as string);
+    }
+    const matching = () => pickerMounted.filter(id => !excluded.has(id));
+    const entryAt = (index: number) => ({
+      waitFor: jest.fn(async () => {
+        if (matching().length === 0 && !pickerWaited) {
+          pickerWaited = true;
+          pickerMounted.push(...(opts.pickerTestIds?.afterWait ?? []));
+        }
+        if (matching().length === 0) throw new Error('picker waitFor timed out');
+      }),
+      getAttribute: jest.fn(async (name: string) => (name === 'data-testid' ? (matching()[index] ?? null) : null)),
+      click: jest.fn(async () => {
+        const id = matching()[index];
+        if (!id) throw new Error(`no picker element at index ${index}`);
+        clickedTokenIds.push(id);
+      })
+    });
+    return {
+      count: jest.fn(async () => matching().length),
+      nth: (i: number) => entryAt(i),
+      first: () => entryAt(0)
+    };
+  };
   const page = {
     url: () => 'chrome-extension://test/fullpage.html#/',
     goto: jest.fn(async () => undefined),
     waitForFunction: jest.fn(async () => undefined),
     waitForURL: jest.fn(async () => undefined),
     evaluate: jest.fn(async () => undefined),
-    getByTestId: jest.fn((id: string) =>
-      id === `send-token-${opts.requestedSymbol?.symbol}`
-        ? {
+    getByTestId: jest.fn((id: string) => {
+      if (id === `send-token-${opts.requestedSymbol?.symbol}`) {
+        return {
+          ...noopLocator,
+          count: jest.fn(async () => 1),
+          click: jest.fn(async () => clickedTokenIds.push(opts.requestedSymbol!.tokenId))
+        };
+      }
+      if (opts.pickerTestIds && id.startsWith('send-token-') && id !== 'send-token-search' && id !== 'send-token-selector') {
+        return {
+          ...noopLocator,
+          first: () => ({
             ...noopLocator,
-            count: jest.fn(async () => 1),
-            click: jest.fn(async () => clickedTokenIds.push(opts.requestedSymbol!.tokenId))
-          }
-        : noopLocator
-    ),
+            count: jest.fn(async () => (pickerMounted.includes(id) ? 1 : 0)),
+            click: jest.fn(async () => clickedTokenIds.push(id))
+          }),
+          count: jest.fn(async () => (pickerMounted.includes(id) ? 1 : 0)),
+          click: jest.fn(async () => clickedTokenIds.push(id))
+        };
+      }
+      return noopLocator;
+    }),
     locator: jest.fn((selector: string) => {
       if (selector === 'body') return noopLocator;
+      if (selector.startsWith('[data-testid^="send-token-"]')) {
+        return pickerLocator(selector);
+      }
       const match = selector.match(/^\[data-token-id=(.+)\]$/);
       const tokenId = JSON.parse(match?.[1] ?? '""') as string;
       return {
@@ -540,6 +586,49 @@ describe('ChromeWalletPage exact token selection', () => {
       })
     ).rejects.toThrow('missing-faucet');
     expect(clickedTokenIds).toEqual([]);
+  });
+
+  it('waits past picker chrome and skeletons when token is omitted, prefers non-USDCX, falls back to USDCX only, and throws when empty', async () => {
+    const usdcxOnly = makeSendPage([], {
+      pickerTestIds: {
+        initial: ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+        afterWait: ['send-token-USDCX']
+      }
+    });
+    await new ChromeWalletPage(usdcxOnly.page, 'test').prepareSendReview({
+      recipientAddress: 'account-b',
+      amount: '1',
+      isPrivate: false
+    });
+    expect(usdcxOnly.clickedTokenIds).toEqual(['send-token-USDCX']);
+
+    const withToken = makeSendPage([], {
+      pickerTestIds: {
+        initial: ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+        afterWait: ['send-token-USDCX', 'send-token-TST']
+      }
+    });
+    await new ChromeWalletPage(withToken.page, 'test').prepareSendReview({
+      recipientAddress: 'account-b',
+      amount: '1',
+      isPrivate: false
+    });
+    expect(withToken.clickedTokenIds).toEqual(['send-token-TST']);
+
+    const chromeOnly = makeSendPage([], {
+      pickerTestIds: {
+        initial: ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+        afterWait: []
+      }
+    });
+    await expect(
+      new ChromeWalletPage(chromeOnly.page, 'test').prepareSendReview({
+        recipientAddress: 'account-b',
+        amount: '1',
+        isPrivate: false
+      })
+    ).rejects.toThrow('no token row to select');
+    expect(chromeOnly.clickedTokenIds).toEqual([]);
   });
 });
 
