@@ -47,7 +47,7 @@ test.describe('Token Detail and Activity Navigation', () => {
       async () => {
         await walletA.navigateHome();
         await expect(walletA.page.getByTestId('command-shell')).toBeVisible();
-        const assetsList = walletA.page.getByRole('list', { name: 'Assets' });
+        const assetsList = walletA.page.locator('[aria-label="Assets"]');
         await expect(assetsList).toBeVisible();
         await expect(assetsList).toContainText('TST');
 

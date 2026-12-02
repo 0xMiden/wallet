@@ -213,3 +213,40 @@ describe('AndroidWalletPage.sendTokens', () => {
     expect((error as Error).message).toContain('Generating proof...');
   });
 });
+
+describe('AndroidWalletPage.getAccountAddress', () => {
+  function pageWithDom(elements: Record<string, { textContent: string } | null>): AndroidWalletPage {
+    const fakeDocument = {
+      querySelector: (selector: string) => elements[selector] ?? null
+    };
+    const page = createTestPage(async (js: string) => {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function('document', js) as (doc: typeof fakeDocument) => string;
+      return fn(fakeDocument);
+    });
+    Object.assign(page as unknown as Record<string, unknown>, {
+      navigateTo: jest.fn(async () => undefined),
+      pollForSelector: jest.fn(async () => undefined),
+      navigateHome: jest.fn(async () => undefined)
+    });
+    return page;
+  }
+
+  it('reads receive-address-full without concatenating adjacent network labels', async () => {
+    const page = pageWithDom({
+      '[data-testid="receive-address-full"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6w' },
+      '[data-testid="receive-page"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6wMiden' }
+    });
+
+    await expect(page.getAccountAddress()).resolves.toBe('mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6w');
+  });
+
+  it('ignores trailing uppercase text in receive-page when falling back', async () => {
+    const page = pageWithDom({
+      '[data-testid="receive-address-full"]': null,
+      '[data-testid="receive-page"]': { textContent: 'mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6wMiden' }
+    });
+
+    await expect(page.getAccountAddress()).resolves.toBe('mtst1ap78adhhj7lrgstcgqlhmfvk0cyzexfz_qr7qqq9wr6w');
+  });
+});

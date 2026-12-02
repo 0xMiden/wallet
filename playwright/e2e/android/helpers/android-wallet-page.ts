@@ -223,9 +223,12 @@ export class AndroidWalletPage implements WalletPage {
     await this.pollForSelector('[data-testid="receive-page"]', 15_000);
 
     const address = await this.cdp.eval<string>(
-      `var c = document.querySelector('[data-testid="receive-page"]'); ` +
+      `var full = document.querySelector('[data-testid="receive-address-full"]'); ` +
+        `var fullText = full ? (full.textContent || '').trim() : ''; ` +
+        `if (/^m[a-z]{1,4}1[0-9a-z_]+$/.test(fullText)) return fullText; ` +
+        `var c = document.querySelector('[data-testid="receive-page"]'); ` +
         `if (!c) return ''; ` +
-        `var m = (c.textContent || '').match(/m[a-z]{1,4}1\\S+/); ` +
+        `var m = (c.textContent || '').match(/m[a-z]{1,4}1[0-9a-z_]+/); ` +
         `return m ? m[0] : '';`
     );
     if (!address) throw new Error('AndroidWalletPage.getAccountAddress: no miden-prefixed address found');
