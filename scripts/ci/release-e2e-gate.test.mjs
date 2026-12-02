@@ -467,3 +467,149 @@ test('runReleaseE2eGate does not start another poll after the deadline expires m
   assert.equal(result.passed, false);
   assert.match(result.summary, /\/actions\/runs\/1002\).*timed out/);
 });
+
+test('runReleaseE2eGate does not overwrite timeout status or HTTP diagnostics when poll fails on deadline', async () => {
+  const repo = '0xMiden/wallet';
+  const runCase = async pollErrors => {
+    let clock = 0;
+    let pollIndex = 0;
+    const warnings = [];
+    const result = await runReleaseE2eGate({
+      repo,
+      ref: 'main',
+      event: 'schedule',
+      request: '',
+      suites: [{ file: 'e2e-android.yml', inputs: { network: 'testnet' } }],
+      now: () => clock,
+      sleep: async ms => {
+        clock += ms;
+      },
+      gh: async args => {
+        if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+        if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('not a tag');
+        if (args[1] === `repos/${repo}/actions/workflows/e2e-android.yml/dispatches`) {
+          return { stdout: JSON.stringify({ workflow_run_id: 1001 }) };
+        }
+        if (args[0] === 'run' && args[1] === 'view') {
+          const step = pollErrors[pollIndex++];
+          clock += step.advanceMs;
+          if (step.error) throw step.error;
+          return { stdout: JSON.stringify(step.value) };
+        }
+        throw new Error(`unexpected command ${args.join(' ')}`);
+      },
+      log: () => {},
+      warn: msg => warnings.push(msg),
+      dispatchDelayMs: 0,
+      pollIntervalMs: 95,
+      waitTimeoutMs: 100
+    });
+    return { result, warnings };
+  };
+
+  // Poll 1 sees in_progress; poll 2 is killed by SIGKILL right at the deadline (remainingMs() === 0).
+  const killedAfterProgress = await runCase([
+    { advanceMs: 0, value: { status: 'in_progress', conclusion: null, headSha: TARGET_SHA } },
+    { advanceMs: 5, error: Object.assign(new Error('Command killed'), { killed: true }) }
+  ]);
+  assert.equal(killedAfterProgress.result.failures[0]?.status, 'timed out (in_progress)');
+  assert.equal(
+    killedAfterProgress.result.failures[0]?.detail,
+    'run did not complete before the gate wait timeout'
+  );
+  assert.match(killedAfterProgress.result.summary, /\*\*timed out \(in_progress\)\*\*/);
+
+  // Poll 1 fails with HTTP 503; poll 2 finishes past the deadline with a generic error.
+  const pastDeadlineAfterHttp = await runCase([
+    { advanceMs: 0, error: new Error('gh: Service Unavailable (HTTP 503)') },
+    { advanceMs: 10, error: new Error('aborted past deadline') }
+  ]);
+  assert.equal(pastDeadlineAfterHttp.result.failures[0]?.detail, 'run lookup failed (HTTP 503)');
+  assert.match(
+    pastDeadlineAfterHttp.result.failures[0]?.status ?? '',
+    /timed out \(unknown\); run lookup failed \(HTTP 503\)/
+  );
+
+  // Poll 1 sees in_progress; poll 2 expires between the for-loop check and runGh.
+  let postSleepNowCalls = 0;
+  let slept = false;
+  let clock2 = 0;
+  const expiredInRunGh = await runReleaseE2eGate({
+    repo,
+    ref: 'main',
+    event: 'schedule',
+    request: '',
+    suites: [{ file: 'e2e-android.yml', inputs: { network: 'testnet' } }],
+    now: () => {
+      if (slept) {
+        postSleepNowCalls += 1;
+        if (postSleepNowCalls === 3) clock2 = 100;
+      }
+      return clock2;
+    },
+    sleep: async ms => {
+      clock2 += ms;
+      slept = true;
+    },
+    gh: async args => {
+      if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+      if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('not a tag');
+      if (args[1] === `repos/${repo}/actions/workflows/e2e-android.yml/dispatches`) {
+        return { stdout: JSON.stringify({ workflow_run_id: 1001 }) };
+      }
+      if (args[0] === 'run' && args[1] === 'view') {
+        return { stdout: JSON.stringify({ status: 'in_progress', conclusion: null, headSha: TARGET_SHA }) };
+      }
+      throw new Error(`unexpected command ${args.join(' ')}`);
+    },
+    log: () => {},
+    warn: () => {},
+    dispatchDelayMs: 0,
+    pollIntervalMs: 95,
+    waitTimeoutMs: 100
+  });
+  assert.equal(expiredInRunGh.failures[0]?.status, 'timed out (in_progress)');
+  assert.equal(expiredInRunGh.failures[0]?.detail, 'run did not complete before the gate wait timeout');
+});
+
+test('runReleaseE2eGate classifies pre-invocation dispatch deadline expiration without a warning', async () => {
+  const repo = '0xMiden/wallet';
+  let postTagNowCalls = 0;
+  let clock = 0;
+  const warnings = [];
+  const result = await runReleaseE2eGate({
+    repo,
+    ref: 'main',
+    event: 'schedule',
+    request: '',
+    suites: [{ file: 'e2e-android.yml', inputs: { network: 'testnet' } }],
+    now: () => {
+      // 1: dispatch loop remainingMs() === 0 check; 2: runGh timeoutMs check -> expires right at runGh.
+      if (postTagNowCalls > 0) {
+        postTagNowCalls += 1;
+        if (postTagNowCalls === 3) clock = 100;
+      }
+      return clock;
+    },
+    sleep: async ms => {
+      clock += ms;
+    },
+    gh: async args => {
+      if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+      if (args[1] === `repos/${repo}/git/ref/tags/main`) {
+        postTagNowCalls = 1;
+        throw new Error('not a tag');
+      }
+      throw new Error(`unexpected command ${args.join(' ')}`);
+    },
+    log: () => {},
+    warn: msg => warnings.push(msg),
+    dispatchDelayMs: 0,
+    pollIntervalMs: 50,
+    waitTimeoutMs: 100
+  });
+  assert.equal(result.passed, false);
+  assert.equal(result.failures[0]?.status, 'not dispatched (deadline expired)');
+  assert.equal(result.failures[0]?.detail, 'gate deadline expired before dispatch');
+  assert.equal(warnings.some(w => w.includes('could not dispatch')), false);
+});

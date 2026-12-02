@@ -267,6 +267,10 @@ export async function runReleaseE2eGate({
       entry.run = { databaseId: id, status: 'unknown', url: `${serverUrl}/${repo}/actions/runs/${id}` };
       log(`Dispatched ${entry.file} on ${ref} (${targetSha.slice(0, 9)}): ${entry.run.url}`);
     } catch (error) {
+      if (error instanceof Error && error.message === 'Release E2E deadline expired') {
+        entry.error = DISPATCH_DEADLINE_ERROR;
+        continue;
+      }
       entry.error = error instanceof Error ? error.message : String(error);
       warn(`::error title=Release E2E::could not dispatch ${entry.file} on ${ref}`);
     }
@@ -305,6 +309,13 @@ export async function runReleaseE2eGate({
           );
         }
       } catch (error) {
+        if (
+          now() > deadline ||
+          (error instanceof Error && error.message === 'Release E2E deadline expired') ||
+          (remainingMs() === 0 && Boolean(error && typeof error === 'object' && error.killed))
+        ) {
+          break;
+        }
         entry.lookupError = runLookupDiagnostic(error);
       }
     }
