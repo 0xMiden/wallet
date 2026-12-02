@@ -721,6 +721,41 @@ describe('useBasketSparkline', () => {
     ]
   };
 
+  it('keeps the later terminal candle when overlapping requests start together', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const laterEth = { ...eth, points: [eth.points[0]!, { time: 20, value: 65 }] };
+    let release: (series: KlineSeries) => void = () => undefined;
+    const delayed = new Promise<KlineSeries>(resolve => {
+      release = resolve;
+    });
+    let ethCalls = 0;
+    jest.mocked(fetchKlineSeries).mockImplementation(async symbol => {
+      if (symbol === 'BTC') return btc;
+      return ++ethCalls === 1 ? delayed : laterEth;
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const basket = openPriceHook(() => useBasketSparkline(basketQuote, livePrices));
+      await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('ETH', '1D'));
+      const single = openPriceHook(() => useTokenSparkline('ETH'));
+      await waitFor(() => expect(single.result.current).toEqual([50, 65]));
+
+      await act(async () => {
+        release(eth);
+      });
+      await waitFor(() => expect(basket.result.current).not.toEqual([]));
+      expect(storage.get('display_klines_v1')).toEqual(
+        expect.objectContaining({ 'ETH:1D': expect.objectContaining({ series: laterEth }) })
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(['BTC', 'ETH'])(
     'keeps the newer ETH candles when an older basket request was delayed on %s',
     async delayedSymbol => {
@@ -758,7 +793,7 @@ describe('useBasketSparkline', () => {
         await act(async () => {
           release(delayedSymbol === 'BTC' ? btc : eth);
         });
-        await waitFor(() => expect(basket.result.current).toHaveLength(2));
+        await waitFor(() => expect(basket.result.current).toEqual([expect.closeTo(1.96, 8), expect.closeTo(2.14, 8)]));
 
         expect(storage.get('display_klines_v1')).toEqual(
           expect.objectContaining({ 'ETH:1D': expect.objectContaining({ series: laterEth }) })
