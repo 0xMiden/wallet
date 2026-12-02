@@ -60,56 +60,62 @@ function timeoutLabel(entry) {
   return entry.lookupError ? `${status}; ${entry.lookupError}` : status;
 }
 
+function classifyEntry(entry, targetSha) {
+  if (entry.skippedReason) {
+    return { kind: 'skipped', label: entry.skippedReason, hint: '' };
+  }
+  if (!entry.run) {
+    return {
+      kind: 'failed',
+      label: entry.error === DISPATCH_DEADLINE_ERROR ? 'not dispatched (deadline expired)' : 'not dispatched',
+      hint: '',
+      detail: entry.error || 'workflow dispatch failed',
+      url: null
+    };
+  }
+  if (entry.shaMismatch) {
+    return {
+      kind: 'failed',
+      label: 'sha mismatch',
+      hint: '',
+      detail: `expected ${targetSha.slice(0, 9)}, got ${String(entry.run.headSha || 'unknown').slice(0, 9)}`,
+      url: entry.run.url || null
+    };
+  }
+  if (entry.run.status !== 'completed') {
+    return {
+      kind: 'failed',
+      label: timeoutLabel(entry),
+      hint: '',
+      detail: entry.lookupError || 'run did not complete before the gate wait timeout',
+      url: entry.run.url || null
+    };
+  }
+  const conclusion = entry.run.conclusion || 'unknown';
+  if (entry.run.conclusion !== 'success') {
+    const hint = conclusion === 'cancelled' ? ' (cancelled while queued or by hand; dispatch Release E2E again)' : '';
+    return {
+      kind: 'failed',
+      label: conclusion,
+      hint,
+      detail: `conclusion=${conclusion}`,
+      url: entry.run.url || null
+    };
+  }
+  return { kind: 'passed', label: 'success', hint: '' };
+}
+
 export function evaluateResults(entries, targetSha) {
   const failures = [];
   for (const entry of entries) {
-    if (entry.skippedReason) continue;
-    if (!entry.dispatched) {
-      failures.push({
-        file: entry.file,
-        status: entry.error === DISPATCH_DEADLINE_ERROR ? 'not dispatched (deadline expired)' : 'not dispatched',
-        detail: entry.error || 'workflow dispatch failed',
-        url: null
-      });
-      continue;
-    }
-    if (!entry.run) {
-      failures.push({
-        file: entry.file,
-        status: 'run not found',
-        detail: `no matching workflow_dispatch run found for ${targetSha}`,
-        url: null
-      });
-      continue;
-    }
-    if (entry.shaMismatch) {
-      failures.push({
-        file: entry.file,
-        status: 'sha mismatch',
-        detail: `expected ${targetSha.slice(0, 9)}, got ${String(entry.run.headSha || 'unknown').slice(0, 9)}`,
-        url: entry.run.url || null
-      });
-      continue;
-    }
-    if (entry.run.status !== 'completed') {
-      failures.push({
-        file: entry.file,
-        status: timeoutLabel(entry),
-        detail: entry.lookupError || 'run did not complete before the gate wait timeout',
-        url: entry.run.url || null
-      });
-      continue;
-    }
-    if (entry.run.conclusion !== 'success') {
-      const hint =
-        entry.run.conclusion === 'cancelled' ? ' (cancelled while queued or by hand; dispatch Release E2E again)' : '';
-      failures.push({
-        file: entry.file,
-        status: `${entry.run.conclusion || 'unknown'}${hint}`,
-        detail: `conclusion=${entry.run.conclusion || 'unknown'}`,
-        url: entry.run.url || null
-      });
-    }
+    const outcome = classifyEntry(entry, targetSha);
+    if (outcome.kind !== 'failed') continue;
+    failures.push({
+      file: entry.file,
+      status: `${outcome.label}${outcome.hint}`,
+      detail: outcome.detail,
+      url: outcome.url
+    });
   }
   return {
     passed: failures.length === 0,
@@ -133,36 +139,16 @@ export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries })
   ];
 
   for (const entry of entries) {
-    if (entry.skippedReason) {
-      lines.push(`| ${entry.file} | - | ${entry.skippedReason} |`);
-      continue;
-    }
-    if (!entry.dispatched) {
-      const status = entry.error === DISPATCH_DEADLINE_ERROR ? 'not dispatched (deadline expired)' : 'not dispatched';
-      lines.push(`| ${entry.file} | - | **${status}** |`);
-      continue;
-    }
-    if (!entry.run) {
-      lines.push(`| ${entry.file} | - | **run not found** |`);
+    const outcome = classifyEntry(entry, targetSha);
+    const resultCell = outcome.kind === 'failed' ? `**${outcome.label}**${outcome.hint}` : outcome.label;
+    if (outcome.kind === 'skipped' || !entry.run) {
+      lines.push(`| ${entry.file} | - | ${resultCell} |`);
       continue;
     }
     const url = entry.run.url || '#';
     const testedSha = entry.run.headSha ? `\`${entry.run.headSha.slice(0, 9)}\`` : '-';
-    if (entry.shaMismatch) {
-      lines.push(`| [${entry.file}](${url}) | ${testedSha} (expected \`${shortSha}\`) | **sha mismatch** |`);
-      continue;
-    }
-    if (entry.run.status !== 'completed') {
-      lines.push(`| [${entry.file}](${url}) | ${testedSha} | **${timeoutLabel(entry)}** |`);
-      continue;
-    }
-    const conclusion = entry.run.conclusion || 'unknown';
-    if (conclusion === 'success') {
-      lines.push(`| [${entry.file}](${url}) | ${testedSha} | success |`);
-      continue;
-    }
-    const hint = conclusion === 'cancelled' ? ' (cancelled while queued or by hand; dispatch Release E2E again)' : '';
-    lines.push(`| [${entry.file}](${url}) | ${testedSha} | **${conclusion}**${hint} |`);
+    const commitCell = entry.shaMismatch ? `${testedSha} (expected \`${shortSha}\`)` : testedSha;
+    lines.push(`| [${entry.file}](${url}) | ${commitCell} | ${resultCell} |`);
   }
 
   return `${lines.join('\n')}\n`;
@@ -244,7 +230,6 @@ export async function runReleaseE2eGate({
     file: item.file,
     args: item.args,
     skippedReason: item.skippedReason ?? null,
-    dispatched: false,
     error: null,
     run: null,
     shaMismatch: false
@@ -281,7 +266,6 @@ export async function runReleaseE2eGate({
       if (entries.some(other => other.run?.databaseId === id)) {
         throw new Error(`workflow dispatch returned duplicate run ID ${id}`);
       }
-      entry.dispatched = true;
       entry.run = { databaseId: id, status: 'unknown', url: `${serverUrl}/${repo}/actions/runs/${id}` };
       log(`Dispatched ${entry.file} on ${ref} (${targetSha.slice(0, 9)}): ${entry.run.url}`);
     } catch (error) {

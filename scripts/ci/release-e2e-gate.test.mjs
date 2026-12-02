@@ -32,29 +32,24 @@ test('selectSuitesForEvent skips cron-owned suites only on schedule and includes
 test('evaluateResults and formatSummaryMarkdown cover success and all failure states', () => {
   const entries = [
     { file: 'e2e-resilience.yml', skippedReason: 'its own nightly cron' },
-    { file: 'e2e-bridge.yml', dispatched: false, error: 'boom' },
-    { file: 'e2e-dapp.yml', dispatched: true, run: null },
+    { file: 'e2e-bridge.yml', run: null, error: 'boom' },
     {
       file: 'e2e-stress.yml',
-      dispatched: true,
       shaMismatch: true,
       run: { databaseId: 50, headSha: OTHER_SHA, status: 'completed', conclusion: 'success', url: 'https://gh/50' }
     },
     {
       file: 'e2e-android.yml',
-      dispatched: true,
       shaMismatch: false,
       run: { databaseId: 51, headSha: TARGET_SHA, status: 'in_progress', conclusion: null, url: 'https://gh/51' }
     },
     {
       file: 'nightly-e2e.yml',
-      dispatched: true,
       shaMismatch: false,
       run: { databaseId: 52, headSha: TARGET_SHA, status: 'completed', conclusion: 'cancelled', url: 'https://gh/52' }
     },
     {
       file: 'e2e-telemetry.yml',
-      dispatched: true,
       shaMismatch: false,
       run: { databaseId: 53, headSha: TARGET_SHA, status: 'completed', conclusion: 'success', url: 'https://gh/53' }
     }
@@ -66,7 +61,6 @@ test('evaluateResults and formatSummaryMarkdown cover success and all failure st
     evalResult.failures.map(f => [f.file, f.status]),
     [
       ['e2e-bridge.yml', 'not dispatched'],
-      ['e2e-dapp.yml', 'run not found'],
       ['e2e-stress.yml', 'sha mismatch'],
       ['e2e-android.yml', 'timed out (in_progress)'],
       ['nightly-e2e.yml', 'cancelled (cancelled while queued or by hand; dispatch Release E2E again)']
@@ -83,7 +77,6 @@ test('evaluateResults and formatSummaryMarkdown cover success and all failure st
   assert.match(md, /^### Release E2E on tag `v1\.18\.4` \(123456789\), release/m);
   assert.match(md, /\| e2e-resilience\.yml \| - \| its own nightly cron \|/);
   assert.match(md, /\| e2e-bridge\.yml \| - \| \*\*not dispatched\*\* \|/);
-  assert.match(md, /\| e2e-dapp\.yml \| - \| \*\*run not found\*\* \|/);
   assert.match(
     md,
     /\| \[e2e-stress\.yml\]\(https:\/\/gh\/50\) \| `abcdef123` \(expected `123456789`\) \| \*\*sha mismatch\*\* \|/
