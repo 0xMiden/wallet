@@ -13,7 +13,8 @@ import { basketKlines } from './basket';
 import { basketPriceSources, fetchBasketPrices } from './basket-nav';
 import type { KlineSeries, Timeframe, TokenPriceInfo, TokenPrices } from './binance';
 import { loadPriceListKey, peekPriceListKey, writeDisplayFeed } from './display-feed';
-import { fetchKlineData, fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
+import { useDisplayKlines } from './display-klines';
+import { fetchTokenPrices, hasNoUsdMarket } from './feed';
 import { writeUsdPriceCache } from './usd';
 
 export { listedFiatValue, listedPrice, pricesLoaded, quotedPrice } from './binance';
@@ -22,15 +23,11 @@ export type { BasketComponent, KlinePoint, Timeframe, TokenPriceInfo, TokenPrice
 
 /**
  * useTokenSparkline — close prices over the given timeframe for a single symbol.
- * Backed by SWR, deduped across rows showing the same symbol. Returns an empty
- * array while loading or when the symbol is unknown to Binance.
+ * Deduped across rows and backed by the last successful display history.
  */
 export function useTokenSparkline(symbol: string | undefined, timeframe: Timeframe = '1D'): number[] {
-  const { data } = useRetryableSWR(
-    symbol ? ['kline', symbol, timeframe] : null,
-    () => (symbol ? fetchKlineData(symbol, timeframe) : Promise.resolve([])),
-    { refreshInterval: 5 * 60_000, dedupingInterval: 60_000 }
-  );
+  const candles = useDisplayKlines(symbol ? [symbol] : undefined, timeframe);
+  const data = symbol ? candles?.get(symbol)?.points : undefined;
 
   return useMemo(() => (data ?? []).map(p => p.value), [data]);
 }
@@ -51,17 +48,7 @@ export function useBasketSparkline(quote: TokenPriceInfo | undefined, prices: To
         : undefined,
     [composition]
   );
-  const { data: candlesBySymbol } = useRetryableSWR(
-    symbols ? ['basket-candles', ...symbols, '1D'] : null,
-    async (): Promise<Map<string, KlineSeries>> => {
-      if (!symbols) return new Map();
-      const entries = await Promise.all(
-        symbols.map(async (symbol): Promise<[string, KlineSeries]> => [symbol, await fetchKlineSeries(symbol, '1D')])
-      );
-      return new Map(entries);
-    },
-    { refreshInterval: 5 * 60_000, dedupingInterval: 60_000 }
-  );
+  const candlesBySymbol = useDisplayKlines(symbols, '1D');
 
   return useMemo(() => {
     if (!composition || !candlesBySymbol || price === undefined) return [];

@@ -10,6 +10,7 @@ import {
 
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
+  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   putToStorage: jest.fn(async () => undefined)
 }));
 
@@ -21,7 +22,7 @@ function useStoredFeed() {
   const stored = new Map<string, unknown>();
   jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
   jest.mocked(putToStorage).mockImplementation(async (key, value) => {
-    stored.set(key, value);
+    stored.set(key, JSON.parse(JSON.stringify(value)));
   });
 }
 
@@ -91,6 +92,43 @@ it('keeps the last market and basket quotes through an empty refresh after reope
   await expect(readDisplayFeed('mainnet', NOW + 2, 'list-a')).resolves.toEqual({ ETH: eth, BLUEDW: blue });
 });
 
+it('updates only newly observed quotes and does not renew retained quote expiry', async () => {
+  useStoredFeed();
+  const eth = { ...market, observedAt: NOW };
+  const blue = { ...basket, observedAt: NOW };
+  await writeDisplayFeed('mainnet', { ETH: eth, BLUEDW: blue }, [], 'list-a', NOW);
+  const updated = { ...eth, price: 3100, observedAt: NOW + 1 };
+  await writeDisplayFeed('mainnet', { ETH: updated }, [], 'list-a', NOW + 1);
+
+  _resetDisplayFeedForTest();
+  await expect(readDisplayFeed('mainnet', NOW + 2, 'list-a')).resolves.toEqual({ ETH: updated, BLUEDW: blue });
+  await expect(readDisplayFeed('mainnet', NOW + DISPLAY_QUOTE_MAX_AGE_MS + 1, 'list-a')).resolves.toEqual({
+    ETH: updated
+  });
+});
+
+it('does not invent movement or composition from incomplete persisted data', async () => {
+  jest.mocked(fetchFromStorage).mockResolvedValue({
+    fetchedAt: NOW,
+    quotes: {
+      BLUEDW: {
+        ...basket,
+        observedAt: NOW,
+        change24h: null,
+        percentageChange24h: '0.4',
+        composition: [{ faucetId: 'eth-faucet', symbol: 'IETH', priceSymbol: 'ETH', weight: -1 }]
+      },
+      FUTURE: { ...market, observedAt: NOW + 1 },
+      MISSING: { ...market, observedAt: undefined }
+    },
+    unquoted: [],
+    listKey: 'list-a'
+  });
+  await expect(readDisplayFeed('mainnet', NOW, 'list-a')).resolves.toEqual({
+    BLUEDW: { price: 1.5, observedAt: NOW, kind: 'basket', change24h: NaN, percentageChange24h: NaN }
+  });
+});
+
 it('reads a stored run into the realm and forgets it after the display window', async () => {
   jest
     .mocked(fetchFromStorage)
@@ -115,6 +153,47 @@ it('ignores a malformed record and never lets an older stored run replace a newe
   await readDisplayFeed('mainnet', NOW, 'list-a');
   expect(feedFoundNoQuote('mainnet', 'POL', NOW)).toBe(true);
   expect(feedFoundNoQuote('mainnet', 'GC', NOW)).toBe(false);
+});
+
+it('recovers a normal write when storage contains a future-dated feed', async () => {
+  useStoredFeed();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  const listKey = 'list-a';
+  const storageKey = 'display_feed_v1:mainnet';
+  const eth = { ...market, observedAt: NOW };
+  try {
+    await putToStorage(storageKey, {
+      fetchedAt: NOW + 60_000,
+      quotes: { BTC: { ...market, observedAt: NOW } },
+      unquoted: [],
+      listKey
+    });
+    await writeDisplayFeed('mainnet', { ETH: eth }, [], listKey);
+
+    _resetDisplayFeedForTest();
+    await expect(readDisplayFeed('mainnet', NOW, listKey)).resolves.toEqual({ ETH: eth });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('recovers a normal write when a remembered feed becomes future-dated after the clock moves back', async () => {
+  useStoredFeed();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(NOW + 60_000);
+  const listKey = 'list-a';
+  const eth = { ...market, observedAt: NOW };
+  try {
+    await writeDisplayFeed('mainnet', { BTC: market }, [], listKey);
+    await putToStorage('display_feed_v1:mainnet', null);
+
+    clock.mockReturnValue(NOW);
+    await writeDisplayFeed('mainnet', { ETH: eth }, [], listKey);
+
+    _resetDisplayFeedForTest();
+    await expect(readDisplayFeed('mainnet', NOW, listKey)).resolves.toEqual({ ETH: eth });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('withholds basket values computed for another list revision and still reports unquoted', async () => {

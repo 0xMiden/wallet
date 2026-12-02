@@ -19,6 +19,7 @@ import {
   getSdkSyncedNativeAssetIdSync
 } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import type { KlinePoint, TokenPrices } from 'lib/prices';
 import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
 import { _resetDisplayFeedForTest } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
@@ -190,14 +191,11 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2 data-testid="drawer-title">{children}</h2>
 }));
 
-// The kline fetch is stubbed; the price lookup is the real one, reading `mockTokenPrices`.
-const mockFetchKlineData = jest.fn();
 jest.mock('lib/prices', () => ({
   pricesLoaded: jest.requireActual('lib/prices/binance').pricesLoaded,
-  quotedPrice: jest.requireActual('lib/prices/binance').quotedPrice,
-  fetchKlineData: (...args: unknown[]) => mockFetchKlineData(...args)
+  quotedPrice: jest.requireActual('lib/prices/binance').quotedPrice
 }));
-// A basket's chart loads each token's candles with their length, straight from the feed.
+
 const mockFetchKlineSeries = jest.fn();
 jest.mock('lib/prices/feed', () => ({
   ...jest.requireActual('lib/prices/feed'),
@@ -213,9 +211,7 @@ jest.mock('lib/prices/use-quote-clock', () => ({
   useQuoteClock: (deadline?: number) => mockUseQuoteClock(deadline)
 }));
 
-// `useRetryableSWR(key, fetcher, opts)` — invoke the fetcher (so the inline
-// `() => fetchKlineData(symbol, timeframe)` closure is covered) then return the
-// configured payload.
+// Invoke each fetcher, then return the configured render-time payload.
 const mockUseRetryableSWR = jest.fn();
 jest.mock('lib/swr', () => ({
   useRetryableSWR: (...args: unknown[]) => mockUseRetryableSWR(...args)
@@ -449,8 +445,9 @@ type Overrides = {
     provider?: 'binance' | 'kraken';
   };
   tokenPrices?: Record<string, unknown>;
+  cachedPrices?: TokenPrices;
   tokenPricesStatus?: 'loading' | 'ready' | 'error';
-  klineData?: unknown;
+  klineData?: KlinePoint[] | null;
   /** The first kline load still in flight: SWR reports `data: undefined`. */
   klineLoading?: boolean;
   /** `null` simulates a build with no explorer configured; omitted uses a default URL. */
@@ -488,7 +485,6 @@ function configure(o: Overrides = {}) {
   mockGetExplorerAccountUrl.mockReturnValue(
     o.explorerUrl === null ? undefined : (o.explorerUrl ?? `https://testnet.midenscan.com/account/${TOKEN_ID}`)
   );
-  mockFetchKlineData.mockResolvedValue([]);
   mockFetchKlineSeries.mockResolvedValue({ points: [], stepMs: 300_000 });
   const data = o.klineLoading
     ? undefined
@@ -500,10 +496,21 @@ function configure(o: Overrides = {}) {
         ]
       : o.klineData;
   mockUseRetryableSWR.mockImplementation((key: unknown, fetcher: () => unknown) => {
-    // Cover the inline `() => fetchKlineData(symbol, timeframe)` closure. A rejection is SWR's error state.
     Promise.resolve(fetcher()).catch(() => undefined);
-    // The display cache's read is still pending here; only the chart takes the configured payload.
-    return { data: Array.isArray(key) && key[0] === 'cached-display-market-quotes' ? undefined : data };
+    if (!Array.isArray(key)) return {};
+    if (key[0] === 'cached-display-market-quotes') {
+      return { data: o.cachedPrices && { network: key[1], listKey: key[2], quotes: o.cachedPrices } };
+    }
+    if (key[0] === 'cached-display-klines') return { data: data === undefined ? undefined : new Map() };
+    if (key[0] !== 'display-klines' || data === undefined) return {};
+    const now = Date.now();
+    return {
+      data: new Map(
+        key
+          .slice(3)
+          .map(symbol => [symbol, { requestedAt: now, fetchedAt: now, series: { points: data ?? [], stepMs: 60_000 } }])
+      )
+    };
   });
 }
 
@@ -715,7 +722,7 @@ describe('TokenDetail', () => {
     expect(screen.getByTestId('token-detail-price')).toBeInTheDocument();
     expect(screen.getByTestId('token-detail-price-change')).toHaveTextContent('tokenDetailChange24h_+1.5');
     expect(screen.getByRole('radiogroup', { name: 'chartTimeframe' })).toBeInTheDocument();
-    expect(mockFetchKlineData).toHaveBeenCalledWith('ETH', '1D');
+    expect(mockFetchKlineSeries).toHaveBeenCalledWith('ETH', '1D');
   });
 
   it('values SDK-authenticated native USDCX at $1 without a feed or a market chart', () => {
@@ -736,7 +743,7 @@ describe('TokenDetail', () => {
     expect(screen.queryByTestId('token-detail-price')).not.toBeInTheDocument();
     expect(screen.queryByTestId('token-detail-price-change')).not.toBeInTheDocument();
     expect(screen.queryByRole('radiogroup', { name: 'chartTimeframe' })).not.toBeInTheDocument();
-    expect(mockFetchKlineData).not.toHaveBeenCalled();
+    expect(mockFetchKlineSeries).not.toHaveBeenCalled();
   });
 
   it('values a basket token at its net asset value without a move or a market chart', () => {
@@ -750,7 +757,7 @@ describe('TokenDetail', () => {
     expect(screen.queryByTestId('token-detail-price')).not.toBeInTheDocument();
     expect(screen.queryByTestId('token-detail-price-change')).not.toBeInTheDocument();
     expect(screen.queryByTestId('token-detail-composition')).not.toBeInTheDocument();
-    expect(mockFetchKlineData).not.toHaveBeenCalled();
+    expect(mockFetchKlineSeries).not.toHaveBeenCalled();
   });
 
   it('charts a basket from its tokens and shows the composition read from its vault', () => {
@@ -802,7 +809,7 @@ describe('TokenDetail', () => {
     expect(segments.map(segment => segment.style.width)).toEqual(['60%', '40%']);
   });
 
-  it('keys the basket chart on its exact weights, so a change below a rounding step refetches the line', () => {
+  it('loads basket candles by constituent symbols without encoding the current weights in their cache key', () => {
     const now = Date.now();
     renderPage({
       tokenPrices: {
@@ -836,8 +843,8 @@ describe('TokenDetail', () => {
       }
     });
 
-    const keys = mockUseRetryableSWR.mock.calls.map(([key]) => (key as unknown[])[1]);
-    expect(keys).toContain('basket:BTC:0.600004,SOL:0.399996:2');
+    const keys = mockUseRetryableSWR.mock.calls.map(([key]) => key);
+    expect(keys).toContainEqual(['display-klines', '1D', null, 'BTC', 'SOL']);
   });
 
   it('charts a basket without a move while one of its tokens has no market quote', () => {
@@ -1358,14 +1365,15 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-price-change')).toBeInTheDocument();
     });
 
-    it('keeps the previous line while another timeframe loads', () => {
-      renderPage();
+    it('does not show a previous range under the newly selected timeframe', () => {
+      const { rerender } = renderPage();
+      expect(screen.getByTestId('line-chart')).toBeInTheDocument();
 
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
-        expect.anything(),
-        expect.any(Function),
-        expect.objectContaining({ keepPreviousData: true })
-      );
+      configure({ klineLoading: true });
+      rerender(<TokenDetail tokenId={TOKEN_ID} />);
+      fireEvent.click(screen.getByTestId('token-detail-timeframe-1H'));
+      expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument();
+      expect(screen.getByTestId('token-detail-price').querySelector('[data-slot="skeleton"]')).not.toBeNull();
     });
 
     it.each([
@@ -1404,16 +1412,16 @@ describe('TokenDetail', () => {
 
       // Default active timeframe is 1D.
       expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
-        ['kline', 'ETH', '1D'],
+        ['display-klines', '1D', null, 'ETH'],
         expect.any(Function),
-        expect.objectContaining({ dedupingInterval: 30_000 })
+        expect.objectContaining({ dedupingInterval: 60_000 })
       );
 
       // 1H -> covers the `tf === '1H'` branch of formatTooltipTime on re-render.
       fireEvent.click(screen.getByRole('radio', { name: '1H' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(1);
       expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
-        ['kline', 'ETH', '1H'],
+        ['display-klines', '1H', null, 'ETH'],
         expect.any(Function),
         expect.anything()
       );
@@ -1422,7 +1430,7 @@ describe('TokenDetail', () => {
       fireEvent.click(screen.getByRole('radio', { name: '1W' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(2);
       expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
-        ['kline', 'ETH', '1W'],
+        ['display-klines', '1W', null, 'ETH'],
         expect.any(Function),
         expect.anything()
       );
@@ -2189,6 +2197,90 @@ describe('TokenDetail testnet bridge USDC label', () => {
 });
 
 describe('TokenDetail price provenance, freshness and route eligibility (AC1-AC7)', () => {
+  it('uses the saved basket move instead of the newly refreshed constituent move for a cached basket', () => {
+    const observedAt = Date.now();
+    renderPage({
+      cachedPrices: {
+        ETH: {
+          price: 2,
+          change24h: 0.1,
+          percentageChange24h: 4.2,
+          observedAt: observedAt - 1_000,
+          kind: 'basket',
+          composition: [{ faucetId: 'mtst1btc', symbol: 'WBTC', priceSymbol: 'BTC', weight: 1 }]
+        }
+      },
+      tokenPrices: {
+        BTC: {
+          price: 65_000,
+          change24h: 5_000,
+          percentageChange24h: 10,
+          observedAt,
+          provider: 'kraken',
+          kind: 'market'
+        }
+      }
+    });
+
+    expect(screen.getByTestId('token-detail-price-change')).toHaveTextContent('tokenDetailChange24h_+4.2');
+  });
+
+  it('keeps the chart when an identical live quote ages into the last-known display window', () => {
+    const observedAt = Date.now();
+    const prices: TokenPrices = {
+      ETH: {
+        price: 2000,
+        change24h: -5,
+        percentageChange24h: -0.25,
+        observedAt,
+        provider: 'kraken',
+        kind: 'market'
+      }
+    };
+    const { rerender } = renderPage({ tokenPrices: prices, cachedPrices: prices, tokenPricesStatus: 'ready' });
+    expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailMarketQuoteContext');
+    expect(screen.getByTestId('line-chart')).toBeInTheDocument();
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(observedAt + USD_QUOTE_MAX_AGE_MS + 1);
+    try {
+      configure({ tokenPrices: prices, cachedPrices: prices, tokenPricesStatus: 'error' });
+      rerender(<TokenDetail tokenId={TOKEN_ID} />);
+      expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailQuoteStaleTitle');
+      expect(screen.getByTestId('line-chart')).toBeInTheDocument();
+      expect(screen.getByTestId('token-detail-price-change')).toHaveTextContent('tokenDetailChange24h_-0.3');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('shows the cached valuation and chart with last-known provenance until a live quote arrives', () => {
+    const observedAt = Date.now() - USD_QUOTE_MAX_AGE_MS - 1;
+    const cachedPrices: TokenPrices = {
+      ETH: {
+        price: 2000,
+        change24h: -5,
+        percentageChange24h: -0.25,
+        observedAt,
+        provider: 'kraken',
+        kind: 'market'
+      }
+    };
+    const { rerender } = renderPage({ tokenPrices: {}, tokenPricesStatus: 'error', cachedPrices });
+
+    expect(within(screen.getByTestId('token-detail-hero')).getByText('$25000.00')).toBeInTheDocument();
+    expect(screen.getByTestId('line-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-price-change')).toHaveTextContent('tokenDetailChange24h_-0.3');
+    const context = screen.getByTestId('token-detail-quote-context');
+    expect(context).toHaveTextContent('tokenDetailQuoteStaleTitle');
+    expect(context).toHaveTextContent('Kraken');
+    expect(context).toHaveTextContent(new Date(observedAt).toLocaleString());
+
+    configure({ cachedPrices, priceInfo: { price: 2005, change24h: 5, percentageChange24h: 0.25 } });
+    rerender(<TokenDetail tokenId={TOKEN_ID} />);
+    expect(within(screen.getByTestId('token-detail-hero')).getByText('$25062.50')).toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailMarketQuoteContext');
+  });
+
   it('shows Binance and Kraken market provenance and schedules the 10-minute expiry clock', () => {
     const observedAt = Date.now() - 1_000;
     const { rerender } = renderPage({

@@ -771,6 +771,31 @@ describe('Explore', () => {
       expect(card).toHaveAttribute('data-delta-percentage', '+14.29%');
     });
 
+    it('keeps the cached total but waits for a pending holding before showing its movement', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(0.5);
+      mockTokenPrices = {};
+      mockAllBalances = [
+        makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'Ether', 8),
+        makeToken(TEST_TOKEN_IBTC.faucetId, 'IBTC', 'Bitcoin', 1)
+      ];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^16\.00$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+
+      mockTokenPrices = {
+        ...mockCachedQuotes,
+        BTC: { kind: 'market', price: 8, change24h: 0, percentageChange24h: 0, observedAt: Date.now() }
+      };
+      rerender(<Explore />);
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^24\.00$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$4.00');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+20.00%');
+    });
+
     it('keeps a cache-only total as a dash until hidden tokens have loaded', async () => {
       let resolveHidden: (value: null) => void = () => {};
       mockReadStorage.mockImplementation((key: string) => {

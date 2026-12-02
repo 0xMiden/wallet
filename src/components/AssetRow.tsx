@@ -20,6 +20,7 @@ import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 export interface AssetRowProps {
   asset: TokenBalanceData;
   tokenPrices: TokenPrices;
+  liveTokenPrices?: TokenPrices;
   onClick?: () => void;
   /** Draws the 1D sparkline (the default). Off, the row fetches none and gives its width to the name. */
   sparkline?: boolean;
@@ -62,6 +63,7 @@ const downsample = (values: number[], buckets: number): number[] => {
 export const AssetRow: FC<AssetRowProps> = ({
   asset,
   tokenPrices,
+  liveTokenPrices,
   onClick,
   sparkline = true,
   'data-testid': dataTestId
@@ -91,13 +93,22 @@ export const AssetRow: FC<AssetRowProps> = ({
   // the vault's mix, and its line their candles (useBasketSparkline), as on its token page.
   const basket = quote?.kind === 'basket';
   const feedQuote = quote && quote.kind !== 'nominal' && !basket ? quote : undefined;
+  const cachedBasket = basket && liveTokenPrices && priceSymbol && liveTokenPrices[priceSymbol] !== quote;
   const move = basket
-    ? quote?.composition
-      ? basketChange24h(quote.composition, tokenPrices)
-      : undefined
+    ? cachedBasket
+      ? quote.percentageChange24h
+      : quote?.composition
+        ? basketChange24h(quote.composition, tokenPrices)
+        : undefined
     : feedQuote?.percentageChange24h;
   const direction: 'positive' | 'negative' | 'neutral' | null =
-    move !== undefined ? (Math.abs(move) < FLAT_MOVE_PERCENT ? 'neutral' : move >= 0 ? 'positive' : 'negative') : null;
+    move !== undefined && Number.isFinite(move)
+      ? Math.abs(move) < FLAT_MOVE_PERCENT
+        ? 'neutral'
+        : move >= 0
+          ? 'positive'
+          : 'negative'
+      : null;
   // TokenAmount keeps the final precision during each animation.
   const fiatValue = quote ? listedFiatValue(tokenPrices, priceSymbol, balance, scaleIsKnown) : undefined;
   const priceStatus = !scaleIsKnown

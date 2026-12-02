@@ -1,0 +1,126 @@
+import { useMemo } from 'react';
+
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
+import { useRetryableSWR } from 'lib/swr';
+import { isRecord } from 'lib/update/guards';
+
+import type { KlineSeries, Timeframe } from './binance';
+import { DISPLAY_QUOTE_MAX_AGE_MS } from './display-feed';
+import { fetchKlineSeries } from './feed';
+import { useQuoteClock } from './use-quote-clock';
+
+const MAX_POINTS = 1_000;
+const finiteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+interface SavedSeries {
+  requestedAt: number;
+  fetchedAt: number;
+  series: KlineSeries;
+}
+
+function validSeries(value: unknown, now: number): value is KlineSeries {
+  if (!isRecord(value) || !finiteNumber(value.stepMs) || value.stepMs <= 0 || !Array.isArray(value.points))
+    return false;
+  if (value.points.length === 0 || value.points.length > MAX_POINTS) return false;
+  let previous = -1;
+  return value.points.every(point => {
+    if (
+      !isRecord(point) ||
+      !finiteNumber(point.time) ||
+      point.time <= previous ||
+      point.time > now ||
+      !finiteNumber(point.value) ||
+      point.value <= 0
+    )
+      return false;
+    previous = point.time;
+    return true;
+  });
+}
+
+async function readSeries(key: string): Promise<SavedSeries | undefined> {
+  const record = await fetchFromStorage<unknown>(key);
+  const now = Date.now();
+  if (
+    !isRecord(record) ||
+    !finiteNumber(record.fetchedAt) ||
+    record.fetchedAt > now ||
+    now - record.fetchedAt > DISPLAY_QUOTE_MAX_AGE_MS ||
+    !validSeries(record.series, now)
+  )
+    return undefined;
+  const requestedAt = record.requestedAt ?? record.fetchedAt;
+  if (!finiteNumber(requestedAt) || requestedAt > record.fetchedAt) return undefined;
+  return { requestedAt, fetchedAt: record.fetchedAt, series: record.series };
+}
+
+async function refreshSeries(key: string, symbol: string, timeframe: Timeframe): Promise<SavedSeries | undefined> {
+  const requestedAt = Date.now();
+  const series = await fetchKlineSeries(symbol, timeframe).catch(() => undefined);
+  const fetchedAt = Date.now();
+  if (!validSeries(series, fetchedAt)) return undefined;
+  const next = { requestedAt, fetchedAt, series };
+  return inStorageTurn(key, async () => {
+    // A later-started request can finish while this request is still pending.
+    const previous = await readSeries(key);
+    if (previous && previous.requestedAt > requestedAt) return previous;
+    await putToStorage(key, next);
+    return next;
+  }).catch(() => next);
+}
+
+/** Market candles for display, with storage and live reads running independently. */
+export function useDisplayKlines(symbols: readonly string[] | undefined, timeframe: Timeframe) {
+  const year = timeframe === 'YTD' ? new Date().getFullYear() : null;
+  const requested = symbols?.filter(symbol => /^[A-Z0-9]{1,30}$/.test(symbol)) ?? [];
+  const key = requested.length > 0 ? [timeframe, year, ...requested] : null;
+  const storageKey = (symbol: string) => `display_klines_v1:${symbol}:${year ?? timeframe}`;
+  const { data: cached, mutate: updateCache } = useRetryableSWR(
+    key && ['cached-display-klines', ...key],
+    async () => {
+      const entries = await Promise.all(
+        requested.map(
+          async (symbol): Promise<[string, SavedSeries | undefined]> => [
+            symbol,
+            await readSeries(storageKey(symbol)).catch(() => undefined)
+          ]
+        )
+      );
+      const series = new Map<string, SavedSeries>();
+      for (const [symbol, value] of entries) if (value) series.set(symbol, value);
+      return series;
+    },
+    { suspense: false, revalidateOnFocus: false, shouldRetryOnError: false }
+  );
+  const { data: live } = useRetryableSWR(
+    key && ['display-klines', ...key],
+    async () => {
+      const entries = await Promise.all(
+        requested.map(
+          async (symbol): Promise<[string, SavedSeries | undefined]> => [
+            symbol,
+            await refreshSeries(storageKey(symbol), symbol, timeframe)
+          ]
+        )
+      );
+      const series = new Map<string, SavedSeries>();
+      for (const [symbol, value] of entries) if (value) series.set(symbol, value);
+      if (series.size > 0)
+        await updateCache(previous => new Map([...(previous ?? []), ...series]), { revalidate: false });
+      return series;
+    },
+    { suspense: false, refreshInterval: 5 * 60_000, dedupingInterval: 60_000 }
+  );
+  const records = useMemo(() => new Map([...(cached ?? []), ...(live ?? [])]), [cached, live]);
+  const now = Date.now();
+  let nextExpiry = Infinity;
+  const visible = new Map<string, KlineSeries>();
+  for (const [symbol, record] of records) {
+    const expiresAt = record.fetchedAt + DISPLAY_QUOTE_MAX_AGE_MS + 1;
+    if (record.fetchedAt > now || expiresAt <= now) continue;
+    nextExpiry = Math.min(nextExpiry, expiresAt);
+    visible.set(symbol, record.series);
+  }
+  useQuoteClock(Number.isFinite(nextExpiry) ? nextExpiry : undefined);
+  return visible.size > 0 || (cached && live) ? visible : undefined;
+}

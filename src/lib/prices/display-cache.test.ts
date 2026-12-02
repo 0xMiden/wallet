@@ -16,7 +16,11 @@ import {
 } from './display-cache';
 import { _resetDisplayFeedForTest, peekPriceListKey, writeDisplayFeed } from './display-feed';
 
-jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn(), putToStorage: jest.fn() }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(),
+  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
+  putToStorage: jest.fn()
+}));
 // The network and list revision a mounted reader subscribes to.
 let mockNetwork = 'mainnet';
 let mockListKey: string | undefined = '';
@@ -145,7 +149,6 @@ it('prefers persisted display movement to an equally recent spend-cache price', 
 });
 
 it('serves the basket stored for the subscribed network and list', async () => {
-  // Seconds old: the reader compares against whole seconds.
   const fetchedAt = Date.now() - 5_000;
   const feeds: Record<string, unknown> = {
     'display_feed_v1:mainnet': { fetchedAt, baskets: { BLUEDW: 2 }, unquoted: [], listKey: 'list-a' },
@@ -219,4 +222,32 @@ it('primes the key a mounted reader reads, so its first frame has the stored quo
   jest.mocked(fetchFromStorage).mockImplementation(() => new Promise(() => {}));
   const { result } = renderHook(() => useCachedDisplayQuotes());
   expect(result.current?.BLUEDW?.price).toBe(3);
+});
+
+it('refreshes an already mounted empty cache as soon as its first display feed succeeds', async () => {
+  const listKey = 'startup-feed-write-through';
+  mockListKey = listKey;
+  const stored = new Map<string, unknown>();
+  jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    stored.set(key, value);
+  });
+  const { result } = renderHook(() => useCachedDisplayQuotes());
+  await waitFor(() => expect(result.current).toEqual({}));
+
+  const now = Date.now();
+  const current = quote(2, now, 'basket', -0.25);
+  await act(async () => {
+    await writeDisplayFeed('testnet', { BLUEDW: quote(9, now, 'basket') }, [], listKey, now);
+  });
+  expect(result.current).toEqual({});
+  await act(async () => {
+    await writeDisplayFeed('mainnet', { BLUEDW: quote(7, now, 'basket') }, [], 'another-list', now);
+  });
+  expect(result.current).toEqual({});
+
+  await act(async () => {
+    await writeDisplayFeed('mainnet', { BLUEDW: current }, [], listKey, now);
+  });
+  expect(result.current?.BLUEDW).toEqual(current);
 });

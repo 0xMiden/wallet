@@ -257,6 +257,15 @@ describe('AssetRow', () => {
     expect(screen.getByTestId('row-price-status')).toHaveTextContent('unavailable');
   });
 
+  it('shows the saved price without a change pill when the move is unknown', () => {
+    tokenPrices = { BTC: priceInfo({ percentageChange24h: Number.NaN }) };
+
+    render(<AssetRow asset={makeAsset()} tokenPrices={tokenPrices} />);
+
+    expect(screen.getByTestId('row-price')).toBeInTheDocument();
+    expect(screen.queryByTestId('row-delta')).not.toBeInTheDocument();
+  });
+
   it('treats a move under 0.1% either way as flat: a grey pill and a grey line', () => {
     for (const change of [0, -0.02, 0.09]) {
       tokenPrices = { BTC: priceInfo({ percentageChange24h: change }) };
@@ -580,6 +589,20 @@ it("shows a basket's net asset value with its tokens' weighted move and line", (
   expect(spark).toHaveAttribute('data-points', JSON.stringify([1.6, 1.55, 1.5]));
   expect(mockUseBasketSparkline).toHaveBeenCalledWith(basketQuote, prices);
   expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
+});
+
+it('keeps the saved basket move when a constituent refreshes before the basket', () => {
+  const composition = [{ faucetId: 'f-eth', symbol: 'ETH', priceSymbol: 'ETH', weight: 1 }];
+  const liveTokenPrices = { ETH: priceInfo({ price: 2000, percentageChange24h: 5 }) };
+  const tokenPrices = {
+    ...liveTokenPrices,
+    BTC: priceInfo({ price: 1.5, percentageChange24h: -2, kind: 'basket', composition })
+  };
+
+  render(<AssetRow asset={makeAsset({ balance: 2 })} tokenPrices={tokenPrices} liveTokenPrices={liveTokenPrices} />);
+
+  expect(screen.getByTestId('row-price')).toHaveTextContent('$3.00');
+  expect(screen.getByTestId('row-delta')).toHaveTextContent('-2.00%');
 });
 
 it('draws a flat grey line with no move while a basket sparkline is empty or loading', () => {

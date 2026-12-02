@@ -9,11 +9,15 @@ import { useRetryableSWR } from 'lib/swr';
 import { useLoadedList } from 'lib/token-list/useLoadedList';
 
 import type { TokenPriceInfo, TokenPrices } from './binance';
-import { DISPLAY_QUOTE_MAX_AGE_MS, loadPriceListKey, peekPriceListKey, readDisplayFeed } from './display-feed';
+import {
+  displayCacheKey,
+  DISPLAY_QUOTE_MAX_AGE_MS,
+  loadPriceListKey,
+  peekPriceListKey,
+  readDisplayFeed
+} from './display-feed';
 import { PRICE_CACHE_STORAGE_KEY, USD_SCALE } from './usd';
 
-const DISPLAY_CACHE_KEY = 'cached-display-market-quotes';
-const displayCacheKey = (network: string, listKey: string) => [DISPLAY_CACHE_KEY, network, listKey];
 const sameKey = (a: string | undefined, b: string | undefined): boolean => a === b;
 
 function usableObservedAt(quote: TokenPriceInfo, now: number): number | undefined {
@@ -51,27 +55,32 @@ export function selectDisplayQuotes(live: TokenPrices, cached: TokenPrices | und
 }
 
 /**
- * A display-only view of the market cache and the last feed's basket values on `network` under list revision
- * `listKey`. It never authorizes a spend.
+ * Complete display-feed quotes with a price-only fallback for legacy market entries.
  */
 export async function readCachedDisplayQuotes(
-  now = Math.floor(Date.now() / 1000),
+  nowSeconds?: number,
   network = getEffectiveNetworkName(),
   listKey = ''
 ): Promise<TokenPrices> {
-  const [cache, baskets] = await Promise.all([
+  const now = nowSeconds === undefined ? Date.now() : nowSeconds * 1000;
+  const [cache, display] = await Promise.all([
     fetchFromStorage<Record<string, { priceMicro: string; fetchedAt: number }>>(PRICE_CACHE_STORAGE_KEY),
-    readDisplayFeed(network, now * 1000, listKey)
+    readDisplayFeed(network, now, listKey)
   ]);
-  const quotes: TokenPrices = { ...baskets };
+  const quotes: TokenPrices = { ...display };
   for (const [symbol, entry] of Object.entries(cache ?? {})) {
-    if (!/^[A-Z0-9]{1,30}$/.test(symbol) || !entry || !/^[1-9]\d{0,23}$/.test(entry.priceMicro)) continue;
+    if (
+      !/^[A-Z0-9]{1,30}$/.test(symbol) ||
+      typeof entry?.priceMicro !== 'string' ||
+      !/^[1-9]\d{0,23}$/.test(entry.priceMicro)
+    )
+      continue;
     if (
       !Number.isSafeInteger(entry.fetchedAt) ||
-      entry.fetchedAt > now ||
-      (now - entry.fetchedAt) * 1000 > DISPLAY_QUOTE_MAX_AGE_MS ||
-      // The market cache keeps every symbol it ever priced; a newer basket value for it is the later answer.
-      (quotes[symbol]?.observedAt ?? -1) > entry.fetchedAt * 1000
+      entry.fetchedAt * 1000 > now ||
+      now - entry.fetchedAt * 1000 > DISPLAY_QUOTE_MAX_AGE_MS ||
+      display[symbol]?.kind === 'market' ||
+      (display[symbol]?.observedAt ?? -1) >= entry.fetchedAt * 1000
     )
       continue;
     quotes[symbol] = {
@@ -114,7 +123,7 @@ export function useCachedDisplayQuotes(): TokenPrices | undefined {
     suspense: false,
     shouldRetryOnError: false,
     refreshInterval: 60_000,
-    // A network or list change keeps the last market quotes for the one storage read, rather than dropping every one.
+    // Preserve market quotes during a network or list change.
     keepPreviousData: true
   }).data;
   if (!stamped || (stamped.network === network && stamped.listKey === listKey)) return stamped?.quotes;
