@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { mutate } from 'swr';
 
-import { fetchFromStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, registerStorageReread } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { useRetryableSWR } from 'lib/swr';
@@ -11,6 +11,7 @@ import { useLoadedList } from 'lib/token-list/useLoadedList';
 import type { TokenPriceInfo, TokenPrices } from './binance';
 import {
   displayCacheKey,
+  DISPLAY_CACHE_KEY,
   DISPLAY_QUOTE_MAX_AGE_MS,
   loadPriceListKey,
   peekPriceListKey,
@@ -131,3 +132,7 @@ export function useCachedDisplayQuotes(): TokenPrices | undefined {
   // network and list revision, a market price does not.
   return Object.fromEntries(Object.entries(stamped.quotes).filter(([, quote]) => quote.kind === 'market'));
 }
+
+registerStorageReread(async () => {
+  await mutate(key => Array.isArray(key) && key[0] === DISPLAY_CACHE_KEY, undefined, { revalidate: true });
+});

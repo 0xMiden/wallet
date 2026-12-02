@@ -55,7 +55,8 @@ interface DisplayFeed {
 }
 
 const displayFeedKey = (network: string) => `display_feed_v1:${network}`;
-export const displayCacheKey = (network: string, listKey: string) => ['cached-display-market-quotes', network, listKey];
+export const DISPLAY_CACHE_KEY = 'cached-display-market-quotes';
+export const displayCacheKey = (network: string, listKey: string) => [DISPLAY_CACHE_KEY, network, listKey];
 const remembered = new Map<string, DisplayFeed>();
 
 const assetSymbol = /^[A-Z0-9]{1,30}$/;
