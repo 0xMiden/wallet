@@ -25,8 +25,16 @@ export type { BasketComponent, KlinePoint, Timeframe, TokenPriceInfo, TokenPrice
  * useTokenSparkline — close prices over the given timeframe for a single symbol.
  * Deduped across rows and backed by the last successful display history.
  */
-export function useTokenSparkline(symbol: string | undefined, timeframe: Timeframe = '1D'): number[] {
-  const candles = useDisplayKlines(symbol ? [symbol] : undefined, timeframe);
+export function useTokenSparkline(
+  symbol: string | undefined,
+  timeframe: Timeframe = '1D',
+  quote?: TokenPriceInfo
+): number[] {
+  const candles = useDisplayKlines(
+    symbol ? [symbol] : undefined,
+    timeframe,
+    symbol && quote ? { [symbol]: quote } : undefined
+  );
   const data = symbol ? candles?.get(symbol)?.points : undefined;
 
   return useMemo(() => (data ?? []).map(p => p.value), [data]);
@@ -48,7 +56,7 @@ export function useBasketSparkline(quote: TokenPriceInfo | undefined, prices: To
         : undefined,
     [composition]
   );
-  const candlesBySymbol = useDisplayKlines(symbols, '1D');
+  const candlesBySymbol = useDisplayKlines(symbols, '1D', prices);
 
   return useMemo(() => {
     if (!composition || !candlesBySymbol || price === undefined) return [];

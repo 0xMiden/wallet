@@ -659,7 +659,7 @@ const PriceChart: FC<{
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
 
   const symbols = basket ? [...new Set(basket.composition.map(component => component.priceSymbol))].sort() : [symbol];
-  const candles = useDisplayKlines(symbols, timeframe);
+  const candles = useDisplayKlines(symbols, timeframe, basket?.prices ?? { [symbol]: priceInfo });
   const chartData: KlinePoint[] = basket
     ? basketKlines(
         basket.composition,

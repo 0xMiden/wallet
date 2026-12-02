@@ -66,6 +66,10 @@ jest.mock('./feed', () => ({
   fetchTokenPrices: jest.fn(async () => ({})),
   fetchKlineData: jest.fn(),
   fetchKlineSeries: jest.fn(),
+  fetchSourcedKlineSeries: async (symbol: string, timeframe: Timeframe) => ({
+    series: await fetchKlineSeries(symbol, timeframe),
+    provider: 'binance'
+  }),
   hasNoUsdMarket: jest.fn(() => false)
 }));
 jest.mock('./basket-nav', () => ({
@@ -749,7 +753,7 @@ describe('useBasketSparkline', () => {
       });
       await waitFor(() => expect(basket.result.current).not.toEqual([]));
       expect(storage.get('display_klines_v1')).toEqual(
-        expect.objectContaining({ 'ETH:1D': expect.objectContaining({ series: laterEth }) })
+        expect.objectContaining({ 'ETH:1D:binance': expect.objectContaining({ series: laterEth }) })
       );
     } finally {
       clock.mockRestore();
@@ -796,7 +800,7 @@ describe('useBasketSparkline', () => {
         await waitFor(() => expect(basket.result.current).toEqual([expect.closeTo(1.96, 8), expect.closeTo(2.14, 8)]));
 
         expect(storage.get('display_klines_v1')).toEqual(
-          expect.objectContaining({ 'ETH:1D': expect.objectContaining({ series: laterEth }) })
+          expect.objectContaining({ 'ETH:1D:binance': expect.objectContaining({ series: laterEth }) })
         );
       } finally {
         clock.mockRestore();

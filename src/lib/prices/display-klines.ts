@@ -6,9 +6,10 @@ import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/s
 import { useRetryableSWR } from 'lib/swr';
 import { isRecord } from 'lib/update/guards';
 
-import type { KlineSeries, Timeframe } from './binance';
+import type { KlineSeries, Timeframe, TokenPrices } from './binance';
 import { DISPLAY_QUOTE_MAX_AGE_MS } from './display-feed';
-import { fetchKlineSeries } from './feed';
+import { fetchSourcedKlineSeries } from './feed';
+import { PRICE_PROVIDERS, type PriceProvider } from './source';
 import { useQuoteClock } from './use-quote-clock';
 
 const STORAGE_KEY = 'display_klines_v1';
@@ -73,14 +74,40 @@ function isNewerSeries(saved: SavedSeries, incoming: SavedSeries): boolean {
   return saved.series.points.at(-1)!.time > incoming.series.points.at(-1)!.time;
 }
 
-async function refreshSeries(key: string, symbol: string, timeframe: Timeframe): Promise<SavedSeries | undefined> {
+function seriesKey(market: string, provider: PriceProvider | undefined): string {
+  return provider ? `${market}:${provider}` : market;
+}
+
+function cachedSeries(
+  stored: Record<string, unknown> | undefined,
+  market: string,
+  provider: PriceProvider | undefined,
+  now: number
+): SavedSeries | undefined {
+  if (provider) return parseSavedSeries(stored?.[seriesKey(market, provider)], now);
+  let latest = parseSavedSeries(stored?.[market], now);
+  for (const source of PRICE_PROVIDERS) {
+    const candidate = parseSavedSeries(stored?.[seriesKey(market, source)], now);
+    if (candidate && (!latest || candidate.fetchedAt > latest.fetchedAt)) latest = candidate;
+  }
+  return latest;
+}
+
+async function refreshSeries(
+  market: string,
+  symbol: string,
+  timeframe: Timeframe,
+  provider: PriceProvider | undefined
+): Promise<{ key: string; saved: SavedSeries } | undefined> {
   const requestedAt = Date.now();
-  const fetched = await fetchKlineSeries(symbol, timeframe).catch(() => undefined);
+  const fetched = await fetchSourcedKlineSeries(symbol, timeframe, provider).catch(() => undefined);
   const fetchedAt = Date.now();
-  const series = availableSeries(fetched, fetchedAt);
+  if (!fetched || (provider && fetched.provider !== provider)) return undefined;
+  const series = availableSeries(fetched.series, fetchedAt);
   if (!series) return undefined;
+  const key = seriesKey(market, fetched.provider);
   const next = { requestedAt, fetchedAt, series };
-  return inStorageTurn(STORAGE_KEY, async () => {
+  const saved = await inStorageTurn(STORAGE_KEY, async () => {
     const stored = await readCache();
     const now = Date.now();
     const previous = parseSavedSeries(stored[key], now);
@@ -104,14 +131,23 @@ async function refreshSeries(key: string, symbol: string, timeframe: Timeframe):
     await putToStorage(STORAGE_KEY, Object.fromEntries(retained));
     return next;
   }).catch(() => next);
+  return { key, saved };
 }
 
 /** Market candles for display, with storage and live reads running independently. */
-export function useDisplayKlines(symbols: readonly string[] | undefined, timeframe: Timeframe) {
+export function useDisplayKlines(symbols: readonly string[] | undefined, timeframe: Timeframe, quotes?: TokenPrices) {
   const year = timeframe === 'YTD' ? new Date().getFullYear() : null;
-  const requested = symbols?.filter(symbol => /^[A-Z0-9]{1,30}$/.test(symbol)) ?? [];
-  const key = requested.length > 0 ? [timeframe, year, ...requested] : null;
-  const seriesKey = (symbol: string) => `${symbol}:${year ?? timeframe}`;
+  const requested = (symbols ?? [])
+    .filter(symbol => /^[A-Z0-9]{1,30}$/.test(symbol))
+    .map(symbol => {
+      const quote = quotes?.[symbol];
+      return { symbol, provider: quote?.kind === 'market' ? quote.provider : undefined };
+    });
+  const key =
+    requested.length > 0
+      ? [timeframe, year, ...requested.map(({ symbol, provider }) => seriesKey(symbol, provider))]
+      : null;
+  const marketKey = (symbol: string) => `${symbol}:${year ?? timeframe}`;
   const cachedKey = key && ['cached-display-klines', ...key];
   const { mutate } = useSWRConfig();
   const { data: cached } = useRetryableSWR(
@@ -120,8 +156,8 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
       const stored = await readCache().catch(() => undefined);
       const now = Date.now();
       const series = new Map<string, SavedSeries>();
-      for (const symbol of requested) {
-        const saved = parseSavedSeries(stored?.[seriesKey(symbol)], now);
+      for (const { symbol, provider } of requested) {
+        const saved = cachedSeries(stored, marketKey(symbol), provider, now);
         if (saved) series.set(symbol, saved);
       }
       return series;
@@ -133,10 +169,8 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
     async () => {
       const entries = await Promise.all(
         requested.map(
-          async (symbol): Promise<[string, SavedSeries | undefined]> => [
-            symbol,
-            await refreshSeries(seriesKey(symbol), symbol, timeframe)
-          ]
+          async ({ symbol, provider }) =>
+            [symbol, await refreshSeries(marketKey(symbol), symbol, timeframe, provider)] as const
         )
       );
       const series = new Map<string, SavedSeries>();
@@ -145,8 +179,8 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
         const now = Date.now();
         for (const [symbol, value] of entries) {
           if (!value) continue;
-          const latest = parseSavedSeries(stored?.[seriesKey(symbol)], now);
-          series.set(symbol, latest && isNewerSeries(latest, value) ? latest : value);
+          const latest = parseSavedSeries(stored?.[value.key], now);
+          series.set(symbol, latest && isNewerSeries(latest, value.saved) ? latest : value.saved);
         }
       }
       if (cachedKey && series.size > 0) {

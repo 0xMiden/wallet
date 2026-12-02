@@ -124,7 +124,8 @@ export const AssetRow: FC<AssetRowProps> = ({
         : undefined;
 
   // An empty symbol is the hook's "fetch nothing".
-  const tokenPoints = useTokenSparkline(sparkline && quote?.kind !== 'fixed' && !basket ? priceSymbol : '', '1D');
+  const sparklineSymbol = sparkline && quote?.kind !== 'fixed' && !basket ? priceSymbol : '';
+  const tokenPoints = useTokenSparkline(sparklineSymbol, '1D', sparklineSymbol ? feedQuote : undefined);
   const basketPoints = useBasketSparkline(sparkline && basket ? quote : undefined, tokenPrices);
   const points = basket ? basketPoints : tokenPoints;
   const hasRealPoints = points.length > 1;
