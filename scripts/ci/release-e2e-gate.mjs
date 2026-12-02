@@ -57,6 +57,20 @@ export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES) {
   });
 }
 
+function runLookupDiagnostic(error) {
+  for (const field of [error?.message, error?.stderr, error?.stdout]) {
+    if (typeof field !== 'string' && !Buffer.isBuffer(field)) continue;
+    const code = /HTTP[ \t]+([1-5]\d{2})(?!\d)/.exec(String(field))?.[1];
+    if (code) return `run lookup failed (HTTP ${code})`;
+  }
+  return 'run lookup failed';
+}
+
+function timeoutLabel(entry) {
+  const status = `timed out (${entry.run.status || 'unknown'})`;
+  return entry.lookupError ? `${status}; ${entry.lookupError}` : status;
+}
+
 export function evaluateResults(entries, targetSha) {
   const failures = [];
   for (const entry of entries) {
@@ -91,8 +105,8 @@ export function evaluateResults(entries, targetSha) {
     if (entry.run.status !== 'completed') {
       failures.push({
         file: entry.file,
-        status: `timed out (${entry.run.status || 'unknown'})`,
-        detail: 'run did not complete before the gate wait timeout',
+        status: timeoutLabel(entry),
+        detail: entry.lookupError || 'run did not complete before the gate wait timeout',
         url: entry.run.url || null
       });
       continue;
@@ -150,7 +164,7 @@ export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries })
       continue;
     }
     if (entry.run.status !== 'completed') {
-      lines.push(`| [${entry.file}](${url}) | ${testedSha} | **timed out (${entry.run.status})** |`);
+      lines.push(`| [${entry.file}](${url}) | ${testedSha} | **${timeoutLabel(entry)}** |`);
       continue;
     }
     const conclusion = entry.run.conclusion || 'unknown';
@@ -311,6 +325,7 @@ export async function runReleaseE2eGate({
         if (typeof status !== 'string') continue;
         const headSha = typeof updated.headSha === 'string' ? updated.headSha : '';
         Object.assign(entry.run, { status, conclusion, headSha });
+        entry.lookupError = null;
         entry.shaMismatch = headSha !== targetSha;
         if (entry.shaMismatch) {
           const tested = headSha || 'unknown';
@@ -318,8 +333,8 @@ export async function runReleaseE2eGate({
             `::error title=Release E2E::${entry.file} tested ${tested}, expected ${targetSha}: ${entry.run.url}`
           );
         }
-      } catch {
-        // The run may be unavailable immediately after dispatch. Retry this ID on the next poll.
+      } catch (error) {
+        entry.lookupError = runLookupDiagnostic(error);
       }
     }
 

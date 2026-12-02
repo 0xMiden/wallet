@@ -47,6 +47,8 @@ permissions:
   actions: write
   contents: read
 
+concurrency: release-e2e
+
 jobs:
   release-e2e:
     name: Run and gate Release E2E
