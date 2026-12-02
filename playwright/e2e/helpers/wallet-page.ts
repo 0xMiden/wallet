@@ -20,6 +20,7 @@ import type { IdbDumpSource } from './idb-dump';
 import { openGuardianPickerFromMeetGuardian } from './meet-guardian';
 import { acknowledgeNetworkNotice } from './network-notice';
 import { openImportTypeScreen } from './onboarding-entry';
+import { NON_OPTION_SEND_TOKEN_IDS, SEND_TOKEN_OPTION_SELECTOR } from './send-flow-scripts';
 import { dismissTelemetryConsent } from './telemetry-consent';
 import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from '../../../src/lib/miden/guardian/private-key-pair';
@@ -3400,28 +3401,52 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
   }
 
   /**
-   * In the SelectToken sub-screen, click the first available token row whose
-   * testid is not `send-token-USDCX`. Falls back to the very first row if
-   * USDCX is the only one present.
+   * In the SelectToken sub-screen, wait for real token option rows (excluding
+   * picker chrome and loading skeletons), click the first available row whose
+   * testid is not `send-token-USDCX`, or fall back only to a mounted
+   * `send-token-USDCX` row. Throws if no real option mounts.
    */
   private async clickFirstNonNativeTokenRow(
     scope: Page | ReturnType<Page['getByTestId']>,
     timeoutMs: number
   ): Promise<void> {
-    const rows = scope.locator('[data-testid^="send-token-"]');
-    const total = await rows.count().catch(() => 0);
+    const rows = scope.locator(SEND_TOKEN_OPTION_SELECTOR);
+    const failures: string[] = [];
+    const noteFailure = (stage: string, e: unknown) =>
+      failures.push(`${stage}: ${e instanceof Error ? e.message : String(e)}`);
+    await rows
+      .first()
+      .waitFor({ state: 'attached', timeout: timeoutMs })
+      .catch(e => noteFailure('wait', e));
+
+    const total = await rows.count().catch(e => {
+      noteFailure('count', e);
+      return 0;
+    });
     for (let i = 0; i < total; i++) {
       const row = rows.nth(i);
       const testid = (await row.getAttribute('data-testid').catch(() => '')) ?? '';
-      // Skip the token selector control itself and the USDCX row.
-      if (testid === 'send-token-selector' || testid === 'send-token-search' || testid === 'send-token-USDCX') {
+      if (!testid || NON_OPTION_SEND_TOKEN_IDS.some(id => id === testid) || testid === 'send-token-USDCX') {
         continue;
       }
       await row.click({ timeout: timeoutMs });
       return;
     }
-    // Only USDCX (or no other token rows) - take the first row.
-    await rows.first().click({ timeout: timeoutMs });
+
+    const usdcxRow = scope.getByTestId('send-token-USDCX');
+    const usdcxCount = await usdcxRow.count().catch(e => {
+      noteFailure('usdcxCount', e);
+      return 0;
+    });
+    if (usdcxCount > 0) {
+      await usdcxRow.first().click({ timeout: timeoutMs });
+      return;
+    }
+
+    throw new Error(
+      `WalletPage.clickFirstNonNativeTokenRow: no token row to select` +
+        (failures.length > 0 ? ` (${failures.join('; ')})` : '')
+    );
   }
 
   // ── Balance Waiting ───────────────────────────────────────────────────────

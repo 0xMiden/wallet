@@ -133,7 +133,11 @@ export async function selectSendNetworkByScript(
   }
 }
 
-const NON_OPTION_SEND_TOKEN_IDS = ['send-token-selector', 'send-token-search', 'send-token-skeleton'] as const;
+export const NON_OPTION_SEND_TOKEN_IDS = ['send-token-selector', 'send-token-search', 'send-token-skeleton'] as const;
+
+export const SEND_TOKEN_OPTION_SELECTOR =
+  `[data-testid^="send-token-"]` +
+  NON_OPTION_SEND_TOKEN_IDS.map(id => `:not([data-testid=${JSON.stringify(id)}])`).join('');
 
 const SEND_TOKEN_OPTIONS_EXPR =
   `Array.from(document.querySelectorAll('[data-testid^="send-token-"]')).filter(function(r) { ` +
