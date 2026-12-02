@@ -104,7 +104,12 @@ interface StampedQuotes {
   quotes: TokenPrices;
 }
 
+async function refreshCachedDisplayQuotes(): Promise<void> {
+  await mutate(key => Array.isArray(key) && key[0] === DISPLAY_CACHE_KEY, undefined, { revalidate: true });
+}
+
 async function readStamped(network: Network, listKey: string): Promise<StampedQuotes> {
+  registerStorageReread(refreshCachedDisplayQuotes);
   return { network, listKey, quotes: await readCachedDisplayQuotes(undefined, network, listKey) };
 }
 
@@ -132,7 +137,3 @@ export function useCachedDisplayQuotes(): TokenPrices | undefined {
   // network and list revision, a market price does not.
   return Object.fromEntries(Object.entries(stamped.quotes).filter(([, quote]) => quote.kind === 'market'));
 }
-
-registerStorageReread(async () => {
-  await mutate(key => Array.isArray(key) && key[0] === DISPLAY_CACHE_KEY, undefined, { revalidate: true });
-});
