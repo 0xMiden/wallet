@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SWRConfig } from 'swr';
 
 import { resetHiddenTokens } from 'app/hooks/useHiddenTokens';
 import type { PendingActivityItem } from 'app/templates/history/PendingActivityCard';
@@ -19,9 +20,11 @@ import {
   getSdkSyncedNativeAssetIdSync
 } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import type { KlinePoint, TokenPrices } from 'lib/prices';
+import type { KlinePoint, KlineSeries, TokenPrices } from 'lib/prices';
 import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
+import { binanceSource } from 'lib/prices/binance-source';
 import { _resetDisplayFeedForTest } from 'lib/prices/display-feed';
+import { krakenSource } from 'lib/prices/kraken-source';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
@@ -2197,6 +2200,70 @@ describe('TokenDetail testnet bridge USDC label', () => {
 });
 
 describe('TokenDetail price provenance, freshness and route eligibility (AC1-AC7)', () => {
+  it('does not reopen with Binance candles under a Kraken quote while Kraken history loads', async () => {
+    const stored = new Map<string, unknown>();
+    mockReadStorage.mockImplementation(async key => stored.get(key) ?? null);
+    mockWriteStorage.mockImplementation(async (key, value) => {
+      stored.set(key, value);
+    });
+
+    const binanceHistory = {
+      stepMs: 60_000,
+      points: [
+        { time: 1_700_000_000_000, value: 10 },
+        { time: 1_700_000_060_000, value: 20 }
+      ]
+    };
+    const krakenHistory = {
+      ...binanceHistory,
+      points: [
+        { time: 1_700_000_000_000, value: 30 },
+        { time: 1_700_000_060_000, value: 40 }
+      ]
+    };
+    let resolveKraken!: (series: KlineSeries) => void;
+    const awaitingKraken = new Promise<KlineSeries>(resolve => {
+      resolveKraken = resolve;
+    });
+
+    const verdict = jest.spyOn(binanceSource, 'verdictOf').mockReturnValue({ state: 'listed' });
+    const binance = jest.spyOn(binanceSource, 'fetchHistory').mockResolvedValue(binanceHistory);
+    const kraken = jest.spyOn(krakenSource, 'fetchHistory').mockReturnValue(awaitingKraken);
+    const open = (provider: 'binance' | 'kraken') => {
+      configure({ priceInfo: { price: 40, change24h: 1, provider } });
+      mockUseRetryableSWR.mockImplementation(jest.requireActual<typeof import('lib/swr')>('lib/swr').useRetryableSWR);
+      mockFetchKlineSeries.mockImplementation(
+        jest.requireActual<typeof import('lib/prices/feed')>('lib/prices/feed').fetchKlineSeries
+      );
+      return render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <TokenDetail tokenId={TOKEN_ID} />
+        </SWRConfig>
+      );
+    };
+
+    try {
+      const first = open('binance');
+      await waitFor(() => expect(screen.getByTestId('yaxis')).toHaveAttribute('data-domain', '[9.5,20.5]'));
+      first.unmount();
+
+      // A fresh wallet realm can learn that Binance delisted the pair while the earlier chart is still cached.
+      verdict.mockReturnValue({ state: 'unlisted' });
+      binance.mockResolvedValue({ points: [], stepMs: Number.NaN });
+      open('kraken');
+      expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('Kraken');
+      await waitFor(() => expect(kraken).toHaveBeenCalledWith('ETH', '1D'));
+      expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument();
+
+      await act(async () => resolveKraken(krakenHistory));
+      await waitFor(() => expect(screen.getByTestId('yaxis')).toHaveAttribute('data-domain', '[29.5,40.5]'));
+    } finally {
+      verdict.mockRestore();
+      binance.mockRestore();
+      kraken.mockRestore();
+    }
+  });
+
   it('uses the saved basket move instead of the newly refreshed constituent move for a cached basket', () => {
     const observedAt = Date.now();
     renderPage({
