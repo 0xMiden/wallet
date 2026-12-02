@@ -95,24 +95,20 @@ describe('Release E2E', () => {
 
   it('passes testnet to every suite that takes a network, and only inputs the suite declares', () => {
     for (const suite of RELEASE_SUITES) {
-      const args = suite.args;
-      const flags: string[] = [];
-      for (let i = 0; i < args.length - 1; i += 2) {
-        if (args[i] === '-f') flags.push(args[i + 1]!);
-      }
+      const inputs = suite.inputs ?? {};
       const declared = dispatchInputs(read(suite.file));
       expect(onBlock(read(suite.file)).some(l => /^ {2}workflow_dispatch:/.test(l))).toBe(true);
-      for (const flag of flags) expect(declared).toContain(flag.split('=')[0]);
-      const networkFlags = flags.filter(flag => flag.startsWith('network='));
-      const expectedNetworkFlags = declared.includes('network') ? ['network=testnet'] : [];
-      expect(networkFlags).toEqual(expectedNetworkFlags);
+      for (const key of Object.keys(inputs)) expect(declared).toContain(key);
+      const networkInputs = Object.entries(inputs).filter(([key]) => key === 'network');
+      const expectedNetworkInputs = declared.includes('network') ? [['network', 'testnet']] : [];
+      expect(networkInputs).toEqual(expectedNetworkInputs);
     }
   });
 
   // The release runs the multi-device suite with its 10-minute hold tests; a dispatch by hand runs them only on request.
   it('runs the multi-device suite with its long hold tests, which its own dispatch leaves off', () => {
     const multiDeviceEntry = RELEASE_SUITES.find(suite => suite.file === 'e2e-multi-device.yml');
-    expect(multiDeviceEntry?.args).toEqual(['-f', 'long_holds=true']);
+    expect(multiDeviceEntry?.inputs).toEqual({ long_holds: 'true' });
     const multiDevice = read('e2e-multi-device.yml');
     expect(dispatchInputs(multiDevice)).toEqual(['suite', 'long_holds']);
     expect(multiDevice).toMatch(
@@ -267,7 +263,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
     const selected = selectSuitesForEvent('workflow_dispatch', 'release-e2e 1-1');
     const nightly = selected.find(item => item.file === 'nightly-e2e.yml');
     expect(nightly?.run).toBe(true);
-    expect(nightly?.args).toEqual(['-f', 'request=release-e2e 1-1']);
+    expect(nightly?.inputs).toEqual({ request: 'release-e2e 1-1' });
     expect(dispatchInputs(read('nightly-e2e.yml'))).toEqual(['request']);
     expect(read('nightly-e2e.yml')).toContain(
       "run-name: ${{ inputs.request && format('nightly-e2e {0}', inputs.request) || 'nightly-e2e' }}"

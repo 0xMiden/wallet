@@ -6,29 +6,29 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export const RELEASE_SUITES = [
-  { file: 'bread-connect-sdks.yml', args: [] },
-  { file: 'e2e-android.yml', args: ['-f', 'network=testnet'] },
-  { file: 'e2e-blockchain.yml', args: ['-f', 'network=testnet'] },
-  { file: 'e2e-bridge.yml', args: [] },
-  { file: 'e2e-bridge-in.yml', args: [] },
-  { file: 'e2e-dapp.yml', args: ['-f', 'network=testnet'] },
-  { file: 'e2e-dapp-browser.yml', args: [] },
-  { file: 'e2e-multi-device.yml', args: ['-f', 'long_holds=true'] },
-  { file: 'e2e-resilience.yml', args: [], cronOwned: true },
-  { file: 'e2e-stress.yml', args: [], cronOwned: true },
-  { file: 'e2e-telemetry.yml', args: [] },
-  { file: 'e2e-upgrade.yml', args: [] },
-  { file: 'e2e-usdcx.yml', args: [] },
-  { file: 'e2e-usdcx-live.yml', args: [], cronOwned: true },
-  { file: 'pr-compile-surfaces.yml', args: [] },
-  { file: 'pr-e2e-bridge-guardian.yml', args: [] },
-  { file: 'pr-e2e-earn.yml', args: [] },
-  { file: 'pr-e2e-force-update.yml', args: [] },
-  { file: 'pr-e2e-guardian-lifecycle.yml', args: [] },
-  { file: 'pr-e2e-swap.yml', args: [] }
+  { file: 'bread-connect-sdks.yml', inputs: {} },
+  { file: 'e2e-android.yml', inputs: { network: 'testnet' } },
+  { file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } },
+  { file: 'e2e-bridge.yml', inputs: {} },
+  { file: 'e2e-bridge-in.yml', inputs: {} },
+  { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
+  { file: 'e2e-dapp-browser.yml', inputs: {} },
+  { file: 'e2e-multi-device.yml', inputs: { long_holds: 'true' } },
+  { file: 'e2e-resilience.yml', inputs: {}, cronOwned: true },
+  { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
+  { file: 'e2e-telemetry.yml', inputs: {} },
+  { file: 'e2e-upgrade.yml', inputs: {} },
+  { file: 'e2e-usdcx.yml', inputs: {} },
+  { file: 'e2e-usdcx-live.yml', inputs: {}, cronOwned: true },
+  { file: 'pr-compile-surfaces.yml', inputs: {} },
+  { file: 'pr-e2e-bridge-guardian.yml', inputs: {} },
+  { file: 'pr-e2e-earn.yml', inputs: {} },
+  { file: 'pr-e2e-force-update.yml', inputs: {} },
+  { file: 'pr-e2e-guardian-lifecycle.yml', inputs: {} },
+  { file: 'pr-e2e-swap.yml', inputs: {} }
 ];
 
-export const NIGHTLY_SUITE = { file: 'nightly-e2e.yml', args: [], cronOwned: true };
+export const NIGHTLY_SUITE = { file: 'nightly-e2e.yml', inputs: {}, cronOwned: true };
 
 const DEFAULT_GH_TIMEOUT_MS = 30_000;
 const DEFAULT_DISPATCH_DELAY_MS = 250;
@@ -37,7 +37,7 @@ const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 
 export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES) {
-  const all = [...suites, { ...NIGHTLY_SUITE, args: ['-f', `request=${request}`] }];
+  const all = [...suites, { ...NIGHTLY_SUITE, inputs: { request } }];
   return all.map(suite => {
     if (event === 'schedule' && suite.cronOwned) {
       return { ...suite, run: false, skippedReason: 'its own nightly cron' };
@@ -228,7 +228,7 @@ export async function runReleaseE2eGate({
   const plan = selectSuitesForEvent(event, request, suites);
   const entries = plan.map(item => ({
     file: item.file,
-    args: item.args,
+    inputs: item.inputs ?? {},
     skippedReason: item.skippedReason ?? null,
     error: null,
     run: null,
@@ -252,10 +252,8 @@ export async function runReleaseE2eGate({
       '-f',
       `ref=${ref}`
     ];
-    for (let i = 1; i < entry.args.length; i += 2) {
-      const flag = entry.args[i];
-      const separator = flag.indexOf('=');
-      args.push('-f', `inputs[${flag.slice(0, separator)}]=${flag.slice(separator + 1)}`);
+    for (const [key, value] of Object.entries(entry.inputs ?? {})) {
+      args.push('-f', `inputs[${key}]=${value}`);
     }
     try {
       const { stdout } = await runGh(args);

@@ -25,7 +25,7 @@ test('selectSuitesForEvent skips cron-owned suites only on schedule and includes
     assert.equal(selected.filter(item => item.run).length, RELEASE_SUITES.length + 1);
     assert.ok(selected.some(item => item.file === 'e2e-stress.yml' && item.run));
     const nightly = selected.find(item => item.file === NIGHTLY_SUITE.file);
-    assert.deepEqual(nightly?.args, ['-f', 'request=release-e2e 42-1']);
+    assert.deepEqual(nightly?.inputs, { request: 'release-e2e 42-1' });
   }
 });
 
@@ -94,8 +94,8 @@ test('evaluateResults and formatSummaryMarkdown cover success and all failure st
 
 test('runReleaseE2eGate preserves dispatch inputs and polls exact IDs through transient errors', async () => {
   const suites = [
-    { file: 'e2e-android.yml', args: ['-f', 'network=testnet'] },
-    { file: 'e2e-multi-device.yml', args: ['-f', 'long_holds=true'] }
+    { file: 'e2e-android.yml', inputs: { network: 'testnet' } },
+    { file: 'e2e-multi-device.yml', inputs: { long_holds: 'true' } }
   ];
   let clock = 0;
   const calls = [];
@@ -186,8 +186,8 @@ test('runReleaseE2eGate preserves dispatch inputs and polls exact IDs through tr
 
 test('runReleaseE2eGate fails when any child suite fails and skips cron-owned suites on schedule', async () => {
   const suites = [
-    { file: 'e2e-android.yml', args: ['-f', 'network=testnet'] },
-    { file: 'e2e-stress.yml', args: [], cronOwned: true }
+    { file: 'e2e-android.yml', inputs: { network: 'testnet' } },
+    { file: 'e2e-stress.yml', inputs: {}, cronOwned: true }
   ];
   let clock = Date.parse('2026-12-01T02:13:00Z');
   const warnings = [];
@@ -277,7 +277,7 @@ async function runDispatchFixture({
   const start = Date.parse('2026-12-01T02:13:00Z');
   const suites = ['e2e-android.yml', 'e2e-telemetry.yml']
     .slice(0, responses.length)
-    .map(file => ({ file, args: [] }));
+    .map(file => ({ file, inputs: {} }));
   const dispatched = [];
   const polls = [];
   const timeouts = [];
