@@ -9,6 +9,8 @@ import { DISPLAY_QUOTE_MAX_AGE_MS } from './display-feed';
 import { fetchKlineSeries } from './feed';
 import { useQuoteClock } from './use-quote-clock';
 
+const STORAGE_KEY = 'display_klines_v1';
+const MAX_CACHE_LENGTH = 512 * 1024;
 const MAX_POINTS = 1_000;
 const finiteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
@@ -38,9 +40,12 @@ function validSeries(value: unknown, now: number): value is KlineSeries {
   });
 }
 
-async function readSeries(key: string): Promise<SavedSeries | undefined> {
-  const record = await fetchFromStorage<unknown>(key);
-  const now = Date.now();
+async function readCache(): Promise<Record<string, unknown>> {
+  const stored = await fetchFromStorage<unknown>(STORAGE_KEY);
+  return isRecord(stored) ? stored : {};
+}
+
+function parseSavedSeries(record: unknown, now: number): SavedSeries | undefined {
   if (
     !isRecord(record) ||
     !finiteNumber(record.fetchedAt) ||
@@ -60,11 +65,28 @@ async function refreshSeries(key: string, symbol: string, timeframe: Timeframe):
   const fetchedAt = Date.now();
   if (!validSeries(series, fetchedAt)) return undefined;
   const next = { requestedAt, fetchedAt, series };
-  return inStorageTurn(key, async () => {
-    // A later-started request can finish while this request is still pending.
-    const previous = await readSeries(key);
+  return inStorageTurn(STORAGE_KEY, async () => {
+    const stored = await readCache();
+    const now = Date.now();
+    const previous = parseSavedSeries(stored[key], now);
     if (previous && previous.requestedAt > requestedAt) return previous;
-    await putToStorage(key, next);
+
+    const entries = Object.entries(stored).flatMap(([id, raw]) => {
+      if (id === key) return [];
+      const saved = parseSavedSeries(raw, now);
+      return saved ? [[id, saved] as const] : [];
+    });
+    const recent = [[key, next] as const, ...entries].sort(([, a], [, b]) => b.fetchedAt - a.fetchedAt);
+    const retained: Array<readonly [string, SavedSeries]> = [];
+    // Desktop shares its storage quota with wallet state. Bound the entire serialized cache.
+    let remaining = MAX_CACHE_LENGTH - STORAGE_KEY.length - 2;
+    for (const [id, saved] of recent) {
+      const length = JSON.stringify(id).length + JSON.stringify(saved).length + 2;
+      if (length > remaining) continue;
+      retained.push([id, saved]);
+      remaining -= length;
+    }
+    await putToStorage(STORAGE_KEY, Object.fromEntries(retained));
     return next;
   }).catch(() => next);
 }
@@ -74,20 +96,17 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
   const year = timeframe === 'YTD' ? new Date().getFullYear() : null;
   const requested = symbols?.filter(symbol => /^[A-Z0-9]{1,30}$/.test(symbol)) ?? [];
   const key = requested.length > 0 ? [timeframe, year, ...requested] : null;
-  const storageKey = (symbol: string) => `display_klines_v1:${symbol}:${year ?? timeframe}`;
+  const seriesKey = (symbol: string) => `${symbol}:${year ?? timeframe}`;
   const { data: cached, mutate: updateCache } = useRetryableSWR(
     key && ['cached-display-klines', ...key],
     async () => {
-      const entries = await Promise.all(
-        requested.map(
-          async (symbol): Promise<[string, SavedSeries | undefined]> => [
-            symbol,
-            await readSeries(storageKey(symbol)).catch(() => undefined)
-          ]
-        )
-      );
+      const stored = await readCache().catch(() => undefined);
+      const now = Date.now();
       const series = new Map<string, SavedSeries>();
-      for (const [symbol, value] of entries) if (value) series.set(symbol, value);
+      for (const symbol of requested) {
+        const saved = parseSavedSeries(stored?.[seriesKey(symbol)], now);
+        if (saved) series.set(symbol, saved);
+      }
       return series;
     },
     { suspense: false, revalidateOnFocus: false, shouldRetryOnError: false }
@@ -99,7 +118,7 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
         requested.map(
           async (symbol): Promise<[string, SavedSeries | undefined]> => [
             symbol,
-            await refreshSeries(storageKey(symbol), symbol, timeframe)
+            await refreshSeries(seriesKey(symbol), symbol, timeframe)
           ]
         )
       );

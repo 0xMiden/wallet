@@ -573,11 +573,11 @@ describe('useTokenSparkline', () => {
     ['invalid price', 0, { stepMs: 1, points: [{ time: 1, value: -5 }] }],
     ['oversized series', 0, { stepMs: 1, points: Array.from({ length: 1_001 }, (_, time) => ({ time, value: 10 })) }]
   ])('ignores a persisted candle record with %s', async (_label, age, series) => {
-    const read = jest.mocked(fetchFromStorage).mockResolvedValue({ fetchedAt: Date.now() + age, series });
+    const read = jest.mocked(fetchFromStorage).mockResolvedValue({ 'BTC:1W': { fetchedAt: Date.now() + age, series } });
     jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
 
     const chart = openSparkline('BTC', '1W');
-    await waitFor(() => expect(read).toHaveBeenCalledWith('display_klines_v1:BTC:1W'));
+    await waitFor(() => expect(read).toHaveBeenCalledWith('display_klines_v1'));
     expect(chart.result.current).toEqual([]);
     expect(putToStorage).not.toHaveBeenCalled();
   });
@@ -616,8 +616,10 @@ describe('useTokenSparkline', () => {
     jest.useFakeTimers();
     const now = Date.now();
     jest.mocked(fetchFromStorage).mockResolvedValue({
-      fetchedAt: now - 86_400_000 + 500,
-      series: { stepMs: 1, points: [{ time: 1, value: 10 }] }
+      'BTC:1W': {
+        fetchedAt: now - 86_400_000 + 500,
+        series: { stepMs: 1, points: [{ time: 1, value: 10 }] }
+      }
     });
     jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
 
@@ -699,7 +701,9 @@ describe('useBasketSparkline', () => {
         });
         await waitFor(() => expect(basket.result.current).toHaveLength(2));
 
-        expect(storage.get('display_klines_v1:ETH:1D')).toEqual(expect.objectContaining({ series: laterEth }));
+        expect(storage.get('display_klines_v1')).toEqual(
+          expect.objectContaining({ 'ETH:1D': expect.objectContaining({ series: laterEth }) })
+        );
       } finally {
         clock.mockRestore();
       }
