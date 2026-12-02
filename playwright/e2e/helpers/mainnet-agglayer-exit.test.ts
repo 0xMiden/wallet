@@ -604,11 +604,15 @@ describe('AggLayer nightly deposit', () => {
     expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0);
   });
 
-  it('rejects a successful receipt for a replacement transaction', async () => {
-    mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status: 'success' });
-    await expect(deposit()).rejects.toThrow('AggLayer deposit receipt does not match the submitted transaction');
-    expect(recordMined).not.toHaveBeenCalled();
-  });
+  it.each(['success', 'reverted'])(
+    'rejects a replacement receipt with %s status without recording the submitted hash',
+    async status => {
+      mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status });
+      await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('keeps RPC details private when the deposit receipt cannot be read', async () => {
     mockWaitForReceipt.mockRejectedValue(new Error('private RPC details'));
