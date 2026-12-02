@@ -857,6 +857,29 @@ describe('actual Guardian request authorization boundary', () => {
 });
 
 describe('guardian leaf routing — flag OFF (inline)', () => {
+  it('does not broadcast a Guardian swap when the canary slot expires while proving', async () => {
+    let now = Date.now();
+    const deadline = now + 1_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const row = valueMovingCases().find(candidate => candidate.type === 'swap')!.row;
+    const { inline } = arrange('canary-expired', row, makeResult(), () => {
+      now = deadline;
+    });
+    mockGuardianAuthorization.authorizeTestGuardianRequest.mockResolvedValue('send');
+    mockGuardianAuthorization.assertTestGuardianRequestAuthorization.mockResolvedValue(deadline);
+    try {
+      await generateTransaction(buildTx('canary-expired', row) as never, signCallback, false, provider as never);
+      expect(inline.__executeRequest).toHaveBeenCalledTimes(1);
+      expect(inline.__submit).not.toHaveBeenCalled();
+      expect(txStore.find(item => item.id === 'canary-expired')).toMatchObject({
+        status: ITransactionStatus.Failed,
+        stage: 'proving'
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(valueMovingCases())(
     '$type: runs the inline pipeline, never dispatchGuardianPipeline',
     async ({ row, complete }) => {

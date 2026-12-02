@@ -4,6 +4,8 @@ import { Address } from '@miden-sdk/miden-sdk';
 
 import { parseTokenList } from '../../../src/lib/token-list/parse';
 
+export const MAINNET_NIGHTLY_ONE_CLICK_URL = 'https://1click.chaindefuser.com';
+
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -153,16 +155,17 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   if (!Object.keys(chains).length)
     throw new Error('No published stablecoin route with supported all-in fee accounting');
   const previous = record(document.nearIntents) ? document.nearIntents : {};
-  const serviceUrl = previous.serviceUrl ?? 'https://1click.chaindefuser.com';
-  if (typeof serviceUrl !== 'string') throw new Error('Invalid real 1Click service');
-  const url = new URL(serviceUrl);
+  const publishedServiceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
+  if (typeof publishedServiceUrl !== 'string') throw new Error('Invalid real 1Click service');
+  const url = new URL(publishedServiceUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
     throw new Error('Invalid real 1Click service');
   return {
     ...document,
     features: { ...document.features, nearIntents: true },
     nearIntents: {
-      serviceUrl,
+      // The direct service preserves the nightly's signed quote checks and recovery checkpoint binding.
+      serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
       midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
       chains
     }
