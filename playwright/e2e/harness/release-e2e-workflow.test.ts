@@ -181,7 +181,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
       ref: 'main',
       event: 'schedule',
       request: '',
-      suites: [{ file: 'e2e-blockchain.yml', args: ['-f', 'network=testnet'] }],
+      suites: [{ file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } }],
       gh: async (args: string[]) => {
         calls.push(args);
         if (args[1] === `repos/${repo}/commits/main`) return { stdout: headSha };
