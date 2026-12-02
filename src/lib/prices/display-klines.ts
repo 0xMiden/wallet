@@ -20,7 +20,7 @@ interface SavedSeries {
   series: KlineSeries;
 }
 
-function validSeries(value: unknown, now: number): value is KlineSeries {
+function validSeries(value: unknown): value is KlineSeries {
   if (!isRecord(value) || !finiteNumber(value.stepMs) || value.stepMs <= 0 || !Array.isArray(value.points))
     return false;
   if (value.points.length === 0 || value.points.length > MAX_POINTS) return false;
@@ -30,7 +30,6 @@ function validSeries(value: unknown, now: number): value is KlineSeries {
       !isRecord(point) ||
       !finiteNumber(point.time) ||
       point.time <= previous ||
-      point.time > now ||
       !finiteNumber(point.value) ||
       point.value <= 0
     )
@@ -38,6 +37,14 @@ function validSeries(value: unknown, now: number): value is KlineSeries {
     previous = point.time;
     return true;
   });
+}
+
+function availableSeries(value: unknown, now: number): KlineSeries | undefined {
+  if (!validSeries(value)) return undefined;
+  // An exchange can open its newest candle before a slow device reaches that timestamp.
+  const firstFuture = value.points.findIndex(point => point.time > now);
+  if (firstFuture === 0) return undefined;
+  return firstFuture < 0 ? value : { ...value, points: value.points.slice(0, firstFuture) };
 }
 
 async function readCache(): Promise<Record<string, unknown>> {
@@ -50,20 +57,21 @@ function parseSavedSeries(record: unknown, now: number): SavedSeries | undefined
     !isRecord(record) ||
     !finiteNumber(record.fetchedAt) ||
     record.fetchedAt > now ||
-    now - record.fetchedAt > DISPLAY_QUOTE_MAX_AGE_MS ||
-    !validSeries(record.series, now)
+    now - record.fetchedAt > DISPLAY_QUOTE_MAX_AGE_MS
   )
     return undefined;
   const requestedAt = record.requestedAt ?? record.fetchedAt;
   if (!finiteNumber(requestedAt) || requestedAt > record.fetchedAt) return undefined;
-  return { requestedAt, fetchedAt: record.fetchedAt, series: record.series };
+  const series = availableSeries(record.series, now);
+  return series ? { requestedAt, fetchedAt: record.fetchedAt, series } : undefined;
 }
 
 async function refreshSeries(key: string, symbol: string, timeframe: Timeframe): Promise<SavedSeries | undefined> {
   const requestedAt = Date.now();
-  const series = await fetchKlineSeries(symbol, timeframe).catch(() => undefined);
+  const fetched = await fetchKlineSeries(symbol, timeframe).catch(() => undefined);
   const fetchedAt = Date.now();
-  if (!validSeries(series, fetchedAt)) return undefined;
+  const series = availableSeries(fetched, fetchedAt);
+  if (!series) return undefined;
   const next = { requestedAt, fetchedAt, series };
   return inStorageTurn(STORAGE_KEY, async () => {
     const stored = await readCache();
