@@ -8,8 +8,15 @@ import {
   COMMAND_AI_MAX_SNAPSHOT_BYTES,
   COMMAND_AI_MAX_TEXT_CHARS,
   type Env,
-  createService
+  createService,
+  PERFORMANCE_RULES,
+  SYSTEM_PROMPT
 } from '../src/index';
+import { type HelpDataset, buildHelpPrompt, explainReply } from '../src/help';
+import helpCards from '../src/help-cards.json';
+
+const HELP_DATA = helpCards as unknown as HelpDataset;
+const answerFor = (id: string) => explainReply(HELP_DATA.cards.find(card => card.id === id)!);
 
 const ALLOWED_ORIGIN = 'chrome-extension://coajhopfooegmaifelglfboehacldcbo';
 const DEFAULT_ORIGINS = JSON.stringify([
@@ -35,6 +42,14 @@ const VALID_OUTPUT = {
     earn_op: null
   }
 };
+
+// The card selector's call answers "keep the router reply", so a test scripts the router alone.
+const keepRouter =
+  (fetchImpl: typeof fetch): typeof fetch =>
+  async (url, init) =>
+    String(init?.body).includes('"bread_help_select"')
+      ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }] })
+      : fetchImpl(url, init);
 
 function groqOkFetch(output: object = VALID_OUTPUT) {
   return jest.fn<typeof fetch>(async () =>
@@ -101,23 +116,27 @@ async function send(
   );
 }
 
+const HELP_SYSTEM = `${SYSTEM_PROMPT}\n\nA set_intent or set_plan step lists all of these keys, each unset one set to null, and its action is never null: action, amount, asset, to_asset, from_chain, to_chain, recipient_ref, provider, note_type, earn_op. A patch_slots patch holds its keys inside patch.`;
+
 describe('command-ai standalone Worker', () => {
-  it('grounds opted-in help questions without sending a draft or changing the legacy schema', async () => {
-    const output = {
-      result: { op: 'explain', topic: 'Privacy', answer: 'Private notes keep their contents off-chain.' }
-    };
+  it('routes opted-in help questions to checked cards without sending a draft or changing the legacy schema', async () => {
+    const output = { result: { op: 'help', cards: ['privacy_overview'] } };
     const fetchMock = groqOkFetch(output);
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
       body: { redactedText: 'Can people see the payment amount?', helpContext: 'Privacy' }
     });
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ output });
+    await expect(response.json()).resolves.toEqual({ output: answerFor('privacy_overview') });
     await send(service, env, '/v1/compile', {
       method: 'POST',
       body: { redactedText: 'cancel' }
+    });
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'send ETH', helpContext: null }
     });
     const readRequest = (index: number) => {
       const [, init] = fetchMock.mock.calls[index] as [string, RequestInit];
@@ -125,44 +144,114 @@ describe('command-ai standalone Worker', () => {
     };
     const help = readRequest(0);
     const legacy = readRequest(1);
+    expect(readRequest(2)).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 512 });
+    expect(help).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 512 });
+    expect(legacy).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 512 });
     expect(JSON.parse(help.messages[1].content)).toEqual({
       utterance: 'Can people see the payment amount?',
       previousHelpTopic: 'Privacy'
     });
-    const systemPrompt = help.messages[0].content;
-    expect(systemPrompt).toContain('Choose Verify for how to check or be sure a payment is private');
-    expect(systemPrompt).toContain('Infer no other access, public recipient, or unlinkability.');
-    expect(systemPrompt).toContain('Declining a transfer cannot cancel or refund it.');
-    expect(systemPrompt).toContain('It hides it on this device. You can restore it from Activity.');
-    expect(systemPrompt).toContain('Do not guess who holds the funds');
-    expect(systemPrompt).toContain('A private account also needs its account data restored.');
-    expect(systemPrompt).not.toContain('Guardian receives encrypted account state');
-    expect(systemPrompt).toContain('a redacted question goes to an AI service; help sends no wallet history.');
-    expect(systemPrompt).toContain('two of three validators');
-    expect(help.messages[0].content.length - legacy.messages[0].content.length).toBeLessThan(5000);
-    expect(JSON.stringify(help.response_format)).toContain('"explain"');
-    expect(JSON.stringify(legacy.response_format)).not.toContain('"explain"');
+    expect(help.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
+    expect(legacy.messages[0].content).toBe(SYSTEM_PROMPT);
+    expect(JSON.stringify(help.response_format)).toContain('"help"');
+    expect(JSON.stringify(legacy.response_format)).not.toContain('"help"');
     const refused = await send(service, env, '/v1/compile', {
       method: 'POST',
       body: { redactedText: 'what is a note?', helpContext: null, snapshot: { missingSlot: 'recipient' } }
     });
     expect(refused.status).toBe(400);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers the performance answer only to an app that says it can show one', async () => {
+    const performance = {
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'prev_month'
+      }
+    };
+    const fetchMock = groqOkFetch(performance);
+    const service = createService({ fetchImpl: fetchMock });
+    const { env } = makeEnv();
+    const flagged = await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null, answers: ['performance'] }
+    });
+    expect(flagged.status).toBe(200);
+    await expect(flagged.json()).resolves.toEqual({ output: performance });
+    // "lost" and "down" describe performance here, so no card selector runs.
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how much have I lost this month', helpContext: null, answers: ['performance'] }
+    });
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null }
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const readRequest = (index: number) =>
+      JSON.parse(String((fetchMock.mock.calls[index] as [string, RequestInit])[1].body));
+    const [withFlag, , without] = [readRequest(0), readRequest(1), readRequest(2)];
+    expect(withFlag.messages[0].content).toContain(`\n${PERFORMANCE_RULES}\n- "cancel"`);
+    expect(JSON.stringify(withFlag.response_format)).toContain('"performance"');
+    expect(JSON.stringify(withFlag.response_format)).toContain('"this_year"');
+    expect(without.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
+    expect(JSON.stringify(without.response_format)).not.toContain('performance');
+
+    for (const answers of [['charts'], 'performance', ['performance', 'performance']]) {
+      const refused = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: 'how did my portfolio do', helpContext: null, answers }
+      });
+      expect(refused.status).toBe(400);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('takes a performance period the message states over the one the model picked', async () => {
+    const reply = (window: string) => ({
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window
+      }
+    });
+    const { env } = makeEnv();
+    for (const [text, picked, stated] of [
+      ['how did my <TOKEN_1> do this week', 'last_30d', 'this_week'],
+      ['has my portfolio grown since I started', 'last_30d', 'all_time'],
+      ['how much have I made in total', 'last_30d', 'all_time'],
+      ['compare my portfolio now vs a month ago', 'prev_month', 'last_30d'],
+      ['what did I earn from price moves last month', 'last_30d', 'prev_month'],
+      ['how is my portfolio doing', 'last_30d', 'last_30d']
+    ] as const) {
+      const service = createService({ fetchImpl: groqOkFetch(reply(picked)) });
+      const res = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: text, helpContext: null, answers: ['performance'] }
+      });
+      await expect(res.json()).resolves.toEqual({ output: reply(stated) });
+    }
   });
 
   it('accepts a successful first-turn null help request without a draft', async () => {
-    const output = {
-      result: { op: 'explain', topic: 'Miden', answer: 'Miden is a network for digital assets.' }
-    };
+    const output = { result: { op: 'help', cards: ['miden_what'] } };
     const fetchMock = groqOkFetch(output);
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
       body: { redactedText: 'How does Miden work?', helpContext: null }
     });
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ output });
+    await expect(response.json()).resolves.toEqual({ output: answerFor('miden_what') });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const init = fetchMock.mock.calls[0]?.[1];
     const body = JSON.parse(String(init?.body));
@@ -171,13 +260,13 @@ describe('command-ai standalone Worker', () => {
     expect(withoutPrompt).not.toContain('snapshot');
     expect(withoutPrompt).not.toContain('missingSlot');
     expect(withoutPrompt).not.toContain('previousHelpTopic');
-    expect(body.messages[0].content).toContain('two of three validators');
-    expect(JSON.stringify(body.response_format)).toContain('"explain"');
+    expect(body.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
+    expect(JSON.stringify(body.response_format)).toContain('"help"');
   });
 
   it('rejects an unknown help topic before calling the provider', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv();
     const response = await send(service, env, '/v1/compile', {
       method: 'POST',
@@ -209,7 +298,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('enforces exact CORS origins, preflight, and rejects invalid ALLOWED_ORIGINS configs', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
     const { env } = makeEnv();
 
     const preflight = await send(service, env, '/v1/compile', {
@@ -248,7 +337,7 @@ describe('command-ai standalone Worker', () => {
 
   it('compiles redacted text with and without a clarification snapshot', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env, keys } = makeEnv();
 
     const first = await send(service, env, '/v1/compile', {
@@ -280,7 +369,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('returns 503 when GROQ_API_KEY or COMMAND_AI_RATE_LIMIT is missing', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
 
     const noKey = await send(service, makeEnv({ groqApiKey: null }).env, '/v1/compile', {
       method: 'POST',
@@ -297,7 +386,7 @@ describe('command-ai standalone Worker', () => {
 
   it('enforces the command-ai rate limit with Retry-After 60', async () => {
     const fetchMock = groqOkFetch();
-    const service = createService({ fetchImpl: fetchMock });
+    const service = createService({ fetchImpl: keepRouter(fetchMock) });
     const { env } = makeEnv({ limitRemaining: 0 });
 
     const res = await send(service, env, '/v1/compile', {
@@ -311,7 +400,7 @@ describe('command-ai standalone Worker', () => {
   });
 
   it('rejects invalid bodies, extra keys, bad snapshots, oversized payloads, and wrong methods', async () => {
-    const service = createService({ fetchImpl: groqOkFetch() });
+    const service = createService({ fetchImpl: keepRouter(groqOkFetch()) });
     const { env } = makeEnv({ limitRemaining: 50 });
 
     for (const badBody of [

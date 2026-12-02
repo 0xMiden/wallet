@@ -9,12 +9,8 @@ import type { Address, Hex } from 'viem';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
-import { lowerAddress } from './parse';
+import { lowerAddress, sameHex } from './parse';
 import type { RelayAccount, RelayJob, RelayTokenFee } from './types';
-
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
 
 /**
  * The fee recipient of a `deduct` account: the `feeRecipient` of the chain config. Throws `RelayMismatchError` when the

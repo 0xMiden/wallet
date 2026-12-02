@@ -1,4 +1,4 @@
-import { isRecord } from 'lib/update/guards';
+import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
 import { evmChainSlug } from './chains';
@@ -271,6 +271,17 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  updates?: UpdatesConfig;
+}
+
+export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
+
+export interface UpdatesConfig {
+  /**
+   * Strict `major.minor.patch` versions that require a forced upgrade.
+   * Any build strictly behind any listed version is blocked until upgraded.
+   */
+  hardBreakpoints: string[];
 }
 
 export interface BackupConfig {
@@ -361,6 +372,7 @@ const LOCAL_HTTP_HOSTS = ['127.0.0.1', 'localhost'];
 // The `nearIntents` key rules: a Miden asset id, and an origin chain as the 1Click API names its blockchain.
 const NEAR_INTENTS_MIDEN_ASSET_KEY = /^[a-z][a-z0-9-]*$/;
 const NEAR_INTENTS_CHAIN_KEY = /^[a-z][a-z0-9-]{0,31}$/;
+const PLAIN_SEMVER = /^\d+\.\d+\.\d+$/;
 
 // Each check throws on a violation and parseBridgeConfig catches once: one bad known field rejects the document.
 // What this build does not know or cannot complete (a newer chain, route, token or output) is left out instead, so
@@ -933,6 +945,19 @@ function readEarn(value: unknown, earnEnabled: boolean, chains: unknown): { vaul
   return { vaults };
 }
 
+function readUpdates(value: unknown): UpdatesConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return invalid();
+  if (value.hardBreakpoints === undefined) return undefined;
+  if (!Array.isArray(value.hardBreakpoints) || value.hardBreakpoints.length > MAX_HARD_UPDATE_BREAKPOINTS) {
+    return invalid();
+  }
+  const hardBreakpoints = value.hardBreakpoints.map(item =>
+    typeof item === 'string' && PLAIN_SEMVER.test(item) && isStrictVersion(item) ? item : invalid()
+  );
+  return { hardBreakpoints: Array.from(new Set(hardBreakpoints)) };
+}
+
 function readConfig(
   body: unknown,
   network: string,
@@ -985,6 +1010,7 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const updates = readUpdates(body.updates);
   return {
     network,
     version,
@@ -1020,7 +1046,8 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
-    ...(geo === undefined ? {} : { geo })
+    ...(geo === undefined ? {} : { geo }),
+    ...(updates === undefined ? {} : { updates })
   };
 }
 

@@ -558,3 +558,39 @@ graph of `src`. Moving `src/background-entry.ts` or renaming a telemetry module
 breaks it. That is intentional: the failure message names which promise broke and
 where, and a guard that silently stops reading is worse than one that fails
 loudly. Point it at the new path; do not delete it.
+
+## Screen visits
+
+Added for #1969. Read before drawing a conclusion from `*_visit` events.
+
+- **Visible time is not attention.** It counts milliseconds the document was visible on a route, nothing about reading.
+- **An abrupt popup close can lose the last visit.** A visit is reported when it ends, with no `started` half, so a window killed mid-visit may send nothing or a short `complete: false` event. Treat missing visits as missing data, never as abandonment.
+- **`push` is every forward move.** A tab tap, a Home action and an in-page link are not told apart, and swipes are not named. Only `initial`, `push`, `back`, `replace` and `resume` exist.
+- **Visits under 600 ms are dropped**, matching the carousel dwell, so a very fast deliberate visit is also invisible.
+- **`order` is per window.** It orders one run in one window and says nothing across a popup, a side panel and a worker.
+- **The first reported visit is not always the first screen.** If the landing screen was passed through in under 600 ms, the first event carries `push`.
+- **Not covered yet:** the aggregate transfer report (chain pair, route, amount band) and finer nav source or approval surfaces. Tracked as follow-ups of #1969.
+
+### Example report (synthetic)
+
+| Order | Screen | Source | Visible | Reading |
+|---|---|---|---|---|
+| 1 | overview | initial | 6.2 s | First destination after the wallet became usable |
+| 2 | send | push | 14.8 s | Reached by a forward move |
+| 3 | overview | back | 2.1 s | Revisit counted as a new visit |
+| 4 | activity | push | 9.0 s | Left the send task for Activity |
+
+The report orders and times screens only. It says nothing about whether a send was completed.
+
+## Feature exposure and selection
+
+The bottom navigation, Home actions and Receive funding tile report exposure when enabled and fully visible in a foreground wallet for 600 ms. A feature and entry point count at most once in each foreground opportunity, even if the control remounts. This is a count of opportunities to notice a control, not proof that anyone read it. A deliberate selection before the dwell still reports as a selection. Do not infer a missing exposure or divide selections by exposures as though they were paired. These events have no per-event order or flow identifier, and never report what a person entered. Without viewport observation the App records eligible selections only.
+
+## Send and Funding step progression
+
+Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`connect_wallet`, `select_amount`, `select_route`, `review`, `submitting`, `status`):
+
+- **Dwell pauses while hidden.** `durationMs` counts active foreground time only (`document.visibilityState !== 'hidden'`), not background idle intervals.
+- **Abrupt closes are incomplete or missing.** A non-persisted `pagehide` teardown emits the active step with `stepAction: 'leave'` and `complete: false`, while a persisted BFCache suspend pauses dwell without ending the step, and a hard process kill before listeners flush loses the in-flight step.
+- **Repeated blocked presses start at two and cap per visit.** `recordActionWithoutProgress()` ignores the first non-progressing trigger on a step visit, emits `repeat` from the second onward without resetting visible dwell time, and caps repeats at 3 per step visit (and 40 total step events per attempt). Disabled native HTML buttons prevent DOM click dispatch unless keyboard submit or validation guards are reached.
+- **Retries and follow-up attempts isolate `flowId`.** Cancelling or failing one attempt ends that `flowId`; retrying submission or starting another attempt mints a fresh `flowId` while sharing the run's ephemeral `runId`. For a completed Funding deposit, `fund_ended` records deposit acceptance while the optional post-acceptance `status` screen stays paired to that completed `flowId` until closed.

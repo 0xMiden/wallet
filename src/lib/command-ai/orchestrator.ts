@@ -2,9 +2,11 @@ import { formatBigInt, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18
 import { maxSendableNativeBaseUnits } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { DEFAULT_SWAP_SLIPPAGE_BPS } from 'lib/miden/swap/quote';
 import { getSwapPartners, tokenQuote, type SwapToken } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
+import { usdQuoteStatus } from 'lib/prices/amount';
 import type { CommandDrafts } from 'screens/command/command-drafts';
 import type { CommandAction } from 'screens/command/command-routes';
 import { detectAddressChain, isValidEthereumAddress, isValidMidenAddress, MidenAddressError } from 'utils/miden';
@@ -12,6 +14,7 @@ import { detectAddressChain, isValidEthereumAddress, isValidMidenAddress, MidenA
 import type { RedactedClarificationSnapshot } from './client';
 import type { LocalQueryResult } from './local-query';
 import {
+  DEFAULT_LIQUID_TICKERS,
   resolveAmountRef,
   resolveAssetRef,
   resolveNicheTokenId,
@@ -30,6 +33,9 @@ export interface BridgeRouteSummary {
   sourceNetwork: string;
   destinationSymbol: string;
   destinationNetwork: string;
+  contractAddress?: string;
+  /** The route's Miden token: the only key to its logo. */
+  midenFaucetId?: string;
   estimateFee?: string;
   etaLabel?: string;
 }
@@ -95,6 +101,10 @@ export interface ClarificationChip {
   id: string;
   label: string;
   subtitle?: string;
+  /** Set on a bridge route chip, which is rendered from the route instead of `label`. */
+  route?: BridgeRouteSummary;
+  /** The contract address, shown when two route chips would otherwise read the same. */
+  addressHint?: string;
   patch: Partial<HydratedIntentDraft>;
 }
 
@@ -198,10 +208,14 @@ function normalizeProvider(value: string | null | undefined): string | undefined
 
 function normalizeChain(value: string | null | undefined): string | undefined {
   if (!value) return undefined;
-  const lower = value.trim().toLowerCase();
-  if (lower === 'eth' || lower === 'mainnet') return 'ethereum';
-  if (lower === 'arb') return 'arbitrum';
-  if (lower === 'poly') return 'polygon';
+  // Route networks are slugs ("base-sepolia"), people write them with spaces.
+  const lower = value.trim().toLowerCase().replace(/\s+/g, '-');
+  // A stated "mainnet" stays on the name: matching must not let a testnet stand in for it.
+  const name = lower.replace(/-mainnet$/, '');
+  const suffix = lower.slice(name.length);
+  if (name === 'eth' || name === 'mainnet') return `ethereum${suffix}`;
+  if (name === 'arb') return `arbitrum${suffix}`;
+  if (name === 'poly') return `polygon${suffix}`;
   return lower;
 }
 
@@ -211,8 +225,7 @@ function resolveBalanceAsset(
   balances: readonly TokenBalanceData[]
 ): TokenBalanceData | undefined {
   if (tokenId) {
-    const byId = balances.find(b => b.tokenId === tokenId);
-    if (byId) return byId;
+    return balances.find(b => normalizedFaucetId(b.tokenId) === normalizedFaucetId(tokenId));
   }
   if (!query) return undefined;
   const q = query.trim().toLowerCase();
@@ -229,8 +242,7 @@ function resolveSwapAsset(
   tokens: readonly SwapToken[]
 ): SwapToken | undefined {
   if (tokenId) {
-    const byId = tokens.find(t => t.faucetId === tokenId);
-    if (byId) return byId;
+    return tokens.find(t => t.faucetId === tokenId);
   }
   if (!query) return undefined;
   const q = query.trim().toLowerCase();
@@ -271,6 +283,9 @@ function resolveSymbolicAmount(
   if (draft.fiatUsdAmount) {
     const symbol = balance?.metadata.symbol ?? fallbackSymbol ?? draft.assetQuery ?? '';
     const verifiedQuote = balance?.tokenId ? tokenQuote(ctx.tokenPrices, balance.tokenId, symbol) : undefined;
+    if (draft.action === 'send' && usdQuoteStatus(verifiedQuote) !== 'ready') {
+      return { errorKey: 'commandAiFiatPriceUnavailable' };
+    }
     const upperSym = symbol.trim().toUpperCase();
     const feedQuote =
       verifiedQuote ?? (upperSym ? (ctx.tokenPrices[upperSym] ?? ctx.tokenPrices[symbol.trim()]) : undefined);
@@ -340,6 +355,11 @@ function applyAmountExpr(amount: AmountExpr | null, map: RedactionMap, target: H
   }
 }
 
+/** The same trim and case folding that symbol resolution uses. */
+function isSameSymbol(a: string | undefined, b: string): boolean {
+  return a?.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 function applyAssetSlot(
   value: string | null,
   map: RedactionMap,
@@ -348,14 +368,14 @@ function applyAssetSlot(
 ): void {
   if (!value) return;
   const nicheId = resolveNicheTokenId(value, map);
-  const symbol = resolveAssetRef(value, map);
-  if (field === 'asset') {
-    target.assetQuery = symbol;
-    if (nicheId) target.tokenId = nicheId;
-  } else {
-    target.toAssetQuery = symbol;
-    if (nicheId) target.toTokenId = nicheId;
-  }
+  const symbol = resolveAssetRef(value, map).trim();
+  const [queryKey, idKey] =
+    field === 'asset' ? (['assetQuery', 'tokenId'] as const) : (['toAssetQuery', 'toTokenId'] as const);
+  // Resolution prefers the id, so another symbol must drop it. A repeated symbol keeps it: a held
+  // ticker's placeholder always names the first holding, not necessarily the one the user picked.
+  if (!isSameSymbol(target[queryKey], symbol)) target[idKey] = nicheId;
+  else target[idKey] ??= nicheId;
+  target[queryKey] = symbol;
 }
 
 function hydrateSlots(slots: IntentSlots, map: RedactionMap): HydratedIntentDraft {
@@ -403,6 +423,11 @@ export function applyPatchToDraft(
   }
   if (patch.note_type !== null) next.noteType = patch.note_type;
   if (patch.earn_op !== null) next.earnOp = patch.earn_op;
+  const bridgeTerms = ['assetQuery', 'toAssetQuery', 'fromChain', 'toChain'] as const;
+  if (next.action === 'bridge' && bridgeTerms.some(key => next[key]?.toLowerCase() !== base[key]?.toLowerCase())) {
+    // A chosen route answers the old request, not the changed one.
+    next.routeId = undefined;
+  }
   if (patch.recipient_ref !== null) {
     const resolved = resolveRecipientRef(patch.recipient_ref, map);
     if (resolved?.kind === 'contact') {
@@ -420,6 +445,15 @@ export function applyPatchToDraft(
   return next;
 }
 
+/** Only common-ticker symbols, which the redactor leaves as typed, go into a follow-up request. */
+function publicSymbol(symbol: string | undefined): string | null {
+  return symbol && DEFAULT_LIQUID_TICKERS.has(symbol.trim().toUpperCase()) ? symbol : null;
+}
+
+/**
+ * The draft state a follow-up request carries. The draft holds restored local values and the option
+ * ids are local keys, so each field is chosen here and the ids are numbered per request.
+ */
 export function createClarificationSnapshot(
   draft: HydratedIntentDraft,
   missingSlot: string,
@@ -427,11 +461,12 @@ export function createClarificationSnapshot(
 ): RedactedClarificationSnapshot {
   return {
     missingSlot,
-    allowedOptionIds,
+    // Numbered per request. No response field refers to an option, so nothing maps them back.
+    allowedOptionIds: allowedOptionIds.map((_, index) => `option_${index + 1}`),
     draft: {
       action: draft.action,
-      asset: draft.assetQuery ?? null,
-      to_asset: draft.toAssetQuery ?? null,
+      asset: publicSymbol(draft.assetQuery),
+      to_asset: publicSymbol(draft.toAssetQuery),
       from_chain: draft.fromChain ?? null,
       to_chain: draft.toChain ?? null,
       hasAmount: Boolean(draft.amount || draft.amountFraction || draft.amountIsMax || draft.fiatUsdAmount),
@@ -451,8 +486,29 @@ function makeReviewId(ctx: OrchestratorWalletContext): string {
   return `ai-${Date.now()}`;
 }
 
-function shortAddr(addr: string): string {
+export function shortAddr(addr: string): string {
   return addr.length > 14 ? `${addr.slice(0, 7)}…${addr.slice(-4)}` : addr;
+}
+
+function bridgeAddressHints(routes: readonly BridgeRouteSummary[]): (string | undefined)[] {
+  const bases = routes.map(route =>
+    [route.sourceSymbol, route.destinationSymbol, route.provider, route.sourceNetwork, route.destinationNetwork].join(
+      '|'
+    )
+  );
+  return routes.map((route, index) => {
+    const base = bases[index]!;
+    const address = route.contractAddress;
+    if (!address || bases.filter(candidate => candidate === base).length === 1) return undefined;
+    const shortened = shortAddr(address);
+    const shortenedCount = routes.filter(
+      (candidate, candidateIndex) =>
+        bases[candidateIndex] === base &&
+        candidate.contractAddress !== undefined &&
+        shortAddr(candidate.contractAddress) === shortened
+    ).length;
+    return shortenedCount === 1 ? shortened : address;
+  });
 }
 
 function resolveSendFlow(
@@ -612,6 +668,9 @@ function resolveSendFlow(
 
   // 3. Resolve amount.
   const { amount, errorKey } = resolveSymbolicAmount(draft, balance, ctx);
+  if (errorKey === 'commandAiFiatPriceUnavailable') {
+    return { kind: 'error', messageKey: errorKey };
+  }
   if (errorKey) {
     return {
       kind: 'handoff',
@@ -680,7 +739,7 @@ function resolveSendFlow(
   });
   const isCrossChain = addrChain !== 'miden';
   const crossChainNetwork = isCrossChain
-    ? (draft.toChain ??
+    ? (draft.toChain?.replace(/-mainnet$/, '') ??
       draft.recipientNetwork ??
       (addrChain === 'ethereum' ? (ctx.networkName === 'mainnet' ? 'ethereum' : 'sepolia') : addrChain))
     : undefined;
@@ -717,10 +776,64 @@ function resolveSendFlow(
   };
 }
 
-function isMidenChain(value: string | undefined): boolean {
+export function isMidenChain(value: string | undefined): boolean {
   if (!value) return false;
   const lower = value.trim().toLowerCase();
   return lower === 'miden' || lower.startsWith('miden-');
+}
+
+function bridgeSymbolMatches(symbol: string, query: string): boolean {
+  const lower = symbol.toLowerCase();
+  const wanted = query.trim().toLowerCase();
+  return lower === wanted || (wanted === 'usdc' && lower === 'usdcx');
+}
+
+function bridgeRouteCarries(route: BridgeRouteSummary, asset: string): boolean {
+  return bridgeSymbolMatches(route.sourceSymbol, asset) || bridgeSymbolMatches(route.destinationSymbol, asset);
+}
+
+function bridgeRouteChips(draft: HydratedIntentDraft, routes: readonly BridgeRouteSummary[]): ClarificationChip[] {
+  const addressHints = bridgeAddressHints(routes);
+  return routes.map((route, index) => ({
+    id: route.id,
+    label: `${route.sourceSymbol} → ${route.destinationSymbol}`,
+    route,
+    addressHint: addressHints[index],
+    subtitle: [route.estimateFee, route.etaLabel].filter(Boolean).join(' · ') || undefined,
+    patch: {
+      routeId: route.id,
+      provider: route.provider,
+      fromChain: route.sourceNetwork,
+      toChain: route.destinationNetwork,
+      assetQuery: route.sourceSymbol,
+      // The chip merge keeps the draft's token id unless the patch overwrites it.
+      ...(isSameSymbol(draft.assetQuery, route.sourceSymbol) ? {} : { tokenId: undefined })
+    }
+  }));
+}
+
+/** Offered after a request that no route serves: the user picks one, nothing is picked for them. */
+function otherBridgeRouteChips(draft: HydratedIntentDraft, routes: readonly BridgeRouteSummary[]): ClarificationChip[] {
+  return bridgeRouteChips(draft, routes).map((chip, index) => {
+    const keepsAsset = !draft.assetQuery || bridgeRouteCarries(routes[index]!, draft.assetQuery);
+    return {
+      ...chip,
+      patch: {
+        ...chip.patch,
+        toAssetQuery: undefined,
+        // An amount of one asset means nothing in another.
+        ...(keepsAsset
+          ? {}
+          : {
+              amount: undefined,
+              fiatUsdAmount: undefined,
+              amountFraction: undefined,
+              amountIsMax: undefined,
+              amountFromPrevious: undefined
+            })
+      }
+    };
+  });
 }
 
 function resolveBridgeFlow(
@@ -728,71 +841,55 @@ function resolveBridgeFlow(
   map: RedactionMap,
   ctx: OrchestratorWalletContext
 ): OrchestratorResolution {
-  let candidates: readonly BridgeRouteSummary[];
-  if (draft.routeId) {
-    const exactRoute = ctx.bridgeRoutes.find(r => r.id === draft.routeId);
-    candidates = exactRoute ? [exactRoute] : [];
-  } else {
-    const fromChain = draft.fromChain;
-    const toChain = draft.toChain;
-    const direction: 'in' | 'out' | undefined =
-      isMidenChain(toChain) || (fromChain && !isMidenChain(fromChain))
-        ? 'in'
-        : isMidenChain(fromChain) || (toChain && !isMidenChain(toChain))
-          ? 'out'
-          : undefined;
-
-    candidates = ctx.bridgeRoutes;
-    if (direction) {
-      candidates = candidates.filter(r => r.mode === (direction === 'in' ? 'receive' : 'send'));
-    }
-    if (draft.assetQuery) {
-      const assetLower = draft.assetQuery.trim().toLowerCase();
-      const assetMatches = candidates.filter(
+  const { fromChain, toChain, assetQuery, toAssetQuery, provider } = draft;
+  const direction: 'in' | 'out' | undefined =
+    isMidenChain(toChain) || (fromChain && !isMidenChain(fromChain))
+      ? 'in'
+      : isMidenChain(fromChain) || (toChain && !isMidenChain(toChain))
+        ? 'out'
+        : undefined;
+  const inDirection = ctx.bridgeRoutes.filter(r => !direction || r.mode === (direction === 'in' ? 'receive' : 'send'));
+  // "base" also names "base-sepolia", but "sepolia" is another chain than "base-sepolia".
+  const onChain = (network: string, wanted: string | undefined) => {
+    if (!wanted) return true;
+    const slug = network.toLowerCase();
+    const mainnet = wanted.replace(/-mainnet$/, '');
+    if (mainnet !== wanted) return slug === wanted || slug === mainnet;
+    return `${slug}-`.startsWith(`${wanted}-`);
+  };
+  // Every stated term must hold: dropping one would swap in a route the user did not ask for.
+  const candidates = draft.routeId
+    ? ctx.bridgeRoutes.filter(r => r.id === draft.routeId)
+    : inDirection.filter(
         r =>
-          r.sourceSymbol.toLowerCase() === assetLower ||
-          r.destinationSymbol.toLowerCase() === assetLower ||
-          (assetLower === 'usdc' &&
-            (r.sourceSymbol.toLowerCase() === 'usdcx' || r.destinationSymbol.toLowerCase() === 'usdcx'))
+          (!assetQuery ||
+            (toAssetQuery ? bridgeSymbolMatches(r.sourceSymbol, assetQuery) : bridgeRouteCarries(r, assetQuery))) &&
+          (!toAssetQuery || bridgeSymbolMatches(r.destinationSymbol, toAssetQuery)) &&
+          onChain(r.sourceNetwork, fromChain) &&
+          onChain(r.destinationNetwork, toChain) &&
+          (!provider || r.provider.toLowerCase() === provider)
       );
-      if (assetMatches.length > 0) candidates = assetMatches;
-    }
-    if (fromChain && !isMidenChain(fromChain)) {
-      const chainMatches = candidates.filter(r => r.sourceNetwork.toLowerCase().includes(fromChain));
-      if (chainMatches.length > 0) candidates = chainMatches;
-    }
-    if (toChain && !isMidenChain(toChain)) {
-      const chainMatches = candidates.filter(r => r.destinationNetwork.toLowerCase().includes(toChain));
-      if (chainMatches.length > 0) candidates = chainMatches;
-    }
-    if (draft.provider) {
-      const byProvider = candidates.filter(r => r.provider.toLowerCase() === draft.provider);
-      if (byProvider.length > 0) candidates = byProvider;
-    }
-  }
 
   if (candidates.length === 0) {
+    if (ctx.bridgeRoutes.length === 0) {
+      return { kind: 'error', messageKey: 'commandAiBridgeUnavailable', fallbackAction: 'bridge' };
+    }
+    const others = inDirection.length > 0 ? inDirection : ctx.bridgeRoutes;
+    const chips = otherBridgeRouteChips(draft, others);
     return {
-      kind: 'error',
-      messageKey: 'commandAiBridgeUnavailable',
-      fallbackAction: 'bridge'
+      kind: 'clarifying',
+      slot: 'route',
+      questionKey: 'commandAiBridgeNoRoute',
+      chips,
+      draft: { ...draft, routeId: undefined },
+      map,
+      allowedOptionIds: chips.map(c => c.id)
     };
   }
 
   // Clarification needed when multiple bridge routes/providers remain eligible.
   if (candidates.length > 1) {
-    const chips: ClarificationChip[] = candidates.slice(0, 6).map(route => ({
-      id: route.id,
-      label: `${route.provider} (${route.sourceNetwork} → ${route.destinationNetwork})`,
-      subtitle: [route.estimateFee, route.etaLabel].filter(Boolean).join(' · ') || undefined,
-      patch: {
-        routeId: route.id,
-        provider: route.provider,
-        fromChain: route.sourceNetwork,
-        toChain: route.destinationNetwork,
-        assetQuery: route.sourceSymbol
-      }
-    }));
+    const chips = bridgeRouteChips(draft, candidates.slice(0, 6));
     return {
       kind: 'clarifying',
       slot: 'provider',
@@ -806,7 +903,9 @@ function resolveBridgeFlow(
 
   const chosen = candidates[0]!;
   const routeDirection: 'in' | 'out' = chosen.mode === 'receive' ? 'in' : 'out';
-  const sourceBalance = resolveBalanceAsset(chosen.sourceSymbol, draft.tokenId, ctx.balances);
+  const held = ctx.balances.find(b => b.tokenId === draft.tokenId);
+  const sourceTokenId = !held || isSameSymbol(held.metadata.symbol, chosen.sourceSymbol) ? draft.tokenId : undefined;
+  const sourceBalance = resolveBalanceAsset(chosen.sourceSymbol, sourceTokenId, ctx.balances);
   const { amount } = resolveSymbolicAmount(draft, sourceBalance, ctx, chosen.sourceSymbol);
 
   if (!amount) {
@@ -890,7 +989,8 @@ function resolveSwapFlow(
   if (!receive) {
     const partners = getSwapPartners(offer.faucetId);
     const choices = partners.length > 0 ? partners : ctx.swapTokens.filter(t => t.faucetId !== offer.faucetId);
-    if (choices.length === 1) {
+    // A named token that is not listed must not turn into the only partner.
+    if (choices.length === 1 && !draft.toAssetQuery) {
       receive = choices[0];
     } else if (choices.length > 1) {
       const chips: ClarificationChip[] = choices.slice(0, 5).map(tok => ({
@@ -1042,6 +1142,25 @@ export function resolveDraftToAction(
   map: RedactionMap,
   ctx: OrchestratorWalletContext
 ): OrchestratorResolution {
+  const resolution = resolveDraftOnce(draft, map, ctx);
+  // A recipient click confirms the user chose that address, including a saved match for a typed prefix.
+  // The same holds for a route offered in place of one that does not exist.
+  if (
+    resolution.kind !== 'clarifying' ||
+    resolution.slot === 'recipient' ||
+    resolution.slot === 'route' ||
+    resolution.chips.length !== 1
+  ) {
+    return resolution;
+  }
+  return resolveDraftOnce({ ...resolution.draft, ...resolution.chips[0]!.patch }, resolution.map, ctx);
+}
+
+function resolveDraftOnce(
+  draft: HydratedIntentDraft,
+  map: RedactionMap,
+  ctx: OrchestratorWalletContext
+): OrchestratorResolution {
   switch (draft.action) {
     case 'send':
       return resolveSendFlow(draft, map, ctx);
@@ -1090,67 +1209,6 @@ export function carryForwardAmount(
   return rest;
 }
 
-export function formatPlanStepSummary(draft: HydratedIntentDraft): {
-  action: CommandAiAction;
-  title: string;
-  detail: string;
-} {
-  const amt = draft.amount
-    ? draft.amount
-    : draft.fiatUsdAmount
-      ? `$${draft.fiatUsdAmount}`
-      : draft.amountIsMax
-        ? 'Max'
-        : draft.amountFromPrevious
-          ? 'Previous output'
-          : '';
-  const asset = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
-  const qty = [amt, asset].filter(Boolean).join(' ');
-
-  switch (draft.action) {
-    case 'bridge': {
-      const targetChain = draft.toChain ?? (draft.fromChain ? 'Miden' : '');
-      const dirLabel =
-        draft.fromChain && !isMidenChain(draft.fromChain)
-          ? `${draft.fromChain} → Miden`
-          : targetChain
-            ? `→ ${targetChain}`
-            : '';
-      return {
-        action: 'bridge',
-        title: `Bridge ${qty || 'tokens'}`.trim(),
-        detail: [dirLabel, draft.provider].filter(Boolean).join(' · ')
-      };
-    }
-    case 'swap': {
-      const toAsset = draft.toAssetQuery ? draft.toAssetQuery.toUpperCase() : '';
-      return {
-        action: 'swap',
-        title: `Swap ${qty || asset || 'tokens'}${toAsset ? ` → ${toAsset}` : ''}`.trim(),
-        detail: draft.provider ?? ''
-      };
-    }
-    case 'send':
-      return {
-        action: 'send',
-        title: `Send ${qty || 'tokens'}`.trim(),
-        detail: draft.recipientLabel ?? (draft.recipient ? shortAddr(draft.recipient) : '')
-      };
-    case 'earn':
-      return {
-        action: 'earn',
-        title: `${draft.earnOp === 'withdraw' ? 'Withdraw' : 'Deposit'} ${qty || 'Earn'}`.trim(),
-        detail: ''
-      };
-    case 'receive':
-      return {
-        action: 'receive',
-        title: `Receive ${asset || 'tokens'}`.trim(),
-        detail: ''
-      };
-  }
-}
-
 export function compileOutputToResolution(
   output: AiCompilerOutput,
   map: RedactionMap,
@@ -1184,6 +1242,8 @@ export function compileOutputToResolution(
       return resolveDraftToAction(applyPatchToDraft(existingDraft, output.patch, map), map, ctx);
     case 'query_ledger':
       throw new Error('Use executeLocalLedgerQuery for query_ledger outputs');
+    case 'query_performance':
+      throw new Error('Use loadPerformance for query_performance outputs');
     case 'explain':
       throw new Error('Render explanations separately from wallet actions');
   }

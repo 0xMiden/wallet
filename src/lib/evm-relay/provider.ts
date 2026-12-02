@@ -15,6 +15,7 @@ import {
   RELAY_PROVIDER_UNSUPPORTED_METHOD,
   RelayProviderRpcError
 } from './errors';
+import { sameHex } from './parse';
 import { RELAY_READ_METHODS, relayRpcRead } from './rpc';
 import {
   createRelaySubmitter,
@@ -69,10 +70,6 @@ function invalidParams(message: string): RelayProviderRpcError {
 
 function unsupported(method: string): RelayProviderRpcError {
   return new RelayProviderRpcError(RELAY_PROVIDER_UNSUPPORTED_METHOD, `relay provider: ${method} is not supported`);
-}
-
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 function quantity(value: unknown, what: string): bigint {
