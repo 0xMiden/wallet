@@ -582,6 +582,39 @@ describe('useTokenSparkline', () => {
     expect(putToStorage).not.toHaveBeenCalled();
   });
 
+  it('keeps a delayed chart refresh out of the newly selected range', async () => {
+    const stepMs = 300_000;
+    const now = Date.now();
+    let finish: (series: KlineSeries) => void = () => undefined;
+    const pending = new Promise<KlineSeries>(resolve => {
+      finish = resolve;
+    });
+    jest
+      .mocked(fetchKlineSeries)
+      .mockImplementation((_symbol, timeframe) =>
+        timeframe === '1D' ? pending : Promise.reject(new Error('offline'))
+      );
+
+    let range: Timeframe = '1D';
+    const chart = openPriceHook(() => useTokenSparkline('BTC', range));
+    await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1D'));
+    range = '1W';
+    chart.rerender();
+    await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1W'));
+
+    await act(async () => {
+      finish({
+        stepMs,
+        points: [
+          { time: now - stepMs, value: 10 },
+          { time: now, value: 12 }
+        ]
+      });
+    });
+    await waitFor(() => expect(putToStorage).toHaveBeenCalledTimes(1));
+    expect(chart.result.current).toEqual([]);
+  });
+
   it('expires the open sparkline when refresh keeps failing past the display window', async () => {
     jest.useFakeTimers();
     const now = Date.now();
