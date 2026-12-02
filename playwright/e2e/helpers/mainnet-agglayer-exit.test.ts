@@ -557,6 +557,7 @@ describe('AggLayer nightly deposit', () => {
     expect(mockWriteContract).toHaveBeenCalledTimes(1);
     expect(mockWriteContract).toHaveBeenCalledWith({ ...request, gas: 236_737n });
     expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
+    expect(recordMined.mock.calls).toEqual([[CLAIM]]);
   });
 
   it('accepts a padded gas limit equal to the reserved gas', async () => {
