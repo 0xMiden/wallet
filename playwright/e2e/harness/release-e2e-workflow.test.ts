@@ -217,8 +217,8 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
 
   it('records a fixed run lookup category and validated HTTP code without CLI text', async () => {
     const { result, runCalls, warnings, diagnostics } = await pollReleaseChild([unavailable]);
-    expect(result.failures[0].detail).toBe('run lookup failed (HTTP 503)');
-    expect(result.failures[0].status).toBe('timed out (unknown); run lookup failed (HTTP 503)');
+    expect(result.failures[0]?.detail).toBe('run lookup failed (HTTP 503)');
+    expect(result.failures[0]?.status).toBe('timed out (unknown); run lookup failed (HTTP 503)');
     expect(result.summary).toContain('**timed out (unknown); run lookup failed (HTTP 503)**');
     expect(warnings).toContainEqual(
       expect.stringContaining('e2e-blockchain.yml timed out (unknown); run lookup failed (HTTP 503)')
@@ -227,19 +227,19 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
     expect(diagnostics).not.toMatch(/ghp_|\$\{\{|\*\*bold\*\*|::error::|999/);
 
     const noCode = await pollReleaseChild([new Error('ghp_dummycredential HTTP 099 HTTP 600 HTTP 5031')]);
-    expect(noCode.result.failures[0].detail).toBe('run lookup failed');
+    expect(noCode.result.failures[0]?.detail).toBe('run lookup failed');
     expect(noCode.diagnostics).not.toMatch(/ghp_|099|600|5031/);
 
     const stderr = await pollReleaseChild([
       Object.assign(new Error('command failed'), { stderr: 'gh: Not Found (HTTP 404) ghp_dummycredential' })
     ]);
-    expect(stderr.result.failures[0].detail).toBe('run lookup failed (HTTP 404)');
+    expect(stderr.result.failures[0]?.detail).toBe('run lookup failed (HTTP 404)');
     expect(stderr.diagnostics).not.toMatch(/ghp_|Not Found|command failed/);
 
     const stdout = await pollReleaseChild([
       Object.assign(new Error('command failed'), { stderr: 'ghp_dummycredential', stdout: Buffer.from('HTTP 500') })
     ]);
-    expect(stdout.result.failures[0].detail).toBe('run lookup failed (HTTP 500)');
+    expect(stdout.result.failures[0]?.detail).toBe('run lookup failed (HTTP 500)');
     expect(stdout.diagnostics).not.toMatch(/ghp_|command failed/);
   });
 
@@ -249,7 +249,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
       { status: 'in_progress', conclusion: null, headSha },
       new Error('::error:: ghp_dummycredential HTTP 404')
     ]);
-    expect(pending.result.failures[0].detail).toBe('run lookup failed (HTTP 404)');
+    expect(pending.result.failures[0]?.detail).toBe('run lookup failed (HTTP 404)');
     expect(pending.result.summary).toContain('**timed out (in_progress); run lookup failed (HTTP 404)**');
     expect(pending.runCalls).toEqual([runView, runView, runView]);
     expect(pending.diagnostics).not.toMatch(/503|ghp_|::error::/);
