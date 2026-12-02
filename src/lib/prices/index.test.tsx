@@ -612,6 +612,32 @@ describe('useTokenSparkline', () => {
     await waitFor(() => expect(reopened.result.current).toEqual(points.map(point => point.value)));
   });
 
+  it('keeps earlier candles when the exchange clock is ahead of the device', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const now = Date.now();
+    const stepMs = 60_000;
+    jest.mocked(fetchKlineSeries).mockResolvedValue({
+      stepMs,
+      points: [
+        { time: now - stepMs, value: 10 },
+        { time: now, value: 12 },
+        { time: now + stepMs, value: 20 }
+      ]
+    });
+
+    const live = openSparkline('BTC', '1H');
+    await waitFor(() => expect(live.result.current).toEqual([10, 12]));
+    live.unmount();
+
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+    const reopened = openSparkline('BTC', '1H');
+    await waitFor(() => expect(reopened.result.current).toEqual([10, 12]));
+  });
+
   it('expires the open sparkline when refresh keeps failing past the display window', async () => {
     jest.useFakeTimers();
     const now = Date.now();
