@@ -1082,7 +1082,7 @@ export class IosWalletPage implements WalletPage {
     // SDK-fetched notes (read via the existing `__TEST_STORE__`-driven
     // path) — no test-side `faucetId` plumbing needed.
     if (knownFaucetIds.length > 0) {
-      await this.injectTestMetadataForFaucets(knownFaucetIds);
+      await injectTestMetadataForFaucets(js => this.cdp.eval(js), knownFaucetIds);
     }
 
     // Block-time + sync-cycle math: even after the mint commits, the wallet
@@ -1091,21 +1091,6 @@ export class IosWalletPage implements WalletPage {
     // additional WASM-lock contention if a prove/sign is in flight. 60s
     // was too tight on testnet under CI load, so the first click may take 120s.
     await claimFromPendingList(this, { label: 'IosWalletPage.claimAllNotes', firstClickMs: 120_000, timeoutMs });
-  }
-
-  /**
-   * Stuff synthetic metadata into the wallet's Zustand `assetsMetadata` for
-   * the given faucet ids. Makes `attachMetadataToNotes` (in
-   * `src/lib/miden/front/claimable-notes.ts`) treat the test's custom
-   * faucet as "metadata known" so the consumable note survives the filter
-   * and "Claim All" registers. Mirrors Chrome's claimAllNotes workaround
-   * (`playwright/e2e/helpers/wallet-page.ts:762-792`) where Chrome reads
-   * the cached consumable notes from `chrome.storage.local` and does the
-   * same `store.setState({ assetsMetadata: ... })`. iOS has no chrome
-   * storage, so we feed the faucet ids in from the test side.
-   */
-  private async injectTestMetadataForFaucets(hexFaucetIds: string[]): Promise<void> {
-    return injectTestMetadataForFaucets(js => this.cdp.eval(js), hexFaucetIds);
   }
 
   // ── Send Flow ─────────────────────────────────────────────────────────────

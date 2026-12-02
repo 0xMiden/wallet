@@ -9,6 +9,7 @@ import type { CdpSession } from './cdp-bridge';
 import { IosWalletPage, networkRowNames, routeOf } from './ios-wallet-page';
 import type { SimulatorControl } from './simulator-control';
 import { enText, usdcxPayoutRowsText, type BridgedSendRow } from '../../helpers/bridge';
+import { buildClickAcceptAllScript } from '../../helpers/claim-drain';
 import { fakeConfirmationApp, type CreateAttemptOutcome } from '../../helpers/confirmation-app-fake';
 import { readTransactionRowsInPage } from '../../helpers/history';
 import { BRIDGE_SOURCE_NETWORK_JS } from '../../helpers/send-flow-scripts';
@@ -327,26 +328,76 @@ describe('IosWalletPage.hexToBech32Faucet', () => {
     expect(script).toContain('window.__TEST_HEX_TO_BECH32_FAUCET__("0xtracked")');
     expect(script).not.toMatch(/testnet|devnet/);
   });
+});
 
-  it('injects metadata through the same hex-only hook contract', async () => {
-    const evalJs = jest.fn(async (script: string) => {
-      if (script.includes('typeof window.__TEST_HEX_TO_BECH32_FAUCET__')) return true;
-      return { before: [], injected: ['mlcl1tracked'], after: ['mlcl1tracked'] };
+describe('IosWalletPage.claimAllNotes', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('injects metadata through the hex-only hook before the first Accept All attempt and drains to home', async () => {
+    const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
+    const faucet = 'mlcl1tracked';
+    type MetadataByFaucet = Record<string, typeof existing>;
+    const state: { assetsMetadata: MetadataByFaucet } = {
+      assetsMetadata: { existing }
+    };
+    const win = {
+      location: { hash: '#/' },
+      __TEST_HEX_TO_BECH32_FAUCET__: jest.fn(() => faucet),
+      __TEST_STORE__: {
+        getState: () => state,
+        setState: (next: Pick<typeof state, 'assetsMetadata'>) => Object.assign(state, next)
+      }
+    };
+    let claimed = false;
+    const acceptAll = {
+      getAttribute: () => null,
+      click: jest.fn(() => {
+        claimed = true;
+      })
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-testid="pending-row-accept-all"]' &&
+        !claimed &&
+        state.assetsMetadata[faucet]?.symbol === 'TST'
+          ? acceptAll
+          : null,
+      querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    let metadataAtFirstAttempt: MetadataByFaucet | undefined;
+    const scripts: string[] = [];
+    const clickScript = buildClickAcceptAllScript();
+    const page = pageWith(async js => {
+      scripts.push(js);
+      if (js === clickScript) metadataAtFirstAttempt ??= { ...state.assetsMetadata };
+      return vm.runInNewContext(`(function () { ${js} })()`, {
+        window: win,
+        location: win.location,
+        document,
+        URLSearchParams
+      });
     });
-    const page = new IosWalletPage({
-      cdp: { eval: evalJs } as unknown as CdpSession,
-      sim: {} as SimulatorControl,
-      udid: 'udid',
-      bundleId: 'bundle'
+
+    jest.useFakeTimers();
+    let settled = false;
+    const pending = page.claimAllNotes(180_000, ['0xtracked']).finally(() => {
+      settled = true;
     });
+    for (let elapsed = 0; elapsed < 60_000 && !settled; elapsed += 500) {
+      await jest.advanceTimersByTimeAsync(500);
+    }
+    await pending;
 
-    await (
-      page as unknown as { injectTestMetadataForFaucets(ids: string[]): Promise<void> }
-    ).injectTestMetadataForFaucets(['0xtracked']);
-
-    const injectionScript = evalJs.mock.calls.find(([script]) => script.includes('var conv'))?.[0];
+    const injectionScript = scripts.find(script => script.includes('var conv'));
     expect(injectionScript).toContain('.map(hex => conv(hex))');
     expect(injectionScript).not.toMatch(/testnet|devnet/);
+    expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xtracked');
+    expect(metadataAtFirstAttempt).toEqual({
+      existing,
+      [faucet]: { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }
+    });
+    expect(acceptAll.click).toHaveBeenCalledTimes(1);
+    expect(win.location.hash).toBe('#/');
   });
 });
 

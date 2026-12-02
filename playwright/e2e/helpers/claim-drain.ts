@@ -269,11 +269,6 @@ export async function claimFromPendingList(page: MobileClaimPage, options: Mobil
   await page.navigateHome();
 }
 
-export interface InjectTestMetadataOptions {
-  pollMs?: number;
-  intervalMs?: number;
-}
-
 /**
  * Stuff synthetic metadata into the wallet's Zustand `assetsMetadata` for the given hex faucet
  * ids. On mobile there is no `chrome.storage.local` fallback to populate metadata for custom test
@@ -282,13 +277,12 @@ export interface InjectTestMetadataOptions {
  */
 export async function injectTestMetadataForFaucets(
   evalJs: (js: string) => Promise<unknown>,
-  hexFaucetIds: string[],
-  opts: InjectTestMetadataOptions = {}
+  hexFaucetIds: string[]
 ): Promise<void> {
   if (hexFaucetIds.length === 0) return;
 
-  const pollMs = opts.pollMs ?? 60_000;
-  const intervalMs = opts.intervalMs ?? 500;
+  const pollMs = 60_000;
+  const intervalMs = 500;
   const hexJson = JSON.stringify(hexFaucetIds);
 
   const start = Date.now();
