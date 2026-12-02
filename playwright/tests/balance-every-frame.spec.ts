@@ -360,7 +360,7 @@ test.describe('Cached Home balance movement', () => {
       const feed = await holdPriceFeed(extensionContext);
       const page = await openWithTimeline(extensionContext, extensionId, 'sidepanel', fixture, theme);
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-      await expect.poll(() => feed.held()).toBeGreaterThan(0);
+      await expect.poll(() => feed.held(), { message: 'Wait for an intercepted price request' }).not.toBe(0);
       await expect(page.getByTestId('balance-card-delta')).toHaveText(expectedMovement);
       expect(feed.tickerAnswered()).toBe(false);
 
