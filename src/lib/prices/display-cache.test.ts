@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
@@ -19,7 +19,9 @@ import { _resetDisplayFeedForTest, peekPriceListKey, writeDisplayFeed } from './
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
   inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
-  putToStorage: jest.fn()
+  putToStorage: jest.fn(),
+  registerStorageReread: jest.requireActual('lib/miden/front/storage').registerStorageReread,
+  rereadStorageCache: jest.requireActual('lib/miden/front/storage').rereadStorageCache
 }));
 // The network and list revision a mounted reader subscribes to.
 let mockNetwork = 'mainnet';
@@ -222,6 +224,27 @@ it('primes the key a mounted reader reads, so its first frame has the stored quo
   jest.mocked(fetchFromStorage).mockImplementation(() => new Promise(() => {}));
   const { result } = renderHook(() => useCachedDisplayQuotes());
   expect(result.current?.BLUEDW?.price).toBe(3);
+});
+
+it('refreshes mounted market quotes immediately after a storage clear', async () => {
+  const listKey = 'wallet-cache-clear';
+  mockListKey = listKey;
+  const storage = new Map<string, unknown>();
+  jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    storage.set(key, value);
+  });
+  const now = Date.now();
+  await writeDisplayFeed('mainnet', { ETH: quote(20, now, 'market') }, [], listKey, now);
+  const { result } = renderHook(() => useCachedDisplayQuotes());
+  await waitFor(() => expect(result.current?.ETH?.price).toBe(20));
+
+  storage.clear();
+  await act(async () => {
+    await rereadStorageCache();
+  });
+
+  expect(result.current).toEqual({});
 });
 
 it('refreshes an already mounted empty cache as soon as its first display feed succeeds', async () => {
