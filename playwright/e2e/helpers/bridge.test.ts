@@ -476,7 +476,7 @@ describe('expectArcPreselected', () => {
         locator: (selector: string) => {
           expect(role).toBe('dialog');
           expect(name).toBe(title.textContent);
-          return evaluate(dialog, selector);
+          return evaluate(document, selector);
         }
       }),
       keyboard: {
