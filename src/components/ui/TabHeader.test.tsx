@@ -412,8 +412,6 @@ describe('TabHeader divider', () => {
   it('is the 56px row that leaves the 4px rule room inside the home action bar budget', () => {
     const { container } = render(<TabHeader title="Activity" />);
 
-    // h-14 = 56px, and 56 + the rule's 4 = 60px, which is what Home's SegmentedActionBar
-    // occupies (4 + 48 + 8 + its hairline).
     expect(container.querySelector('header')).toHaveClass('h-14', 'shrink-0');
   });
 });
