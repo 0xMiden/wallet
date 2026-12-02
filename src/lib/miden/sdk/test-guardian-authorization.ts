@@ -60,7 +60,7 @@ export async function assertTestGuardianRequestAuthorization(
   accountId: string,
   request: { serialize(): Uint8Array },
   kind?: TestGuardianAuthorizationKind
-): Promise<void> {
+): Promise<number | undefined> {
   if (process.env.MIDEN_E2E_TEST !== 'true') return;
   const stored = await getTestAuthorizationStorage([SEND, `${SEND}_required`, CONSUME, `${CONSUME}_required`]);
   if (kind !== 'send' && kind !== 'consume') {
@@ -105,7 +105,9 @@ export async function assertTestGuardianRequestAuthorization(
     Object.entries(policy).some(([name, value]) => current[name] !== value) ||
     marker.accountId !== required.accountId ||
     marker.nonce !== required.nonce ||
+    marker.canary !== required.canary ||
     Date.now() >= policy.expiresAt
   )
     throw new Error('Guardian signed authority changed before execution');
+  return kind === 'send' && policy.kind === 'swap' && required.canary === true ? policy.expiresAt : undefined;
 }
