@@ -7,7 +7,14 @@
  * `fetch-instrumentation.test.ts` runs that inline copy itself.
  */
 
-import { classifyUrl, isMidenRelated } from './network-capture';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import * as networkCapture from './network-capture';
+
+const { classifyUrl, isMidenRelated } = networkCapture;
 
 const SERVICE = 'miden.note_transport.v1.NoteTransportService';
 const SEND_NOTE = `${SERVICE}/SendNoteWithProof`;
@@ -85,4 +92,61 @@ describe('classifyUrl — non-Miden traffic is still excluded', () => {
     expect(classifyUrl(url)).toBe('other');
     expect(isMidenRelated(url)).toBe(false);
   });
+});
+
+it('writes only aggregate Reown RPC attempts across context relaunches', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reown-rpc-counts-'));
+  try {
+    const file = join(dir, 'reown-rpc-counts-A.json');
+    const attach =
+      'createReownRpcCounter' in networkCapture && typeof networkCapture.createReownRpcCounter === 'function'
+        ? networkCapture.createReownRpcCounter(file)
+        : undefined;
+    const first = new EventEmitter();
+    const next = new EventEmitter();
+    const other = new EventEmitter();
+    attach?.(first);
+    if ('createReownRpcCounter' in networkCapture && typeof networkCapture.createReownRpcCounter === 'function') {
+      networkCapture.createReownRpcCounter(join(dir, 'reown-rpc-counts-B.json'))(other);
+    }
+
+    const origin = 'https://rpc.walletconnect.org';
+    const rpc = `${origin}/v1?chainId=eip155:1&projectId=example-key`;
+    for (const [method, url] of [
+      ['POST', rpc],
+      ['POST', rpc],
+      ['POST', `${origin}/v1?chainId=eip155%3A84532&projectId=example-key`],
+      ['OPTIONS', rpc],
+      ['GET', rpc],
+      ['POST', `${origin}/health?chainId=eip155:1`],
+      ['POST', `${origin}/v1/?chainId=eip155:1`],
+      ['POST', `${origin}:8443/v1?chainId=eip155:1`],
+      ['POST', 'http://rpc.walletconnect.org/v1?chainId=eip155:1'],
+      ['POST', 'https://rpc.walletconnect.org.example.test/v1?chainId=eip155:1'],
+      ['POST', `${origin}/v1?chainId=solana:1`],
+      ['POST', `${origin}/v1?chainId=eip155:0`],
+      ['POST', `${origin}/v1?chainId=eip155:1%0A`],
+      ['POST', `${origin}/v1?chainId=eip155:1&chainId=eip155:2`],
+      ['POST', `${origin}/v1?projectId=example-key`],
+      ['POST', 'invalid URL']
+    ]) {
+      const request = { method: () => method, url: () => url, postData: () => 'example-rpc-body' };
+      first.emit('request', request);
+      first.emit('requestfinished', request);
+      first.emit('requestfailed', request);
+    }
+    first.emit('close');
+    const readCounts = (path: string): unknown =>
+      existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
+    expect(readCounts(file)).toEqual({ total: 3, byChain: { '1': 2, '84532': 1 } });
+
+    attach?.(next);
+    next.emit('request', { method: () => 'POST', url: () => rpc });
+    next.emit('close');
+    other.emit('close');
+    expect(readCounts(file)).toEqual({ total: 4, byChain: { '1': 3, '84532': 1 } });
+    expect(readCounts(join(dir, 'reown-rpc-counts-B.json'))).toEqual({ total: 0, byChain: {} });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
