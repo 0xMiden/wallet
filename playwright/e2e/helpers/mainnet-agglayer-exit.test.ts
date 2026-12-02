@@ -539,7 +539,7 @@ describe('AggLayer nightly deposit', () => {
   beforeEach(() => {
     mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
     mockWriteContract.mockReset().mockResolvedValue(CLAIM);
-    mockWaitForReceipt.mockReset().mockResolvedValue({ status: 'success' });
+    mockWaitForReceipt.mockReset().mockResolvedValue({ transactionHash: CLAIM, status: 'success' });
     recordMined.mockReset();
   });
 
@@ -585,7 +585,7 @@ describe('AggLayer nightly deposit', () => {
   });
 
   it('rejects a mined revert before returning a deposit hash', async () => {
-    mockWaitForReceipt.mockResolvedValue({ status: 'reverted' });
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
     await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
     expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
   });
@@ -597,11 +597,17 @@ describe('AggLayer nightly deposit', () => {
   });
 
   it('records the original hash for a mined revert before rejecting', async () => {
-    mockWaitForReceipt.mockResolvedValue({ status: 'reverted' });
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
     await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
     expect(recordMined).toHaveBeenCalledTimes(1);
     expect(recordMined).toHaveBeenCalledWith(CLAIM);
     expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('rejects a successful receipt for a replacement transaction', async () => {
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status: 'success' });
+    await expect(deposit()).rejects.toThrow('AggLayer deposit receipt does not match the submitted transaction');
+    expect(recordMined).not.toHaveBeenCalled();
   });
 
   it('keeps RPC details private when the deposit receipt cannot be read', async () => {
