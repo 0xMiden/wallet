@@ -10,7 +10,12 @@ import {
   CREATED_WALLET_STATE_JS,
   pollCreatedWalletReady
 } from '../../helpers/created-wallet-ready';
-import { SEND_FLOW, selectSendNetworkByScript } from '../../helpers/send-flow-scripts';
+import {
+  buildSelectSendTokenScript,
+  buildSendTokenReadyScript,
+  SEND_FLOW,
+  selectSendNetworkByScript
+} from '../../helpers/send-flow-scripts';
 import { dismissTelemetryConsent } from '../../helpers/telemetry-consent';
 import type { GuardianAuthInfo, WalletPage, SendTokensParams } from '../../helpers/wallet-page';
 
@@ -286,20 +291,9 @@ export class AndroidWalletPage implements WalletPage {
     if (params.tokenSymbol) {
       await this.pollForSelector(`[data-testid="send-token-${params.tokenSymbol}"]`, 30_000);
     } else {
-      await this.pollForCondition(`return !!document.querySelector('[data-testid^="send-token-"]');`, 15_000);
+      await this.pollForCondition(buildSendTokenReadyScript(), 15_000);
     }
-    const clickedToken = await this.cdp.eval<boolean>(
-      `var symbol = ${JSON.stringify(params.tokenSymbol ?? '')}; ` +
-        `if (symbol) { ` +
-        `  var want = document.querySelector('[data-testid="send-token-' + symbol + '"]'); ` +
-        `  if (want) { want.click(); return true; } ` +
-        `} ` +
-        `var rows = Array.from(document.querySelectorAll('[data-testid^="send-token-"]')); ` +
-        `var skip = ['send-token-selector', 'send-token-search', 'send-token-USDCX']; ` +
-        `var pick = rows.find(function(r) { return skip.indexOf(r.getAttribute('data-testid') || '') === -1; }); ` +
-        `if (!pick) pick = rows[0]; ` +
-        `if (!pick) return false; pick.click(); return true;`
-    );
+    const clickedToken = await this.cdp.eval<boolean>(buildSelectSendTokenScript(params.tokenSymbol));
     if (!clickedToken) {
       throw new Error('AndroidWalletPage.sendTokens: no token row to select');
     }

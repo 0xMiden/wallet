@@ -241,6 +241,102 @@ describe('AndroidWalletPage.sendTokens', () => {
     expect((error as Error).message).toContain('submit button was still attached 120s after clicking it');
     expect((error as Error).message).toContain('Generating proof...');
   });
+
+  it('waits past picker chrome and skeletons when tokenSymbol is omitted and clicks the mounted token row', async () => {
+    const clickedTokenIds: string[] = [];
+    let pollCalls = 0;
+
+    function makeNode(testId: string) {
+      return {
+        getAttribute: (name: string) => (name === 'data-testid' ? testId : null),
+        click: () => {
+          clickedTokenIds.push(testId);
+        }
+      };
+    }
+
+    const base = buildSendEval({ submitDetaches: true });
+    const page = createTestPage(async (js: string) => {
+      if (js.includes('[data-testid^="send-token-"]')) {
+        const isPoll = !js.includes('.click(');
+        if (isPoll) pollCalls += 1;
+        const mounted = ['send-token-selector', 'send-token-search', 'send-token-skeleton'];
+        if (pollCalls >= 2) mounted.push('send-token-TST');
+        const nodes = mounted.map(makeNode);
+        const fakeDocument = {
+          querySelector: (sel: string) => {
+            if (sel === '[data-testid^="send-token-"]') return nodes[0] ?? null;
+            const exact = /^\[data-testid="([^"]+)"\]$/.exec(sel);
+            return exact ? (nodes.find(n => n.getAttribute('data-testid') === exact[1]) ?? null) : null;
+          },
+          querySelectorAll: (sel: string) => (sel === '[data-testid^="send-token-"]' ? nodes : [])
+        };
+        const body = js.trimStart().startsWith('(function') ? `return ${js}` : js;
+        // eslint-disable-next-line no-new-func
+        return (new Function('document', body) as (doc: typeof fakeDocument) => unknown)(fakeDocument);
+      }
+      return base.evalJs(js);
+    });
+
+    jest.useFakeTimers();
+    await flushFakeTimersUntilSettled(
+      page.sendTokens({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false })
+    );
+
+    expect(pollCalls).toBeGreaterThanOrEqual(2);
+    expect(clickedTokenIds).toEqual(['send-token-TST']);
+  });
+
+  it('never falls back to rows[0] when no real token option exists, and falls back to USDCX only when mounted', async () => {
+    const runWithMounted = async (mounted: string[], bypassPoll = false) => {
+      const clickedTokenIds: string[] = [];
+      function makeNode(testId: string) {
+        return {
+          getAttribute: (name: string) => (name === 'data-testid' ? testId : null),
+          click: () => {
+            clickedTokenIds.push(testId);
+          }
+        };
+      }
+
+      const base = buildSendEval({ submitDetaches: true });
+      const page = createTestPage(async (js: string) => {
+        if (js.includes('[data-testid^="send-token-"]')) {
+          const nodes = mounted.map(makeNode);
+          const fakeDocument = {
+            querySelector: (sel: string) => {
+              const exact = /^\[data-testid="([^"]+)"\]$/.exec(sel);
+              return exact ? (nodes.find(n => n.getAttribute('data-testid') === exact[1]) ?? null) : null;
+            },
+            querySelectorAll: (sel: string) => (sel === '[data-testid^="send-token-"]' ? nodes : [])
+          };
+          // eslint-disable-next-line no-new-func
+          return (new Function('document', js) as (doc: typeof fakeDocument) => unknown)(fakeDocument);
+        }
+        return base.evalJs(js);
+      });
+      if (bypassPoll) {
+        Object.assign(page as unknown as Record<string, unknown>, {
+          pollForCondition: jest.fn(async () => undefined)
+        });
+      }
+      await flushFakeTimersUntilSettled(
+        page.sendTokens({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false })
+      );
+      return clickedTokenIds;
+    };
+
+    jest.useFakeTimers();
+    await expect(
+      runWithMounted(['send-token-selector', 'send-token-search', 'send-token-skeleton'], true)
+    ).rejects.toThrow('AndroidWalletPage.sendTokens: no token row to select');
+    await expect(
+      runWithMounted(['send-token-selector', 'send-token-search', 'send-token-skeleton', 'send-token-USDCX'])
+    ).resolves.toEqual(['send-token-USDCX']);
+    await expect(runWithMounted(['send-token-selector', 'send-token-USDCX', 'send-token-TST'])).resolves.toEqual([
+      'send-token-TST'
+    ]);
+  });
 });
 
 describe('AndroidWalletPage.getAccountAddress', () => {

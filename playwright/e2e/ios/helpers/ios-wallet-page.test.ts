@@ -100,6 +100,8 @@ describe('IosWalletPage app switching', () => {
 });
 
 describe('IosWalletPage.prepareSendReview', () => {
+  afterEach(() => jest.useRealTimers());
+
   it('scopes shared amount controls to the Send flow', async () => {
     const evalJs = jest.fn(async () => true);
     const page = new IosWalletPage({
@@ -131,6 +133,97 @@ describe('IosWalletPage.prepareSendReview', () => {
     expect(click).toHaveBeenCalledWith(`${sendFlow} [data-testid="send-token-selector"]`);
     expect(pollForSelector).toHaveBeenCalledWith(`${sendFlow} [data-testid="send-amount-input"]`, 30_000);
     expect(pollForSelector).toHaveBeenCalledWith('[data-testid="send-review-submit"]', 45_000);
+  });
+
+  function evalWithMountedTokens(mountedForPoll: (pollIndex: number) => string[], clickedTokenIds: string[]) {
+    let pollCalls = 0;
+    return {
+      getPollCalls: () => pollCalls,
+      evalJs: jest.fn(async (js: string) => {
+        if (js.includes('[data-testid^="send-token-"]')) {
+          const isPoll = !js.includes('.click(');
+          if (isPoll) pollCalls += 1;
+          const nodes = mountedForPoll(pollCalls).map(testId => ({
+            getAttribute: (name: string) => (name === 'data-testid' ? testId : null),
+            click: () => {
+              clickedTokenIds.push(testId);
+            }
+          }));
+          const fakeDocument = {
+            querySelector: (sel: string) => {
+              if (sel === '[data-testid^="send-token-"]') return nodes[0] ?? null;
+              const exact = /^\[data-testid="([^"]+)"\]$/.exec(sel);
+              return exact ? (nodes.find(n => n.getAttribute('data-testid') === exact[1]) ?? null) : null;
+            },
+            querySelectorAll: (sel: string) => (sel === '[data-testid^="send-token-"]' ? nodes : [])
+          };
+          return vm.runInNewContext(`(function () { ${js} })()`, { document: fakeDocument });
+        }
+        return true;
+      })
+    };
+  }
+
+  function stubNonTokenSteps(page: IosWalletPage) {
+    Object.assign(page as unknown as Record<string, unknown>, {
+      navigateTo: jest.fn(async () => undefined),
+      pollForSelector: jest.fn(async () => undefined),
+      fillInput: jest.fn(async () => undefined),
+      click: jest.fn(async () => undefined),
+      clickWhenEnabled: jest.fn(async () => undefined)
+    });
+  }
+
+  it('waits past picker chrome and skeletons when tokenSymbol is omitted and clicks the mounted token row', async () => {
+    const clickedTokenIds: string[] = [];
+    const { evalJs, getPollCalls } = evalWithMountedTokens(
+      pollCalls =>
+        pollCalls >= 2
+          ? ['send-token-selector', 'send-token-search', 'send-token-skeleton', 'send-token-TST']
+          : ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+      clickedTokenIds
+    );
+    const page = pageWith(evalJs);
+    stubNonTokenSteps(page);
+
+    jest.useFakeTimers();
+    const pending = page.prepareSendReview({
+      recipientAddress: 'mtst1recipient',
+      amount: '10',
+      isPrivate: false
+    });
+    await jest.advanceTimersByTimeAsync(1_500);
+    await pending;
+
+    expect(getPollCalls()).toBeGreaterThanOrEqual(2);
+    expect(clickedTokenIds).toEqual(['send-token-TST']);
+  });
+
+  it('never falls back to rows[0] when no real token option exists, and falls back to USDCX only when mounted', async () => {
+    const chromeOnlyClicks: string[] = [];
+    const chromeOnly = evalWithMountedTokens(
+      () => ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+      chromeOnlyClicks
+    );
+    const chromePage = pageWith(chromeOnly.evalJs);
+    stubNonTokenSteps(chromePage);
+    Object.assign(chromePage as unknown as Record<string, unknown>, {
+      pollForCondition: jest.fn(async () => undefined)
+    });
+    await expect(
+      chromePage.prepareSendReview({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false })
+    ).rejects.toThrow('IosWalletPage.sendTokens: no token row to select');
+    expect(chromeOnlyClicks).toEqual([]);
+
+    const usdcxClicks: string[] = [];
+    const usdcxOnly = evalWithMountedTokens(
+      () => ['send-token-selector', 'send-token-search', 'send-token-skeleton', 'send-token-USDCX'],
+      usdcxClicks
+    );
+    const usdcxPage = pageWith(usdcxOnly.evalJs);
+    stubNonTokenSteps(usdcxPage);
+    await usdcxPage.prepareSendReview({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false });
+    expect(usdcxClicks).toEqual(['send-token-USDCX']);
   });
 });
 

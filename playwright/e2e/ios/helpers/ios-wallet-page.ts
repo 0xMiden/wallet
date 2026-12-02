@@ -44,6 +44,8 @@ import {
 import {
   BRIDGE_DEPOSIT_LAYER,
   BRIDGE_SOURCE_NETWORK_JS,
+  buildSelectSendTokenScript,
+  buildSendTokenReadyScript,
   OPEN_SHEET,
   scopedJs,
   SEND_FLOW,
@@ -1169,20 +1171,9 @@ export class IosWalletPage implements WalletPage {
       // and the amount Confirm would never enable.
       await this.pollForSelector(`[data-testid="send-token-${tokenSymbol}"]`, 30_000);
     } else {
-      await this.pollForCondition(`return !!document.querySelector('[data-testid^="send-token-"]');`, 15_000);
+      await this.pollForCondition(buildSendTokenReadyScript(), 15_000);
     }
-    const clickedToken = await this.cdp.eval<boolean>(
-      `var symbol = ${JSON.stringify(tokenSymbol ?? '')}; ` +
-        `if (symbol) { ` +
-        `  var want = document.querySelector('[data-testid="send-token-' + symbol + '"]'); ` +
-        `  if (want) { want.click(); return true; } ` +
-        `} ` +
-        `var rows = Array.from(document.querySelectorAll('[data-testid^="send-token-"]')); ` +
-        `var skip = ['send-token-selector', 'send-token-search', 'send-token-USDCX']; ` +
-        `var pick = rows.find(function(r) { return skip.indexOf(r.getAttribute('data-testid') || '') === -1; }); ` +
-        `if (!pick) pick = rows[0]; ` +
-        `if (!pick) return false; pick.click(); return true;`
-    );
+    const clickedToken = await this.cdp.eval<boolean>(buildSelectSendTokenScript(tokenSymbol));
     if (!clickedToken) {
       throw new Error('IosWalletPage.sendTokens: no token row to select');
     }
