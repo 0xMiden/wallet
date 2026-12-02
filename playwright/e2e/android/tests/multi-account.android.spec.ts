@@ -1,5 +1,5 @@
 import { deadlineIn } from '../../helpers/dapp-cells';
-import { createAccount, selectAccount } from '../../helpers/dapp-mobile-wallet';
+import { createAccount, currentAccount, selectAccount } from '../../helpers/dapp-mobile-wallet';
 import { expect, test } from '../fixtures/two-emulators';
 
 test.describe('Multi-Account Balance Isolation (Android)', () => {
@@ -26,7 +26,7 @@ test.describe('Multi-Account Balance Isolation (Android)', () => {
       await midenCli.mint(faucetId, address1!, 100_000_000_000, 'public');
       await midenCli.sync();
       await walletA.claimAllNotes(180_000, [faucetId]);
-      const balance1 = await walletA.waitForBalanceAbove(999, 120_000, timeline, 'TST');
+      const balance1 = await walletA.waitForBalanceAbove(999, 120_000, timeline, 'TST', address1!);
       expect(balance1).toBeGreaterThanOrEqual(1000);
     });
 
@@ -40,8 +40,9 @@ test.describe('Multi-Account Balance Isolation (Android)', () => {
       await midenCli.sync();
 
       await selectAccount(walletA, address2, deadlineIn(60_000, 'select account 2'));
+      expect(await currentAccount(walletA)).toBe(address2);
       await walletA.claimAllNotes(180_000, [faucetId!]);
-      const balance2 = await walletA.waitForBalanceAbove(1999, 180_000, timeline, 'TST');
+      const balance2 = await walletA.waitForBalanceAbove(1999, 180_000, timeline, 'TST', address2);
       expect(balance2).toBeGreaterThanOrEqual(2000);
     });
 
@@ -49,9 +50,11 @@ test.describe('Multi-Account Balance Isolation (Android)', () => {
       'switch_back_and_verify_account_isolation',
       async () => {
         await selectAccount(walletA, address1!, deadlineIn(60_000, 'select account 1'));
-        const balance1After = await walletA.waitForBalanceAbove(999, 60_000, timeline, 'TST');
+        expect(await currentAccount(walletA)).toBe(address1!);
+        const balance1After = await walletA.waitForBalanceAbove(999, 60_000, timeline, 'TST', address1!);
         expect(balance1After).toBeGreaterThanOrEqual(1000);
         expect(balance1After).toBeLessThan(1500);
+        expect(await walletA.getBalance('TST', address2!)).toBeGreaterThanOrEqual(2000);
       },
       {
         captureStateFrom: [{ target: walletA, label: 'A' }],

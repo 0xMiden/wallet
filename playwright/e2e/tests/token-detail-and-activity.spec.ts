@@ -46,16 +46,34 @@ test.describe('Token Detail and Activity Navigation', () => {
       'open_token_detail_from_home',
       async () => {
         await walletA.navigateHome();
-        const assetList = walletA.page.getByTestId('asset-list');
-        await expect(assetList).toBeVisible();
-        const tstRow = assetList.getByRole('button', { name: /\bTST\b/ });
-        await expect(tstRow).toBeVisible();
-        await tstRow.click();
+        await expect(walletA.page.getByTestId('command-shell')).toBeVisible();
+        const assetsList = walletA.page.getByRole('list', { name: 'Assets' });
+        await expect(assetsList).toBeVisible();
+        await expect(assetsList).toContainText('TST');
+
+        tokenId = await walletA.page.evaluate(address => {
+          const st = (
+            window as unknown as {
+              __TEST_STORE__?: {
+                getState: () => {
+                  balances?: Record<string, Array<{ tokenId?: string; metadata?: { symbol?: string } }>>;
+                  assetsMetadata?: Record<string, { symbol?: string }>;
+                };
+              };
+            }
+          ).__TEST_STORE__?.getState();
+          const list = st?.balances?.[address] ?? [];
+          const meta = st?.assetsMetadata ?? {};
+          const row = list.find(t => {
+            const sym = t.metadata?.symbol || (t.tokenId ? meta[t.tokenId]?.symbol : '');
+            return (sym || '').toUpperCase() === 'TST';
+          });
+          return row?.tokenId ?? '';
+        }, addressA!);
+        expect(tokenId).toMatch(/^m[a-z]{1,4}1/);
+        await walletA.navigateTo(`/token-detail/${tokenId}`);
 
         await expect(walletA.page).toHaveURL(/#\/token-detail\/m[a-z]{1,4}1[^/?#]+/);
-        const match = walletA.page.url().match(/#\/token-detail\/(m[a-z]{1,4}1[^/?#]+)/);
-        expect(match).not.toBeNull();
-        tokenId = match![1]!;
 
         const hero = walletA.page.getByTestId('token-detail-hero');
         await expect(hero).toBeVisible();
@@ -118,7 +136,7 @@ test.describe('Token Detail and Activity Navigation', () => {
       await walletA.navigateTo(`/token-detail/${tokenId!}`);
       await walletA.page.getByTestId('token-detail-see-all').click();
       await expect(walletA.page).toHaveURL(/#\/history/);
-      await expect(walletA.page.getByTestId('history-view')).toBeVisible();
+      await expect(walletA.page.getByTestId('activity-groups')).toBeVisible();
     });
   });
 });

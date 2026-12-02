@@ -235,10 +235,10 @@ export class AndroidWalletPage implements WalletPage {
 
   // ── Balance ───────────────────────────────────────────────────────────────
 
-  async getBalance(tokenSymbol?: string): Promise<number> {
+  async getBalance(tokenSymbol?: string, accountPublicKey?: string): Promise<number> {
     await this.navigateHome();
     await sleep(1_000);
-    return this.cdp.eval<number>(buildBalanceTotalScript(tokenSymbol));
+    return this.cdp.eval<number>(buildBalanceTotalScript(tokenSymbol, accountPublicKey));
   }
 
   async triggerSync(): Promise<void> {
@@ -338,7 +338,8 @@ export class AndroidWalletPage implements WalletPage {
     minBalance: number,
     timeoutMs: number,
     timeline?: TimelineRecorder,
-    tokenSymbol?: string
+    tokenSymbol?: string,
+    accountPublicKey?: string
   ): Promise<number> {
     const intervalMs = 5_000;
     const deadline = Date.now() + timeoutMs;
@@ -352,7 +353,7 @@ export class AndroidWalletPage implements WalletPage {
 
       attempt += 1;
       await this.triggerSync();
-      lastBalance = await this.getBalance(tokenSymbol);
+      lastBalance = await this.getBalance(tokenSymbol, accountPublicKey);
 
       if (timeline) {
         timeline.emit({
