@@ -133,11 +133,16 @@ function parseDisplayFeed(value: unknown): DisplayFeed | undefined {
   };
 }
 
-async function readStoredFeed(network: string): Promise<DisplayFeed | undefined> {
-  return parseDisplayFeed(await fetchFromStorage<unknown>(displayFeedKey(network)));
+async function readStoredFeed(network: string): Promise<DisplayFeed | null | undefined> {
+  const stored = await fetchFromStorage<unknown>(displayFeedKey(network));
+  return stored === null ? null : parseDisplayFeed(stored);
 }
 
-function rememberLatestFeed(network: string, stored: DisplayFeed | undefined): DisplayFeed | undefined {
+function rememberLatestFeed(network: string, stored: DisplayFeed | null | undefined): DisplayFeed | undefined {
+  if (stored === null) {
+    remembered.delete(network);
+    return undefined;
+  }
   const now = Date.now();
   const cached = remembered.get(network);
   const current = cached && cached.fetchedAt <= now ? cached : undefined;
@@ -167,10 +172,7 @@ export async function writeDisplayFeed(
 ): Promise<void> {
   const key = displayFeedKey(network);
   const updated = await inStorageTurn(key, async () => {
-    // A failed read does not establish that it is safe to replace the stored feed.
-    const stored = await readStoredFeed(network).catch(() => null);
-    if (stored === null) return false;
-    const previous = rememberLatestFeed(network, stored);
+    const previous = rememberLatestFeed(network, await readStoredFeed(network));
     if (previous && previous.fetchedAt > fetchedAt) return false;
 
     const notQuoted = new Set(unquoted.filter(symbol => !(symbol in prices)));
@@ -194,14 +196,10 @@ export async function writeDisplayFeed(
     }
 
     const feed = { fetchedAt, quotes, unquoted: [...notQuoted], ...(listKey !== undefined ? { listKey } : {}) };
-    try {
-      await putToStorage(key, feed);
-    } catch {
-      return false;
-    }
+    await putToStorage(key, feed);
     remembered.set(network, feed);
     return true;
-  });
+  }).catch(() => false);
   if (updated) await mutate(displayCacheKey(network, listKey ?? ''));
 }
 

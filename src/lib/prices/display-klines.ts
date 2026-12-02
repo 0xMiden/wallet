@@ -68,6 +68,11 @@ function parseSavedSeries(record: unknown, now: number): SavedSeries | undefined
   return series ? { requestedAt, fetchedAt: record.fetchedAt, series } : undefined;
 }
 
+function isNewerSeries(saved: SavedSeries, incoming: SavedSeries): boolean {
+  if (saved.requestedAt !== incoming.requestedAt) return saved.requestedAt > incoming.requestedAt;
+  return saved.series.points.at(-1)!.time > incoming.series.points.at(-1)!.time;
+}
+
 async function refreshSeries(key: string, symbol: string, timeframe: Timeframe): Promise<SavedSeries | undefined> {
   const requestedAt = Date.now();
   const fetched = await fetchKlineSeries(symbol, timeframe).catch(() => undefined);
@@ -79,7 +84,7 @@ async function refreshSeries(key: string, symbol: string, timeframe: Timeframe):
     const stored = await readCache();
     const now = Date.now();
     const previous = parseSavedSeries(stored[key], now);
-    if (previous && previous.requestedAt > requestedAt) return previous;
+    if (previous && isNewerSeries(previous, next)) return previous;
 
     const entries = Object.entries(stored).flatMap(([id, raw]) => {
       if (id === key) return [];
@@ -135,7 +140,15 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
         )
       );
       const series = new Map<string, SavedSeries>();
-      for (const [symbol, value] of entries) if (value) series.set(symbol, value);
+      if (entries.some(([, value]) => value)) {
+        const stored = await readCache().catch(() => undefined);
+        const now = Date.now();
+        for (const [symbol, value] of entries) {
+          if (!value) continue;
+          const latest = parseSavedSeries(stored?.[seriesKey(symbol)], now);
+          series.set(symbol, latest && isNewerSeries(latest, value) ? latest : value);
+        }
+      }
       if (cachedKey && series.size > 0) {
         // A late response still belongs to the chart range it requested.
         await mutate<Map<string, SavedSeries>>(cachedKey, previous => new Map([...(previous ?? []), ...series]), {
