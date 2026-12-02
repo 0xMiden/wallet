@@ -28,9 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v3
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
       - name: Use Node 22
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
           node-version: 22
       - name: Verify CLI kernel pin preparation
@@ -50,7 +50,7 @@ jobs:
       - name: Check Out Code
         # v4, not the v3 the older jobs in this file use: actionlint rejects v3 as too old
         # to run on GitHub Actions, and a new job should not add to that debt.
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check E2E suite selector
         run: bash scripts/select-e2e-changes.test.sh
 
@@ -65,7 +65,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v3
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
         with:
           # Use a PAT (not GITHUB_TOKEN) so the translation commit this job pushes
           # RE-TRIGGERS the PR checks automatically. By GitHub design, a commit
@@ -94,7 +94,7 @@ jobs:
           ref: ${{ github.head_ref }}
 
       - name: Use Node 22
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
           node-version: 22
 
@@ -122,7 +122,7 @@ jobs:
         uses: ./.github/actions/yarn-install
 
       - name: Generate Translation Files
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         env:
           # DeepL API key for the translation engine (utility/generateLanguageFiles.ts).
           # Add it under repo Settings → Secrets and variables → Actions → DEEPL_API_KEY.
@@ -155,14 +155,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v3
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
         with:
           # Fork PRs: the head branch lives in the fork, not the base repo.
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.head_ref }}
 
       - name: Use Node 22
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
           node-version: 22
 
@@ -178,17 +178,17 @@ jobs:
         uses: ./.github/actions/yarn-install
 
       - name: Run ESLint
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
           cmd: lint
 
       - name: Run TypeScript Check
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
           cmd: ts
 
       - name: Run Unit Tests
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
           cmd: test
 
@@ -196,7 +196,7 @@ jobs:
       # checked before it can merge. It never gates a release build: a missing
       # entry only costs the card its summary.
       - name: Validate update manifest
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
           cmd: check:update-manifest
 
@@ -206,13 +206,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.head_ref }}
 
       - name: Use Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -238,10 +238,10 @@ jobs:
         run: node scripts/consume-request-equivalence.mjs
 
       - name: Install Chrome
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
 
       - name: Build chrome
-        uses: borales/actions-yarn@v4
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
           cmd: build:chrome
         env:
@@ -293,13 +293,13 @@ jobs:
       JEST_COVERAGE_SHARD: '1'
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.head_ref }}
 
       - name: Use Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -328,7 +328,7 @@ jobs:
         continue-on-error: true
         run: node scripts/badge-data.mjs count coverage/jest-results.json coverage/test-count.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-shard-${{ matrix.shard }}
           path: |
@@ -351,8 +351,8 @@ jobs:
         run: |
           if [ "$SHARDS_RESULT" != "success" ]; then
             echo "coverage shards $SHARDS_RESULT"; exit 1; fi
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       # Install outside the repo: `npm install` in the wallet tree reads
@@ -363,7 +363,7 @@ jobs:
           cd "$RUNNER_TEMP/covtools"
           npm init -y
           npm install istanbul-lib-coverage istanbul-lib-report istanbul-reports
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: coverage-shard-*
           path: coverage-shards
@@ -383,7 +383,7 @@ jobs:
       - name: Upload badge data
         if: steps.badge-data.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-badge-data
           path: ${{ runner.temp }}/badge-data.json
@@ -395,7 +395,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Fork PRs: the head branch lives in the fork, not the base repo.
           repository: ${{ github.event.pull_request.head.repo.full_name }}
@@ -412,7 +412,7 @@ jobs:
       # from source. `yarn install` takes ~90-140s either way; the save step
       # alone cost 13-130s per job.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
