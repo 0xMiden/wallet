@@ -321,6 +321,15 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     expect(screen.queryByTestId('child-content')).toBeNull();
   });
 
+  it('renders the inset tab header rule below the Home actions', () => {
+    mockLocation.pathname = '/';
+    renderLayout();
+
+    const rule = screen.getByTestId('action-bar').nextElementSibling;
+    expect(rule).toHaveAttribute('aria-hidden', 'true');
+    expect(rule).toHaveClass('mx-4', 'h-1', 'rounded-full', 'bg-fill');
+  });
+
   it('gives the action bar its band on mobile only', () => {
     mockLocation.pathname = '/';
     mockPlatform.isMobile = true;
