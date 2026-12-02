@@ -211,8 +211,8 @@ export async function runReleaseE2eGate({
   } catch (error) {
     if (remainingMs() > 0) {
       warn(`::error title=Release E2E::${ref} does not name a commit in ${repo}`);
-      throw error;
     }
+    throw error;
   }
 
   let isTag = false;

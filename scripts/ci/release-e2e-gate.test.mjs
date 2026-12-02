@@ -266,6 +266,30 @@ test('runReleaseE2eGate rejects invalid refs', async () => {
   assert.ok(warnings.some(w => w.includes('does-not-exist does not name a commit')));
 });
 
+test('runReleaseE2eGate rejects commits/${ref} errors even after the gate deadline expires on schedule', async () => {
+  let clock = 0;
+  const warnings = [];
+  await assert.rejects(
+    () =>
+      runReleaseE2eGate({
+        repo: '0xMiden/wallet',
+        ref: 'main',
+        event: 'schedule',
+        request: 'r-1',
+        suites: [{ file: 'e2e-stress.yml', inputs: {}, cronOwned: true }],
+        now: () => clock,
+        waitTimeoutMs: 100,
+        gh: async () => {
+          clock += 200;
+          throw new Error('404 Not Found');
+        },
+        warn: msg => warnings.push(msg)
+      }),
+    /404 Not Found/
+  );
+  assert.deepEqual(warnings, []);
+});
+
 async function runDispatchFixture({
   responses,
   childStatus = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' },
