@@ -4,6 +4,7 @@ import * as Repo from 'lib/miden/repo';
 import { u8ToB64 } from 'lib/shared/helpers';
 import type { GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
 
+import type { NodeReads } from './reconcile-reads';
 import {
   parkSignatureSwitch,
   queueSignatureSwitch,
@@ -26,6 +27,7 @@ const NEW_COLD = `0x${'40'.repeat(32)}`;
 const HOT_PUBLIC_KEY = '11'.repeat(897);
 const COLD_PUBLIC_KEY = '22'.repeat(897);
 const TX_ID = `0x${'53'.repeat(32)}`;
+const HEADER = `0x${'64'.repeat(32)}`;
 const CHALLENGE = `0x${'65'.repeat(32)}`;
 const STORED_STATE = new Uint8Array([2, 5, 3, 0]);
 
@@ -51,6 +53,7 @@ const mockDeserialize = jest.fn();
 const mockGetAccount = jest.fn();
 const mockReadChainCommitment = jest.fn();
 const mockDidSwitchLand = jest.fn();
+const mockCreateNodeReads = jest.fn<Promise<NodeReads>, []>();
 const mockQuote = jest.fn();
 const mockQualifiedGuardian = jest.fn();
 const mockDeriveCommitment = jest.fn();
@@ -111,6 +114,10 @@ jest.mock('../guardian/signature-switch', () => ({
   inspectSignaturePolicy: (account: typeof targetAccount) => account.policy
 }));
 jest.mock('./rotation-funding', () => ({ findAdoptableShortfallRow: jest.fn() }));
+jest.mock('./reconcile-reads', () => ({
+  createNodeReads: () => mockCreateNodeReads(),
+  observedCadenceMs: () => 3_000
+}));
 jest.mock('./helper', () => ({
   updateTransactionStatus: async () => {
     throw new Error('Expected the unconfirmed reconciliation path');
@@ -269,3 +276,59 @@ it('recovers the kept submit ID and leaves a mismatched Guardian state pending w
   expect(mockInsertAccount).not.toHaveBeenCalled();
   expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
 });
+
+it.each([
+  { outcome: 'proven expired', expirationBlock: 700, headerChanges: false, pending: false },
+  { outcome: 'missing expiry', expirationBlock: undefined, headerChanges: false, pending: true },
+  { outcome: 'network changes before writing', expirationBlock: 700, headerChanges: true, pending: true }
+])(
+  'reconciles a switch with no local transaction record when $outcome',
+  async ({ expirationBlock, headerChanges, pending }) => {
+    const row = makePendingSwitch();
+    const provider = recoveryProvider();
+    const account = { publicKey: ACCOUNT_ID } as WalletAccount;
+    await Repo.transactions.add({
+      ...row,
+      status: ITransactionStatus.Unconfirmed,
+      mayHaveSubmitted: true,
+      transactionId: TX_ID,
+      submitEvidence: [
+        {
+          attemptId: 'submitted',
+          capturedAt: Math.floor(Date.now() / 1000),
+          source: 'stage',
+          transactionId: TX_ID,
+          initialCommitment: BEFORE,
+          finalCommitment: AFTER,
+          initialNonce: '5',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: HEADER,
+          expirationBlock
+        }
+      ]
+    });
+    const blockCommitment = jest.fn(async () => (headerChanges ? CHALLENGE : HEADER));
+    blockCommitment.mockResolvedValueOnce(HEADER).mockResolvedValueOnce(HEADER);
+    mockCreateNodeReads.mockResolvedValue({
+      blockCommitment,
+      account: async () => ({ ok: true, state: { blockNum: 900, commitment: BEFORE } }),
+      noteInclusions: async () => new Map(),
+      nullifierHeight: async () => null
+    });
+    mockDidSwitchLand.mockResolvedValue(undefined);
+    mockReadChainCommitment.mockResolvedValue(BEFORE);
+
+    await expect(reconcileSignatureSwitches(provider)).resolves.toBe(pending);
+
+    const settled = await Repo.transactions.get(row.id);
+    expect(settled?.status).toBe(pending ? ITransactionStatus.Unconfirmed : ITransactionStatus.Failed);
+    expect(settled?.submitEvidence?.[0]?.verdict).toBe(pending ? undefined : 'never-committed');
+    await expect(readSignatureSwitchStatus(account)).resolves.toMatchObject({
+      pending,
+      eligibility: { canSwitch: !pending }
+    });
+    expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
+  }
+);
