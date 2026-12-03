@@ -702,6 +702,19 @@ describe('RelaySender receipt windows', () => {
     expect(world.meta('receipt_scan')).toBeUndefined();
   });
 
+  it('resets a persisted non-text cursor before checking for receipts', async () => {
+    const world = new World();
+    const hash = await world.submit();
+    world.db.run("INSERT INTO meta (key, value) VALUES ('receipt_scan', X'01')");
+    world.status.set(hash, 'success');
+
+    await world.fire();
+
+    expect(world.receiptReads).toEqual([[hash]]);
+    expect(world.sender.get(rowId)).toEqual({ id: rowId, state: 'succeeded', txHash: hash });
+    expect(world.meta('receipt_scan')).toBeUndefined();
+  });
+
   it('removes a cursor for a missing row after the pending row finishes', async () => {
     const world = new World();
     const hash = await world.submit();
