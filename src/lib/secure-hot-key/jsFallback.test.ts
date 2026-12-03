@@ -2,11 +2,13 @@ import * as jsFallback from './jsFallback';
 
 const mockEcdsaWithRNG = jest.fn();
 const mockDeserialize = jest.fn();
+const mockFalconWithRNG = jest.fn();
 const mockWordFromHex = jest.fn();
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   AuthSecretKey: {
     ecdsaWithRNG: (seed: Uint8Array) => mockEcdsaWithRNG(seed),
-    deserialize: (bytes: Uint8Array) => mockDeserialize(bytes)
+    deserialize: (bytes: Uint8Array) => mockDeserialize(bytes),
+    rpoFalconWithRNG: (seed: Uint8Array) => mockFalconWithRNG(seed)
   },
   Word: {
     fromHex: (hex: string) => mockWordFromHex(hex)
@@ -47,6 +49,28 @@ describe('secure-hot-key jsFallback', () => {
     } finally {
       randomSpy.mockRestore();
     }
+  });
+
+  it('generates a Falcon hot key for an explicit Falcon request', async () => {
+    const publicKey = {
+      serialize: jest.fn(() => new Uint8Array([2, ...new Array(897).fill(0xab)])),
+      toCommitment: jest.fn(() => ({ toHex: () => '0xfalcon-commitment' }))
+    };
+    mockFalconWithRNG.mockReturnValue({
+      serialize: jest.fn(() => new Uint8Array([2, ...new Array(1281).fill(0xcd)])),
+      publicKey: jest.fn(() => publicKey)
+    });
+    mockEcdsaWithRNG.mockReturnValue({
+      serialize: jest.fn(() => new Uint8Array([1, ...new Array(32).fill(0xef)])),
+      publicKey: jest.fn(() => publicKey)
+    });
+
+    const generated = await Reflect.apply(jsFallback.generateHotKey, undefined, ['falcon']);
+
+    expect(generated.ciphertext).toBe(`02${'cd'.repeat(1281)}`);
+    expect(generated.publicKeyHex).toBe('ab'.repeat(897));
+    expect(mockFalconWithRNG).toHaveBeenCalledTimes(1);
+    expect(mockEcdsaWithRNG).not.toHaveBeenCalled();
   });
 
   it('signs a word using a serialized AuthSecretKey ciphertext', async () => {
