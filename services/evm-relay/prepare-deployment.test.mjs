@@ -303,3 +303,18 @@ test('the pull-request workflow runs for every directory outside the service tha
   assert.ok(outside.size > 0);
   for (const target of outside) assert.ok(covered(`${target}/`), `no paths entry covers ${target}`);
 });
+
+test('the production relay deployment requires a main-branch preflight before entering its environment', () => {
+  const repo = join(SERVICE, '..', '..');
+  const workflow = readFileSync(join(repo, '.github', 'workflows', 'deploy-evm-relay.yml'), 'utf8');
+  const deploy = workflow.match(/^  deploy:\n((?:^ {4}[^\n]*\n|^\n)*)/m)?.[1] ?? '';
+  assert.ok(/^    needs: provenance$/m.test(deploy), 'deploy must depend on provenance');
+  const provenance = workflow.match(/^  provenance:\n((?:^ {4}[^\n]*\n|^\n)*)/m)?.[1] ?? '';
+  const trustedMain =
+    "    if: github.repository == '0xMiden/wallet' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.fork == false";
+  assert.ok(provenance.split('\n').includes(trustedMain), 'provenance must run only for upstream main dispatch');
+  assert.ok(deploy.split('\n').includes(trustedMain), 'deployment must run only for upstream main dispatch');
+  assert.ok(!/^    environment:/m.test(provenance), 'provenance must run outside the deployment environment');
+  assert.ok(!/\bsecrets\s*[.[]/.test(provenance), 'provenance must not read credentials');
+  assert.ok(/^    environment: evm-relay-production$/m.test(deploy), 'deployment must keep its environment');
+});
