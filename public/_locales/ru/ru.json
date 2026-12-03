@@ -1490,6 +1490,7 @@
   "copy": "Копировать",
   "crossChain": "Межсетевой",
   "evmWalletConnected": "Кошелек EVM подключен",
+  "evmChainAddInvalidParams": "Подключённый кошелёк не смог добавить сеть $network$, поскольку отклонил её параметры.",
   "evmChainNotApproved": "Подключенный кошелек не одобрил $network$. Подключите кошелек заново, чтобы одобрить его.",
   "evmWalletSmartTransactionsFailed": "Функция «Smart Transactions» в MetaMask не смогла отправить эту транзакцию. Отключите «Smart Transactions» в настройках MetaMask и попробуйте ещё раз.",
   "connectedWallet": "Подключенный кошелек",
