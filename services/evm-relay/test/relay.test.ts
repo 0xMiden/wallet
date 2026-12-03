@@ -139,7 +139,19 @@ async function signed(overrides: Partial<Draft> = {}): Promise<Signed> {
   };
 }
 
-async function quotedBody(harness: Harness, batch: Signed, batchNonce = batchNonceOf(7n)) {
+/** The terms that the Worker signs in a fee quote. */
+type SignedQuoteTerms = Parameters<typeof signFeeQuote>[1];
+
+/**
+ * The body with a Worker-signed quote of its fee call. `signedTerms` replaces terms of the signed message only, so the
+ * quote sent with the batch no longer matches what the Worker signed.
+ */
+async function quotedBody(
+  harness: Harness,
+  batch: Signed,
+  batchNonce = batchNonceOf(7n),
+  signedTerms: Partial<SignedQuoteTerms> = {}
+) {
   const lastCall = batch.calls.at(-1);
   const fee = lastCall === undefined ? null : readFeeCall(lastCall);
   if (fee === null) throw new Error('The batch needs a fee call');
@@ -151,7 +163,8 @@ async function quotedBody(harness: Harness, batch: Signed, batchNonce = batchNon
     batchNonce,
     ...fee,
     gas,
-    validUntil
+    validUntil,
+    ...signedTerms
   });
   return { ...batch.body, quote: { gas: gas.toString(), validUntil, signature } };
 }
@@ -563,6 +576,21 @@ describe('POST /v1/relay fee rule in deduct mode', () => {
     const { quote } = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }));
     const { body } = await signed({ calls: [APPROVE, BRIDGE_CALL, usdcFee(505_999n)] });
     await expectError(await post(harness, { ...body, quote }), 400, 'invalid_fee_quote');
+    expect(harness.reader.relayCalls).toHaveLength(0);
+  });
+
+  // Each term of the signed quote is bound: a quote signed with any one term changed is refused before the chain read.
+  it.each<[string, Partial<SignedQuoteTerms>]>([
+    ['another chain', { chainId: 84532 }],
+    ['another address', { evmAddress: STRANGER }],
+    ['another fee token', { token: OTHER_TOKEN }],
+    ['another fee recipient', { recipient: STRANGER }],
+    ['less gas than the quote sends', { gas: 199_999n }],
+    ['an earlier expiry than the quote sends', { validUntil: NOW_S + 60 }]
+  ])('rejects a quote signed for %s', async (_name, signedTerms) => {
+    const harness = harnessFor('deduct');
+    const body = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }), batchNonceOf(7n), signedTerms);
+    await expectError(await post(harness, body), 400, 'invalid_fee_quote');
     expect(harness.reader.relayCalls).toHaveLength(0);
   });
 
