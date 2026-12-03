@@ -79,8 +79,8 @@ class FakeNode {
   selfEstimateError: RpcError | null = null;
   /** The account whose self-call estimate answers `selfEstimateError`. */
   selfEstimateAccount: Hex = ADDRESS;
-  /** The `decimals()` answer of a token: a number, or an error. */
-  decimals: number | RpcError = 6;
+  /** The `decimals()` answer of a token: a number, an error, or null (a result that is not hex). */
+  decimals: number | RpcError | null = 6;
   /** The `eth_getTransactionReceipt` result of each hash. A missing hash answers null. */
   readonly receipts = new Map<string, unknown>();
 
@@ -117,6 +117,7 @@ class FakeNode {
       }
       case 'eth_call':
         if (isDecimalsCall(call)) {
+          if (this.decimals === null) return { jsonrpc: '2.0', id, result: null };
           return typeof this.decimals === 'number'
             ? {
                 jsonrpc: '2.0',
@@ -560,6 +561,14 @@ describe('createRpcReader quote read', () => {
       await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(ChainIntegrityError);
     }
   );
+
+  it('maps a decimals() result that is not hex to RpcUnavailableError without caching it', async () => {
+    const node = new FakeNode();
+    node.decimals = null;
+    const { reader, decimals } = setup(node);
+    await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    expect(decimals.size).toBe(0);
+  });
 
   it('maps a non-revert decimals() RPC error to RpcUnavailableError without caching it', async () => {
     const node = new FakeNode();

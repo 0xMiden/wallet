@@ -286,8 +286,8 @@ function decimalsCall(token: Hex): RpcCall {
 }
 
 /**
- * A revert of `decimals()`, or an answer that does not decode or exceeds MAX_TOKEN_DECIMALS, is a token config
- * error. Other RPC errors are unavailable.
+ * A revert of `decimals()`, or a hex answer that does not decode or exceeds MAX_TOKEN_DECIMALS, is a token config
+ * error. Any other RPC error, or a result that is not hex, is unavailable.
  */
 function decodeDecimals(outcome: RpcOutcome | undefined): number {
   if (outcome === undefined) throw unavailable();
@@ -295,9 +295,10 @@ function decodeDecimals(outcome: RpcOutcome | undefined): number {
     if (isRevert(outcome.error)) throw new ChainIntegrityError('A fee token does not answer decimals().');
     throw unavailable();
   }
+  const data = hexOf(outcome);
   let decimals: number;
   try {
-    decimals = decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data: hexOf(outcome) });
+    decimals = decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data });
   } catch {
     throw new ChainIntegrityError('A fee token does not answer decimals().');
   }
