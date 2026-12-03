@@ -64,19 +64,35 @@ function depositPage(options: { refundField?: boolean } = {}) {
 }
 
 describe('Deposit page open', () => {
-  it('opens the Deposit page on the side panel page, where it is not the Command bridge', async () => {
-    const visited: string[] = [];
+  it('opens the Deposit page on the side panel page, then NEAR Intents from the connect walkthrough', async () => {
+    const actions: string[] = [];
     const page = jest.createMockFromModule<Page>('@playwright/test');
     page.goto = async url => {
-      visited.push(url);
+      actions.push(url);
       return null;
+    };
+    page.locator = selector => {
+      if (selector !== '[data-page-layer="/bridge/deposit"]') throw new Error('Unexpected layer');
+      const layer = jest.createMockFromModule<Locator>('@playwright/test');
+      layer.getByTestId = id => {
+        if (typeof id !== 'string') throw new Error('Unexpected selector');
+        const control = jest.createMockFromModule<Locator>('@playwright/test');
+        control.click = async () => {
+          actions.push(`form:${id}`);
+        };
+        return control;
+      };
+      return layer;
     };
     const wallet = Object.assign(jest.createMockFromModule<GuardianAwareWalletPage>('@playwright/test'), {
       page,
       extensionId: 'extension-id'
     });
     await openMainnetNearIntentsDeposit(wallet);
-    expect(visited).toEqual(['chrome-extension://extension-id/sidepanel.html#/bridge/deposit']);
+    expect(actions).toEqual([
+      'chrome-extension://extension-id/sidepanel.html#/bridge/deposit',
+      'form:bridge-connect-other-chain'
+    ]);
   });
 });
 
