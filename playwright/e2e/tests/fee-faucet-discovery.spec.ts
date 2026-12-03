@@ -106,14 +106,15 @@ test('devnet discovers and values its USDCX fee asset without an override', asyn
   expect(typeof baseFee).toBe('number');
   expect(Number.isSafeInteger(baseFee) && baseFee >= 0).toBe(true);
   await expect.poll(() => walletDiscoveredBaseFee(walletA.page)).toBe(baseFee);
+  const feeCount = baseFee > 0 ? 1 : 0;
+  const feeAmount = fromBaseUnits(BigInt(baseFee) * 30n, 6);
   const feeLabel = walletA.page.getByText('Max network fee', { exact: true });
-  await expect(feeLabel).toHaveCount(baseFee > 0 ? 1 : 0);
-  if (baseFee > 0) {
-    const feeRow = feeLabel.locator('..');
-    const feeAmount = fromBaseUnits(BigInt(baseFee) * 30n, 6);
-    await expect(feeRow.getByText(`${feeAmount} USDCX`, { exact: true })).toBeVisible();
-    await expect(feeRow.getByText(`≈ ${formatUsdDisplay(feeAmount)} USD`, { exact: true })).toBeVisible();
-  }
+  const feeRow = feeLabel.locator('..');
+  await expect(feeLabel).toHaveCount(feeCount);
+  await expect(feeRow.getByText(`${feeAmount} USDCX`, { exact: true }).filter({ visible: true })).toHaveCount(feeCount);
+  await expect(
+    feeRow.getByText(`≈ ${formatUsdDisplay(feeAmount)} USD`, { exact: true }).filter({ visible: true })
+  ).toHaveCount(feeCount);
 
   const screenshotPath = info.outputPath('usdcx-send-review.png');
   const screenshot = await walletA.page.screenshot({ path: screenshotPath });
