@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { nodeAccount } from './node-account';
 import { dismissTelemetryConsent, type TelemetryConsentCdpDriver } from './telemetry-consent';
 import type { GuardianAuthInfo, SendTokensParams } from './wallet-page';
-import type { EnvironmentConfig } from '../config/environments';
+import type { EnvironmentConfig } from '../harness/types';
 import type { MidenCli } from './miden-cli';
 
 interface MobileFalconWallet extends TelemetryConsentCdpDriver {
