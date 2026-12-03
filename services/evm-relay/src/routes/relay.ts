@@ -13,7 +13,14 @@ import {
   type BatchCall,
   type BatchEnvelope
 } from '../../../../src/lib/evm-relay/batch';
-import { RpcUnavailableError, maxFeeOf, type RelayAuthorization, type RelayCall, type RelayState } from '../chain';
+import {
+  ChainIntegrityError,
+  RpcUnavailableError,
+  maxFeeOf,
+  type RelayAuthorization,
+  type RelayCall,
+  type RelayState
+} from '../chain';
 import { routeConfig, type ChainConfig, type GasMode } from '../config';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { json, readJson } from '../http';
@@ -191,6 +198,10 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Rela
   } catch (error) {
     if (error instanceof RpcUnavailableError) {
       throw new ApiError(502, 'rpc_unavailable', 'The chain RPC does not answer.');
+    }
+    if (error instanceof ChainIntegrityError) {
+      console.error(`evm-relay: ${error.message}`);
+      throw new ApiError(503, 'service_unavailable', 'The service is not available.');
     }
     throw error;
   }

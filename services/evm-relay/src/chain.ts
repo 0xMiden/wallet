@@ -322,8 +322,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     // `getSeq` sends a state override that puts the EIP-7702 delegation to the pinned Calibur on the address. The
     // storage of an earlier delegation stays, so an address that does not delegate now still gives its stored
     // sequence. For an address that delegates to the pinned Calibur, the override is its own code and changes nothing.
-    // The read cannot use the verified Calibur code of the account read, because that code is not in memory in every
-    // isolate, and the read has no second request to fetch it.
+    // Check the pin in this provider response, independently of the account-read cache.
     const delegation = { [evmAddress]: { code: caliburDelegationCode(chain.calibur) } };
     const outcomes = await sendBatch(
       fetcher,
@@ -336,10 +335,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         FEE_HISTORY,
         PRIORITY_FEE,
         { method: 'eth_estimateGas', params: [estimateOf(call)] },
-        getSeqCall(evmAddress, delegation)
+        getSeqCall(evmAddress, delegation),
+        getCode(chain.calibur.address)
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
+    verifiedImplementation(hexOf(outcomes[8]), chain);
     return {
       delegated: isCaliburDelegation(hexOf(outcomes[0]), chain.calibur),
       authorizationNonce: decodeNonce(hexOf(outcomes[1])),
