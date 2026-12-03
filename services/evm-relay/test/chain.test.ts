@@ -313,8 +313,8 @@ describe('readRelay', () => {
     ]
   };
 
-  it('reads the address, the relayer, the fees, the estimate and the sequence in one batch', async () => {
-    const { node, reader } = setup();
+  it('reads the relay state and the pinned Calibur runtime in one batch', async () => {
+    const { node, cache, reader } = setup();
     await expect(reader.readRelay(chainOf(), call)).resolves.toEqual({
       delegated: true,
       authorizationNonce: 5,
@@ -334,8 +334,23 @@ describe('readRelay', () => {
       { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
       { method: 'eth_maxPriorityFeePerGas', params: [] },
       { method: 'eth_estimateGas', params: [{ from: RELAYER, to: ADDRESS, data: '0xabcd', value: '0x0' }] },
-      getSeq
+      getSeq,
+      { method: 'eth_getCode', params: [CALIBUR_ADDRESS, 'latest'] }
     ]);
+    expect(cache.size).toBe(0);
+  });
+
+  it('refuses a Calibur runtime hash mismatch in one batch even with a warm account cache', async () => {
+    const chain = chainOf();
+    const { cache, reader } = setup();
+    await reader.readAccount(chain, ADDRESS, []);
+    expect(cache.size).toBe(1);
+
+    const node = new FakeNode();
+    node.implementationCode = '0x6000';
+    await expect(setup(node, cache).reader.readRelay(chain, call)).rejects.toBeInstanceOf(ChainIntegrityError);
+    expect(node.batches).toHaveLength(1);
+    expect([...cache.values()].map(entry => entry.code)).toEqual([IMPLEMENTATION_CODE]);
   });
 
   it.each<[string, Hex]>([

@@ -34,7 +34,7 @@ import {
   type BatchEnvelope,
   type RelayFee
 } from '../../../src/lib/evm-relay/batch';
-import { RpcUnavailableError, type RelayAuthorization } from '../src/chain';
+import { ChainIntegrityError, RpcUnavailableError, type RelayAuthorization } from '../src/chain';
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_S = NOW_MS / 1000;
@@ -430,11 +430,31 @@ describe('POST /v1/relay', () => {
     expect(harness.senders.rows(8453)).toEqual([]);
   });
 
+  it('answers 503 and leaves no job when the Calibur runtime hash does not match the pin', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const harness = harnessFor();
+    harness.reader.error = new ChainIntegrityError('The Calibur runtime hash does not match the pin.');
+
+    const response = await post(harness, (await signed()).body);
+    expect(response.status).toBe(503);
+    await expect(bodyOf(response)).resolves.toEqual({
+      error: 'service_unavailable',
+      message: 'The service is not available.'
+    });
+    expect(log.mock.calls).toEqual([['evm-relay: The Calibur runtime hash does not match the pin.']]);
+    expect(harness.senders.rows(8453)).toEqual([]);
+    expect(harness.senders.broadcasts).toEqual([]);
+  });
+
   it('answers 500 for an unexpected chain read failure', async () => {
     const harness = harnessFor();
     harness.reader.error = new Error('unexpected');
     const response = await post(harness, (await signed()).body);
     expect(response.status).toBe(500);
+    await expect(bodyOf(response)).resolves.toEqual({
+      error: 'internal_error',
+      message: 'The request failed.'
+    });
     expect(harness.senders.rows(8453)).toEqual([]);
   });
 
