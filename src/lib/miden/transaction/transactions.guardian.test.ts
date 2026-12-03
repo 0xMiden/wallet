@@ -122,6 +122,7 @@ import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from './note-de
 import type { NodeReads } from './reconcile-reads';
 import { judgeAndWrite } from './reconcile-unconfirmed';
 import { isRequeueableTransaction } from './retry';
+import { completeSignatureSwitch } from './signature-switch';
 import { keptCandidateHoldUntil } from './verdict-rules';
 import { getConnectivityState, resetConnectivityState } from '../activity/connectivity-state';
 import { TX_FEE_NOTE_TAG } from '../activity/fee-notes';
@@ -136,6 +137,7 @@ import {
   ITransactionStatus,
   ReplaceHotKeyTransaction,
   SwitchGuardianTransaction,
+  SwitchSignatureSchemeTransaction,
   Transaction,
   UpdateProcedureThresholdTransaction
 } from '../db/types';
@@ -192,6 +194,7 @@ jest.mock('lib/miden/repo', () => ({
     add: jest.fn(async (tx: Record<string, unknown>) => {
       txStore.push({ ...tx });
     }),
+    get: jest.fn(async (id: string) => txStore.find(row => row.id === id)),
     where: jest.fn((query: { id: string }) => ({
       modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
         const row = txStore.find(r => r.id === query.id);
@@ -578,6 +581,11 @@ jest.mock('./proposal-effect-guard', () => ({
   assertProposalEffectApproved: (...a: Parameters<typeof mockAssertProposalEffect>) => mockAssertProposalEffect(...a),
   isEffectChecked: () => false
 }));
+
+jest.mock('./signature-switch', () => {
+  const actual = jest.requireActual<typeof import('./signature-switch')>('./signature-switch');
+  return { ...actual, completeSignatureSwitch: jest.fn(actual.completeSignatureSwitch) };
+});
 
 jest.mock('../sdk/native-prover-mobile', () => ({
   buildNativeProverCallback: jest.fn(() => async () => new Uint8Array())
@@ -2242,6 +2250,64 @@ describe('generateTransaction - Guardian routing', () => {
   };
   const proposalFor = () =>
     jest.fn(async (_account: unknown, _newHotCommitmentHex: string) => ({ id: 'prop-replace', nonce: 7 }));
+
+  it('Guardian signature switch: parks a confirmed submission when custody finalization fails', async () => {
+    const waitForTransactionCommit = jest.fn(async () => {});
+    const createProposal = proposalFor();
+    const {
+      tx: rotation,
+      row,
+      coldService,
+      client,
+      provider: rotationProvider
+    } = arrangeRotation(createProposal, waitForTransactionCommit);
+    const transaction = new SwitchSignatureSchemeTransaction(rotation.accountId, {
+      guardianEndpoint: coldService.guardianEndpoint,
+      initialCommitment: '11'.repeat(32),
+      guardianCommitment: '22'.repeat(32),
+      oldSignerCommitments: ['33'.repeat(32), '44'.repeat(32)],
+      newHotCommitment: '55'.repeat(32),
+      newColdCommitment: '66'.repeat(32),
+      maxFee: '1',
+      newHotPublicKey: 'a1'.repeat(897),
+      newColdPublicKey: 'b2'.repeat(897)
+    });
+    transaction.id = rotation.id;
+    Object.assign(row()!, transaction);
+    const finalizeSignatureSwitch = jest.fn(async () => {});
+    const provider: GuardianAccountProvider = {
+      ...rotationProvider,
+      prepareRecoveryTransaction: async () => ({ ready: true }),
+      finalizeSignatureSwitch
+    };
+    const complete = jest.mocked(completeSignatureSwitch);
+    const originalCompletion = complete.getMockImplementation()!;
+    complete.mockRejectedValue(new Error('Temporary custody write failure'));
+    const sign = jest.fn(async () => new Uint8Array([1]));
+    try {
+      await generateTransactionsLoop(sign, false, provider);
+      expect(waitForTransactionCommit).toHaveBeenCalledWith('exec-tx-hash');
+      expect(complete).toHaveBeenCalledWith(
+        expect.objectContaining({ id: transaction.id }),
+        expect.objectContaining({ finalizeSignatureSwitch }),
+        'exec-tx-hash'
+      );
+      expect(waitForTransactionCommit.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+
+      await generateTransactionsLoop(sign, false, provider);
+      expect(createProposal).toHaveBeenCalledTimes(1);
+      expect(client.transactions.submitProven).toHaveBeenCalledTimes(1);
+      expect(coldService.abandonCandidate).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({
+        status: ITransactionStatus.Unconfirmed,
+        stage: 'confirming',
+        transactionId: 'exec-tx-hash'
+      });
+    } finally {
+      complete.mockImplementation(originalCompletion);
+    }
+  });
+
   const PENDING_DELTA_409 = { status: 409, code: 'conflict_pending_delta' };
   // What a Guardian-backpressure requeue leaves on the row (#312): back in the queue at the proposal stage, marked busy
   // for the transaction screen, and backed off by the cooldown its pending-conflict streak earns.
