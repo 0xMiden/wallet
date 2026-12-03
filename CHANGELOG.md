@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
 - [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
 - [FIX][all] An unpaid NEAR Intents deposit reads Waiting for deposit in Activity, reads Expired at its deadline as on the deposit page, and once expired shows no amount, no deposit address and no memo; an incomplete deposit shows the deposited part as a progress bar in its details (#2514).
