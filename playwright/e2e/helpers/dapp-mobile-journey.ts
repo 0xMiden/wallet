@@ -37,6 +37,7 @@ import { answerSheet, denyOpenSheet, type SeenSheet, type SheetHost } from './da
 import {
   accountRows,
   createAccount,
+  evalOf,
   foregroundOrigin,
   nativeAsset,
   openDappUrl,
@@ -58,8 +59,8 @@ import {
 } from './dapp-node-calls';
 import pinned from './dapp-pinned.json';
 import type { MidenCli } from './miden-cli';
-import { beforeMobileDeadline, type MobileNativeAsset } from './mobile-store-reads';
-import { TOKEN } from './money-path';
+import { beforeMobileDeadline, stashAndPoll, type MobileNativeAsset } from './mobile-store-reads';
+import { TOKEN, TOKEN_DECIMALS } from './money-path';
 import { publicFaucetAccountId, publicFaucetApiUrl } from './public-faucet';
 import { unwrap, type DappInit } from './test-dapp';
 import { DAPP_PORT, type DappLabel } from './test-dapp-server';
@@ -524,6 +525,21 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       tokenFaucetId = await fundOne(midenCli, walletA, primary, cliFaucetId, FUND_A);
       await fundOne(midenCli, walletB, addressB, cliFaucetId, FUND_B, tokenFaucetId);
     });
+    if (surface === 'android' && axis.label === 'guardian') {
+      await steps.step('load_faucet_metadata', async () => {
+        // The claim helper seeds in-memory metadata. X1 reads the wallet's persisted faucet metadata.
+        const deadline = deadlineIn(25_000, 'faucet metadata');
+        const matchesFixture = await stashAndPoll<boolean>(
+          evalOf(walletA, deadline),
+          '__dapp_faucet_metadata',
+          `window.__TEST_STORE__.getState().fetchAssetMetadata(${JSON.stringify(tokenFaucetId)})` +
+            `.then(function (m) { return Boolean(m && m.symbol === ${JSON.stringify(TOKEN)} && ` +
+            `m.decimals === ${TOKEN_DECIMALS} && m.scaleIsUnknown !== true); })`,
+          deadline.remainingMs()
+        );
+        if (!matchesFixture) throw new InfrastructureFault('the faucet did not return the expected TST metadata');
+      });
+    }
     const held = { w4: { noteId: '', amount: HELD_W4 }, r7: { noteId: '', amount: HELD_R7 } };
     await steps.step('mint_held_notes', async () => {
       // Mobile auto-consume takes only the native asset, so these TST notes stay A's until a cell consumes one.
