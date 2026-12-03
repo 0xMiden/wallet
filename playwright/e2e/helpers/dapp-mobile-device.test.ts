@@ -405,6 +405,22 @@ describe('iOS native typing', () => {
     });
   });
 
+  it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
+    const calls: string[][] = [];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (calls.length === 1) {
+        throw new Error("The simulator's accessibility service did not answer within the query's 10.0s timeout, 10.0s into the read; retry the read.");
+      }
+      return iosTypingTree('upper');
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'N')).resolves.toBeUndefined();
+
+    expect(calls).toEqual([describe_, describe_, ['sim-a', 'ui', 'tap', '--udid', 'sim-a', '281', '725']]);
+  });
+
   it('re-reads a keyboard that is still switching to lowercase before it gives up on a key', async () => {
     const calls: string[][] = [];
     let reads = 0;
