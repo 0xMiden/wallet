@@ -28,6 +28,7 @@ export const StorageMode = { Private: 'private' };
 export const MidenClient = {
   async create({ storeName }) {
     trace('MidenClient.create');
+    trace(`store:${storeName}`);
     mkdirSync(join(homedir(), '.miden', 'stores', storeName), { recursive: true });
     let executions = 0;
     return {

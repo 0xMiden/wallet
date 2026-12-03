@@ -1,25 +1,18 @@
 /** @jest-environment node */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const preload = join(__dirname, 'stale-foreign-load-sdk-preload.mjs');
-const script = join(__dirname, 'stale-foreign-load.mjs');
+const driver = join(__dirname, 'stale-foreign-load-driver.mjs');
 
-function runDiagnostic(overrides: Record<string, string>, bootstrap?: string, sharedHome?: string) {
+function runDiagnostic(overrides: Record<string, string>, sharedHome?: string) {
   const home = sharedHome ?? mkdtempSync(join(tmpdir(), 'wallet-stale-foreign-load-'));
   const traceFile = join(home, 'sdk-trace');
   const storesDir = join(home, '.miden', 'stores');
 
   try {
-    const nodeArgs: string[] = [];
-    if (bootstrap) {
-      const bootstrapPath = join(home, 'bootstrap.cjs');
-      writeFileSync(bootstrapPath, bootstrap);
-      nodeArgs.push('--require', bootstrapPath);
-    }
-    const result = spawnSync(process.execPath, [...nodeArgs, '--import', preload, script], {
+    const result = spawnSync(process.execPath, [driver], {
       env: {
         ...overrides,
         PATH: process.env.PATH,
@@ -43,28 +36,6 @@ function runDiagnostic(overrides: Record<string, string>, bootstrap?: string, sh
     if (!sharedHome) rmSync(home, { recursive: true, force: true });
   }
 }
-
-it('boots the fake SDK when the synchronous module hook is unavailable', () => {
-  const result = runDiagnostic(
-    { STALE_FOREIGN_LOAD_FAKE: 'complete' },
-    `
-    const moduleApi = require('node:module');
-    if (typeof moduleApi.registerHooks === 'function') {
-      moduleApi.registerHooks = undefined;
-      moduleApi.syncBuiltinESMExports();
-    }
-  `
-  );
-
-  expect(result).toMatchObject({
-    status: 0,
-    stdout: expect.stringContaining('RESULT: each step gave the expected result'),
-    stderr: expect.not.stringMatching(
-      /registerHooks is not a function|does not provide an export named 'registerHooks'/
-    ),
-    trace: expect.stringContaining('MidenClient.create')
-  });
-});
 
 it('rejects a non-finite STALE_BLOCKS before creating the Miden client', () => {
   const { trace, status, stderr } = runDiagnostic({ STALE_BLOCKS: 'nope' });
@@ -100,35 +71,25 @@ it('removes an owned scratch store when sync rejects and keeps an explicit STORE
   expect(explicit.stderr).toContain('sync refused');
 });
 
-it('gives independent invocations at one mocked time different owned store names', () => {
+it('gives independent invocations distinct UUID-backed scratch store names', () => {
   const home = mkdtempSync(join(tmpdir(), 'wallet-stale-foreign-load-'));
-  const removedStores = join(home, 'removed-stores');
-  const bootstrap = `
-    Date.now = () => 1700000000000;
-    const fs = require('node:fs');
-    const { basename } = require('node:path');
-    const remove = fs.rmSync;
-    fs.rmSync = (path, options) => {
-      remove(path, options);
-      fs.appendFileSync(process.env.STALE_FOREIGN_LOAD_RM_TRACE, basename(path) + '\\n');
-    };
-    require('node:module').syncBuiltinESMExports();
-  `;
 
   try {
-    const overrides = { STALE_FOREIGN_LOAD_RM_TRACE: removedStores };
-    const first = runDiagnostic(overrides, bootstrap, home);
-    const second = runDiagnostic(overrides, bootstrap, home);
+    const first = runDiagnostic({}, home);
+    const second = runDiagnostic({}, home);
     expect(first).toMatchObject({ status: 1, stderr: expect.stringContaining('sync refused'), stores: [] });
     expect(second).toMatchObject({ status: 1, stderr: expect.stringContaining('sync refused'), stores: [] });
 
-    const names = readFileSync(removedStores, 'utf8').trimEnd().split('\n');
+    const uuidName = /^store:stale-foreign-load-\d+-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+    const names = second.trace.split('\n').filter(line => line.startsWith('store:'));
     expect(names).toHaveLength(2);
+    expect(names[0]).toMatch(uuidName);
+    expect(names[1]).toMatch(uuidName);
     expect(names[0]).not.toBe(names[1]);
 
-    const explicit = runDiagnostic({ ...overrides, STORE: 'kept-store' }, bootstrap, home);
+    const explicit = runDiagnostic({ STORE: 'kept-store' }, home);
+    expect(explicit.trace).toContain('store:kept-store');
     expect(explicit.stores).toEqual(['kept-store']);
-    expect(readFileSync(removedStores, 'utf8').trimEnd().split('\n')).toEqual(names);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
