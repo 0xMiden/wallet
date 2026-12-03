@@ -1,6 +1,6 @@
 import React, { FC, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'framer-motion';
 
 import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
 import { UnreadDot } from 'components/ui/UnreadDot';
@@ -10,8 +10,7 @@ import {
   playSpring,
   tabBarMotion,
   useCompositorPress,
-  useCompositorTabIconPop,
-  usePreset
+  useCompositorTabIconPop
 } from 'lib/animation';
 import { cn } from 'lib/ui/util';
 
@@ -21,9 +20,8 @@ export interface BottomNavItem {
   icon: ReactNode;
   iconActive?: ReactNode;
   /**
-   * Marks the tab unread: the design system's `UnreadDot` on the icon's corner, and the icon
-   * breathing under it. `label` is what assistive tech hears after the tab's own name, so the tab
-   * is announced as unread rather than looking identical to a read one.
+   * Shows the design system's `UnreadDot` on the icon's corner. `label` is announced after
+   * the tab's own name.
    */
   unread?: { label: string };
 }
@@ -104,7 +102,6 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, r
     enabled: !reduceMotion
   });
   useCompositorTabIconPop(iconRef, active);
-  const pulse = usePreset('pulse');
   const icon = active && item.iconActive ? item.iconActive : item.icon;
   // The button's own `aria-label` wins over anything inside it, so the dot's text has to be
   // composed in here rather than left to sit in the content.
@@ -169,17 +166,7 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, r
           presentation === 'expanded' && '-translate-y-1.5'
         )}
       >
-        {/* The icon itself breathes while the tab is unread, the pulse Brian asked for, at a
-            third of a pixel, and gone entirely under reduced motion (`presets.pulse`). It
-            stops because the element stops being rendered with `unread`, not because a flag
-            was flipped: nothing is left looping behind a hidden badge. */}
-        <motion.span
-          className="flex size-6 items-center justify-center [&>svg]:size-6"
-          animate={item.unread ? pulse.animate : undefined}
-          transition={item.unread ? pulse.transition : undefined}
-        >
-          {icon}
-        </motion.span>
+        <span className="flex size-6 items-center justify-center [&>svg]:size-6">{icon}</span>
         <UnreadDot
           unread={Boolean(item.unread)}
           placement="badge"
