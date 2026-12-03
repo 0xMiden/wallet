@@ -1444,10 +1444,9 @@ const recordLandedFacts = async (txId: string, error: unknown, attemptId: string
 /**
  * Run a landed row's post-submit tail under `retiringLandedTraps`, and reject with `LandedTailError` for whatever leaves
  * it: the leaf resolved, so the catches record the row as landed instead of failing it, and Retry cannot submit it again
- * (PR #2183). A structural row's tail is left as it is once it holds its id. It settles on the node's verdict itself (a
- * discard fails it, a rotation with no verdict never completes, nothing finalizes after an eviction), and its row offers
- * no Retry. Its id read comes before any verdict, so that read's failure leaves the tail as `LandedTailError`
- * (`readTailTransactionId`).
+ * (PR #2183). Signature switches also use this classification so their finalization can resume on the existing row.
+ * Other structural rows settle on the node's verdict themselves once they hold their id. An id read failure leaves
+ * those tails as `LandedTailError` (`readTailTransactionId`).
  *
  * Each tail first reads, under the generation the wrapper recorded, what its completion reads off the result: the
  * outgoing guardian's delta push, the commit wait and a Guardian row's sync can replace the client, and the completion
@@ -1462,20 +1461,16 @@ const runLandedTail = async (
   result: TransactionResult,
   run: () => Promise<void>
 ): Promise<void> => {
-  if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
-    await retiringLandedTraps(transaction.id, result, () => {
-      readLandedResultFields(result, transaction.id);
-      return run();
-    });
-    return;
-  }
+  const structural = STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type);
   let read: LandedCompletion | undefined;
   try {
     await retiringLandedTraps(transaction.id, result, () => {
-      read = readLandedCompletion(transaction, result);
+      if (structural) readLandedResultFields(result, transaction.id);
+      else read = readLandedCompletion(transaction, result);
       return run();
     });
   } catch (error) {
+    if (structural && transaction.type !== 'switch-signature-scheme') throw error;
     const kept = keptLandingFacts(read);
     throw new LandedTailError(error, {
       transactionId:
@@ -1483,7 +1478,7 @@ const runLandedTail = async (
       ...(transaction.type === 'swap' ? (kept.order ?? landedSwapOrder(transaction.id, result)) : {})
     });
   } finally {
-    forgetLandedCompletion(result);
+    if (!structural) forgetLandedCompletion(result);
   }
 };
 
