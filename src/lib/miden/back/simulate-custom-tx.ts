@@ -290,7 +290,7 @@ export async function simulateCustomTransaction(input: SimulateCustomTxInput): P
           assertWasmHoldCurrent(hold, 'before the note import');
           const [id] = importedNoteIds([noteB64], IN_HOLD);
           if (id !== undefined && !introduced.has(id)) continue;
-          await client.importNoteBytes(b64ToU8(noteB64), hold);
+          await client.importNoteBytes(b64ToU8(noteB64), hold, { quarantinedSimulation: true });
           imported = true;
         }
         assertWasmHoldCurrent(hold, 'after the note imports');

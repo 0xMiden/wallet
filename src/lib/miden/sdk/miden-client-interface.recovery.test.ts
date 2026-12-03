@@ -143,7 +143,7 @@ async function loadClient(): Promise<RecoveryClientInterface> {
     },
     NoteFile: {
       fromInputNote: jest.fn(inputNote => ({ file: inputNote })),
-      deserialize: jest.fn(() => ({ kind: 'notefile' })),
+      deserialize: jest.fn(() => ({ kind: 'notefile', noteType: () => 'NoteId' })),
       fromExpectedNote: jest.fn()
     },
     NoteDetails: jest.fn()

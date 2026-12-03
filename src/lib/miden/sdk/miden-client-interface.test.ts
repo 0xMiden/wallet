@@ -3,16 +3,12 @@ import { installHiddenDocument, type HiddenDocument } from 'lib/mobile/testing/h
 
 import { APPLY_RETRY_DELAYS_MS } from './apply-after-submit';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
-import type { WasmLockHold } from './miden-client';
 import type { AccountChainState } from '../guardian/recovery-verification';
 
 type MidenClientInterfaceType = import('./miden-client-interface').MidenClientInterface;
 // The shared native-HTTP recorder (guardian/__mocks__/native-http), the instance the code under test imported.
 const requireProbes = () =>
   jest.requireMock<typeof import('../guardian/__mocks__/native-http')>('../guardian/native-http');
-
-/** Never the mutex owner, so a catch handed it can never retire anything. */
-const NO_HOLD = {} as unknown as WasmLockHold;
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual('lib/miden-chain/native-asset'),
@@ -244,7 +240,7 @@ describe('MidenClientInterface', () => {
 
     jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
       MidenClient: { create: createMock, createMock: jest.fn() },
-      NoteFile: { deserialize: jest.fn(() => ({})) },
+      NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId' })) },
       AccountFile: { deserialize: jest.fn(() => ({})) },
       NoteExportFormat: { Id: 'Id', Full: 'Full', Details: 'Details' },
       NoteType: { Private: 'Private', Public: 'Public' },
@@ -305,6 +301,7 @@ describe('MidenClientInterface', () => {
     }));
 
     const { MidenClientInterface } = await import('./miden-client-interface');
+    const { withWasmClientLock } = await import('./miden-client');
     const { snapshotCrashDiagnostics } = await import('lib/telemetry/crash-diagnostics');
     const initializationFailure = new Error('SDK startup failed');
     for (const useWorker of [true, false]) {
@@ -351,7 +348,7 @@ describe('MidenClientInterface', () => {
     // smoke a few methods
     await client.createMidenWallet('on-chain' as any, new Uint8Array([4]));
     await client.importPublicMidenWalletFromSeed(new Uint8Array([5]));
-    await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+    await withWasmClientLock(hold => client.importNoteBytes(new Uint8Array([1, 2]), hold));
     await client.getInputNoteDetails();
     await client.getConsumableNotes('id');
     await client.exportNote('note', {} as any);
@@ -4272,6 +4269,29 @@ describe('MidenClientInterface', () => {
   });
 
   describe('importNoteBytes', () => {
+    const retainIncomingNotes = jest.fn<Promise<void>, [{ notes: Uint8Array[] }, string]>();
+    const getEffectiveRpcUrl = jest.fn(() => 'rpc-local');
+    const detailsFile = () => ({
+      noteType: () => 'NoteDetails',
+      noteId: () => undefined,
+      serialize: jest.fn(() => Uint8Array.of(3, 4)),
+      free: jest.fn()
+    });
+
+    beforeEach(() => {
+      retainIncomingNotes.mockReset().mockResolvedValue(undefined);
+      getEffectiveRpcUrl.mockReturnValue('rpc-local');
+      jest.dontMock('./miden-client');
+      jest.doMock('./storage-recovery-bridge', () => ({
+        ...jest.requireActual('./storage-recovery-bridge'),
+        retainIncomingNotes
+      }));
+    });
+
+    afterEach(() => {
+      jest.dontMock('./storage-recovery-bridge');
+    });
+
     // Builds a MidenClientInterface with the SDK's note (de)serialization mocked,
     // so we can drive importNoteBytes down each branch. Mirrors the doMock scaffold
     // used by the smoke test above.
@@ -4289,6 +4309,7 @@ describe('MidenClientInterface', () => {
       const fromExpectedNote =
         sdk.fromExpectedNote ??
         jest.fn((details: any, tag: any, afterBlockNum: number) => ({
+          ...detailsFile(),
           kind: 'from-details',
           details,
           tag,
@@ -4314,7 +4335,7 @@ describe('MidenClientInterface', () => {
       }));
       jest.doMock('lib/miden-chain/effective-endpoints', () => ({
         getEffectiveNetworkName: () => 'localnet',
-        getEffectiveRpcUrl: () => 'rpc-local',
+        getEffectiveRpcUrl,
         getEffectiveProverUrl: () => undefined,
         getEffectiveNoteTransportUrl: () => undefined,
         getEffectiveFeeFaucetId: () => '0xfee'
@@ -4340,47 +4361,130 @@ describe('MidenClientInterface', () => {
       }));
 
       const { MidenClientInterface } = await import('./miden-client-interface');
+      const { withWasmClientLock } = await import('./miden-client');
       const client = await MidenClientInterface.create({
         seed: new Uint8Array([1, 2, 3]),
         insertKeyCallback: jest.fn()
       });
-      return { client, importMock, fromExpectedNote, NoteDetailsCtor };
+      const importBytes = (bytes: Uint8Array) => withWasmClientLock(hold => client.importNoteBytes(bytes, hold));
+      return { client, importBytes, importMock, fromExpectedNote, NoteDetailsCtor, withWasmClientLock };
     }
 
     it('imports serialized NoteFile bytes directly without touching the Note fallback', async () => {
-      const noteFileDeserialize = jest.fn(() => ({ kind: 'notefile' }));
+      const noteFile = detailsFile();
+      const noteFileDeserialize = jest.fn(() => noteFile);
       const noteDeserialize = jest.fn();
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+      await expect(importBytes(Uint8Array.of(1, 2))).resolves.toBe('note');
 
       expect(noteFileDeserialize).toHaveBeenCalled();
       expect(noteDeserialize).not.toHaveBeenCalled();
-      expect(importMock).toHaveBeenCalledWith({ kind: 'notefile' });
+      expect(importMock).toHaveBeenCalledWith(noteFile);
     });
 
     it('rejects explicit note import when recovery journaling fails', async () => {
       const { WalletStorageUnavailableError } = await import('../storage-health');
       const journalError = new WalletStorageUnavailableError();
-      const noteFileDeserialize = jest.fn(() => ({
-        noteType: () => 'NoteDetails',
-        noteId: () => undefined,
-        serialize: () => Uint8Array.of(3, 4),
-        free: jest.fn()
-      }));
-      jest.doMock('./storage-recovery-bridge', () => ({
-        ...jest.requireActual('./storage-recovery-bridge'),
-        retainIncomingNotes: jest.fn().mockRejectedValue(journalError)
-      }));
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
 
-      try {
-        const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize: jest.fn() });
+      await expect(importBytes(Uint8Array.of(1, 2))).rejects.toBe(journalError);
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
 
-        await expect(client.importNoteBytes(Uint8Array.of(1, 2), NO_HOLD)).rejects.toBe(journalError);
-        expect(importMock).not.toHaveBeenCalled();
-      } finally {
-        jest.dontMock('./storage-recovery-bridge');
-      }
+    it('retains canonical NoteFile bytes before handing the file to the SDK', async () => {
+      const noteFile = detailsFile();
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+      let journalFinished = false;
+      retainIncomingNotes.mockImplementationOnce(async () => {
+        await Promise.resolve();
+        journalFinished = true;
+      });
+      importMock.mockImplementationOnce(async () => {
+        expect(journalFinished).toBe(true);
+        return 'note';
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2))).resolves.toBe('note');
+      expect(retainIncomingNotes).toHaveBeenCalledWith({ notes: [Uint8Array.of(3, 4)] }, 'rpc-local');
+      expect(importMock).toHaveBeenCalledWith(noteFile);
+      expect(noteFile.free).not.toHaveBeenCalled();
+    });
+
+    it('imports an ID-only file without retaining it', async () => {
+      const noteFile = { ...detailsFile(), noteType: () => 'NoteId' };
+      const { importBytes } = await setup({ noteFileDeserialize: jest.fn(() => noteFile), noteDeserialize: jest.fn() });
+
+      await expect(importBytes(Uint8Array.of(1, 2))).resolves.toBe('note');
+      expect(noteFile.serialize).not.toHaveBeenCalled();
+      expect(retainIncomingNotes).not.toHaveBeenCalled();
+    });
+
+    it('imports a quarantined simulation note without retaining it', async () => {
+      const noteFile = detailsFile();
+      const { client, withWasmClientLock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      await expect(
+        withWasmClientLock(hold => client.importNoteBytes(Uint8Array.of(1, 2), hold, { quarantinedSimulation: true }))
+      ).resolves.toBe('note');
+      expect(noteFile.serialize).not.toHaveBeenCalled();
+      expect(retainIncomingNotes).not.toHaveBeenCalled();
+    });
+
+    it('stops when the RPC changes while retaining the file', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const noteFile = detailsFile();
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+      retainIncomingNotes.mockImplementationOnce(async () => {
+        getEffectiveRpcUrl.mockReturnValue('rpc-other');
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2))).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops when the WASM hold expires while retaining the file', async () => {
+      const noteFile = detailsFile();
+      const { client, importMock, withWasmClientLock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+      const { WasmClientPoisonedError } = await import('./wasm-client-poison');
+      let finishRetaining = () => {};
+      const startedRetaining = new Promise<void>(started => {
+        retainIncomingNotes.mockImplementationOnce(() => {
+          return new Promise<void>(finish => {
+            finishRetaining = finish;
+            started();
+          });
+        });
+      });
+      const { importResult } = await withWasmClientLock(async hold => {
+        const importResult = client.importNoteBytes(Uint8Array.of(1, 2), hold);
+        await Promise.race([startedRetaining, importResult]);
+        return { importResult };
+      });
+
+      finishRetaining();
+      await expect(importResult).rejects.toBeInstanceOf(WasmClientPoisonedError);
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
     });
 
     it('wraps a serialized Note (e.g. note.serialize()) into a NoteFile and imports it', async () => {
@@ -4393,19 +4497,20 @@ describe('MidenClientInterface', () => {
         metadata: jest.fn(() => ({ tag: () => 'note-tag-1241513984' }))
       };
       const noteDeserialize = jest.fn(() => fakeNote);
-      const fromExpectedNote = jest.fn((details: any, tag: any) => ({ kind: 'wrapped', details, tag }));
-      const { client, importMock, NoteDetailsCtor } = await setup({
+      const fromExpectedNote = jest.fn((details: any, tag: any) => ({ ...detailsFile(), kind: 'wrapped', details, tag }));
+      const { importBytes, importMock, NoteDetailsCtor } = await setup({
         noteFileDeserialize,
         noteDeserialize,
         fromExpectedNote
       });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(Uint8Array.of(9, 9, 9));
 
       expect(noteDeserialize).toHaveBeenCalled();
       // NoteDetails built from the note's assets + recipient, then wrapped.
       expect(NoteDetailsCtor).toHaveBeenCalledWith('note-assets', 'note-recipient');
       expect(fromExpectedNote).toHaveBeenCalled();
+      expect(retainIncomingNotes).toHaveBeenCalledWith({ notes: [Uint8Array.of(3, 4)] }, 'rpc-local');
       expect(importMock).toHaveBeenCalledWith(expect.objectContaining({ kind: 'wrapped' }));
     });
 
@@ -4429,9 +4534,9 @@ describe('MidenClientInterface', () => {
         recipient: jest.fn(() => 'note-recipient'),
         metadata
       }));
-      const { client, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(Uint8Array.of(9, 9, 9));
 
       expect(metadata).toHaveBeenCalled();
       const [, tagArg, afterBlockArg] = fromExpectedNote.mock.calls[0]!;
@@ -4448,11 +4553,10 @@ describe('MidenClientInterface', () => {
       const noteDeserialize = jest.fn(() => {
         throw new Error('note deserialization failed');
       });
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
-        /neither a serialized NoteFile nor a serialized Note/
-      );
+      await expect(importBytes(Uint8Array.of(0))).rejects.toThrow(/neither a serialized NoteFile nor a serialized Note/);
+      expect(retainIncomingNotes).not.toHaveBeenCalled();
       expect(importMock).not.toHaveBeenCalled();
     });
 
@@ -4466,9 +4570,9 @@ describe('MidenClientInterface', () => {
       };
       const noteFileDeserialize = jest.fn(() => reject('raw-notefile-failure'));
       const noteDeserialize = jest.fn(() => reject('raw-note-failure'));
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
+      await expect(importBytes(Uint8Array.of(0))).rejects.toThrow(
         /NoteFile parse error: raw-notefile-failure; Note parse error: raw-note-failure/
       );
       expect(importMock).not.toHaveBeenCalled();

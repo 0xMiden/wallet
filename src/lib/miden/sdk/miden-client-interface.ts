@@ -152,6 +152,7 @@ import {
   noteConsumeRestriction,
   reclaimDisabledP2ideTarget
 } from '../helpers';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 export interface GuardianAccountCreationResult {
   accountId: string;
@@ -671,7 +672,7 @@ export class MidenClientInterface {
     client: MidenClient,
     network: string,
     liveness: ClientLiveness = { disposed: false },
-    scope = cacheScope()
+    private readonly scope = cacheScope()
   ) {
     this.client = client;
     this.network = network;
@@ -1230,17 +1231,46 @@ export class MidenClientInterface {
    * details commitment, not a note ID. A dApp's `requestConsume` accepts it
    * once a sync has committed the note ({@link getDetailsCommitmentMatches}, #1389).
    */
-  async importNoteBytes(noteBytes: Uint8Array, hold: WasmLockHold): Promise<string> {
+  async importNoteBytes(
+    noteBytes: Uint8Array,
+    hold: WasmLockHold,
+    { quarantinedSimulation = false }: { quarantinedSimulation?: boolean } = {}
+  ): Promise<string> {
+    const assertCurrent = () => {
+      assertWasmHoldCurrent(hold, 'during explicit note import');
+      if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('note import client was replaced'));
+      if (cacheScope() !== this.scope) throw new WalletStorageUnavailableError();
+    };
+    let noteFile: NoteFile | undefined;
     try {
-      const noteFile = deserializeNoteFileOrNote(noteBytes);
+      assertCurrent();
+      const rpcUrl = getEffectiveRpcUrl();
+      noteFile = deserializeNoteFileOrNote(noteBytes);
+      if (!quarantinedSimulation && noteFile.noteType() !== 'NoteId') {
+        const bytes = noteFile.serialize();
+        const { retainIncomingNotes } = await import('./storage-recovery-bridge');
+        assertCurrent();
+        await retainIncomingNotes({ notes: [bytes] }, rpcUrl);
+        assertCurrent();
+      }
+
+      const importedFile = noteFile;
+      noteFile = undefined;
       // String(...) tolerates both return shapes across the 0.15 alpha line:
       // alpha.4 resolves a NoteId object, current `next` resolves the hex
       // string directly.
-      return String(await this.client.notes.import(noteFile));
+      return String(await this.client.notes.import(importedFile));
     } catch (error) {
-      // A trap from either deserialize, the fallback's conversion or the import: this hold's callers catch a
-      // note's failure and go on, so the lock may never see it.
-      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      if (error instanceof WebAssembly.RuntimeError) {
+        retireWasmClientForCaughtTrap(hold, error);
+      } else if (noteFile) {
+        // The file owns its handle independently of the client. Preserve the import error if freeing it fails.
+        try {
+          noteFile.free();
+        } catch (cleanupError) {
+          if (cleanupError instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, cleanupError);
+        }
+      }
       throw error;
     }
   }

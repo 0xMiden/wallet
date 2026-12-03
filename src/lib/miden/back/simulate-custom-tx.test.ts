@@ -266,7 +266,9 @@ describe('simulateCustomTransaction', () => {
     });
 
     expect(importNoteBytes).toHaveBeenCalledTimes(1);
-    expect(importNoteBytes).toHaveBeenCalledWith(new Uint8Array([introducedNote.length]), expect.anything());
+    expect(importNoteBytes).toHaveBeenCalledWith(new Uint8Array([introducedNote.length]), expect.anything(), {
+      quarantinedSimulation: true
+    });
   });
 
   it('treats a failed provenance lookup as already-held (quarantines nothing)', async () => {
@@ -1039,7 +1041,9 @@ describe('introduced-note provenance', () => {
         getInputNote.mock.invocationCallOrder[embeddedCall]!
       );
       expect(importNoteBytes).toHaveBeenCalledTimes(1);
-      expect(importNoteBytes).toHaveBeenCalledWith(new Uint8Array(['noteA'.length]), expect.anything());
+      expect(importNoteBytes).toHaveBeenCalledWith(new Uint8Array(['noteA'.length]), expect.anything(), {
+        quarantinedSimulation: true
+      });
       expect(quarantineNoteIds).toHaveBeenCalledTimes(1);
       expect(quarantineNoteIds).toHaveBeenCalledWith(['id:noteA'], expect.objectContaining({ abandoned: false }));
       // The carried id was already judged, before its import. The consumed spelling is not looked up again.
