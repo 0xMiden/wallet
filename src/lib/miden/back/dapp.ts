@@ -4,6 +4,7 @@ import {
   NoteFile,
   NoteFilterTypes,
   NoteType,
+  RpcClient,
   SigningInputs,
   SigningInputsType,
   TransactionRequest,
@@ -78,6 +79,8 @@ import { guardianProviderFromEndpoint, resolveGuardianEndpoint } from 'lib/miden
 import { dappGuardianSyncStatus } from 'lib/miden/guardian/sync-guard';
 import { loginKeyDomain } from 'lib/miden/login-key/derive';
 import { MIDEN_METADATA } from 'lib/miden/metadata';
+import { DEFAULT_TOKEN_METADATA } from 'lib/miden/metadata/defaults';
+import { readFaucetProofMetadata, readFaucetProofTokenConfig } from 'lib/miden/metadata/faucet-proof';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { getAssetSymbol, getTokenMetadata } from 'lib/miden/metadata/utils';
 import { NETWORKS } from 'lib/miden/networks';
@@ -108,7 +111,7 @@ import {
   MidenMessageType,
   MidenRequest
 } from 'lib/miden/types';
-import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
@@ -119,7 +122,7 @@ import {
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import { isDesktop, isExtension } from 'lib/platform';
+import { isAndroid, isDesktop, isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { commitmentFromPublicKeyHex, commitmentToHex } from 'lib/secure-hot-key/commitment';
 import { DEFAULT_DELEGATE_PROOF } from 'lib/settings/constants';
@@ -4014,6 +4017,18 @@ function formatCustomTransactionPreview(payload: MidenCustomTransaction): string
 async function formatSimulatedCustomEffects(view: TxAssetView): Promise<string[]> {
   const movement = async (asset: AssetAmount, direction: 'send' | 'consume') => {
     const metadata = await getTokenMetadata(asset.faucetId);
+    if (process.env.MIDEN_E2E_TEST === 'true' && direction === 'send' && isAndroid()) {
+      const state = globalThis as typeof globalThis & {
+        __DAPP_X1_PROBE_ARMED__?: boolean;
+        __DAPP_X1_PROBE__?: () => Promise<Record<string, string | boolean>>;
+      };
+      if (state.__DAPP_X1_PROBE_ARMED__) {
+        state.__DAPP_X1_PROBE_ARMED__ = false;
+        const cache = metadata === DEFAULT_TOKEN_METADATA ? 'fallback' : hasKnownScale(metadata) ? 'known' : 'unknown';
+        const rpcUrl = getEffectiveRpcUrl();
+        state.__DAPP_X1_PROBE__ = async () => ({ cache, proof: await probeX1Proof(asset.faucetId, rpcUrl) });
+      }
+    }
     const amount = formatAmountSafe(asset.amount, direction, metadata?.decimals, hasKnownScale(metadata));
     return `${direction === 'send' ? 'Leaves this account' : 'Enters this account'}, ${amount} ${
       metadata?.symbol ?? ''
@@ -4037,6 +4052,40 @@ async function formatSimulatedCustomEffects(view: TxAssetView): Promise<string[]
   effects.push(`Notes consumed, ${view.inputNotesConsumed}`, `Notes created, ${view.outputNotesCreated}`);
   if (view.storageChanged) effects.push('Changes this account’s stored data');
   return ['Simulated effects:', ...effects];
+}
+
+// Diagnostic branch only. Never seeds the display cache or includes a URL or identifier in its result.
+async function probeX1Proof(faucetId: string, approvedRpcUrl: string): Promise<string> {
+  try {
+    await ensureSdkWasmReady();
+    if (getEffectiveNetworkName() !== MIDEN_NETWORK_NAME.TESTNET || getEffectiveRpcUrl() !== approvedRpcUrl) {
+      return 'unexpected-network';
+    }
+    const accountId = accountRefToSdk(faucetId);
+    const rpc = new RpcClient(getRpcEndpoint());
+    try {
+      const proof = await rpc.getAccountProof(accountId);
+      try {
+        if (!proof.accountHeader()) return accountId.isPublic() ? 'missing-public-header' : 'private';
+        const config = readFaucetProofTokenConfig(proof);
+        if (config.symbol !== 'TST' || config.decimals !== 8) return 'fixture-config-mismatch';
+        try {
+          readFaucetProofMetadata(proof);
+          return 'fixture-complete-layout';
+        } catch {
+          return 'fixture-config-only';
+        }
+      } catch {
+        return 'no-standard-config';
+      } finally {
+        proof.free?.();
+      }
+    } finally {
+      rpc.free?.();
+    }
+  } catch {
+    return 'sdk-error';
+  }
 }
 
 /**

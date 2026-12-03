@@ -19,7 +19,7 @@ import {
   type MobileJourney
 } from './dapp-mobile-journey';
 import { answerSheet, approveSheetIfShown, assertRefusalBlocks, expectNoSheet } from './dapp-mobile-sheet';
-import { selectAccount, vaultAssets } from './dapp-mobile-wallet';
+import { evalOf, selectAccount, vaultAssets } from './dapp-mobile-wallet';
 import {
   captureMobileBaseline,
   captureRowWindow,
@@ -30,7 +30,7 @@ import {
 } from './dapp-mobile-writes';
 import { waitForNodeHeight } from './dapp-node-calls';
 import pinned from './dapp-pinned.json';
-import { beforeMobileDeadline } from './mobile-store-reads';
+import { beforeMobileDeadline, stashAndPoll } from './mobile-store-reads';
 import { TOKEN, TOKEN_DECIMALS } from './money-path';
 import { ECDSA_SCHEME_TAG, recoverEcdsaPublicKey } from './signature-recovery';
 import { expectDomainSignature, unwrap } from './test-dapp';
@@ -522,6 +522,9 @@ export function mobileCells(j: MobileJourney): Record<string, MobileCellImpl> {
           `${SHEET.notesCreated}1`
         ];
         const fee: { figure?: string } = {};
+        const diagnose = j.surface === 'android' && j.axis.label === 'guardian';
+        const readWallet = evalOf(j.walletA, ctx.deadline);
+        if (diagnose) await readWallet('window.__DAPP_X1_PROBE_ARMED__ = true; return null;');
         const { result } = await answerSheet(
           j.dapp,
           () =>
@@ -580,6 +583,15 @@ export function mobileCells(j: MobileJourney): Record<string, MobileCellImpl> {
             'sheet-effects',
             `the sheet's fee amount was ${JSON.stringify(fee.figure)}, expected ${JSON.stringify(expectedFee)}`
           );
+        }
+        if (diagnose) {
+          const evidence = await stashAndPoll(
+            readWallet,
+            '__dapp_x1_evidence',
+            `typeof window.__DAPP_X1_PROBE__ === 'function' ? window.__DAPP_X1_PROBE__() : { status: 'not-captured' }`,
+            12_000
+          ).catch(() => ({ status: 'unavailable-within-budget' }));
+          console.log(`[android-guardian-x1] ${JSON.stringify(evidence)}`);
         }
       }
     },
