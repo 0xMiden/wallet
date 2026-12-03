@@ -2,6 +2,7 @@ import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
+import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { WalletAccount } from 'lib/shared/types';
 
 import {
@@ -279,15 +280,6 @@ const FALCON_SIGNERS = [
   { commitment: FALCON_COLD_COMMITMENT, scheme: 'falcon' }
 ];
 
-const mockIsQualifiedFalconGuardian = jest.fn(() => true);
-jest.mock(
-  './signature-switch',
-  () => ({
-    isQualifiedFalconGuardian: (..._args: [string, string]) => mockIsQualifiedFalconGuardian()
-  }),
-  { virtual: true }
-);
-
 function setupFalconAccount() {
   const commitments = FALCON_SIGNERS.map(signer => signer.commitment);
   mockGetSignerCommitments.mockReturnValue(commitments);
@@ -357,7 +349,6 @@ const sdkAccount = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockIsQualifiedFalconGuardian.mockReturnValue(true);
   walletSignerArgs.length = 0;
   resetMockProbes();
   currentWasmHold = null;
@@ -674,7 +665,21 @@ describe('createDirectSwitchGuardianRequest', () => {
       key === FALCON_HOT_KEY.slice(2) ? HOT_SIGNATURE : COLD_SIGNATURE
     );
 
-    await createDirectSwitchGuardianRequest(account, 'https://new.guardian.test', signFalcon);
+    setDocumentGuardians('devnet', [
+      {
+        id: 'test-guardian',
+        name: 'Test Guardian',
+        operatedBy: 'Test operator',
+        location: 'Test location',
+        endpoint: 'https://new.guardian.test',
+        falconWalletKeyAckCommitment: NEW_GUARDIAN_COMMITMENT
+      }
+    ]);
+    try {
+      await createDirectSwitchGuardianRequest(account, 'https://new.guardian.test', signFalcon);
+    } finally {
+      setDocumentGuardians('devnet', undefined);
+    }
 
     const entries = submittedAdviceEntries();
     expect(entries.get(expectedAdviceKey(FALCON_HOT_COMMITMENT, '0xtxcommitment'))).toEqual([2, 0xa1, 0xb2, 0xc3]);
@@ -689,7 +694,6 @@ describe('createDirectSwitchGuardianRequest', () => {
   });
 
   it('refuses an unqualified destination before preparing Falcon recovery effects', async () => {
-    mockIsQualifiedFalconGuardian.mockReturnValue(false);
     const account = setupFalconAccount();
 
     await expect(createDirectSwitchGuardianRequest(account, 'https://new.guardian.test', signWord)).rejects.toThrow(
