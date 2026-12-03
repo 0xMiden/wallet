@@ -471,6 +471,32 @@ describe('iOS native typing', () => {
     expect(keyboard.typed()).toBe('N');
   });
 
+  it('waits for the editing field to reappear before tapping the next iOS key', async () => {
+    const calls: string[][] = [];
+    const snapshots = [
+      iosTypingTree('upper'),
+      JSON.stringify([IOS_SCREEN, IOS_HOST, IOS_DONE, IOS_KEYBOARD, ...iosKeys('lower')]),
+      iosTypingTree('lower')
+    ];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      return args.includes('describe-all') ? (snapshots.shift() ?? '') : '';
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'Na')).resolves.toBeUndefined();
+
+    const lowerA = iosKeys('lower').find(key => key.AXLabel === 'a');
+    const tap = ['sim-a', 'ui', 'tap', '--udid', 'sim-a'];
+    expect(calls).toEqual([
+      describe_,
+      [...tap, '281', '725'],
+      describe_,
+      describe_,
+      [...tap, ...center(lowerA?.frame)]
+    ]);
+  });
+
   it('types nothing while the software keyboard is off screen', async () => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
