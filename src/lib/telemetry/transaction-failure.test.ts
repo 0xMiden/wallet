@@ -723,6 +723,17 @@ it('reports the shipped GuardianHttpError by the status and code it sets, for a 
   }
 });
 
+it.each(['module_denied', 'module_not_disableable', 'module_params_stale', 'module_not_found', 'module_unavailable'])(
+  'keeps undocumented Guardian code %s out of telemetry',
+  async code => {
+    reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
+    const message = await reportedMessage();
+    expect(message).toContain('; guardian_http_400; guardian code other. ');
+    expect(message).not.toContain(code);
+    expect(jest.mocked(captureCrash).mock.calls[0]?.[2]?.closedNames).not.toContain(code);
+  }
+);
+
 it.each([...GUARDIAN_ERROR_CODES])('reports the published Guardian code %s', async code => {
   reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
   expect(await reportedMessage()).toContain(`; guardian_http_400; guardian code ${code}. `);
