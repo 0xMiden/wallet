@@ -21,7 +21,11 @@ jest.mock('../transaction/reconcile-reads', () => ({
   createNodeReads: jest.fn()
 }));
 jest.mock('@openzeppelin/miden-multisig-client', () => ({
-  AccountInspector: { getSignerPublicKeyCommitments: jest.fn(), getGuardianPublicKeyCommitment: jest.fn() }
+  AccountInspector: {
+    getSignerPublicKeyCommitments: jest.fn(),
+    getGuardianPublicKeyCommitment: jest.fn(),
+    fromAccount: jest.fn()
+  }
 }));
 jest.mock('./account-recipe', () => ({
   ...jest.requireActual('./account-recipe'),
@@ -61,6 +65,24 @@ describe('recovery verification', () => {
   beforeEach(() => jest.resetAllMocks());
 
   describe('assertRecoverySignerMatches', () => {
+    it('refuses a Falcon recovery key registered under the wrong scheme', async () => {
+      signers.mockReturnValue(['hot', 'aabb']);
+      jest.mocked(AccountInspector.fromAccount).mockReturnValue({
+        numSigners: 1,
+        signerCommitments: ['aabb'],
+        signers: [{ commitment: 'aabb', scheme: 'ecdsa' }],
+        threshold: 1,
+        guardianCommitment: 'dd',
+        guardianScheme: 'ecdsa',
+        vaultBalances: [],
+        procedureThresholds: new Map()
+      });
+
+      await expect(
+        Reflect.apply(assertRecoverySignerMatches, undefined, [account(), '0xaabb', 'falcon'])
+      ).rejects.toMatchObject({ code: 'GUARDIAN_RECOVERY_UNVERIFIED' });
+    });
+
     it('passes an equal recovery slot', async () => {
       const acc = account();
       signers.mockReturnValue(['hot', 'aabb']);
@@ -305,6 +327,14 @@ describe('recovery verification', () => {
       mockLock.held = 0;
       mockLock.labels = [];
       mockLock.revoked = false;
+    });
+
+    it('refuses to rebuild undeployed genesis from a Falcon recovery key', async () => {
+      rebuild.mockResolvedValue(same);
+      await expect(
+        Reflect.apply(assertUndeployedStateFromSeed, undefined, [served(), coldSeed, '0xcold', 'falcon'])
+      ).rejects.toMatchObject(refusal);
+      expect(rebuild).not.toHaveBeenCalled();
     });
 
     it('refuses a served account with no readable hot slot, rebuilding nothing', async () => {
