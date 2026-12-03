@@ -245,10 +245,12 @@ export async function startTransactionProcessing(): Promise<void> {
       return undefined;
     });
     if (signatureSwitches) {
-      signatureSwitchPending = await signatureSwitches.reconcileSignatureSwitches(vaultGuardianProvider).catch(error => {
-        console.warn('[TransactionProcessor] Could not reconcile pending signature switches:', error);
-        return true;
-      });
+      signatureSwitchPending = await signatureSwitches
+        .reconcileSignatureSwitches(vaultGuardianProvider)
+        .catch(error => {
+          console.warn('[TransactionProcessor] Could not reconcile pending signature switches:', error);
+          return true;
+        });
     }
     let attempts = 0;
     // Loop-pass ceiling, not a wall-clock bound: a single pass can spend a
