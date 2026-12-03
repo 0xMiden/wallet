@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import type { MidenCli } from './miden-cli';
 import { nodeAccount } from './node-account';
 import { dismissTelemetryConsent, type TelemetryConsentCdpDriver } from './telemetry-consent';
 import type { GuardianAuthInfo, SendTokensParams } from './wallet-page';
 import type { EnvironmentConfig } from '../harness/types';
-import type { MidenCli } from './miden-cli';
 
 interface MobileFalconWallet extends TelemetryConsentCdpDriver {
   getAccountAddress(): Promise<string>;
@@ -118,9 +118,13 @@ async function readRecoveryPhrase(wallet: MobileFalconWallet): Promise<string[]>
   await see(wallet, byId('passcode-entry'));
   await enterPasscode(wallet);
   await see(wallet, byId('reveal-seed-review') + ' ' + byId('seed-word-11'));
-  const words = await wallet.evalJs<string[]>(
-    'return Array.from(document.querySelectorAll("[data-testid^=seed-word-]"), el => el.textContent.trim());'
-  );
+  const words = await wallet
+    .evalJs<string[]>(
+      'return Array.from(document.querySelectorAll("[data-testid^=seed-word-]"), el => el.textContent.trim());'
+    )
+    .catch(() => {
+      throw new Error('Could not read the disposable recovery phrase');
+    });
   expect(words.length).toBe(12);
   expect(words.every(word => /^[a-z]+$/.test(word))).toBe(true);
   await tapButtonLabel(wallet, 'Hide Recovery Phrase');
