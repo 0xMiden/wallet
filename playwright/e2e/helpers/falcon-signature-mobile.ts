@@ -117,8 +117,7 @@ async function readRecoveryPhrase(wallet: MobileFalconWallet): Promise<string[]>
   await tapButtonLabel(wallet, 'View');
   await see(wallet, byId('passcode-entry'));
   await enterPasscode(wallet);
-  await tap(wallet, byId('seed-reveal-toggle'));
-  await see(wallet, byId('seed-word-11'));
+  await see(wallet, byId('reveal-seed-review') + ' ' + byId('seed-word-11'));
   const words = await wallet.evalJs<string[]>(
     'return Array.from(document.querySelectorAll("[data-testid^=seed-word-]"), el => el.textContent.trim());'
   );
