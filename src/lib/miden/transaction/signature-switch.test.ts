@@ -4,7 +4,12 @@ import * as Repo from 'lib/miden/repo';
 import { u8ToB64 } from 'lib/shared/helpers';
 import type { GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
 
-import { parkSignatureSwitch, readSignatureSwitchStatus, reconcileSignatureSwitches } from './signature-switch';
+import {
+  parkSignatureSwitch,
+  queueSignatureSwitch,
+  readSignatureSwitchStatus,
+  reconcileSignatureSwitches
+} from './signature-switch';
 import { ITransactionStatus, SwitchSignatureSchemeTransaction } from '../db/types';
 import type { GuardianAccountProvider } from '../front/guardian-manager';
 import type { WalletSigner } from '../guardian/signer';
@@ -141,6 +146,15 @@ beforeEach(async () => {
   mockReadChainCommitment.mockResolvedValue(AFTER);
   mockDidSwitchLand.mockResolvedValue(true);
   mockQualifiedGuardian.mockReturnValue(true);
+  mockQuote.mockImplementation(async (account: WalletAccount) => ({
+    terms: TERMS,
+    status: {
+      scheme: 'ecdsa',
+      pending: false,
+      eligibility: { canSwitch: true },
+      reviewToken: JSON.stringify([account.publicKey, TERMS])
+    }
+  }));
   mockDeriveCommitment.mockImplementation(async key => (key === HOT_PUBLIC_KEY ? NEW_HOT : NEW_COLD));
   mockGetState.mockImplementation(async () => {
     await mockGuardianSigner!.signCommitment(CHALLENGE);
@@ -186,4 +200,72 @@ it('authenticates recovered Falcon registration with the replacement key and the
     status: ITransactionStatus.Completed,
     transactionId: TX_ID
   });
+});
+
+it("rejects another account's review or a changed quote before writing a row", async () => {
+  const account = { publicKey: ACCOUNT_ID } as WalletAccount;
+  const other = { publicKey: `0x${'20'.repeat(15)}` } as WalletAccount;
+  const status = await readSignatureSwitchStatus(account);
+  const token = status.reviewToken!;
+  await expect(queueSignatureSwitch(other, token)).rejects.toThrow('recoveryActionUnavailable');
+
+  mockQuote.mockResolvedValueOnce({
+    terms: { ...TERMS, maxFee: '310000' },
+    status: { ...status, reviewToken: 'quote for new fee' }
+  });
+  await expect(queueSignatureSwitch(account, token)).rejects.toThrow('recoveryActionUnavailable');
+  expect(await Repo.transactions.count()).toBe(0);
+});
+
+it('queues only one switch when two account aliases are approved concurrently', async () => {
+  const accounts = [
+    { publicKey: `${ACCOUNT_ID}_first` } as WalletAccount,
+    { publicKey: `${ACCOUNT_ID}_second` } as WalletAccount
+  ];
+  const statuses = await Promise.all(accounts.map(readSignatureSwitchStatus));
+  const results = await Promise.allSettled(
+    accounts.map((account, index) => queueSignatureSwitch(account, statuses[index]!.reviewToken!))
+  );
+  const rows = await Repo.transactions.toArray();
+  expect(rows).toHaveLength(1);
+  expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+  expect(rows[0]).toMatchObject({
+    type: 'switch-signature-scheme',
+    extraInputs: TERMS,
+    status: ITransactionStatus.Queued,
+    delegateTransaction: true
+  });
+  for (const account of accounts) {
+    await expect(readSignatureSwitchStatus(account)).resolves.toMatchObject({
+      pending: true,
+      pendingTransactionId: rows[0]!.id,
+      eligibility: { canSwitch: false }
+    });
+  }
+});
+
+it('recovers the kept submit ID and leaves a mismatched Guardian state pending without adopting it', async () => {
+  const row = makePendingSwitch();
+  const provider = recoveryProvider();
+  await Repo.transactions.add({
+    ...row,
+    mayHaveSubmitted: true,
+    submitEvidence: [
+      { attemptId: 'kept', capturedAt: 10, source: 'pin', transactionId: TX_ID },
+      { attemptId: 'later-ended-before-submit', capturedAt: 11, source: 'end', preSubmitEnd: true }
+    ]
+  });
+  mockDidSwitchLand.mockResolvedValueOnce(undefined);
+  mockGetAccount.mockResolvedValue(undefined);
+  mockDeserialize.mockReturnValue({ ...targetAccount, policy: { ...TARGET_POLICY, commitment: BEFORE } });
+
+  await expect(reconcileSignatureSwitches(provider)).resolves.toBe(true);
+  expect(mockDidSwitchLand).toHaveBeenCalledWith(TX_ID);
+  expect(await Repo.transactions.get(row.id)).toMatchObject({
+    status: ITransactionStatus.Unconfirmed,
+    transactionId: TX_ID,
+    stage: 'confirming'
+  });
+  expect(mockInsertAccount).not.toHaveBeenCalled();
+  expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
 });
