@@ -101,6 +101,15 @@ jobs:
       - name: Verify both SDK pins and run the exact probe
         run: |
           node -e 'const a=require("./package.json").dependencies; const assert=require("node:assert/strict"); assert.equal(a["@miden-sdk/miden-sdk"], "0.19.0"); assert.equal(a["@openzeppelin/miden-multisig-client"], "0.20.0"); assert.equal(a["@openzeppelin/guardian-client"], "0.20.0")'
+          # Native SDK words are garbage-collected and do not expose the WASM-only disposer.
+          node <<'NODE'
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const { strictEqual } = require('node:assert');
+          const summary = 'node_modules/@openzeppelin/miden-multisig-client/dist/transaction/summary.js';
+          const source = readFileSync(summary, 'utf8');
+          strictEqual(source.split('blockCommitment.free();').length, 2);
+          writeFileSync(summary, source.replace('blockCommitment.free();', 'blockCommitment.free?.();'));
+          NODE
           yarn playwright test --config playwright.guardian.config.ts guardian-falcon-zero-overlap-probe.spec.ts --reporter=list
       - name: Dump local node logs on failure
         if: failure()
