@@ -11,7 +11,8 @@ import {
   type Address,
   type Hash,
   type Hex,
-  type Log
+  type Log,
+  type TransactionReceipt
 } from 'viem';
 
 import { XRESERVE_HARNESS_ABI } from './arc-usdcx';
@@ -56,13 +57,17 @@ function mintLog(overrides: MintLog = {}): Log {
 /** gatewayMint calldata: Circle's TransferSpec carries the burn note id as its salt. */
 const MINT_INPUT: Hex = `0x2a3b4c5d${'00'.repeat(32)}${NOTE_ID.slice(2)}${'00'.repeat(16)}`;
 
-function fakeClient(logs: Log[], input: Hex = MINT_INPUT): PayoutReadClient & { asked: string[] } {
+function fakeClient(
+  logs: Log[],
+  input: Hex = MINT_INPUT,
+  receipt: Pick<TransactionReceipt, 'transactionHash' | 'status'> = { transactionHash: MINT, status: 'success' }
+): PayoutReadClient & { asked: string[] } {
   const asked: string[] = [];
   return {
     asked,
     async waitForTransactionReceipt({ hash }) {
       asked.push(`receipt ${hash}`);
-      return { logs };
+      return { ...receipt, logs };
     },
     async getTransaction({ hash }) {
       asked.push(`transaction ${hash}`);
@@ -88,6 +93,24 @@ describe('verifyMainnetPayout', () => {
     const client = fakeClient([mintLog()]);
     await expect(verifyMainnetPayout(args(client))).resolves.toEqual({ value: 4_990_000n, fee: 10_000n });
     expect(client.asked).toEqual([`receipt ${MINT}`, `transaction ${MINT}`]);
+  });
+
+  it('rejects a replacement receipt before checking calldata', async () => {
+    const replacement = pad('0x02');
+    const client = fakeClient([{ ...mintLog(), transactionHash: replacement }], MINT_INPUT, {
+      transactionHash: replacement,
+      status: 'success'
+    });
+
+    await expect(verifyMainnetPayout(args(client))).rejects.toThrow('receipt belongs to another transaction');
+    expect(client.asked).toEqual([`receipt ${MINT}`]);
+  });
+
+  it('rejects a reverted receipt before checking calldata', async () => {
+    const client = fakeClient([mintLog()], MINT_INPUT, { transactionHash: MINT, status: 'reverted' });
+
+    await expect(verifyMainnetPayout(args(client))).rejects.toThrow('receipt is not successful');
+    expect(client.asked).toEqual([`receipt ${MINT}`]);
   });
 
   it('refuses a log from another minter', async () => {
