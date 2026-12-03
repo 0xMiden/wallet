@@ -170,6 +170,12 @@ jobs:
             echo "@miden-sdk/miden-sdk $(version @miden-sdk/miden-sdk), @openzeppelin/guardian-client $(version @openzeppelin/guardian-client)"
           } | tee "$RUNNER_TEMP/dependency-context.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check the Falcon mobile helper
+        run: |
+          yarn eslint --max-warnings 0 playwright/e2e/helpers/falcon-signature-mobile.ts
+          yarn prettier --check playwright/e2e/helpers/falcon-signature-mobile.ts
+          yarn lint:e2e
+
       - name: Run the selected tests
         env:
           TESTS: ${{ inputs.tests }}
