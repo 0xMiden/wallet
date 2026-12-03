@@ -1,6 +1,8 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isHash } from 'viem';
 
 import { CircleStatusUnavailableError, getCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
+import { withRequestTimeout } from 'lib/remote-json';
 import { isRecord } from 'lib/update/guards';
 
 const PUBLIC_WITHDRAWAL_ENDPOINTS = {
@@ -16,13 +18,55 @@ const PUBLIC_WITHDRAWAL_ENDPOINTS = {
 type WithdrawalNetwork = keyof typeof PUBLIC_WITHDRAWAL_ENDPOINTS;
 
 const WITHDRAWAL_TIMEOUT_MS = 10_000;
+const WITHDRAWAL_MAX_BYTES = 256 * 1024;
 const WITHDRAWAL_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+type WithdrawalRequest = { network: WithdrawalNetwork; kind: 'mapping' | 'status'; id: string };
+interface UsdcxWithdrawalHttpPlugin {
+  get(request: WithdrawalRequest): Promise<{ status: number; data: string }>;
+}
+let nativeHttp: UsdcxWithdrawalHttpPlugin | undefined;
+
+async function readWithdrawalJson(url: string, request: WithdrawalRequest): Promise<unknown> {
+  if (Capacitor.getPlatform() !== 'ios') return getCircleJson(url, WITHDRAWAL_TIMEOUT_MS);
+
+  // The public mapping endpoint does not allow the iOS WebView's origin.
+  nativeHttp ??= registerPlugin<UsdcxWithdrawalHttpPlugin>('UsdcxWithdrawalHttp');
+  const plugin = nativeHttp;
+  let status: number | undefined;
+  try {
+    return await withRequestTimeout(WITHDRAWAL_TIMEOUT_MS, async signal => {
+      const timedOut = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      const response = await Promise.race([plugin.get(request), timedOut]);
+      if (!(response.status >= 200 && response.status < 300)) {
+        status = response.status;
+        throw new Error('Withdrawal status request failed');
+      }
+      if (
+        typeof response.data !== 'string' ||
+        new TextEncoder().encode(response.data).byteLength > WITHDRAWAL_MAX_BYTES
+      ) {
+        throw new Error('Invalid withdrawal status response');
+      }
+      return JSON.parse(response.data);
+    });
+  } catch {
+    throw new CircleStatusUnavailableError(status);
+  }
+}
 
 export async function readUsdcxWithdrawal(network: WithdrawalNetwork, noteId: string) {
   if (!isHash(noteId)) return;
+  const lookupId = noteId.toLowerCase();
   const { miden } = PUBLIC_WITHDRAWAL_ENDPOINTS[network];
   try {
-    const body = await getCircleJson(`${miden}/withdrawals/${noteId.toLowerCase()}.json`, WITHDRAWAL_TIMEOUT_MS);
+    const body = await readWithdrawalJson(`${miden}/withdrawals/${lookupId}.json`, {
+      network,
+      kind: 'mapping',
+      id: lookupId
+    });
     if (!isRecord(body)) return;
     const { withdrawal_id: id, revision } = body;
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return;
@@ -42,7 +86,11 @@ export async function readCircleWithdrawalStatus(
 ): Promise<{ status: 'confirmed' | 'finalized' | 'failed' | 'expired'; transactionHash?: `0x${string}` } | undefined> {
   if (!WITHDRAWAL_ID.test(withdrawalId)) return;
   const { circle } = PUBLIC_WITHDRAWAL_ENDPOINTS[network];
-  const body = await getCircleJson(`${circle}/v1/withdrawal/${withdrawalId}`, WITHDRAWAL_TIMEOUT_MS);
+  const body = await readWithdrawalJson(`${circle}/v1/withdrawal/${withdrawalId}`, {
+    network,
+    kind: 'status',
+    id: withdrawalId
+  });
   if (!isRecord(body)) return;
   const { withdrawalId: id, burnTxId, status, transactionHash } = body;
   if (
