@@ -321,10 +321,10 @@ describe('CommandAiBar', () => {
       submit(prompt);
       await screen.findByTestId('command-ai-clarification');
       submit('the work one');
-      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(2));
 
       const requests = jest.mocked(compileCommandPrompt).mock.calls.map(([{ signal: _signal, ...request }]) => request);
-      const ids = requests[2]!.snapshot!.allowedOptionIds;
+      const ids = requests[1]!.snapshot!.allowedOptionIds;
       expect(ids.length).toBeGreaterThan(0);
       expect(ids).toEqual(ids.map((_, index) => `option_${index + 1}`));
       const sent = JSON.stringify(requests).toLowerCase();
@@ -522,49 +522,31 @@ describe('CommandAiBar', () => {
       expect(await screen.findByTestId('command-ai-help-answer')).toHaveTextContent('commandAiHelpRecoveryTitle');
     });
 
-    it.each<AiCompilerOutput>([
-      { op: 'unsupported', reason: 'An unanswered slot needs context', suggested_route: null },
-      { op: 'cancel' },
-      {
-        op: 'query_ledger',
-        query: 'balance',
-        asset: null,
-        counterparty_ref: null,
-        direction: 'all',
-        window: 'all_time'
-      }
-    ])('recompiles a clarification reply after a first-pass $op', async first => {
+    it('sends a typed clarification reply in a single request with snapshot and helpContext', async () => {
       renderBar();
       await openClarification();
-      jest
-        .mocked(compileCommandPrompt)
-        .mockResolvedValueOnce(first)
-        .mockResolvedValueOnce({
-          op: 'patch_slots',
-          patch: {
-            action: null,
-            amount: null,
-            asset: null,
-            to_asset: null,
-            from_chain: null,
-            to_chain: null,
-            recipient_ref: null,
-            provider: 'agglayer',
-            note_type: null,
-            earn_op: null
-          }
-        });
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: 'agglayer',
+          note_type: null,
+          earn_op: null
+        }
+      });
 
       submit('agglayer');
 
-      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(2));
       expect(compileCommandPrompt).toHaveBeenNthCalledWith(2, {
         redactedText: 'agglayer',
         helpContext: null,
-        signal: expect.any(AbortSignal)
-      });
-      expect(compileCommandPrompt).toHaveBeenNthCalledWith(3, {
-        redactedText: 'agglayer',
         snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
         signal: expect.any(AbortSignal)
       });
@@ -961,6 +943,7 @@ describe('CommandAiBar', () => {
     expect(compileCommandPrompt).toHaveBeenLastCalledWith({
       redactedText: 'How private is it?',
       helpContext: null,
+      snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
       signal: expect.any(AbortSignal)
     });
     expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
@@ -972,6 +955,7 @@ describe('CommandAiBar', () => {
     expect(compileCommandPrompt).toHaveBeenLastCalledWith({
       redactedText: 'What can people see?',
       helpContext: 'Privacy',
+      snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
       signal: expect.any(AbortSignal)
     });
   });
