@@ -60,4 +60,5 @@ export async function readCircleWithdrawalStatus(
       transactionHash: typeof transactionHash === 'string' && isHash(transactionHash) ? transactionHash : undefined
     };
   }
+  return undefined;
 }

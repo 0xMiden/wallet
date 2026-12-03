@@ -111,7 +111,7 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
       const saved = previous.withdrawal;
       if (saved?.revision !== undefined && saved.revision > lookup.revision) return;
       if (saved?.status === 'finalized' && saved.revision !== lookup.revision) return;
-      if (saved?.revision === lookup.revision && saved.id !== lookup.id) return;
+      if (saved && saved.revision === lookup.revision && saved.id !== lookup.id) return;
       if (saved?.status === 'expired' && (!lookup.id || lookup.id === saved.id)) {
         return lookup.revision > saved.revision
           ? { ...previous, withdrawal: { ...saved, revision: lookup.revision } }
@@ -134,7 +134,9 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
   await rows.modify(row =>
     updateBurn(row, previous => {
       const saved = previous.withdrawal;
-      if (saved?.revision !== lookup.revision || saved.id !== lookup.id || saved.status === 'expired') return;
+      if (!saved?.id || saved.revision !== lookup.revision || saved.id !== lookup.id || saved.status === 'expired') {
+        return;
+      }
       const { status, transactionHash } = result;
       if (saved.status === 'finalized' && status !== 'finalized') return;
       if (status === 'failed' || status === 'expired') {
