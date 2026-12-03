@@ -6,6 +6,7 @@ import type { MidenCli } from './miden-cli';
 import { nodeAccount } from './node-account';
 import { dismissTelemetryConsent, type TelemetryConsentCdpDriver } from './telemetry-consent';
 import type { GuardianAuthInfo, SendTokensParams } from './wallet-page';
+import { isGuardianKeyCommitment } from '../../../src/lib/miden/guardian/key-commitment';
 import type { EnvironmentConfig } from '../harness/types';
 
 interface MobileFalconWallet extends TelemetryConsentCdpDriver {
@@ -265,7 +266,7 @@ export async function runFalconSignatureRelease({
   expect(ecdsa.error).toBeUndefined();
   expect(ecdsa.signerSchemes).toEqual(['ecdsa', 'ecdsa']);
   expect(ecdsa.guardianScheme).toBe('ecdsa');
-  expect(ecdsa.guardianCommitment).toMatch(/^0x[0-9a-f]{64}$/i);
+  expect(isGuardianKeyCommitment(ecdsa.guardianCommitment)).toBe(true);
   const initial = await nodeAccount(envConfig.rpcUrl, address);
   expect(initial.isPrivate).toBe(true);
 
