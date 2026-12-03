@@ -289,7 +289,8 @@ export const getStageTitleKey = (stage?: ITransactionStage, type?: ITransactionT
   if (stage === 'delivering') return 'transactionStageDelivering';
   if (type === 'consume') return 'transactionStageClaiming';
   if (type === 'execute') return 'transactionStageExecuting';
-  if (type === 'switch-guardian' || type === 'switch-signature-scheme') return 'transactionStageSwitching';
+  if (type === 'switch-guardian') return 'transactionStageSwitching';
+  if (type === 'switch-signature-scheme') return 'transactionStageSwitchingSignatureScheme';
   if (type === 'swap') return 'transactionStageSwapping';
   if (type === 'register-name') return 'transactionStageRegisteringName';
   return 'transactionStageSending';
