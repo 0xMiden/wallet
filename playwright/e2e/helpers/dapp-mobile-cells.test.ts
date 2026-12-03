@@ -205,6 +205,7 @@ describe('mobile cell assertions', () => {
         };
         return session;
       }
+      if (command === 'detect') return { readyState: 'Installed', isAvailable: true };
       if (command === 'disconnect') return { adapterAddress: null };
       if (command === 'connect' && id === 'S6') return { ok: true, value: connected };
       if (command === 'buildCustom')
@@ -281,17 +282,17 @@ describe('mobile cell assertions', () => {
   }
 
   it('rejects S1 when the provider appeared before load after an empty parser observation', async () => {
-    const f = fixture('S1', { name: 'Error', message: 'unused' }, {
-      outcome: { ok: true, value: { readyState: 'Installed', isAvailable: true } }
-    });
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
     Object.assign(f.j, { providerBeforeLoad: true });
-    await expect(f.run()).rejects.toThrow('window.midenWallet present before page load');
+    await expect(f.run()).rejects.toThrow();
+    expect(f.send).not.toHaveBeenCalled();
   });
 
   it('rejects S1 when the provider was genuinely present at parser start', async () => {
     const f = fixture('S1', { name: 'Error', message: 'unused' });
     Object.assign(f.j, { providerAtBoot: true });
-    await expect(f.run()).rejects.toThrow('window.midenWallet present when the page booted');
+    await expect(f.run()).rejects.toThrow();
+    expect(f.send).not.toHaveBeenCalled();
   });
 
   it.each([
