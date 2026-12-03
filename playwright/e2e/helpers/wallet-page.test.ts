@@ -872,6 +872,24 @@ describe('ChromeWalletPage create paths', () => {
   );
 });
 
+describe('ChromeWalletPage.recoverGuardianFromSeed', () => {
+  it('reports a failed recovery input without the entered word', async () => {
+    const word = 'private-word-sentinel';
+    const fill = jest.fn(async (value: string) => {
+      throw new Error(`locator.fill: timed out after fill("${value}")`);
+    });
+    const page = makePage();
+    page.locator = jest.fn(() => ({ fill })) as unknown as Page['locator'];
+    const wallet = new ChromeWalletPage(page, 'test');
+    jest.spyOn(wallet, 'openImportSeedPhraseScreen').mockResolvedValue();
+
+    const result = wallet.recoverGuardianFromSeed(word, { viaUI: true });
+    await expect(result).rejects.toThrow('Could not enter recovery phrase word 1');
+    await expect(result).rejects.not.toThrow(word);
+    expect(fill).toHaveBeenCalledWith(word);
+  });
+});
+
 describe('ChromeWalletPage.openImportSeedPhraseScreen', () => {
   afterEach(() => {
     document.body.innerHTML = '';
