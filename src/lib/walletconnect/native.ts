@@ -163,6 +163,8 @@ export function isNativeReownAvailable(): boolean {
   return isIOS() || isAndroid();
 }
 
+const INVALID_CHAIN_ADD_PARAMS = new WeakSet<NativeSessionChainNotApprovedError>();
+
 /**
  * The connected WalletConnect session did not approve the chain of a request. The Sign SDK
  * refuses such a request with the opaque "Invalid permissions for call.", so the wallet refuses
@@ -179,6 +181,10 @@ export class NativeSessionChainNotApprovedError extends Error {
     this.chainId = chainId;
     this.networkName = networkName;
     walletRaised(this);
+  }
+
+  get addInvalidParams(): boolean {
+    return INVALID_CHAIN_ADD_PARAMS.has(this);
   }
 }
 
@@ -361,7 +367,12 @@ async function requestSessionChain(
   state: ReownState,
   chainId: number,
   watch: SessionWatch
-): Promise<{ state: ReownState; native?: ReownNativeFailure; recovery: NativeSessionPrecheckRecovery }> {
+): Promise<{
+  state: ReownState;
+  native?: ReownNativeFailure;
+  recovery: NativeSessionPrecheckRecovery;
+  addInvalidParams?: boolean;
+}> {
   const approved = state.chainIds;
   if (!Array.isArray(approved) || approved.includes(chainId)) return { state, recovery: 'not_attempted' };
   const chain = getChain(chainId);
@@ -375,6 +386,7 @@ async function requestSessionChain(
   // A session event during either request is already on the watch before this catch samples a
   // generation for the reread, so the reread's generation check does not see it.
   const generationBeforeRequest = watch.generation;
+  let addingChain = true;
   try {
     await NativeReown.request({
       topic: state.topic,
@@ -390,6 +402,7 @@ async function requestSessionChain(
         }
       ]
     });
+    addingChain = false;
     await NativeReown.request({
       topic: state.topic,
       chainId: requestChainId,
@@ -430,10 +443,12 @@ async function requestSessionChain(
     ) {
       observed = reread.state;
     }
+    const native = readReownNativeFailure(err);
     return {
       state: observed,
-      native: readReownNativeFailure(err),
-      recovery: reread.unread ? 'rejected_unread' : 'rejected'
+      native,
+      recovery: reread.unread ? 'rejected_unread' : 'rejected',
+      addInvalidParams: addingChain && observed.topic === state.topic && native?.walletResponseCode === 'invalid_params'
     };
   }
   const waited = await waitForSessionChain(state, chainId, watch);
@@ -475,13 +490,17 @@ export async function prepareNativeSessionChain(chainId: number): Promise<void> 
     // After the merge: an event from before `started` is not after this read.
     watch.recordedGeneration = watch.generation;
     watch.snapshotIsEvent = newer !== undefined;
-    const { state, native, recovery } = await requestSessionChain(current, chainId, watch);
+    const { state, native, recovery, addInvalidParams } = await requestSessionChain(current, chainId, watch);
     try {
       assertNativeSessionChain(state, chainId, nativeChainName(chainId));
     } catch (refusal) {
       // Only the refused add or switch request's closed values travel; its text and the rejection stay behind.
       if (native !== undefined && refusal instanceof Error) markReownNativeFailure(refusal, native);
-      rememberSessionPrecheck(refusal, sessionPrecheckFailure(state), recovery);
+      const failure = sessionPrecheckFailure(state);
+      if (addInvalidParams && failure === 'chain_unapproved' && refusal instanceof NativeSessionChainNotApprovedError) {
+        INVALID_CHAIN_ADD_PARAMS.add(refusal);
+      }
+      rememberSessionPrecheck(refusal, failure, recovery);
       throw refusal;
     }
   } finally {
