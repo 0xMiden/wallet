@@ -11,7 +11,7 @@
 //
 // Usage:
 //   node scripts/dev/usdcx/stale-foreign-load.mjs
-//   STALE_BLOCKS=10 node scripts/dev/usdcx/stale-foreign-load.mjs   # a wait too short to fail: step 3 must pass
+//   STALE_BLOCKS=10 node scripts/dev/usdcx/stale-foreign-load.mjs   # short wait target, classified by measured lag
 //   RPC=https://rpc.mainnet.miden.io node scripts/dev/usdcx/stale-foreign-load.mjs
 //
 // The default run takes approximately 3 minutes (55 blocks of 3 s). The exit code is 0 only when each step gives the
@@ -26,15 +26,15 @@ import { join } from 'node:path';
 const RPC = process.env.RPC ?? 'https://rpc.testnet.miden.io';
 const OWN_STORE = process.env.STORE === undefined;
 const STORE = process.env.STORE ?? `stale-foreign-load-${Date.now()}-${randomUUID()}`;
-// A wait at or below this many blocks is inside the node's history, so the stale call must pass.
+// The node served a block 45 behind the tip and refused one 49 behind it (mainnet, node 0.18.3).
 const NODE_HISTORY_BLOCKS = 45;
+const PRUNED_LAG_BLOCKS = 49;
 const FOREIGN_LOAD_EVENT = 'miden::protocol::account::before_foreign_load';
 
 const log = (...args) => console.log(new Date().toISOString().slice(11, 19), ...args);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// The node refused a block 49 behind the tip and served one 45 behind it (mainnet, node 0.18.3), so 55 is past the
-// limit with a margin.
+// The default aims past the measured pruning boundary with a margin.
 const parseStaleBlocks = raw => {
   if (raw === undefined) return 55;
   const blocks = Number(raw);
@@ -125,14 +125,20 @@ try {
     await sleep(15_000);
   }
 
-  // 3. The same call at the same sync height.
+  // 3. Polling can overshoot the wait target, so judge the lag of this call.
   const stale = await callFaucet('3. stale sync');
-  if (STALE_BLOCKS <= NODE_HISTORY_BLOCKS) {
+  if (stale.behind <= NODE_HISTORY_BLOCKS) {
     expect(3, stale.passed, `the call passes ${stale.behind} blocks behind the tip, inside the node's history`);
-  } else {
+  } else if (stale.behind >= PRUNED_LAG_BLOCKS) {
     expect(3, !stale.passed, 'the call fails when the sync height is older than the node keeps');
     expect(3, stale.message?.includes(FOREIGN_LOAD_EVENT) === true, `the failure is the '${FOREIGN_LOAD_EVENT}' event`);
     expect(3, /has been pruned/.test(stale.message ?? ''), 'the cause is a block that the node pruned');
+  } else {
+    expect(
+      3,
+      false,
+      `inconclusive: measured lag ${stale.behind} is between the last served history of ${NODE_HISTORY_BLOCKS} blocks and the pruned refusal at ${PRUNED_LAG_BLOCKS}`
+    );
   }
 
   // 4. The fix: sync before the call.
