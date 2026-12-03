@@ -70,7 +70,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(40);
+    expect(STATUSES).toHaveLength(41);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {
