@@ -168,10 +168,8 @@ describe('TransactionSuccess', () => {
     );
 
     expect(container.textContent).toContain('signatureSchemeSwitched');
-    const home = Array.from(container.querySelectorAll('button')).find(
-      button => button.textContent === 'backToHomepage'
-    );
-    expect(home).toBeDefined();
+    const home = container.querySelector<HTMLButtonElement>('[data-testid="done-button"][data-title="backToHomepage"]');
+    expect(home).toBeInTheDocument();
     act(() => home?.click());
     expect(onDoneClick).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
