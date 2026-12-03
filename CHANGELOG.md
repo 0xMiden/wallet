@@ -2,6 +2,7 @@
 
 ## 1.19.0 (TBD)
 
+- [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
 - [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
 - [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
 - [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.

@@ -71,6 +71,7 @@ let isProcessing = false;
 // after the loop's last pass but before this run clears `isProcessing` would
 // otherwise be silently dropped, leaving a newly-queued tx stuck (#907).
 let processingRequested = false;
+let signatureSwitchWake: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Sign callback that runs in the service worker and, off the extension, in the
@@ -201,6 +202,7 @@ export async function startTransactionProcessing(): Promise<void> {
     return;
   }
   isProcessing = true;
+  clearTimeout(signatureSwitchWake);
 
   let browser: BrowserPolyfill | null = null;
   let signatureSwitchPending = false;
@@ -238,7 +240,16 @@ export async function startTransactionProcessing(): Promise<void> {
       browser = null;
     }
 
-    const { hasPendingSignatureSwitch, reconcileSignatureSwitches } = await import('../transaction/signature-switch');
+    const signatureSwitches = await import('../transaction/signature-switch').catch(error => {
+      console.warn('[TransactionProcessor] Could not load signature reconciliation:', error);
+      return undefined;
+    });
+    if (signatureSwitches) {
+      signatureSwitchPending = await signatureSwitches.reconcileSignatureSwitches(vaultGuardianProvider).catch(error => {
+        console.warn('[TransactionProcessor] Could not reconcile pending signature switches:', error);
+        return true;
+      });
+    }
     let attempts = 0;
     // Loop-pass ceiling, not a wall-clock bound: a single pass can spend a
     // minute or more (a structural op waiting out a Guardian conflict in process,
@@ -248,7 +259,6 @@ export async function startTransactionProcessing(): Promise<void> {
     const maxAttempts = 60;
 
     while (attempts < maxAttempts) {
-      signatureSwitchPending = await reconcileSignatureSwitches(vaultGuardianProvider);
       attempts++;
       console.log('[TransactionProcessor] Loop attempt', attempts);
       const result = await safeGenerateTransactionsLoop(swSignCallback, false, vaultGuardianProvider);
@@ -263,7 +273,7 @@ export async function startTransactionProcessing(): Promise<void> {
 
       const remaining = await getAllUncompletedTransactions();
       if (remaining.length === 0) {
-        signatureSwitchPending ||= await hasPendingSignatureSwitch();
+        signatureSwitchPending ||= (await signatureSwitches?.hasPendingSignatureSwitch().catch(() => true)) ?? false;
         break;
       }
 
@@ -297,7 +307,7 @@ export async function startTransactionProcessing(): Promise<void> {
     // a no-op off the extension's service worker.
     if (isExtension() && browser && !processingRequested) await armQueuedRowWake(browser, signatureSwitchPending);
     if (!isExtension() && signatureSwitchPending && !processingRequested) {
-      setTimeout(() => {
+      signatureSwitchWake = setTimeout(() => {
         if (isUnlocked(store.getState())) void startTransactionProcessing();
       }, 30_000);
     }
@@ -478,7 +488,12 @@ export function setupTransactionProcessor(): void {
   // bounded by #215's per-noteId retry cap.
   Promise.all([
     getAllUncompletedTransactions(),
-    import('../transaction/signature-switch').then(module => module.hasPendingSignatureSwitch())
+    import('../transaction/signature-switch')
+      .then(module => module.hasPendingSignatureSwitch())
+      .catch(error => {
+        console.warn('[TransactionProcessor] Pending signature check failed:', error);
+        return false;
+      })
   ])
     .then(([uncompleted, signatureSwitchPending]) => {
       if (uncompleted.length > 0 || signatureSwitchPending) {

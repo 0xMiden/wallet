@@ -4244,7 +4244,8 @@ describe('Vault hardware branches', () => {
 
     expect(mockPrepareGuardianRecoveryBySeed).toHaveBeenCalledWith(
       expect.any(Function),
-      getEffectiveDefaultGuardianEndpoint()
+      getEffectiveDefaultGuardianEndpoint(),
+      expect.any(Function)
     );
   });
 

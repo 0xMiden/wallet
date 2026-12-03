@@ -5719,7 +5719,7 @@ const generateGuardianTransaction = async (
       // takes `createSendProposal` and caches nothing, so it is left alone.
       // Serialized before the pin and the flag: a request that cannot serialize never reached the leaf.
       const requestBytes = await withProposalStep('submit_serialize', async () => tr.serialize());
-      if (transaction.requestBytes !== undefined || transaction.type === 'switch-signature-scheme') {
+      if (transaction.requestBytes !== undefined) {
         preDispatchPinWritten = true;
         await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
       }
