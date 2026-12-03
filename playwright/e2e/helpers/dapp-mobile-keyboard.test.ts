@@ -12,10 +12,10 @@ const visible: NativeKeyboardLayout = {
   webViewFrame: { x: 0, y: 0, width: 390, height: 844 }
 };
 const hidden: NativeKeyboardLayout = { ...visible, keyboardVisible: false, keyboardTop: null };
-const pageAnswer = (inputValue: string): CommandResult =>
+const pageAnswer = (inputValue: string, activeField: string | null = 'Keyboard input'): CommandResult =>
   ({
     status: 'ok',
-    value: { form: { activeField: 'Keyboard input', inputValue } },
+    value: { form: { activeField, inputValue } },
     enqueuedAt: 1,
     deliveredAt: 2,
     receivedAt: 3
@@ -47,6 +47,22 @@ describe('native dApp keyboard journey', () => {
     expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
     expect(context.page.send).toHaveBeenCalledWith('A', 'one', '__state', {}, expect.any(Number));
     expect(context.device.dismissKeyboard).toHaveBeenCalledWith('A');
+  });
+
+  it('reactivates the iOS input when the first native tap leaves it unfocused', async () => {
+    const layouts = [visible, visible, visible, hidden];
+    const context = setup([]);
+    context.device.keyboardLayout.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length === 2 ? (layouts.shift() ?? hidden) : hidden
+    );
+    context.page.send.mockResolvedValueOnce(pageAnswer('', null));
+
+    await expect(runNativeKeyboardJourney({ surface: 'ios', ...context })).resolves.toBeUndefined();
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.tapAccessibilityLabel).toHaveBeenNthCalledWith(2, 'A', 'Keyboard input');
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
   });
 
   it('waits out the presentation cover that hides the field while the keyboard resizes the WebView', async () => {
