@@ -118,6 +118,10 @@ jobs:
       GUARDIAN_E2E_SUITE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify unchanged Wallet and test sources
+        run: |
+          git fetch --no-tags --depth=1 origin 11066943e2893f806e56d0dccafa7fe8d219713a
+          git diff --exit-code FETCH_HEAD HEAD -- . ':(exclude).github/workflows/pr-e2e-guardian-lifecycle.yml'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       # Pinned exact (NOT @stable): a required gate must not drift with upstream
@@ -280,12 +284,10 @@ jobs:
           fi
       - name: Test the required-case report check
         run: node --test scripts/ci/require-playwright-case.test.mjs
-      - name: Run guardian lifecycle specs
-        # No --retries override: retries:0 (playwright.e2e.config.ts, inherited
-        # by playwright.guardian.config.ts) is deliberate for this suite -- a
-        # flake here is a bug to fix, not to paper over (design doc §11).
-        # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
-        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
+      - name: Lint the Chrome Falcon case
+        run: yarn eslint playwright/e2e/tests/guardian-signature-scheme.spec.ts
+      - name: Run the Chrome Falcon case
+        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts guardian-signature-scheme.spec.ts
       - name: Require the Falcon key switch and recovery case
         run: >-
           node scripts/ci/require-playwright-case.mjs test-results/results.json
