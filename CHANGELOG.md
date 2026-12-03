@@ -45,6 +45,7 @@
 - [CHANGE][ci] Build linked Web SDK packages once for the Android, desktop and iOS compile jobs.
 - [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
 - [FIX][all] Make Bread Command, its pickers, and its dialogs follow the wallet theme and network accent (#2480).
+- [ADD][ci] Publish wallet swap results from the mainnet nightly so the swap monitor can show which swaps ran and where they stopped.
 
 ## 1.18.3 (2026-11-29)
 
