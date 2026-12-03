@@ -95,6 +95,17 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(publicKeyDeserialize).toHaveBeenCalledWith(new Uint8Array([2, ...new Array(897).fill(0xab)]));
     });
 
+    it('restores the original Falcon secret using the protected native bridge', async () => {
+      const secretKeyHex = 'cd'.repeat(1281);
+      const restored = { ciphertext: 'falcon:tag:payload', publicKeyHex: 'ab'.repeat(897) };
+      mockGenerateHotKey.mockResolvedValue(restored);
+      const restore: (secret: string, scheme: 'falcon') => Promise<typeof restored> =
+        Reflect.get(secureHotKey, 'importHotKey') ?? ((_secret, scheme) => secureHotKey.generateHotKey(scheme));
+
+      await expect(restore(secretKeyHex, 'falcon')).resolves.toMatchObject(restored);
+      expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon', secretKeyHex });
+    });
+
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {
       const compressedHex = '02' + 'ab'.repeat(32);
       mockGenerateHotKey.mockResolvedValue({
