@@ -49,6 +49,7 @@ const LAMBDA = 'https://miden-guardian.lambdaclass.com';
 interface FakeOperator {
   accounts?: string[];
   accountsByIndex?: Record<number, string[]>;
+  falconAccountsByIndex?: Record<number, string[]>;
   nonces?: Record<string, bigint>;
   /** Commitment of the state this operator serves per account; defaults to `state-<accountId>`, the chain's default too. */
   stateCommitments?: Record<string, string>;
@@ -156,6 +157,13 @@ jest.mock('@openzeppelin/miden-multisig-client', () => ({
       this.commitment = secretKey.commitmentHex;
       mockSigners.push(this);
     }
+  },
+  FalconSigner: class {
+    readonly commitment: string;
+    constructor(secretKey: { commitmentHex: string }) {
+      this.commitment = secretKey.commitmentHex;
+      mockSigners.push(this);
+    }
   }
 }));
 
@@ -165,6 +173,11 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     // carries it through to the lookup call.
     ecdsaWithRNG: (seed: Uint8Array) => {
       const key = { commitmentHex: `commitment-${seed[0]}`, free: jest.fn() };
+      mockSecretKeys.push(key);
+      return key;
+    },
+    rpoFalconWithRNG: (seed: Uint8Array) => {
+      const key = { commitmentHex: `falcon-commitment-${seed[0]}`, free: jest.fn() };
       mockSecretKeys.push(key);
       return key;
     },
@@ -219,6 +232,11 @@ jest.mock('@openzeppelin/guardian-client', () => ({
         throw new Error('transient lookup failure');
       }
       if (operator.delayMs) await new Promise(resolve => setTimeout(resolve, operator.delayMs));
+      if (commitmentHex.startsWith('falcon-commitment-')) {
+        const hdIndex = Number(commitmentHex.replace('falcon-commitment-', ''));
+        const ids = operator.falconAccountsByIndex?.[hdIndex] ?? [];
+        return { accounts: ids.map(accountId => ({ accountId })) };
+      }
       const hdIndex = Number(commitmentHex.replace('commitment-', ''));
       const ids = operator.accountsByIndex
         ? (operator.accountsByIndex[hdIndex] ?? [])
@@ -405,6 +423,20 @@ afterEach(() => {
 });
 
 describe('discoverGuardianForSeed', () => {
+  it('finds a Falcon-rotated account alongside an ECDSA account at the same operator', async () => {
+    mockBackend.set(OZ, {
+      accounts: ['acct-original'],
+      falconAccountsByIndex: { 1: ['acct-rotated'] },
+      nonces: { 'acct-original': 1n, 'acct-rotated': 7n }
+    });
+    const options = { ...testnet, maxHdIndex: 2, deriveFalconColdSeed: fakeDeriveSeed };
+
+    const result = await discoverGuardianForSeed(fakeDeriveSeed, options);
+
+    expect(result.best?.endpoint).toBe(OZ);
+    expect(new Set(result.best?.accountIds)).toEqual(new Set(['acct-original', 'acct-rotated']));
+  });
+
   it('picks the operator holding the highest nonce when several answer', async () => {
     mockBackend.set(OZ, { accounts: ['acct-old'], nonces: { 'acct-old': 3n } });
     mockBackend.set(GATEWAY, { accounts: ['acct-new'], nonces: { 'acct-new': 9n } });

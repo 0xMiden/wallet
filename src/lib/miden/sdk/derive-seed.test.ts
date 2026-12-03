@@ -183,6 +183,13 @@ describe('makeSeedDeriver', () => {
 });
 
 describe('makeColdSeedDeriver', () => {
+  it('derives the Falcon cold key alongside the default ECDSA cold key with one master seed', () => {
+    const derive = makeColdSeedDeriver(MNEMONIC);
+    expect(toHex(Reflect.apply(derive, undefined, [1, 'falcon']))).toBe(v1GoldenFor(WalletType.Guardian, 'falcon')[1]);
+    expect(toHex(derive(1))).toBe(v1GoldenFor(WalletType.Guardian, 'ecdsa')[1]);
+    expect(jest.mocked(mnemonicToSeed)).toHaveBeenCalledTimes(1);
+  });
+
   it('is byte-identical to the ecdsa deriveClientSeed on the Guardian branch', () => {
     const derive = makeColdSeedDeriver(MNEMONIC);
     for (let hdIndex = 0; hdIndex < 3; hdIndex++) {
