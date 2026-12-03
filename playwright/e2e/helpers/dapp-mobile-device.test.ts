@@ -362,6 +362,8 @@ describe('the iOS device', () => {
 
 describe('iOS native typing', () => {
   const describe_ = ['sim-a', 'ui', 'describe-all', '--udid', 'sim-a', '--api', 'axbridge'];
+  const axTimeout =
+    "The simulator's accessibility service did not answer within the query's 10.0s timeout, 10.0s into the read; retry the read.";
 
   /** A simulated keyboard: shift toggles case, numbers and letters switch layouts, a letter leaves the mode as is. */
   function simulatedKeyboard(
@@ -409,9 +411,7 @@ describe('iOS native typing', () => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
       calls.push([udid, ...args]);
-      if (calls.length === 1) {
-        throw new Error("The simulator's accessibility service did not answer within the query's 10.0s timeout, 10.0s into the read; retry the read.");
-      }
+      if (calls.length === 1) throw new Error(axTimeout);
       return iosTypingTree('upper');
     };
     const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
@@ -419,6 +419,21 @@ describe('iOS native typing', () => {
     await expect(device.typeText('A', 'N')).resolves.toBeUndefined();
 
     expect(calls).toEqual([describe_, describe_, ['sim-a', 'ui', 'tap', '--udid', 'sim-a', '281', '725']]);
+  });
+
+  it.each([
+    ['repeated timeout', axTimeout, [describe_, describe_]],
+    ['other error', 'idb companion disconnected', [describe_]]
+  ])('does not tap a key after a %s', async (_label, message, expectedCalls) => {
+    const calls: string[][] = [];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      throw new Error(message);
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'N')).rejects.toThrow(message);
+    expect(calls).toEqual(expectedCalls);
   });
 
   it('re-reads a keyboard that is still switching to lowercase before it gives up on a key', async () => {
