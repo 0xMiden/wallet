@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][ios] Restore payout confirmation for USDCx withdrawals.
 - [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
