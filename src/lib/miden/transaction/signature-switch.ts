@@ -9,6 +9,7 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { GuardianSignatureSchemeStatus, WalletAccount } from 'lib/shared/types';
 
 import { getAllUncompletedTransactions, getUncompletedTransactions, getUnconfirmedTransactions } from './get';
+import { settleUncommittedSignatureSwitch } from './reconcile-unconfirmed';
 import { writeCommittedCompleted } from './terminal-write';
 import { PublicError } from '../back/defaults';
 import { midenClientProxy } from '../back/miden-client-proxy';
@@ -211,7 +212,8 @@ export async function reconcileSignatureSwitches(provider: GuardianAccountProvid
         if (current.status !== ITransactionStatus.Unconfirmed) await parkSignatureSwitch(current);
         const kept = [...(current.submitEvidence ?? [])].reverse().find(entry => entry.preSubmitEnd !== true);
         const transactionId = current.transactionId ?? kept?.transactionId;
-        if (transactionId && (await didDirectSwitchLand(transactionId)) === false) {
+        const landed = transactionId ? await didDirectSwitchLand(transactionId) : undefined;
+        if (landed === false) {
           await Repo.transactions.where({ id: transaction.id }).modify(row => {
             if (row.status !== ITransactionStatus.Unconfirmed) return false;
             row.status = ITransactionStatus.Failed;
@@ -226,7 +228,7 @@ export async function reconcileSignatureSwitches(provider: GuardianAccountProvid
           await completeSignatureSwitch(current, provider, transactionId);
         } catch (error) {
           rethrowTrapOrKill(error);
-          return true;
+          return landed === true || !(await settleUncommittedSignatureSwitch(current.id));
         }
         return false;
       }

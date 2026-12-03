@@ -67,6 +67,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   Account: { deserialize: (...args: unknown[]) => mockDeserialize(...args) }
 }));
 jest.mock('@openzeppelin/guardian-client', () => ({
+  ...jest.requireActual('@openzeppelin/guardian-client'),
   GuardianHttpClient: class {
     setSigner(signer: WalletSigner) {
       mockGuardianSigner = signer;
