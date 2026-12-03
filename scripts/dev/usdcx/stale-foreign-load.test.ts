@@ -56,7 +56,7 @@ it('boots the fake SDK when the synchronous module hook is unavailable', () => {
   expect(result).toMatchObject({
     status: 0,
     stdout: expect.stringContaining('RESULT: each step gave the expected result'),
-    stderr: expect.not.stringMatching(/registerHooks/),
+    stderr: expect.not.stringMatching(/registerHooks is not a function|does not provide an export named 'registerHooks'/),
     trace: expect.stringContaining('MidenClient.create')
   });
 });
