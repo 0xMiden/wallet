@@ -269,13 +269,20 @@ export class IosWalletPage implements WalletPage {
 
   /** Whether the app asked for notification permission and the prompt was answered, and why not when it was not. */
   async settleNotificationPrompt(): Promise<PromptSettlement> {
-    return (
-      (await this.settlePrompt?.()) ?? {
-        answered: false,
-        reason: 'no-gate',
-        detail: 'no notification alert gate is wired to this wallet page'
-      }
-    );
+    const result = await this.settlePrompt?.();
+    if (!result) {
+      return { answered: false, reason: 'no-gate', detail: 'no notification alert gate is wired to this wallet page' };
+    }
+    if (result.answered || result.reason !== 'not-answered' || result.taps === 0) return result;
+
+    // The bridge can miss the result log after SpringBoard has accepted the tap.
+    const permission = await stashAndPoll<{ display: string } | undefined>(
+      js => this.cdp.eval(js, { timeoutMs: 1_500 }),
+      '__notification_permission',
+      'window.Capacitor?.Plugins?.LocalNotifications?.checkPermissions()',
+      3_000
+    ).catch(() => undefined);
+    return permission?.display === 'granted' ? { answered: true } : result;
   }
 
   async evaluate<T = unknown>(fn: () => T | Promise<T>): Promise<T> {

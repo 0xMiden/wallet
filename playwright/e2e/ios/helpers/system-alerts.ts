@@ -172,7 +172,8 @@ export async function reconnectIdb(udid: string): Promise<void> {
  */
 export type PromptSettlement =
   | { answered: true }
-  | { answered: false; reason: 'not-asked' | 'idb-unavailable' | 'not-answered' | 'no-gate'; detail: string };
+  | { answered: false; reason: 'not-answered'; detail: string; taps: number }
+  | { answered: false; reason: 'not-asked' | 'idb-unavailable' | 'no-gate'; detail: string };
 
 interface GateOptions {
   /** Consecutive idb failures after which idb counts as broken: it is reconnected, then given up on. */
@@ -372,6 +373,7 @@ export function createNotificationAlertGate(
       return {
         answered: false,
         reason: 'not-answered',
+        taps,
         detail:
           `the app asked, but no answer came within ${timeoutMs}ms after ${taps} tap(s) on Allow` +
           (lastIdbError ? `; last idb error: ${lastIdbError}` : '')
