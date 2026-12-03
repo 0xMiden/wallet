@@ -28,7 +28,7 @@ jobs:
             awk '/name: guardian-lifecycle-e2e-report/{upload=1; next} upload && /path: \|/{paths=1;next} paths && /retention-days:/{exit} paths{sub(/^[[:space:]]+/,"");print}' .github/workflows/pr-e2e-guardian-lifecycle.yml
             echo 'GLOBS'
           } >> "$GITHUB_OUTPUT"
-          rg -qF '!test-results/guardian-signature-scheme-*/error-context.md' "$GITHUB_OUTPUT"
+          grep -qF '!test-results/guardian-signature-scheme-*/error-context.md' "$GITHUB_OUTPUT"
       - name: Install pinned Playwright
         working-directory: ${{ runner.temp }}
         run: |
