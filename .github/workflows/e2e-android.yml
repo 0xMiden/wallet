@@ -96,6 +96,13 @@ jobs:
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
             -dname 'CN=Disposable Emulator Test' -alias androiddebugkey -keyalg RSA -validity 1
           "$tools/apksigner" sign --ks debug.keystore --ks-pass pass:android --out keyinfo-probe.apk aligned.apk
+          cat > run-keyinfo-probe.sh <<'BASH'
+          set -euo pipefail
+          adb install "$RUNNER_TEMP/keyinfo-probe.apk"
+          adb shell am instrument -w com.miden.keyinfoprobe/.Probe | tr -d "\r" | tee "$RUNNER_TEMP/keyinfo-probe.txt"
+          grep -Eq "^RSA_KEYINFO_SECURITY_LEVEL=[0-9]+$" "$RUNNER_TEMP/keyinfo-probe.txt"
+          grep -Fxq "INSTRUMENTATION_CODE: -1" "$RUNNER_TEMP/keyinfo-probe.txt"
+          BASH
       - name: Read the release AVD's KeyInfo security level
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -106,11 +113,4 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          script: >-
-            bash -euo pipefail -c '
-            adb install "$RUNNER_TEMP/keyinfo-probe.apk";
-            adb shell am instrument -w com.miden.keyinfoprobe/.Probe
-              | tr -d "\r" | tee "$RUNNER_TEMP/keyinfo-probe.txt";
-            grep -Eq "^RSA_KEYINFO_SECURITY_LEVEL=[0-9]+$" "$RUNNER_TEMP/keyinfo-probe.txt";
-            grep -Fxq "INSTRUMENTATION_CODE: -1" "$RUNNER_TEMP/keyinfo-probe.txt"
-            '
+          script: bash "$RUNNER_TEMP/run-keyinfo-probe.sh"
