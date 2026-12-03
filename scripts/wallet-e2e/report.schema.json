@@ -55,7 +55,7 @@
     "runId": {"$ref": "#/$defs/id"},
     "runNumber": {"$ref": "#/$defs/id"},
     "runAttempt": {"$ref": "#/$defs/id"},
-    "jobKey": {"enum": ["mainnet", "agglayer"]},
+    "jobKey": {"enum": ["mainnet", "agglayer", "deposit-address"]},
     "jobId": {
       "anyOf": [
         {
@@ -365,7 +365,8 @@
         "mainnet-1click-loop.spec.ts",
         "mainnet-round-trip.spec.ts",
         "mainnet-bridge-loop.spec.ts",
-        "mainnet-agglayer-loop.spec.ts"
+        "mainnet-agglayer-loop.spec.ts",
+        "mainnet-deposit-address-loop.spec.ts"
       ]
     },
     "operationKind": {"enum": ["swap", "bridge", "setup", "recovery", "other"]},
@@ -410,7 +411,8 @@
         "near-reverse",
         "native-round-trip",
         "usdcx-round-trip",
-        "agglayer-round-trip"
+        "agglayer-round-trip",
+        "deposit-address-loop"
       ]
     },
     "tokenSymbol": {
@@ -980,7 +982,8 @@
             "register the two long-lived mainnet accounts",
             "plain and guardian exchange one base unit of the native asset",
             "loops the minimum on every mainnet USDCx route",
-            "loops ETH from Ethereum to Miden and back over AggLayer"
+            "loops ETH from Ethereum to Miden and back over AggLayer",
+            "bridges one inbound leg of each relay route through the deposit address"
           ]
         },
         "project": {"const": "default"},
@@ -1011,7 +1014,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/invocationId"},
         "mode": {"$ref": "#/$defs/mode"},
-        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer"]},
+        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "deposit_address"]},
         "spec": {"$ref": "#/$defs/spec"},
         "shard": {
           "anyOf": [

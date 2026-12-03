@@ -18,8 +18,15 @@ const DEFINITIONS = [
   ['near-reverse', 'reverse', 'near', '1click-loop', 21],
   ['native-round-trip', 'round_trip', 'native', 'round-trip'],
   ['usdcx-round-trip', 'round_trip', 'usdcx', 'bridge-loop'],
-  ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop']
+  ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop'],
+  ['deposit-address-loop', 'forward', 'deposit_address', 'deposit-address-loop', 130]
 ];
+
+/** The job of each suite that does not run in the main job. */
+const SUITE_JOBS = new Map([
+  ['agglayer', 'agglayer'],
+  ['deposit_address', 'deposit-address']
+]);
 
 const INVOCATIONS = new Map(
   DEFINITIONS.map(([id, mode, suite, basename, timeoutMinutes]) => [
@@ -29,7 +36,7 @@ const INVOCATIONS = new Map(
       mode,
       suite,
       spec: 'mainnet-' + basename + '.spec.ts',
-      jobKey: suite === 'agglayer' ? 'agglayer' : 'mainnet',
+      jobKey: SUITE_JOBS.get(suite) ?? 'mainnet',
       timeoutMs: timeoutMinutes === undefined ? undefined : timeoutMinutes * 60_000
     }
   ])
@@ -44,7 +51,8 @@ const TITLES = new Map([
     ['register the two long-lived mainnet accounts', 'plain and guardian exchange one base unit of the native asset']
   ],
   ['usdcx', ['loops the minimum on every mainnet USDCx route']],
-  ['agglayer', ['loops ETH from Ethereum to Miden and back over AggLayer']]
+  ['agglayer', ['loops ETH from Ethereum to Miden and back over AggLayer']],
+  ['deposit_address', ['bridges one inbound leg of each relay route through the deposit address']]
 ]);
 
 const STATUS = new Map([
