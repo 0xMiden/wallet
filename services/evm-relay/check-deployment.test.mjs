@@ -90,11 +90,41 @@ test('validateEndpoint accepts an https base URL with a path and refuses the res
 });
 
 test('validateOrigins accepts exact origins and refuses an empty list, a wildcard and a non-string', () => {
-  assert.deepEqual(validateOrigins([origin, 'capacitor://localhost']), [origin, 'capacitor://localhost']);
+  const origins = [
+    origin,
+    'https://wallet.example:8443',
+    'http://localhost',
+    'http://localhost:8080',
+    'http://tauri.localhost',
+    'capacitor://localhost',
+    'tauri://localhost',
+    'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+    'moz-extension://12345678-1234-1234-1234-123456789abc'
+  ];
+  assert.deepEqual(validateOrigins(origins), origins);
   for (const bad of [[], ['https://*.example'], ['*'], [''], [1], 'https://wallet.example', null]) {
     assert.throws(() => validateOrigins(bad), /exact wallet origins/, JSON.stringify(bad));
   }
 });
+
+for (const bad of [
+  'a://b',
+  'chrome-extension://wallet-test',
+  'chrome-extension://Abcdefghijklmnopabcdefghijklmnop',
+  'capacitor://localhost/',
+  'https://wallet.example/',
+  'https://wallet.example/path',
+  'https://wallet.example?view=home',
+  'https://wallet.example#home',
+  'https://user@wallet.example',
+  'https://wallet.example:443',
+  'http://localhost:80',
+  'http://wallet.example'
+]) {
+  test(`validateOrigins refuses a noncanonical wallet origin ${bad}`, () => {
+    assert.throws(() => validateOrigins([bad]), /exact wallet origins/);
+  });
+}
 
 test('passes a ready service that reports the revision, allows the wallet origin, refuses a foreign one and routes', async () => {
   const { calls, fetchImpl } = fixture();
@@ -110,6 +140,12 @@ test('refuses empty or wildcard origins before any request', async () => {
     checkDeployment({ ...options, origins: ['https://*.example'], fetchImpl }),
     /exact wallet origins/
   );
+  assert.deepEqual(calls, []);
+});
+
+test('refuses a noncanonical wallet origin before any request', async () => {
+  const { calls, fetchImpl } = fixture();
+  await assert.rejects(checkDeployment({ ...options, origins: ['a://b'], fetchImpl }), /exact wallet origins/);
   assert.deepEqual(calls, []);
 });
 

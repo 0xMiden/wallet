@@ -68,9 +68,9 @@ describe('parseConfig', () => {
 
   it('parses a full config and lower-cases every address and hash', () => {
     const value = env({ '8453': entry({ allowedTargets: [TARGET, OTHER_TARGET] }) }, 'deduct');
-    const config = parseConfig({ ...value, ALLOWED_ORIGINS: JSON.stringify(['a://b']) });
+    const config = parseConfig({ ...value, ALLOWED_ORIGINS: JSON.stringify(['https://wallet.example']) });
     expect(config.gasMode).toBe('deduct');
-    expect([...config.allowedOrigins]).toEqual(['a://b']);
+    expect([...config.allowedOrigins]).toEqual(['https://wallet.example']);
     expect(config.feeRecipient).toBe(`0x${'fe'.repeat(20)}`);
     expect(config.chains.get(8453)).toEqual({
       chainId: 8453,
@@ -82,6 +82,40 @@ describe('parseConfig', () => {
       ]),
       allowedTargets: [`0x${'2a'.repeat(20)}`, OTHER_TARGET]
     });
+  });
+
+  it('accepts serialized browser and native wallet origins', () => {
+    const origins = [
+      'https://wallet.example',
+      'https://wallet.example:8443',
+      'http://localhost',
+      'http://localhost:8080',
+      'http://tauri.localhost',
+      'capacitor://localhost',
+      'tauri://localhost',
+      'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      'moz-extension://12345678-1234-1234-1234-123456789abc'
+    ];
+    const config = parseConfig({ ...env({}), ALLOWED_ORIGINS: JSON.stringify(origins) });
+    expect([...config.allowedOrigins]).toEqual(origins);
+  });
+
+  it.each([
+    'a://b',
+    'chrome-extension://wallet-test',
+    'chrome-extension://Abcdefghijklmnopabcdefghijklmnop',
+    'capacitor://localhost/',
+    'https://wallet.example/',
+    'https://wallet.example/path',
+    'https://wallet.example?view=home',
+    'https://wallet.example#home',
+    'https://user@wallet.example',
+    'https://wallet.example:443',
+    'http://localhost:80',
+    'http://wallet.example'
+  ])('refuses a noncanonical wallet origin %s', origin => {
+    const value = { ...env({}), ALLOWED_ORIGINS: JSON.stringify([origin]) };
+    expect(() => parseConfig(value)).toThrow('ALLOWED_ORIGINS must hold exact origins.');
   });
 
   it('serves exactly the chains with an RPC_URL_ secret, in chain id order', () => {
