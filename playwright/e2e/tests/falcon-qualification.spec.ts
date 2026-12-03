@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import { AuthSecretKey, Signature, Word } from '@miden-sdk/miden-sdk';
 
 import { expect, test } from '../fixtures/two-wallets';
@@ -15,24 +17,25 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 for (const path of ['delegate', 'local'] as const) {
   test(`imported Falcon account claims and sends via ${path} proving`, async ({ walletA, walletB, midenCli }) => {
     test.setTimeout(660_000);
-    const seed = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+    const seed = randomBytes(32);
     const key = AuthSecretKey.rpoFalconWithRNG(seed);
     const serialized = Buffer.from(key.serialize()).toString('hex');
     const messageHex = `0x${'01'.repeat(32)}`;
     const message = Word.fromHex(messageHex);
     const { address: receiver } = await walletB.createNewWallet();
     await walletA.createNewWallet();
-    const sender = await walletA.importPrivateKey(serialized, 'Falcon qualification');
-    await walletA.selectAccount(sender);
+    const sender = await walletA.importPrivateKey(serialized, 'Falcon test');
 
     const signed = await walletA.signAccountWord(sender, messageHex);
-    const signature = Signature.deserialize(Buffer.from(signed.replace(/^0x/, ''), 'hex'));
+    const schemeTag = key.sign(message).serialize()[0]!;
+    const signature = Signature.deserialize(Buffer.concat([Buffer.of(schemeTag), Buffer.from(signed.slice(2), 'hex')]));
     expect(key.publicKey().verify(message, signature)).toBe(true);
     expect(key.publicKey().verify(Word.fromHex(`0x${'02'.repeat(32)}`), signature)).toBe(false);
 
     await midenCli.init();
     const faucet = await midenCli.createFaucet();
     await midenCli.mint(faucet, sender, funding, 'public');
+    await midenCli.fundAccountForFees(receiver);
     await waitForPendingNoteTotal(walletA.page, token, funding, balanceWait);
     await walletA.claimAllNotes(120_000);
     await waitForVaultBalance(walletA.page, token, funding, balanceWait);

@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - uses: ./.github/actions/yarn-install
-      - run: node --test --test-concurrency=2 test/guardian-custom-request.node.test.mjs
+      - run: node --test --test-concurrency=2 test/guardian-custom-request.node.test.mjs test/falcon-guardian-policy.node.test.mjs
   chrome-local:
     name: local-e2e (chrome)
     # The full suite imports the published Linux napi module, which has no ARM64
