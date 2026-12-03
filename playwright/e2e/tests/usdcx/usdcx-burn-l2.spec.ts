@@ -48,7 +48,7 @@ const BUDGET = {
 } as const;
 
 const SETTLE_WAIT_MS = 120_000;
-/** Each burns its chain's `burnUnits`, following the wallet's 5 USDCx floor. */
+/** Each destination test uses its configured burn amount. */
 const DESTINATIONS: readonly PayoutChain[] = [BASE_SEPOLIA_PAYOUT, ARBITRUM_SEPOLIA_PAYOUT, ETHEREUM_SEPOLIA_PAYOUT];
 
 /**
@@ -125,7 +125,7 @@ test.describe('USDCx L2 burn through the Send UI after a public faucet grant', (
 
         // R21, R22 on the chain paid: the harness key's address there, read right before the burn on the harness's
         // endpoints.
-        const { key, snapshot, waitForPayout } = await harnessPayoutLeg(step, {
+        const { key, waitForPayout } = await harnessPayoutLeg(step, {
           env: process.env,
           arc,
           payoutReads: reads,
@@ -153,7 +153,6 @@ test.describe('USDCx L2 burn through the Send UI after a public faucet grant', (
             const burn = await confirmBurn(walletA, ids, {
               priorRowIds: priorBurns,
               destination: key.address,
-              keySnapshot: snapshot,
               units: chain.burnUnits,
               vaultBefore: funding.vault,
               rpcUrl: envConfig.rpcUrl,

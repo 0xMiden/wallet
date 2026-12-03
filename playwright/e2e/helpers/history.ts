@@ -105,6 +105,8 @@ export interface TransactionRowSnapshot {
   secondaryAccountId?: string;
   /** The ON-CHAIN transaction hash, stamped at completion. NOT the row id. */
   transactionId?: string;
+  /** Set on a receipt imported from a peer device or recovered from Guardian history. */
+  restoredFromBackup?: boolean;
   /** Set atomically with the flip to GeneratingTransaction — the "it started building" tripwire. */
   processingStartedAt?: number;
   /** First written by `setTransactionStage(id, 'syncing')`, before the status flip. */
@@ -319,6 +321,7 @@ export async function readTransactionRowsInPage(query: TransactionRowsQuery): Pr
           faucetId: row.faucetId === undefined ? undefined : String(row.faucetId),
           secondaryAccountId: row.secondaryAccountId === undefined ? undefined : String(row.secondaryAccountId),
           transactionId: row.transactionId === undefined ? undefined : String(row.transactionId),
+          restoredFromBackup: row.restoredFromBackup === true ? true : undefined,
           processingStartedAt: row.processingStartedAt === undefined ? undefined : Number(row.processingStartedAt),
           stage: row.stage === undefined ? undefined : String(row.stage),
           nextEligibleAt: row.nextEligibleAt === undefined ? undefined : Number(row.nextEligibleAt),
