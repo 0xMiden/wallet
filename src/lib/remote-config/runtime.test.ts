@@ -1401,6 +1401,13 @@ describe('the poll schedule', () => {
 });
 
 describe('the Miden Name deployment', () => {
+  const rotation = {
+    enabled: true,
+    registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    registryCreationBlock: 1
+  };
+
   it('loads a cached deployment, keeps it after a failed fetch, and follows the next version', async () => {
     const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
     mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
@@ -1428,6 +1435,89 @@ describe('the Miden Name deployment', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('publishes the newest name section while the bridge waits for derivation', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+    const snapshot = getBridgeConfigSnapshot();
+    const fetched = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await fetched.opened;
+      const entry = storeEntry(network, 3);
+      entry.config.midenName = first.midenName;
+      return entry;
+    });
+    const refreshing = _refreshBridgeConfigForTest();
+
+    const second = { ...config(4), midenName: rotation };
+    try {
+      mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+      fireChange(CACHE);
+      await flush();
+      expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+      expect(getBridgeConfigSnapshot()).toBe(snapshot);
+      expect(getBridgeConfigSnapshot().config).toEqual(first);
+    } finally {
+      fetched.release();
+      await refreshing;
+    }
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    const disabled = { ...rotation, enabled: false };
+    mockStorage.set(CACHE, { config: { ...config(5), midenName: disabled }, fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(disabled);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    mockStorage.set(CACHE, { config: config(6), fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toBeUndefined();
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    const older = { ...config(2), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: older, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(older, NOW));
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toBeUndefined();
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+  });
+
+  it('keeps the rotated name when its bridge derivation arrives and the cache is removed', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+
+    const second = { ...config(4), midenName: rotation };
+    mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    mockStorage.set(DERIVED, derivedFor(second, NOW));
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(second);
+
+    mockStorage.delete(CACHE);
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(second);
   });
 });
 
