@@ -76,6 +76,13 @@ jest.mock('lib/miden/transaction/reconcile-unconfirmed', () => ({
   reconcileUnconfirmedTransactions: (...args: unknown[]) => mockReconcileUnconfirmedTransactions(...args)
 }));
 
+const mockReconcileSignatureSwitches = jest.fn();
+const mockHasPendingSignatureSwitch = jest.fn();
+jest.mock('lib/miden/transaction/signature-switch', () => ({
+  reconcileSignatureSwitches: (...args: unknown[]) => mockReconcileSignatureSwitches(...args),
+  hasPendingSignatureSwitch: (...args: unknown[]) => mockHasPendingSignatureSwitch(...args)
+}));
+
 const mockDbOpen = jest.fn();
 jest.mock('lib/miden/repo', () => ({
   db: { open: (...args: unknown[]) => mockDbOpen(...args) }
@@ -129,6 +136,8 @@ beforeEach(() => {
   // resolves non-null (the default polyfill mock doesn't throw) and drive the service worker's own behavior.
   mockIsExtension.mockReturnValue(true);
   mockDbOpen.mockResolvedValue(undefined);
+  mockReconcileSignatureSwitches.mockResolvedValue(false);
+  mockHasPendingSignatureSwitch.mockResolvedValue(false);
   mockStorageGet.mockResolvedValue({});
   mockStorageSet.mockResolvedValue(undefined);
   mockStorageRemove.mockResolvedValue(undefined);
@@ -142,6 +151,13 @@ async function flushAsync() {
 }
 
 describe('startTransactionProcessing — happy path', () => {
+  it('keeps processing the queue if pending signature reconciliation fails', async () => {
+    mockReconcileSignatureSwitches.mockRejectedValueOnce(new Error('pending signature read failed'));
+    const mod = await import('./transaction-processor');
+    await mod.startTransactionProcessing();
+    expect(mockSafeGenerateTransactionsLoop).toHaveBeenCalledTimes(1);
+  });
+
   it('creates the keepalive alarm, runs the loop, clears the alarm, and resets isProcessing', async () => {
     const mod = await import('./transaction-processor');
     await mod.startTransactionProcessing();
