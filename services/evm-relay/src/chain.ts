@@ -494,30 +494,44 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
-    try {
-      return {
-        delegated: isCaliburDelegation(hexOf(outcomes[0]), chain.calibur),
-        baseFee: nextBaseFee(outcomes[1]),
-        priorityFee: decoded(() => hexToBigInt(hexOf(outcomes[2]))),
-        batchEstimate: gasEstimateOf(outcomes[3]),
-        calibration: {
-          self: calibrationEstimateOf(outcomes[4]),
-          signed: calibrationEstimateOf(outcomes[5]),
-          signedWithAuthorization: calibrationEstimateOf(outcomes[6])
-        },
-        sequence: decodeSequence(hexOf(outcomes[7])),
-        feeTokenDecimals: decimalsFrom(chain, call.feeToken, known, outcomes[8])
-      };
-    } catch (error) {
-      if (!(error instanceof RpcUnavailableError)) throw error;
-      const rpcErrors = outcomes.flatMap((outcome, index) =>
-        'error' in outcome ? [`batch result ${index}: RPC error ${outcome.error.code}`] : []
-      );
-      throw new RpcUnavailableError(rpcErrors.length > 0 ? rpcErrors.join(', ') : 'RPC quote batch has an invalid result');
-    }
+    const field = <T>(index: number, name: string, decode: (outcome: RpcOutcome | undefined) => T): T =>
+      quoteField(outcomes, index, name, decode);
+    return {
+      delegated: field(0, 'eth_getCode', outcome => isCaliburDelegation(hexOf(outcome), chain.calibur)),
+      baseFee: field(1, 'eth_feeHistory', nextBaseFee),
+      priorityFee: field(2, 'eth_maxPriorityFeePerGas', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
+      batchEstimate: field(3, 'batch estimate', gasEstimateOf),
+      calibration: {
+        self: field(4, 'calibration self estimate', calibrationEstimateOf),
+        signed: field(5, 'calibration signed estimate', calibrationEstimateOf),
+        signedWithAuthorization: field(6, 'calibration estimate with authorization', calibrationEstimateOf)
+      },
+      sequence: field(7, 'getSeq', outcome => decodeSequence(hexOf(outcome))),
+      feeTokenDecimals: field(8, 'decimals', outcome => decimalsFrom(chain, call.feeToken, known, outcome))
+    };
   }
 
   return { readAccount, readRelay, readQuote };
+}
+
+/**
+ * Decode one outcome of the quote batch. An RpcUnavailableError names the batch index and the call that failed, and
+ * the JSON-RPC error code when the node answered one. It never holds the node's error message or the RPC URL.
+ */
+function quoteField<T>(
+  outcomes: RpcOutcome[],
+  index: number,
+  name: string,
+  decode: (outcome: RpcOutcome | undefined) => T
+): T {
+  const outcome = outcomes[index];
+  try {
+    return decode(outcome);
+  } catch (error) {
+    if (!(error instanceof RpcUnavailableError)) throw error;
+    const cause = outcome !== undefined && 'error' in outcome ? `RPC error ${outcome.error.code}` : 'invalid result';
+    throw new RpcUnavailableError(`quote batch result ${index} (${name}): ${cause}`);
+  }
 }
 
 /** `eth_estimateGas` of `execute(BatchedCall)` from the account to itself, with the delegation put on the account. */

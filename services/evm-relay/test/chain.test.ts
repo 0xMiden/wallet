@@ -642,6 +642,34 @@ describe('createRpcReader quote read', () => {
     await expect(setup(node).reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
+  // The message reaches the quote route's log line: it names the call that failed, never a revert that the read took.
+  it.each<[string, (node: FakeNode) => void, string]>([
+    [
+      'a decimals() result that is not hex, with a batch that reverts',
+      node => {
+        node.selfEstimateError = { code: 3, message: 'execution reverted' };
+        node.decimals = null;
+      },
+      'quote batch result 8 (decimals): invalid result'
+    ],
+    [
+      'a rate limit of the calibration self estimate',
+      node => {
+        node.selfEstimateAccount = CALIBRATION_ADDRESS;
+        node.selfEstimateError = { code: -32005, message: 'request limit exceeded' };
+      },
+      'quote batch result 4 (calibration self estimate): RPC error -32005'
+    ]
+  ])('names the failing call of %s', async (_name, arrange, message) => {
+    const node = new FakeNode();
+    arrange(node);
+    const error = await setup(node)
+      .reader.readQuote(chainOf(), quoteCall)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(error).toHaveProperty('message', message);
+  });
+
   // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.
   it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError with no secret in its message', async failWith => {
     const node = new FakeNode();
