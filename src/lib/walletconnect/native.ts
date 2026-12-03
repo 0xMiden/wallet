@@ -448,7 +448,7 @@ async function requestSessionChain(
       state: observed,
       native,
       recovery: reread.unread ? 'rejected_unread' : 'rejected',
-      addInvalidParams: addingChain && native?.walletResponseCode === 'invalid_params'
+      addInvalidParams: addingChain && observed.topic === state.topic && native?.walletResponseCode === 'invalid_params'
     };
   }
   const waited = await waitForSessionChain(state, chainId, watch);
