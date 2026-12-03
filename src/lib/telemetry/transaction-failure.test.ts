@@ -1,4 +1,3 @@
-import { GUARDIAN_ERROR_CODES } from '@openzeppelin/guardian-client';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,6 +53,7 @@ import {
   PROVING_PREFERENCES,
   REAP_AGES,
   REAPED_ATTEMPT_ORIGINS,
+  REPORTED_GUARDIAN_CODES,
   REPORTED_IDENTITIES,
   reportTransactionFailure,
   SIGNING_STEPS,
@@ -219,7 +219,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     SUBMIT_RECORDS,
     ['none', 'unrecorded', 'unavailable', 'other'],
     HOT_KEY_CODES,
-    GUARDIAN_ERROR_CODES,
+    REPORTED_GUARDIAN_CODES,
     TELEMETRY_ERROR_KINDS,
     FAILURE_OUTCOMES,
     TRANSACTION_OPERATIONS,
@@ -723,7 +723,18 @@ it('reports the shipped GuardianHttpError by the status and code it sets, for a 
   }
 });
 
-it.each([...GUARDIAN_ERROR_CODES])('reports the published Guardian code %s', async code => {
+it.each(['module_denied', 'module_not_disableable', 'module_params_stale', 'module_not_found', 'module_unavailable'])(
+  'keeps undocumented Guardian code %s out of telemetry',
+  async code => {
+    reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
+    const message = await reportedMessage();
+    expect(message).toContain('; guardian_http_400; guardian code other. ');
+    expect(message).not.toContain(code);
+    expect(jest.mocked(captureCrash).mock.calls[0]?.[2]?.closedNames).not.toContain(code);
+  }
+);
+
+it.each([...REPORTED_GUARDIAN_CODES])('reports the documented Guardian code %s', async code => {
   reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
   expect(await reportedMessage()).toContain(`; guardian_http_400; guardian code ${code}. `);
 });
@@ -2205,7 +2216,7 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ],
   [
     'Guardian refusal code',
-    () => [...GUARDIAN_ERROR_CODES, 'other', 'none'],
+    () => [...REPORTED_GUARDIAN_CODES, 'other', 'none'],
     () => policyText(GUARDIAN, GUARDIAN_CODES)
   ],
   ['device key code', () => [...HOT_KEY_CODES, 'other', 'none'], () => policyText(DEVICE_KEY, DEVICE_KEY_CODES)],
