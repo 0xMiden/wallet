@@ -93,6 +93,7 @@ import { logger } from 'shared/logger';
 import { BACKOFF_MAX_MS, importAllNotes, queueNoteImport, retryDeadletteredNotes } from './notes';
 import { __resetSyncFuseStateForTests, isSyncFused, noteSyncWatchdogEviction } from '../front/sync-fuse';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 beforeEach(() => {
   // The import pass now feeds and consults the realm's sync fuse, which is module state:
@@ -474,6 +475,21 @@ describe('importAllNotes', () => {
     const queue = _g.__notesTest.store['miden-notes-pending-import'];
     expect(queue).toHaveLength(1);
     expect(queue[0]).toMatchObject({ bytes: 'aGVsbG8=', poisonAttempts: 2 });
+    expect(_g.__notesTest.store['miden-note-import-deadletter']).toBeUndefined();
+  });
+
+  it('preserves queued notes when the recovery journal is unavailable', async () => {
+    _g.__notesTest.store['miden-notes-pending-import'] = [{ bytes: 'aGVsbG8=', attempts: 2, poisonAttempts: 2 }];
+    _g.__notesTest.midenClient.importNoteBytes.mockRejectedValueOnce(new WalletStorageUnavailableError());
+
+    jest.useFakeTimers();
+    const pass = importAllNotes();
+    await jest.advanceTimersByTimeAsync(2100);
+    await pass;
+
+    expect(_g.__notesTest.store['miden-notes-pending-import']).toEqual([
+      expect.objectContaining({ bytes: 'aGVsbG8=', poisonAttempts: 2 })
+    ]);
     expect(_g.__notesTest.store['miden-note-import-deadletter']).toBeUndefined();
   });
 
