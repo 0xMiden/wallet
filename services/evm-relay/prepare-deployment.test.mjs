@@ -290,6 +290,9 @@ test('the pull-request workflow runs for every directory outside the service tha
   const repo = join(SERVICE, '..', '..');
   const workflow = readFileSync(join(repo, '.github', 'workflows', 'evm-relay.yml'), 'utf8');
   const paths = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(match => match[1]);
+  assert.ok(paths.includes('package.json'), 'the root manifest must trigger relay checks');
+  assert.ok(paths.includes('yarn.lock'), 'the root lockfile must trigger relay checks');
+  assert.ok(paths.includes('.github/actions/yarn-install/**'), 'the install action must trigger relay checks');
   const covered = file => paths.some(path => path.endsWith('/**') && file.startsWith(path.slice(0, -2)));
   const sources = readdirSync(join(SERVICE, 'src'), { recursive: true }).filter(file => file.endsWith('.ts'));
   const outside = new Set();
