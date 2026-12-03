@@ -416,6 +416,7 @@
   "transactionStageProving": "Generating proof",
   "transactionStageProvingDescription": "Creating the proof for your transaction.",
   "transactionStageSwitching": "Switching guardian",
+  "transactionStageSwitchingSignatureScheme": "Switching signature scheme",
   "transactionStageSwapping": "Swapping tokens",
   "transactionStageCreatingProposal": "Creating proposal",
   "transactionStageCreatingProposalDescription": "Building the transaction proposal for your guardian.",
