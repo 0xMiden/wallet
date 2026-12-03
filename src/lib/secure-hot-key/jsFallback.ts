@@ -27,6 +27,15 @@ export type GeneratedHotKey = {
 export async function generateHotKey(scheme: AuthScheme = 'ecdsa'): Promise<GeneratedHotKey> {
   const rawSeed = crypto.getRandomValues(new Uint8Array(32));
   const sk = scheme === 'falcon' ? AuthSecretKey.rpoFalconWithRNG(rawSeed) : AuthSecretKey.ecdsaWithRNG(rawSeed);
+  return describeHotKey(sk);
+}
+
+export async function importHotKey(secretKeyHex: string, _scheme: 'falcon'): Promise<GeneratedHotKey> {
+  const sk = AuthSecretKey.deserialize(new Uint8Array(Buffer.from(`02${secretKeyHex}`, 'hex')));
+  return describeHotKey(sk);
+}
+
+function describeHotKey(sk: AuthSecretKey): GeneratedHotKey {
   const ciphertext = Buffer.from(sk.serialize()).toString('hex');
   const publicKey = sk.publicKey();
   const publicKeyHex = Buffer.from(publicKey.serialize().slice(1)).toString('hex');
