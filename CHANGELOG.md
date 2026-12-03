@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
 - [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
 - [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
