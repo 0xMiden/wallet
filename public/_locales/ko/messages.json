@@ -9336,6 +9336,21 @@
     "message": "입금 금액",
     "englishSource": "Deposit amount"
   },
+  "oneClickDepositProgress": {
+    "message": "$deposited$의 $total$ $symbol$ 예치됨",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
+  },
   "oneClickOutputAmount": {
     "message": "인용된 출력",
     "englishSource": "Quoted output"

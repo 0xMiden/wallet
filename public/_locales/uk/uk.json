@@ -2029,6 +2029,7 @@
   "oneClickStatusDelivered": "Отримано в гаманці",
   "oneClickDeliveryArriving": "Надходження в гаманець Miden",
   "oneClickDepositAmount": "Сума депозиту",
+  "oneClickDepositProgress": "$deposited$ з $total$ $symbol$ внесено",
   "oneClickOutputAmount": "Вихідні дані, що наводяться",
   "oneClickFailureReason": "Причина повернення коштів або відмови",
   "oneClickNetworkMiden": "Miden",

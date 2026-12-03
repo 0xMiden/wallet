@@ -44,6 +44,9 @@ import {
   isFaucetRequest,
   isReceiveEntry
 } from './transactionUtils';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
+
+const NO_HISTORY_ENTRIES: readonly IHistoryEntry[] = [];
 
 type HistoryViewProps = {
   entries: IHistoryEntry[];
@@ -127,7 +130,8 @@ function buildRowProps(
   entry: IHistoryEntry,
   t: (k: string, opts?: Record<string, unknown>) => string,
   tokenId?: string,
-  counterpartyNameOf?: ActivityCounterpartyName
+  counterpartyNameOf?: ActivityCounterpartyName,
+  now = Date.now()
 ) {
   // Bridge rows get a dedicated swap-style layout: "Bridge IN → OUT" / "Via
   // <provider> → <network>" / output amount / status dot. The Miden-side icon
@@ -142,7 +146,7 @@ function buildRowProps(
     (entry.txType === 'bridged-send' || isBridgeInEntry(entry))
   ) {
     const bridgeIn = entry.txType !== 'bridged-send';
-    const d = bridgeIn ? bridgeInRowDisplay(bridgeConfig, entry) : bridgeRowDisplay(bridgeConfig, entry);
+    const d = bridgeIn ? bridgeInRowDisplay(bridgeConfig, entry, now) : bridgeRowDisplay(bridgeConfig, entry);
     const closed = d.status === 'failed' || d.status === 'expired';
     // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
     const closedBg = d.status === 'expired' ? 'bg-gray-400' : 'bg-status-negative';
@@ -162,7 +166,7 @@ function buildRowProps(
             preformatted: true
           }
         : undefined,
-      status: hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry) : d.status
+      status: hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : d.status
     };
   }
 
@@ -575,6 +579,9 @@ const HistoryView = memo<HistoryViewProps>(
     }, [entries, pendingItems, maxRows]);
     const noEntries = timeline.length === 0;
     const groupedEntries = useMemo(() => groupEntriesByDate(timeline), [timeline]);
+    // The full list draws its rows here, so it draws them again at the next NEAR Intents deposit deadline. The
+    // summary list draws `HistoryItem` rows, which set their own timer.
+    useNearIntentsExpiryRender(fullHistory ? entries : NO_HISTORY_ENTRIES);
 
     const canPage = fullHistory && hasMore && scrollParentRef && !loadError && !initialLoading;
     if (noEntries && !canPage) {
