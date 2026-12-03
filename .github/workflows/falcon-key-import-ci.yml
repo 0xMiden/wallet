@@ -1,0 +1,16 @@
+name: Falcon key import qualification
+on:
+  push:
+    branches: [ci/falcon-key-import-qr-red]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  red:
+    uses: ./.github/workflows/red-before.yml
+    with:
+      sha: 26630c3ec7be27cf582bde5d1479a576ed3498b0
+      expect: red
+      tests: src/components/PrivateKeyPair.test.tsx
+      pattern: scans a Falcon key pair within QR capacity
+      failing: scans a Falcon key pair within QR capacity and keeps the normal text fields
