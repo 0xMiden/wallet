@@ -61,9 +61,9 @@ const SEPOLIA = 11155111;
 const ARC = 5042002;
 const NO_PUBLIC_RPC = NO_PUBLIC_RPC_CHAIN.id;
 const NO_EXPLORER = NO_EXPLORER_CHAIN.id;
+const FIXTURE_CHAIN = 990003;
 
-// Arc Testnet with a public RPC that differs from its `rpcUrl`, and two chains that lack a public RPC or an
-// explorer; every other chain is the registry's own.
+// Arc's public RPC differs from its WalletConnect RPC so the add request can distinguish them.
 jest.mock('./config', () => {
   const chains = jest.requireActual<typeof import('./testing/chains')>('./testing/chains');
   return chains.walletConnectConfigMock([
@@ -74,6 +74,14 @@ jest.mock('./config', () => {
       publicRpcUrl: 'https://rpc.testnet.arc.network',
       explorer: 'https://testnet.arcscan.app',
       nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 }
+    },
+    {
+      id: 990003,
+      name: 'Fixture Network',
+      rpcUrl: 'https://rpc.fixture.invalid',
+      publicRpcUrl: 'https://rpc.fixture.invalid',
+      explorer: '',
+      nativeCurrency: { name: 'Fixture Token', symbol: 'FIX', decimals: 18 }
     },
     chains.NO_PUBLIC_RPC_CHAIN,
     chains.NO_EXPLORER_CHAIN
@@ -138,6 +146,8 @@ const expectedSnapshot: ReownNativeFailure = {
 };
 const nativeFailureCode =
   'REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"internal_error","requestAge":"120_to_300s","published":"confirmed","backgrounded":"yes"}';
+const invalidParamsFailureCode =
+  'REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"invalid_params","requestAge":"under_30s","published":"confirmed","backgrounded":"no"}';
 const rejectionOf = (pending: Promise<unknown>): Promise<{ error: unknown }> =>
   pending.then(
     () => {
@@ -571,7 +581,7 @@ describe('ensureNativeSessionChain', () => {
     const walletMessage = 'private fixture wallet details';
     rawNativeRequest.mockRejectedValueOnce(
       Object.assign(new Error(walletMessage, { cause: new Error('private fixture cause') }), {
-        code: 'REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"invalid_params","requestAge":"under_30s","published":"confirmed","backgrounded":"no"}'
+        code: invalidParamsFailureCode
       })
     );
     rawNativeReown.getState.mockResolvedValue(sessionState([SEPOLIA]));
@@ -581,7 +591,7 @@ describe('ensureNativeSessionChain', () => {
       resources: { en: { translation: { evmChainAddInvalidParams: 'Check the network details for {{network}}.' } } }
     });
 
-    const { error: refusal } = await rejectionOf(prepareNativeSessionChain(ARC));
+    const { error: refusal } = await rejectionOf(prepareNativeSessionChain(FIXTURE_CHAIN));
 
     expect(rawNativeRequest).toHaveBeenCalledTimes(1);
     expect(rawNativeRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_addEthereumChain' }));
@@ -593,7 +603,43 @@ describe('ensureNativeSessionChain', () => {
     expect(refusal).not.toHaveProperty('cause');
     expect(String(refusal)).not.toContain(walletMessage);
     expect(nativeSigningErrorId(refusal)).toBe('evmChainAddInvalidParams');
-    expect(nativeSigningErrorMessage(refusal, i18n.t)).toBe('Check the network details for Arc Testnet.');
+    expect(nativeSigningErrorMessage(refusal, i18n.t)).toBe('Check the network details for Fixture Network.');
+  });
+
+  it('keeps the reconnect message when a different wallet replaces the rejected add', async () => {
+    jest.mocked(isAndroid).mockReturnValue(true);
+    jest.mocked(isIOS).mockReturnValue(false);
+    rawNativeRequest.mockRejectedValueOnce(
+      Object.assign(new Error('Fixture rejection'), { code: invalidParamsFailureCode })
+    );
+    rawNativeReown.getState
+      .mockResolvedValueOnce(sessionState([SEPOLIA]))
+      .mockResolvedValue({ ...sessionState([SEPOLIA]), topic: 'replacement-topic' });
+
+    const { error: refusal } = await rejectionOf(prepareNativeSessionChain(FIXTURE_CHAIN));
+
+    expect(rawNativeRequest).toHaveBeenCalledTimes(1);
+    expect(rawNativeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ topic: 'topic-1', method: 'wallet_addEthereumChain' })
+    );
+    expect(nativeSigningErrorId(refusal)).toBe('evmChainNotApproved');
+  });
+
+  it('keeps the reconnect message when the wallet rejects the switch with invalid parameters', async () => {
+    jest.mocked(isAndroid).mockReturnValue(true);
+    jest.mocked(isIOS).mockReturnValue(false);
+    rawNativeRequest
+      .mockResolvedValueOnce({ result: null })
+      .mockRejectedValueOnce(Object.assign(new Error('Fixture rejection'), { code: invalidParamsFailureCode }));
+    rawNativeReown.getState.mockResolvedValue(sessionState([SEPOLIA]));
+
+    const { error: refusal } = await rejectionOf(prepareNativeSessionChain(FIXTURE_CHAIN));
+
+    expect(rawNativeRequest).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ method: 'wallet_switchEthereumChain' })
+    );
+    expect(nativeSigningErrorId(refusal)).toBe('evmChainNotApproved');
   });
 
   it.each(['wallet_addEthereumChain', 'wallet_switchEthereumChain'])(
