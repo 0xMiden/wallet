@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
-import { ITransaction } from 'lib/miden/db/types';
+import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { TransactionSuccess } from './TransactionSuccess';
@@ -152,6 +152,25 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).not.toContain('Transaction ID');
     expect(container.querySelectorAll('button[aria-label="viewOnMidenscan"]')).toHaveLength(0);
 
+    act(() => root.unmount());
+  });
+
+  it('offers a home action on the confirmed Falcon switch receipt', async () => {
+    const onDoneClick = jest.fn();
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({ type: 'switch-signature-scheme' as ITransaction['type'], status: ITransactionStatus.Completed })}
+        onDoneClick={onDoneClick}
+      />
+    );
+
+    expect(container.textContent).toContain('signatureSchemeSwitched');
+    const home = Array.from(container.querySelectorAll('button')).find(
+      button => button.textContent === 'backToHomepage'
+    );
+    expect(home).toBeDefined();
+    act(() => home?.click());
+    expect(onDoneClick).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
   });
 
