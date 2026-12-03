@@ -3,6 +3,7 @@ import { formatUnits } from 'viem';
 import type { IOneClickTrackingData } from 'lib/miden/db/types';
 
 import { isValidNearIntentsRefundAddress, normalizeNearIntentsAddress } from './address';
+import { nearIntentsDepositDeadlineMs } from './expiry';
 
 export type PaymentWalletId = 'trust' | 'metamask' | 'rainbow' | 'phantom';
 
@@ -42,7 +43,7 @@ function trustLink(asset: string, address: string, amount: string, memo?: string
 export function depositPaymentLinks(tracking: IOneClickTrackingData, now = Date.now()): WalletPaymentLink[] {
   if (tracking.network !== 'mainnet') return [];
   if (tracking.phase !== 'depositing' && tracking.phase !== 'pending-deposit') return [];
-  const deadline = Date.parse(tracking.fundingDeadline ?? tracking.quote.quote.deadline ?? tracking.request.deadline);
+  const deadline = nearIntentsDepositDeadlineMs(tracking);
   if (!Number.isFinite(deadline) || deadline <= now) return [];
   const address = tracking.depositAddress;
   const units = tracking.quote.quote.amountIn;

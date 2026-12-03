@@ -9336,6 +9336,21 @@
     "message": "存入金额",
     "englishSource": "Deposit amount"
   },
+  "oneClickDepositProgress": {
+    "message": "已存入 $deposited$ 的 $total$ $symbol$",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
+  },
   "oneClickOutputAmount": {
     "message": "引用内容",
     "englishSource": "Quoted output"
