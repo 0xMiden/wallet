@@ -72,12 +72,19 @@ describe('Miden Name deployment', () => {
   it('reads an enabled Mainnet deployment and a disabled Testnet deployment', () => {
     const mainnet = {
       ...TESTNET_MIDEN_NAME_DEPLOYMENT,
-      registryAccountIdHex: '0x16FB70069EED60110C6207189C8237'
+      registryAccountIdHex: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      paymentFaucetIdHex: '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      registryCreationBlock: 1
     };
     const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
-    expect(parseBridgeConfig({ network: 'mainnet', version: 1, midenName: mainnet }, 'mainnet')?.midenName).toEqual(
-      TESTNET_MIDEN_NAME_DEPLOYMENT
-    );
+    const parsedMainnet = parseBridgeConfig({ network: 'mainnet', version: 1, midenName: mainnet }, 'mainnet')?.midenName;
+    expect(parsedMainnet).toEqual({
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    });
+    expect(parsedMainnet).not.toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
     expect(parseBridgeConfig(doc({ midenName: testnet }), 'testnet')?.midenName).toEqual(testnet);
     expect(parseBridgeConfig(doc(), 'testnet')?.midenName).toBeUndefined();
   });
