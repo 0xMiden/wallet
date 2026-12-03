@@ -5,6 +5,8 @@
 - [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
 - [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
 - [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
 - [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
