@@ -5,7 +5,7 @@ import { waitForPublicNoteCommitment } from '../helpers/public-note-commitment';
 
 const timeout = 90_000;
 
-test('Guardian 0.20 promotes an ECDSA-to-Falcon rotation with zero signer overlap', async ({ envConfig, midenCli }) => {
+test('Guardian 0.19.1 promotes an ECDSA-to-Falcon rotation with zero signer overlap', async ({ envConfig, midenCli }) => {
   test.setTimeout(360_000);
   expect(envConfig.name).toBe('localhost');
   expect(envConfig.rpcUrl).toBe('http://localhost:57291');

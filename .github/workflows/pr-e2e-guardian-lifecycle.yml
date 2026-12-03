@@ -5,13 +5,14 @@ permissions:
   contents: read
 jobs:
   falcon-zero-overlap:
-    name: Falcon zero-overlap Guardian 0.20 service probe
+    name: Falcon zero-overlap Guardian 0.19.1 compatibility probe
     runs-on: warp-ubuntu-latest-x64-8x
     timeout-minutes: 120
     env:
       E2E_NETWORK: localhost
       MIDEN_NTX_AUTH: e2e-ntx-secret
       GUARDIAN_URL: http://localhost:3000
+      GUARDIAN_IMAGE_TAG: v0.19.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -86,13 +87,13 @@ jobs:
           echo "node RPC (57291) / prover (50052) not ready in time" >&2
           docker compose --env-file versions.env -f docker-compose.local.yml logs --no-color | tail -120
           exit 1
-      - name: Start pinned Guardian 0.20 and PostgreSQL
+      - name: Start pinned Guardian 0.19.1 and PostgreSQL
         working-directory: playwright/e2e/local-stack
         run: |
-          grep -Fx 'GUARDIAN_IMAGE_TAG=v0.20.0' versions.env
+          test "$GUARDIAN_IMAGE_TAG" = v0.19.1
           grep -Fx 'NODE_SRC_REF=502b7b79fa87a486121b86e2101aafe5e05cd02d' versions.env
           docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian up -d guardian guardian-postgres
-          docker image inspect ghcr.io/openzeppelin/guardian:v0.20.0 --format '{{json .RepoDigests}}'
+          docker image inspect ghcr.io/openzeppelin/guardian:v0.19.1 --format '{{json .RepoDigests}}'
           for _ in $(seq 1 120); do
             if curl -fsS --max-time 2 'http://localhost:3000/pubkey?scheme=ecdsa' >/dev/null; then exit 0; fi
             sleep 2
