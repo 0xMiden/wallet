@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { keccak256, parseTransaction, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
@@ -104,7 +104,12 @@ async function signedAuthorization(nonce: number): Promise<RelayAuthorization> {
 }
 
 describe('RelaySender', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('stores a signed type 2 transaction with the next nonce before it broadcasts it', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { db, sender, broadcasts } = setup();
     const outcome = await sender.submit(job());
     const [row] = rows(db);
@@ -146,6 +151,7 @@ describe('RelaySender', () => {
     });
     expect(transaction.authorizationList).toBeUndefined();
     await expect(transactionSigner(raw)).resolves.toBe(TEST_EXECUTOR);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('signs a type 4 transaction with the authorization when one is given', async () => {
@@ -224,11 +230,15 @@ describe('RelaySender', () => {
   });
 
   it('answers pending and keeps the row when the broadcast fails', async () => {
-    const { db, sender, broadcasts } = setup({ broadcastError: new Error('node down') });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { db, sender, broadcasts } = setup({
+      broadcastError: new Error('connect failed: https://rpc.example/secret-key')
+    });
     const outcome = await sender.submit(job());
     expect(outcome.status === 'job' && outcome.job.state).toBe('pending');
     expect(broadcasts.map(broadcast => broadcast.rows)).toEqual([1]);
     expect(rows(db)[0]?.raw_tx).toBe(broadcasts[0]?.raw);
+    expect(warn.mock.calls).toEqual([['evm-relay: a broadcast failed on chain 8453.']]);
   });
 
   it('refuses a job of another chain', async () => {
