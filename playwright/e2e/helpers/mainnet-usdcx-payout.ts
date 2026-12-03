@@ -7,7 +7,8 @@ import {
   type Hash,
   type Hex,
   type Log,
-  type PublicClient
+  type PublicClient,
+  type TransactionReceipt
 } from 'viem';
 
 import { GATEWAY_MINTER_ABI, XRESERVE_HARNESS_ABI } from './arc-usdcx';
@@ -20,7 +21,10 @@ const GATEWAY_SOURCE_DOMAIN = 26;
 
 /** The two reads the proof makes on the payout chain; a viem `PublicClient` is one. */
 export interface PayoutReadClient {
-  waitForTransactionReceipt(args: { hash: Hash; timeout: number }): Promise<{ logs: readonly Log[] }>;
+  waitForTransactionReceipt(args: {
+    hash: Hash;
+    timeout: number;
+  }): Promise<{ transactionHash: Hash; status: TransactionReceipt['status']; logs: readonly Log[] }>;
   getTransaction(args: { hash: Hash }): Promise<{ input: Hex }>;
 }
 
@@ -52,6 +56,10 @@ export async function verifyMainnetPayout(args: MainnetPayoutArgs): Promise<{ va
   if (!/^[0-9a-f]+$/.test(noteHex)) throw refuse('cannot be tied to a burn note id that is not hex');
 
   const receipt = await client.waitForTransactionReceipt({ hash: args.transactionHash, timeout: 60_000 });
+  if (receipt.status !== 'success') throw refuse('receipt is not successful');
+  if (receipt.transactionHash.toLowerCase() !== args.transactionHash.toLowerCase()) {
+    throw refuse('receipt belongs to another transaction');
+  }
   const mints = parseEventLogs({
     abi: GATEWAY_MINTER_ABI,
     eventName: 'AttestationUsed',
@@ -79,7 +87,7 @@ export async function verifyMainnetPayout(args: MainnetPayoutArgs): Promise<{ va
   if (value <= 0n || value > args.burnUnits) {
     throw refuse(`value ${value} is not between 1 and the burn's ${args.burnUnits}`);
   }
-  const transaction = await client.getTransaction({ hash: args.transactionHash });
+  const transaction = await client.getTransaction({ hash: receipt.transactionHash });
   if (!transaction.input.toLowerCase().includes(noteHex)) {
     throw refuse(`calldata lacks the burn note id ${args.burnNoteId}`);
   }
