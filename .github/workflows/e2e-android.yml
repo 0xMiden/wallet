@@ -3,6 +3,8 @@ run-name: Falcon release emulator RSA KeyInfo capability
 
 on:
   workflow_dispatch:
+  push:
+    branches: [proof/falcon-android-keyinfo]
 
 permissions:
   contents: read
