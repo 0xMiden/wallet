@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import sharp from 'sharp';
 import { promisify } from 'util';
 
+import { formatUsdDisplay } from '../../../src/lib/i18n/amount-display';
 import {
   NATIVE_ASSET_META_CACHE,
   NATIVE_ASSET_SYNCED_ID_CACHE
@@ -107,9 +108,12 @@ test('devnet discovers and values its USDCX fee asset without an override', asyn
   await expect.poll(() => walletDiscoveredBaseFee(walletA.page)).toBe(baseFee);
   const feeLabel = walletA.page.getByText('Max network fee', { exact: true });
   await expect(feeLabel).toHaveCount(baseFee > 0 ? 1 : 0);
-  await expect
-    .poll(async () => (await feeLabel.locator('..').allTextContents()).map(text => text.replace(/\s/g, '')))
-    .toEqual(baseFee > 0 ? [`Maxnetworkfee${fromBaseUnits(BigInt(baseFee * 30), 6)}USDCX`] : []);
+  if (baseFee > 0) {
+    const feeRow = feeLabel.locator('..');
+    const feeAmount = fromBaseUnits(BigInt(baseFee) * 30n, 6);
+    await expect(feeRow.getByText(`${feeAmount} USDCX`, { exact: true })).toBeVisible();
+    await expect(feeRow.getByText(`≈ ${formatUsdDisplay(feeAmount)} USD`, { exact: true })).toBeVisible();
+  }
 
   const screenshotPath = info.outputPath('usdcx-send-review.png');
   const screenshot = await walletA.page.screenshot({ path: screenshotPath });
