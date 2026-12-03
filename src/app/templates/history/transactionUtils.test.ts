@@ -781,6 +781,29 @@ describe('bridgeBadgeStatusOf for a NEAR Intents deposit', () => {
     expect(bridgeStatusOf(deposit({}), deadline - 1)).toBe('pending');
   });
 
+  it('reads Pending for a waiting deposit that already has a known origin transaction', () => {
+    const originTransactionHash = `0x${'a'.repeat(64)}`;
+    const submitted = deposit({ phase: 'depositing', providerStatus: undefined, originTransactionHash });
+    const awaitingProvider = deposit(
+      { phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT', originTransactionHash },
+      { bridgeInOutputAmount: '45.91', bridgeInOutputSymbol: 'USDCx' }
+    );
+    for (const now of [deadline - 1, deadline, pastGrace]) {
+      expect(bridgeBadgeStatusOf(submitted, now)).toBe('pending');
+      expect(bridgeBadgeStatusOf(awaitingProvider, now)).toBe('pending');
+      expect(bridgeStatusOf(awaitingProvider, now)).toBe('pending');
+    }
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, awaitingProvider, pastGrace).outAmount).toBe('45.91');
+
+    const noHash = deposit({ originTransactionHash: '' });
+    expect(bridgeBadgeStatusOf(noHash, deadline - 1)).toBe('awaitingDeposit');
+    expect(bridgeBadgeStatusOf(noHash, deadline)).toBe('expired');
+
+    const incomplete = deposit({ phase: 'incomplete-deposit', originTransactionHash });
+    expect(bridgeBadgeStatusOf(incomplete, deadline - 1)).toBe('awaitingDeposit');
+    expect(bridgeBadgeStatusOf(incomplete, pastGrace)).toBe('awaitingDeposit');
+  });
+
   it('reads Waiting for deposit for an incomplete deposit, also past the deadline, as the deposit page keeps it open', () => {
     const incomplete = deposit({ phase: 'incomplete-deposit', providerStatus: 'INCOMPLETE_DEPOSIT' });
     expect(bridgeBadgeStatusOf(incomplete, deadline - 1)).toBe('awaitingDeposit');

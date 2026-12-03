@@ -1268,19 +1268,55 @@ describe('HistoryDetails', () => {
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     });
 
-    it('keeps a legacy pending deposit with a known origin transaction open at the deadline', async () => {
-      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE);
-      setDeposit('pending-deposit', undefined, `0x${'a'.repeat(64)}`);
-      await renderAndLoad({ transactionId: 'one-click-history' });
+    it.each([ONE_CLICK_FIXTURE_DEADLINE - 1, ONE_CLICK_FIXTURE_DEADLINE])(
+      'keeps a legacy deposit with a known origin transaction open without showing payment instructions at %s',
+      async time => {
+        now = jest.spyOn(Date, 'now').mockReturnValue(time);
+        const originHash = `0x${'a'.repeat(64)}`;
+        const explorerUrl = `https://etherscan.io/tx/${originHash}`;
+        setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', 'pending-deposit', undefined, false, {
+          extraInputs: { outputAmount: '245', outputSymbol: 'MUSDC' },
+          oneClick: {
+            depositMemo: 'memo-1',
+            originTransactionHash: originHash,
+            providerStatus: 'PENDING_DEPOSIT',
+            statusResponse: {
+              correlationId: 'correlation',
+              quoteResponse: { signature: 'signature' },
+              status: 'PENDING_DEPOSIT',
+              updatedAt: '2026-10-22T11:01:00.000Z',
+              swapDetails: {
+                intentHashes: [],
+                nearTxHashes: [],
+                amountOut: '250000000',
+                depositedAmount: '1000000',
+                refundedAmount: '400000',
+                originChainTxHashes: [{ hash: originHash, explorerUrl }],
+                destinationChainTxHashes: []
+              }
+            }
+          }
+        });
+        await renderAndLoad({ transactionId: 'one-click-history' });
 
-      expect(screen.getByTestId('history-status-pill')).not.toHaveTextContent('statusExpired');
-      expect(rowByLabel('oneClickProviderStatus')).not.toHaveTextContent('statusExpired');
-      expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
-    });
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent(/^pending$/);
+        expect(rowByLabel('oneClickDepositAddress')).toBeUndefined();
+        expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
+        expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
+        expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
+        expect(screen.getByText('245')).toBeInTheDocument();
+        expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+        expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
+        expect(rowByLabel('oneClickOutputAmount')).toHaveTextContent('250 MUSDC');
+        expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('1 USDC');
+        expect(rowByLabel('oneClickRefundAmount')).toHaveTextContent('0.4 USDC');
+        expect(rowByLabel('oneClickOriginTransaction')?.querySelector('a')).toHaveAttribute('href', explorerUrl);
+      }
+    );
 
     it('shows the deposited part of an incomplete deposit as a progress bar under the hero', async () => {
       now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE + 60_000);
-      setDeposit('incomplete-deposit', '400000');
+      setDeposit('incomplete-deposit', '400000', `0x${'a'.repeat(64)}`);
       await renderAndLoad({ transactionId: 'one-click-history' });
 
       const bar = screen.getByRole('progressbar');
@@ -1300,6 +1336,8 @@ describe('HistoryDetails', () => {
       expect(pill).toHaveTextContent('oneClickStatusPendingDeposit');
       expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('0.4 USDC');
       expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
+      expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
+      expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
     });
 
     it('shows no bar for a delivered deposit', async () => {
