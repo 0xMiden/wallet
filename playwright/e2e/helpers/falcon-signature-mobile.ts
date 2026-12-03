@@ -134,7 +134,7 @@ async function readRecoveryPhrase(wallet: MobileFalconWallet): Promise<string[]>
 }
 
 async function submitPhrase(wallet: MobileFalconWallet, words: readonly string[]): Promise<void> {
-  await see(wallet, byId('import-seed-phrase'));
+  await see(wallet, byId('import-seed-phrase') + ' #seed-phrase-input-11');
   const script =
     'var words = ' +
     JSON.stringify(words) +
