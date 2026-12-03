@@ -15,7 +15,11 @@ export class RpcClient {
   }
 
   async getBlockHeaderByNumber() {
-    return { blockNum: () => 1055 };
+    const behind = Number(process.env.STALE_FOREIGN_LOAD_BEHIND ?? 55);
+    if (!Number.isInteger(behind) || behind < 0) {
+      throw new Error('STALE_FOREIGN_LOAD_BEHIND must be a non-negative integer');
+    }
+    return { blockNum: () => 1000 + behind };
   }
 }
 
@@ -43,7 +47,7 @@ export const MidenClient = {
       transactions: {
         async executeProgram() {
           executions++;
-          if (executions === 2) {
+          if (executions === 2 && process.env.STALE_FOREIGN_LOAD_STALE_PASSES !== '1') {
             throw new Error('miden::protocol::account::before_foreign_load: block 1000 has been pruned');
           }
           return { get: () => ({ asInt: () => 6 }) };

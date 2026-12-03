@@ -142,3 +142,19 @@ it('accepts a pruned stale call at measured lag 55 when the request was 45', () 
     stdout: expect.stringContaining('RESULT: each step gave the expected result')
   });
 });
+
+it.each<[string, string, string, number, string]>([
+  ['keeps a measured lag of 45 as a passing stale call', '45', '1', 0, '45 blocks behind the tip'],
+  ['accepts a pruned stale call at measured lag 49 when the request was 45', '49', '0', 0, 'the cause is a block'],
+  ['reports measured lag 46 as inconclusive when the call passes', '46', '1', 1, 'inconclusive: measured lag 46'],
+  ['reports measured lag 48 as inconclusive when the call is pruned', '48', '0', 1, 'inconclusive: measured lag 48']
+])('%s', (_name, behind, stalePasses, status, message) => {
+  const result = runDiagnostic({
+    STALE_BLOCKS: '45',
+    STALE_FOREIGN_LOAD_FAKE: 'complete',
+    STALE_FOREIGN_LOAD_BEHIND: behind,
+    STALE_FOREIGN_LOAD_STALE_PASSES: stalePasses
+  });
+
+  expect(result).toMatchObject({ status, stdout: expect.stringContaining(message) });
+});
