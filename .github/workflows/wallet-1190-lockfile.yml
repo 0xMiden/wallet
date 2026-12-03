@@ -1,0 +1,30 @@
+name: Wallet 1.19.0 published dependency lockfile
+
+on:
+  push:
+    branches: [ci/wallet-1190-lockfile]
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Resolve published Web SDK dependencies
+        run: |
+          corepack yarn install --ignore-scripts --non-interactive
+          git diff --check
+          test "$(git diff --name-only)" = yarn.lock
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wallet-1190-yarn-lock
+          path: yarn.lock
+          if-no-files-found: error
