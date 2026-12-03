@@ -1,4 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
+import i18next from 'i18next';
 
 import { isAndroid, isIOS } from 'lib/platform';
 import { bridgeReceiveIdentity, bridgeReceiveLibraryError } from 'lib/telemetry/bridge-receive-failure';
@@ -15,6 +16,7 @@ import {
   ReownState
 } from './native';
 import { readReownNativeFailure, type ReownNativeFailure } from './native-request-failure';
+import { nativeSigningErrorId, nativeSigningErrorMessage } from './signing-error';
 import { NO_EXPLORER_CHAIN, NO_PUBLIC_RPC_CHAIN } from './testing/chains';
 
 const mockStateListeners: Array<(state: ReownState) => void> = [];
@@ -561,6 +563,37 @@ describe('ensureNativeSessionChain', () => {
 
     expect(rawNativeRequest).toHaveBeenCalledTimes(1);
     expect(rawNativeRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_addEthereumChain' }));
+  });
+
+  it('reports invalid network details when the wallet rejects an add', async () => {
+    jest.mocked(isAndroid).mockReturnValue(true);
+    jest.mocked(isIOS).mockReturnValue(false);
+    const walletMessage = 'private fixture wallet details';
+    rawNativeRequest.mockRejectedValueOnce(
+      Object.assign(new Error(walletMessage, { cause: new Error('private fixture cause') }), {
+        code: 'REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"invalid_params","requestAge":"under_30s","published":"confirmed","backgrounded":"no"}'
+      })
+    );
+    rawNativeReown.getState.mockResolvedValue(sessionState([SEPOLIA]));
+    const i18n = i18next.createInstance();
+    await i18n.init({
+      lng: 'en',
+      resources: { en: { translation: { evmChainAddInvalidParams: 'Check the network details for {{network}}.' } } }
+    });
+
+    const { error: refusal } = await rejectionOf(prepareNativeSessionChain(ARC));
+
+    expect(rawNativeRequest).toHaveBeenCalledTimes(1);
+    expect(rawNativeRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_addEthereumChain' }));
+    expect(refusal).toBeInstanceOf(NativeSessionChainNotApprovedError);
+    expect(readReownNativeFailure(refusal)).toMatchObject({
+      nativeOrigin: 'wallet_error',
+      walletResponseCode: 'invalid_params'
+    });
+    expect(refusal).not.toHaveProperty('cause');
+    expect(String(refusal)).not.toContain(walletMessage);
+    expect(nativeSigningErrorId(refusal)).toBe('evmChainAddInvalidParams');
+    expect(nativeSigningErrorMessage(refusal, i18n.t)).toBe('Check the network details for Arc Testnet.');
   });
 
   it.each(['wallet_addEthereumChain', 'wallet_switchEthereumChain'])(
