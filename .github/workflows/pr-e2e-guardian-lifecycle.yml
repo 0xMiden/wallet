@@ -53,12 +53,12 @@ jobs:
           import { test } from '@playwright/test';
           test('switches both Wallet keys to Falcon and spends after recovery', async ({ page }) => {
             await page.setContent('<input type="text" aria-label="Fake fixture input">');
-            await page.getByRole('textbox').fill('synthetic-ui-field-marker-not-a-credential');
+            await page.getByRole('textbox').fill(process.env.UI_FIXTURE_MARKER!);
             throw new Error('Expected synthetic UI interruption');
           });
           EOF
           set +e
-          npx playwright test > fixture.log 2>&1
+          UI_FIXTURE_MARKER=synthetic-ui-field-marker-not-a-credential npx playwright test > fixture.log 2>&1
           status=$?
           set -e
           test "$status" -eq 1
