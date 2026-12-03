@@ -91,6 +91,7 @@ const mockSigners: object[] = [];
 /** Cold-seed HD indices the probe asked for, in order. */
 const mockSeedsRequested: number[] = [];
 const mockDeserialize = jest.fn();
+const mockInspectAccount = jest.fn();
 const mockAuthDeserialize = jest.fn();
 /** The chain's tip commitment per account id; an account absent here is at `state-<accountId>`, the operators' default. */
 const mockChainCommitments = new Map<string, string>();
@@ -151,6 +152,7 @@ const { mockProbedEndpoints, mockProbeVerdicts, mockGuardianProbeRequestBudgets,
 >('lib/miden/guardian/native-http');
 
 jest.mock('@openzeppelin/miden-multisig-client', () => ({
+  AccountInspector: { fromAccount: (account: unknown) => mockInspectAccount(account) },
   EcdsaSigner: class {
     readonly commitment: string;
     constructor(secretKey: { commitmentHex: string }) {
@@ -2074,6 +2076,37 @@ describe('discoverGuardianForHotKey', () => {
     // The pasted hex reached the SDK, tag byte intact.
     const bytes = mockAuthDeserialize.mock.calls[0]![0] as Uint8Array;
     expect(Buffer.from(bytes).toString('hex')).toBe(HOT_KEY_HEX);
+  });
+
+  it('only selects an operator for a pasted Falcon key with a current, matching policy', async () => {
+    const commitment = 'falcon-commitment-0';
+    const raw = 'a7'.repeat(1281);
+    const policy = {
+      numSigners: 2,
+      signerCommitments: [commitment, 'falcon-recovery'],
+      signers: [
+        { commitment, scheme: 'falcon' },
+        { commitment: 'falcon-recovery', scheme: 'falcon' }
+      ],
+      guardianCommitment: `0x${'be'.repeat(32)}`,
+      guardianScheme: 'ecdsa'
+    };
+    mockAuthDeserialize.mockReturnValue({ commitmentHex: commitment, free: jest.fn() });
+    mockInspectAccount.mockReturnValue(policy);
+    mockBackend.set(GATEWAY, { falconAccountsByIndex: { 0: ['acct-hot'] }, nonces: { 'acct-hot': 5n } });
+
+    const found = await discoverGuardianForHotKey(raw, testnet);
+    expect(found.best?.endpoint).toBe(GATEWAY);
+    expect(found.best?.accountIds).toEqual(['acct-hot']);
+    expect(found.best?.holdsCurrentState).toBe(true);
+    expect(Buffer.from(mockAuthDeserialize.mock.calls[0]![0]).toString('hex')).toBe(`02${raw}`);
+
+    mockChainCommitments.set('acct-hot', 'new-state');
+    expect((await discoverGuardianForHotKey(raw, testnet)).best).toBeUndefined();
+
+    mockChainCommitments.clear();
+    mockInspectAccount.mockReturnValue({ ...policy, guardianScheme: 'falcon' });
+    expect((await discoverGuardianForHotKey(raw, testnet)).best).toBeUndefined();
   });
 
   it('resolves with no best match when no operator knows the key — never throws', async () => {
