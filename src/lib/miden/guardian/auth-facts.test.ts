@@ -2,10 +2,10 @@ import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 
 import { readGuardianAuthFacts, withGuardianAuthFacts } from './auth-facts';
 
-const mockCommitment = jest.fn(async (_publicKeyHex: string) => '0x' + 'a1'.repeat(32));
+const mockCommitment = jest.fn(async (_publicKeyHex: string, _scheme?: string) => '0x' + 'a1'.repeat(32));
 jest.mock('lib/secure-hot-key/commitment', () => ({
   ...jest.requireActual('lib/secure-hot-key/commitment'),
-  commitmentFromPublicKeyHex: (publicKeyHex: string) => mockCommitment(publicKeyHex)
+  commitmentFromPublicKeyHex: (...args: [string, string?]) => mockCommitment(...args)
 }));
 
 const HOT_KEY = '02' + 'b7'.repeat(32);
@@ -33,6 +33,20 @@ describe('readGuardianAuthFacts', () => {
     );
     expect(facts).toEqual({ guardianSignerInSet: 'yes', guardianSigningKey: 'hot', hotKeyRotationPending: 'no' });
     expect(mockCommitment).toHaveBeenCalledWith(`0x${HOT_KEY}`);
+  });
+
+  it('recognizes a Falcon recovery key in the current signer set', async () => {
+    const falconKey = `0x${'a7'.repeat(897)}`;
+    mockCommitment.mockImplementationOnce(async (_publicKeyHex, scheme) => {
+      if (scheme !== 'falcon') throw new Error('unexpected public key length');
+      return SIGNING_COMMITMENT;
+    });
+
+    await expect(readGuardianAuthFacts(falconKey, [SIGNING_COMMITMENT], 'cold', false)).resolves.toEqual({
+      guardianSignerInSet: 'yes',
+      guardianSigningKey: 'cold',
+      hotKeyRotationPending: 'no'
+    });
   });
 
   it('says no when the signing key commits to none of them', async () => {
