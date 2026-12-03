@@ -68,12 +68,16 @@ import {
   registerGuardianProbeRequestBudget
 } from 'lib/miden/guardian/native-http';
 import { normalizeHex } from 'lib/miden/sdk/submit-evidence';
+
 import { ensureSdkWasmReady, getGuardianOptionsForNetwork, MIDEN_NETWORK_ENDPOINTS } from 'lib/miden-chain/constants';
 import type { MIDEN_NETWORK_NAME, ResolvedGuardianOption } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { setRunningTimeout } from 'lib/mobile/background-time';
 import { sameGuardianEndpoint, sanitizeGuardianUrl } from 'lib/settings/helpers';
 import type { AuthScheme } from 'lib/shared/types';
+
+import { deserializeHotSecretKey, hasActiveFalconWalletSigner } from './hot-key-import';
+import { normalizeFalconHotSecretKeyHex } from './private-key-pair';
 
 /** One operator that answered the probe with at least one account. */
 export interface GuardianProbeMatch {
@@ -485,21 +489,24 @@ export interface DecodedStates {
  * a stale operator could win. A state whose commitment cannot be read is left out
  * of `commitments`, so it is compared with nothing.
  */
-export function decodeStates(states: readonly StateObject[]): DecodedStates {
+export function decodeStates(states: readonly StateObject[], requiredFalconSigner?: string): DecodedStates {
   let max: bigint | undefined;
   const commitments = new Map<string, string>();
   for (const state of states) {
     let account: Account | undefined;
+    let trapped = false;
     try {
       account = Account.deserialize(new Uint8Array(Buffer.from(state.stateJson.data, 'base64')));
+      if (requiredFalconSigner !== undefined && !hasActiveFalconWalletSigner(account, requiredFalconSigner)) continue;
       const nonce = account.nonce().asInt();
       if (max === undefined || nonce > max) max = nonce;
       commitments.set(normalizeHex(account.id().toString()), normalizeHex(account.to_commitment().toHex()));
     } catch (error) {
+      trapped = error instanceof WebAssembly.RuntimeError;
       console.warn('[guardian/discover] Could not decode account state for nonce, leaving it unknown:', error);
     } finally {
       try {
-        account?.free();
+        if (!trapped) account?.free();
       } catch {
         // Handle already freed / not a real WASM handle — nothing to release.
       }
@@ -666,6 +673,7 @@ interface ProbeTarget {
 
 interface ProbeKey {
   scheme: AuthScheme;
+  requireCurrentFalconSigner?: true;
   makeKey: (hdIndex: number) => AuthSecretKey;
 }
 
@@ -677,6 +685,7 @@ interface ProbeHit {
   hdIndex: number;
   key: ProbeKey;
   accountId: string;
+  requiredFalconSigner?: string;
   /** Absent when the follow-up getState failed — the lookup match still stands. */
   state?: StateObject;
 }
@@ -757,7 +766,7 @@ async function refreshSettlingHit(
       if (deadlineController.signal.aborted) return { waited };
 
       if (state) {
-        const decoded = decodeStates([state]);
+        const decoded = decodeStates([state], hit.requiredFalconSigner);
         if (decoded.commitments.get(normalizeHex(hit.accountId)) === normalizeHex(chainCommitment)) {
           return { waited, state, decoded };
         }
@@ -848,11 +857,17 @@ export async function discoverGuardianForHotKey(
   hotSecretKeyHex: string,
   options: GuardianDiscoveryOptions = {}
 ): Promise<GuardianDiscoveryResult> {
-  const { deserializeHotSecretKey } = await import('./hot-key-import');
-  return discoverGuardianForKeys([{ scheme: 'ecdsa', makeKey: () => deserializeHotSecretKey(hotSecretKeyHex) }], {
-    ...options,
-    maxHdIndex: 1
-  });
+  const isFalcon = normalizeFalconHotSecretKeyHex(hotSecretKeyHex) !== null;
+  return discoverGuardianForKeys(
+    [
+      {
+        scheme: isFalcon ? 'falcon' : 'ecdsa',
+        ...(isFalcon && { requireCurrentFalconSigner: true as const }),
+        makeKey: () => deserializeHotSecretKey(hotSecretKeyHex)
+      }
+    ],
+    { ...options, maxHdIndex: 1 }
+  );
 }
 
 /**
@@ -961,7 +976,14 @@ async function probeTargets(
         } catch {
           // Already logged per-attempt by attemptWithRetries; nonce stays unknown.
         }
-        hits.push({ endpoint: target.endpoint, hdIndex, key, accountId: account.accountId, state });
+        hits.push({
+          endpoint: target.endpoint,
+          hdIndex,
+          key,
+          accountId: account.accountId,
+          state,
+          ...(key.requireCurrentFalconSigner && { requiredFalconSigner: signer.commitment })
+        });
       }
       return hits;
     } finally {
@@ -1009,7 +1031,7 @@ async function probeTargets(
   for (const target of targets) {
     for (const hit of hitsByEndpoint.get(target.endpoint) ?? []) {
       if (!hit.state) continue;
-      const decoded = decodeStates([hit.state]);
+      const decoded = decodeStates([hit.state], hit.requiredFalconSigner);
       decodedHits.set(hit, decoded);
       decoded.commitments.forEach((_commitment, accountId) => accountIds.add(accountId));
     }
@@ -1072,7 +1094,12 @@ async function probeTargets(
 
   const matches: GuardianProbeMatch[] = [];
   for (const target of targets) {
-    const hits = hitsByEndpoint.get(target.endpoint);
+    const hits = hitsByEndpoint.get(target.endpoint)?.filter(hit => {
+      if (hit.requiredFalconSigner === undefined) return true;
+      const accountId = normalizeHex(hit.accountId);
+      const served = decodedHits.get(hit)?.commitments.get(accountId);
+      return served !== undefined && served === chainCommitments.get(accountId) && !unconfirmedSettledHits.has(hit);
+    });
     if (!hits || hits.length === 0) continue;
     const states = hits.flatMap(hit => (hit.state ? [hit.state] : []));
     let nonce: bigint | undefined;
