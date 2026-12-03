@@ -629,7 +629,7 @@ describe('error bodies', () => {
       id: upperHex(JOB_ID)
     };
     const error = await failure(submitRelay(submission(), { fetch: fetchReturning(stubResponse(400, body)) }));
-    expect(error.constructor).toBe(RelayApiError);
+    expect(Object.getPrototypeOf(error)).toBe(RelayApiError.prototype);
     expect(error).toMatchObject({
       code: 'fee_too_low',
       status: 400,
