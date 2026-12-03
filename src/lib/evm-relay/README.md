@@ -325,7 +325,7 @@ is no partial result. Unknown fields are ignored (also the `fees` table of an ol
   - `review-again`: this attempt is over and no batch of it can execute, so a new review can start.
     `RelayNotSubmittedError`, `RelayExpiredError`, `RelayRevertedError`, `stale_request`, `simulation_failed`,
     `fee_too_low`, `invalid_fee_quote`, `fee_not_needed`, and the
-    refusal `quote-expired`.
+    refusals `quote-expired` and `fee-price-unavailable`.
   - `stop`: every other error (`fee_token_not_accepted` included).
 
 ## Guards (`guards.ts`)
