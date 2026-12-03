@@ -3,6 +3,7 @@
 ## 1.18.4 (TBD)
 
 - [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
+- [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
 - [FIX][all] Match the divider below the Home action bar to the other wallet tabs (#2501).
 - [ADD][ci] Record per-wallet Reown RPC attempt totals by EVM chain in Chrome E2E artifacts (#2498).
 - [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.
