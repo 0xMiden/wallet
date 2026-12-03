@@ -576,8 +576,20 @@ export function iosDevice(
     return wallet.udid;
   };
   // Host ax stops at the application process. axbridge is the guest reader that can see web content.
-  const treeFor = (udid: string): Promise<string> =>
-    run(udid, ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge']);
+  const treeFor = async (udid: string): Promise<string> => {
+    const args = ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge'];
+    try {
+      return await run(udid, args);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("The simulator's accessibility service did not answer within the query's")
+      ) {
+        throw error;
+      }
+      return run(udid, args);
+    }
+  };
   return {
     surface: 'ios',
     tapAccessibilityLabel: async (device, label) => {
