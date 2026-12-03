@@ -692,6 +692,8 @@ const MAX_DEVICE_ROLE_ANSWERS = 3;
 export interface GuardianAuthInfo {
   threshold: number;
   signerCommitments: string[];
+  signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+  guardianScheme?: 'ecdsa' | 'falcon' | null;
   procedureThresholds: Record<string, number>;
   /**
    * Active guardian-operator commitment (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) —
