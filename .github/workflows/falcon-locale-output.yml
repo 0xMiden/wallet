@@ -1,0 +1,35 @@
+name: Falcon locale output
+
+on:
+  push:
+    branches: [ci/falcon-wallet-locale-output]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Verify E2E harness conventions
+        run: yarn lint:e2e
+      - name: Generate translation bundles
+        run: yarn createTranslationFile
+        env:
+          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
+      - name: Check the generated Falcon translations
+        run: |
+          node -e 'const en = require("./public/_locales/en/messages.json"); const es = require("./public/_locales/es/es.json"); if (!en.signatureSchemeSwitch || !es.signatureSchemeSwitch || es.signatureSchemeSwitch === en.signatureSchemeSwitch.message) process.exit(1);'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: falcon-locales
+          path: public/_locales/
+          retention-days: 2
+          if-no-files-found: error
