@@ -87,8 +87,10 @@ it.each(['confirmed', 'finalized'])('records Circle status %s and its hash using
   expect(burnOf()).toMatchObject({ payout: { transactionHash: HASH }, withdrawal: { id: ATTEMPT, revision: 257 } });
   expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
 
-  await pollUsdcxDestination(stored);
-  expect(mockFetch).toHaveBeenCalledTimes(2);
+  if (status === 'finalized') {
+    await pollUsdcxDestination(stored);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  }
 });
 
 it('polls the saved Circle attempt after showing a confirmed payout hash until finalization', async () => {
@@ -178,13 +180,20 @@ it.each([
   expect(burnOf()?.payout).toBeUndefined();
 });
 
-it.each(['created', 'verified', 'expired', 'failed'])('keeps the payout pending for Circle status %s', async status => {
+it.each([
+  ['created', undefined, true],
+  ['verified', undefined, true],
+  ['expired', 'expired', true],
+  ['failed', 'failed', false]
+])('records no payout for Circle status %s', async (status, savedStatus, pending) => {
   mockFetch.mockResolvedValueOnce(reply(mapping())).mockResolvedValueOnce(reply({ ...finalized(), status }));
 
   await pollUsdcxDestination(stored);
 
-  expect(burnOf()?.withdrawal).toEqual({ id: ATTEMPT, revision: 257 });
-  expect(burnOf()?.payout).toBeUndefined();
+  const burn = burnOf()!;
+  expect(burn.withdrawal).toEqual({ id: ATTEMPT, revision: 257, status: savedStatus });
+  expect(burn.payout).toBeUndefined();
+  expect(isUsdcxDestinationPending(burn)).toBe(pending);
 });
 
 it.each([{ withdrawalId: REPLACEMENT }, { burnTxId: HASH }])('ignores a Circle response with %j', async fields => {

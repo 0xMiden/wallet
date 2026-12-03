@@ -578,7 +578,7 @@ export interface IUsdcxBurn {
   /** The Miden network where the wallet created the burn. */
   sourceNetwork?: string;
   /** The latest mapping that the Miden withdrawal service returned. */
-  withdrawal?: { id: string | null; revision: number };
+  withdrawal?: { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed' };
   /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;
   phase: 'pending' | 'consuming' | 'confirmed' | 'discarded';
