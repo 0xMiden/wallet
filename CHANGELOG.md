@@ -2,6 +2,8 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
+- [FIX][ios] Restore payout confirmation for USDCx withdrawals.
 - [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
 - [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.

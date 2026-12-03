@@ -28,6 +28,7 @@ class AppViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ScreenshotGuardPlugin())
         bridge?.registerPluginInstance(SecretClipboardPlugin())
         bridge?.registerPluginInstance(GuardianProbeHttpPlugin())
+        bridge?.registerPluginInstance(UsdcxWithdrawalHttpPlugin())
         bridge?.registerPluginInstance(HighRefreshRatePlugin())
         bridge?.registerPluginInstance(UpdateAvailabilityPlugin())
         bridge?.registerPluginInstance(BreadConnectOpenerPlugin())
