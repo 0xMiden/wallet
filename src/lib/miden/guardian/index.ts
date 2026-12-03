@@ -59,8 +59,8 @@ import {
   markNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
-import { WalletSigner, type SignWordFunction } from './signer';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
+import { WalletSigner, type SignWordFunction } from './signer';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';

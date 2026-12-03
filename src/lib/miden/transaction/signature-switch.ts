@@ -203,30 +203,35 @@ export async function reconcileSignatureSwitches(provider: GuardianAccountProvid
   );
   let stillPending = false;
   for (const transaction of pending) {
-    await withGuardianAccountLock(canonicalWalletAccountId(transaction.accountId), async () => {
-      const current = await Repo.transactions.get(transaction.id);
-      if (!current || current.status === ITransactionStatus.Completed) return;
-      if (current.status !== ITransactionStatus.Unconfirmed) await parkSignatureSwitch(current);
-      const kept = [...(current.submitEvidence ?? [])].reverse().find(entry => entry.preSubmitEnd !== true);
-      const transactionId = current.transactionId ?? kept?.transactionId;
-      if (transactionId && (await didDirectSwitchLand(transactionId)) === false) {
-        await Repo.transactions.where({ id: transaction.id }).modify(row => {
-          if (row.status !== ITransactionStatus.Unconfirmed) return false;
-          row.status = ITransactionStatus.Failed;
-          row.displayIcon = 'FAILED';
-          row.displayMessage = 'The signature scheme did not change';
-          row.completedAt = Math.floor(Date.now() / 1000);
+    const pendingForAccount = await withGuardianAccountLock(
+      canonicalWalletAccountId(transaction.accountId),
+      async () => {
+        const current = await Repo.transactions.get(transaction.id);
+        if (!current || current.status === ITransactionStatus.Completed) return false;
+        if (current.status !== ITransactionStatus.Unconfirmed) await parkSignatureSwitch(current);
+        const kept = [...(current.submitEvidence ?? [])].reverse().find(entry => entry.preSubmitEnd !== true);
+        const transactionId = current.transactionId ?? kept?.transactionId;
+        if (transactionId && (await didDirectSwitchLand(transactionId)) === false) {
+          await Repo.transactions.where({ id: transaction.id }).modify(row => {
+            if (row.status !== ITransactionStatus.Unconfirmed) return false;
+            row.status = ITransactionStatus.Failed;
+            row.displayIcon = 'FAILED';
+            row.displayMessage = 'The signature scheme did not change';
+            row.completedAt = Math.floor(Date.now() / 1000);
+            return true;
+          });
+          return false;
+        }
+        try {
+          await completeSignatureSwitch(current, provider, transactionId);
+        } catch (error) {
+          rethrowTrapOrKill(error);
           return true;
-        });
-        return;
+        }
+        return false;
       }
-      try {
-        await completeSignatureSwitch(current, provider, transactionId);
-      } catch (error) {
-        rethrowTrapOrKill(error);
-        stillPending = true;
-      }
-    });
+    );
+    stillPending ||= pendingForAccount;
   }
   return stillPending;
 }
