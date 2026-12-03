@@ -193,14 +193,12 @@ async function restoreWallet(wallet: MobileFalconWallet, words: readonly string[
   if (await isVisible(wallet, protection)) await setPasscode(wallet);
   await see(wallet, byId('guardian-detected'));
   await tap(wallet, byId('recovery-method-continue'));
-  const role = byId('device-role-main');
-  const confirmation = byId('onboarding-confirmation-submit');
-  await see(wallet, role + ', ' + confirmation);
-  if (await isVisible(wallet, role)) {
-    await tap(wallet, role);
-    await tap(wallet, byId('device-role-continue'));
-  }
-  await tap(wallet, confirmation);
+  await tap(wallet, byId('onboarding-confirmation-submit'));
+  const rotationGate = byId('hot-key-rotation-gate');
+  const mainDevice = rotationGate + ' ' + byId('device-role-main');
+  await tap(wallet, mainDevice);
+  await see(wallet, mainDevice + '[aria-checked="true"]');
+  await tap(wallet, rotationGate + ' ' + byId('device-role-continue'));
   // A seed restore replaces the everyday key before the wallet is operable again.
   await expect
     .poll(
@@ -212,6 +210,7 @@ async function restoreWallet(wallet: MobileFalconWallet, words: readonly string[
       { timeout: TRANSACTION_TIMEOUT_MS, message: 'Restored Wallet finalizes the new everyday key' }
     )
     .toBe(true);
+  await tap(wallet, byId('recovery-phrase-keep-keep'));
   await dismissTelemetryConsent(wallet, { nextSurface: HOME, timeoutMs: READY_TIMEOUT_MS });
   await see(wallet, PQ_BADGE);
   return wallet.getAccountAddress();
