@@ -3,6 +3,7 @@
 ## 1.19.0 (TBD)
 
 - [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
 - [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
 - [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
 - [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).

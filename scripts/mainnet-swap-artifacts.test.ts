@@ -62,7 +62,8 @@ describe('mainnet swap recovery artifact discovery', () => {
     id: 43562192705,
     head_sha: '46d7fcf8ac612ca48997753574b53b308e365070',
     head_branch: 'main',
-    event: 'schedule'
+    event: 'schedule',
+    run_attempt: 1
   };
   const readOnlyLegacyReport = {
     id: 14100963457,
@@ -101,6 +102,38 @@ describe('mainnet swap recovery artifact discovery', () => {
       bootstrap: false
     });
   });
+  it('reconciles the finalized reverted AggLayer deposit without discarding the original swap checkpoint', async () => {
+    const source = {
+      id: 46847058321,
+      head_sha: '33437f36ff2f0ea9009d61cb8279920e7c211788',
+      head_branch: 'main',
+      event: 'workflow_dispatch',
+      run_attempt: 1
+    };
+    const report = {
+      id: 15591820224,
+      name: 'mainnet-agglayer-46847058321',
+      expired: false,
+      digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+
+    await expect(legacyHistory(source, report)).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(legacyHistory({ ...source, run_attempt: 2 }, report)).rejects.toThrow(/legacy|unresolved/i);
+    await expect(legacyHistory({ ...source, event: 'schedule' }, report)).rejects.toThrow(/legacy|unresolved/i);
+    await expect(legacyHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+  });
+
   it.each([
     ['different run', { id: 43562192706 }, {}],
     ['different source', { head_sha: '0'.repeat(40) }, {}],
@@ -142,7 +175,8 @@ describe('mainnet swap recovery artifact discovery', () => {
       id: 45762536645,
       head_sha: '1838f5af5b61314c7d54389f27eb11755a49f594',
       head_branch: 'main',
-      event: 'schedule'
+      event: 'schedule',
+      run_attempt: 1
     };
     const fixtureReport = {
       id: 15090921188,

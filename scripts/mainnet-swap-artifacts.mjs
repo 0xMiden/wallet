@@ -429,12 +429,13 @@ export function swapStepAttempted(jobs, leg, provider = 'swap') {
   ]);
 }
 
-// Each entry pins one immutable run whose failed legacy step provably spent nothing, with the retained report that shows it.
+// Each entry pins a failed legacy step with a verified terminal outcome and its retained report.
 // shortcut: requires retained artifact metadata; archive the verified receipt before its retention expires.
-const READ_ONLY_LEGACY_FAILURES = [
+const RECONCILED_LEGACY_FAILURES = [
   {
     // Stops at the reviewed source's first indexer read, before its AggLayer deposit call.
     runId: 43562192705,
+    event: 'schedule',
     source: '46d7fcf8ac612ca48997753574b53b308e365070',
     step: 'Run the mainnet AggLayer loop',
     artifact: 'mainnet-agglayer-43562192705',
@@ -444,21 +445,33 @@ const READ_ONLY_LEGACY_FAILURES = [
   {
     // Failed while setting up the second wallet fixture, before the test body: no wallet recorded a settled prove.
     runId: 45762536645,
+    event: 'schedule',
     source: '1838f5af5b61314c7d54389f27eb11755a49f594',
     step: 'Run native mainnet round trip',
     artifact: 'wallet-e2e-v1-45762536645-1-mainnet',
     artifactId: 15090921188,
     digest: 'sha256:35eedd0ea6211a2032d96d4c567bd9bab4d3ed2733a91563562fbeaf1ee608aa'
+  },
+  {
+    // The finalized deposit reverted without moving principal or starting a withdrawal. The gas fee was spent.
+    runId: 46847058321,
+    event: 'workflow_dispatch',
+    source: '33437f36ff2f0ea9009d61cb8279920e7c211788',
+    step: 'Run the mainnet AggLayer loop',
+    artifact: 'mainnet-agglayer-46847058321',
+    artifactId: 15591820224,
+    digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
   }
 ];
 
-async function reconciledReadOnlyLegacyFailure(run, step, getArtifacts) {
-  const pin = READ_ONLY_LEGACY_FAILURES.find(entry => entry.runId === run.id);
+async function reconciledLegacyFailure(run, step, getArtifacts) {
+  const pin = RECONCILED_LEGACY_FAILURES.find(entry => entry.runId === run.id);
   if (
     !pin ||
     run.head_sha !== pin.source ||
     run.head_branch !== 'main' ||
-    run.event !== 'schedule' ||
+    run.event !== pin.event ||
+    run.run_attempt !== 1 ||
     step.name !== pin.step ||
     step.status !== 'completed' ||
     step.conclusion !== 'failure'
@@ -497,7 +510,7 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
           step.conclusion !== 'skipped' &&
           !(step.status === 'completed' && step.conclusion === 'success')
         ) {
-          if (await reconciledReadOnlyLegacyFailure(run, step, getArtifacts)) continue;
+          if (await reconciledLegacyFailure(run, step, getArtifacts)) continue;
           throw new Error(`Unresolved legacy activity in run ${run.id}; reconcile original outcomes before spending`);
         }
       }
