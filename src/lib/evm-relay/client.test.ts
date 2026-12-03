@@ -637,6 +637,8 @@ describe('error bodies', () => {
       id: JOB_ID,
       message: 'relay (400 fee_too_low): low'
     });
+    expect(error).not.toHaveProperty('required');
+    expect(error).not.toHaveProperty('token');
   });
 
   it('leaves out a busy id that is not a hash', async () => {

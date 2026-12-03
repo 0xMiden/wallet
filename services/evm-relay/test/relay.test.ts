@@ -308,6 +308,19 @@ describe('POST /v1/relay', () => {
     expect((await post(harnessFor(), body)).status).toBe(200);
   });
 
+  it('refuses a batch that carries a quote in sponsor mode with fee_not_needed before the chain read', async () => {
+    const harness = harnessFor();
+    const { quote } = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }));
+    const { body } = await signed();
+    expect(await outcomeOf(harness, { ...body, quote })).toEqual({
+      status: 400,
+      error: 'fee_not_needed',
+      chainReads: 0,
+      limitKeys: ['relay:203.0.113.7', `relay-address:${EVM}`],
+      broadcasts: 0
+    });
+  });
+
   it.each([
     ['an ERC-20 fee', DEDUCT_CALLS],
     ['a native fee', [BRIDGE_CALL, DEDUCT_NATIVE_FEE]]
