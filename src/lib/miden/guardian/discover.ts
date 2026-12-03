@@ -68,7 +68,6 @@ import {
   registerGuardianProbeRequestBudget
 } from 'lib/miden/guardian/native-http';
 import { normalizeHex } from 'lib/miden/sdk/submit-evidence';
-
 import { ensureSdkWasmReady, getGuardianOptionsForNetwork, MIDEN_NETWORK_ENDPOINTS } from 'lib/miden-chain/constants';
 import type { MIDEN_NETWORK_NAME, ResolvedGuardianOption } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
