@@ -204,8 +204,9 @@ describe('NearIntentsDepositPage', () => {
     };
     renderPage();
 
-    expect(screen.getByTestId('near-intents-deposit-status')).not.toHaveTextContent('nearIntentsStatusExpired');
+    expect(screen.getByTestId('near-intents-deposit-status')).toHaveTextContent('nearIntentsStatusProcessing');
     expect(screen.queryByTestId('near-intents-expired-notice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('near-intents-copy-address')).not.toBeInTheDocument();
   });
 
   it('shows the expired notice for a row the tracker marked expired', () => {

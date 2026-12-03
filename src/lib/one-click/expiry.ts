@@ -50,13 +50,14 @@ export function isNearIntentsDepositWaitingPhase(phase: IOneClickPhase): phase i
 }
 
 /**
- * The deadline that the screens show for a deposit into Miden, in ms: the funding deadline that the wallet checked
- * when it saved the row, else the deadline of the quote, else the deadline of the request. NaN when no deadline is
- * a valid date. The deposit page and Activity read this one function, so they agree on the deadline.
+ * The displayed funding deadline, or the earlier request and quote deadline for legacy rows. A legacy row
+ * with no quote deadline uses the request deadline. An invalid deadline produces NaN.
  */
 export function nearIntentsDepositDeadlineMs(tracking: IOneClickTrackingData): number {
-  const deadline = tracking.fundingDeadline ?? tracking.quote.quote.deadline ?? tracking.request.deadline;
-  return Date.parse(deadline);
+  if (tracking.fundingDeadline === undefined && tracking.quote.quote.deadline == null) {
+    return Date.parse(tracking.request.deadline);
+  }
+  return fundingDeadlineMs(tracking) ?? Number.NaN;
 }
 
 /** Tell if a deadline from `nearIntentsDepositDeadlineMs` is past at `now`. An unknown deadline is never past. */
@@ -66,10 +67,15 @@ export function isNearIntentsDeadlinePassed(deadlineMs: number, now: number): bo
 
 /**
  * The time at which the screens start to show a deposit into Miden as expired. Undefined when the row does not
- * expire by time: it is outbound, it is not in a waiting phase, or it has no valid deadline.
+ * expire by time: it is outbound, it has a known payment, it is not waiting, or it has no valid deadline.
  */
 export function nearIntentsDepositShownExpiryAt(tracking: IOneClickTrackingData): number | undefined {
-  if (tracking.direction !== 'evm-to-miden' || !isNearIntentsDepositWaitingPhase(tracking.phase)) return undefined;
+  if (
+    tracking.direction !== 'evm-to-miden' ||
+    tracking.originTransactionHash ||
+    !isNearIntentsDepositWaitingPhase(tracking.phase)
+  )
+    return undefined;
   const deadline = nearIntentsDepositDeadlineMs(tracking);
   return Number.isFinite(deadline) ? deadline : undefined;
 }

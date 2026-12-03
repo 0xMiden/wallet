@@ -1718,28 +1718,32 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         entry.oneClickTracking
                       )}
                     </DetailRow>
-                    <DetailRow label={t('oneClickAmount')}>
-                      {entry.oneClickTracking.direction === 'evm-to-miden'
-                        ? formatOneClickBaseUnit(
-                            entry.oneClickTracking.statusResponse?.swapDetails.amountOut ??
-                              entry.oneClickTracking.quote.quote.amountOut,
+                    {!oneClickShownExpired && (
+                      <>
+                        <DetailRow label={t('oneClickAmount')}>
+                          {entry.oneClickTracking.direction === 'evm-to-miden'
+                            ? formatOneClickBaseUnit(
+                                entry.oneClickTracking.statusResponse?.swapDetails.amountOut ??
+                                  entry.oneClickTracking.quote.quote.amountOut,
+                                entry.oneClickTracking.destinationAsset.decimals
+                              )
+                            : formatOneClickBaseUnit(
+                                entry.oneClickTracking.quote.quote.amountIn,
+                                entry.oneClickTracking.originAsset.decimals
+                              )}{' '}
+                          {entry.oneClickTracking.direction === 'evm-to-miden'
+                            ? entry.oneClickTracking.destinationAsset.symbol
+                            : entry.oneClickTracking.originAsset.symbol}
+                        </DetailRow>
+                        <DetailRow label={t('oneClickMinimumOutput')}>
+                          {formatOneClickBaseUnit(
+                            entry.oneClickTracking.quote.quote.minAmountOut,
                             entry.oneClickTracking.destinationAsset.decimals
-                          )
-                        : formatOneClickBaseUnit(
-                            entry.oneClickTracking.quote.quote.amountIn,
-                            entry.oneClickTracking.originAsset.decimals
                           )}{' '}
-                      {entry.oneClickTracking.direction === 'evm-to-miden'
-                        ? entry.oneClickTracking.destinationAsset.symbol
-                        : entry.oneClickTracking.originAsset.symbol}
-                    </DetailRow>
-                    <DetailRow label={t('oneClickMinimumOutput')}>
-                      {formatOneClickBaseUnit(
-                        entry.oneClickTracking.quote.quote.minAmountOut,
-                        entry.oneClickTracking.destinationAsset.decimals
-                      )}{' '}
-                      {entry.oneClickTracking.destinationAsset.symbol}
-                    </DetailRow>
+                          {entry.oneClickTracking.destinationAsset.symbol}
+                        </DetailRow>
+                      </>
+                    )}
                     {/* No address and no memo once expired: a late deposit is refunded minus a fee. */}
                     {!oneClickShownExpired && (
                       <DetailRow label={t('oneClickDepositAddress')}>
