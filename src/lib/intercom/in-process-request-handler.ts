@@ -81,6 +81,16 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
+    case WalletMessageType.GuardianSignatureSchemeStatusRequest:
+      return {
+        type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+        status: await Actions.getGuardianSignatureSchemeStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.SwitchGuardianSignatureSchemeRequest: {
+      const transactionId = await Actions.switchGuardianSignatureScheme(req.accountPublicKey, req.reviewToken);
+      startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      return { type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId };
+    }
     case WalletMessageType.PrepareRecoveryRequest:
       return {
         type: WalletMessageType.PrepareRecoveryResponse,

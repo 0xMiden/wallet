@@ -17,6 +17,7 @@ import { guardianCosigners } from './configure';
 import { withTimeout } from './discover';
 import { isGuardianKeyCommitment } from './key-commitment';
 import { withGuardianProbe } from './native-http';
+import { isGuardianSyncBlocked } from './sync-guard';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { FEE_RESERVE_MULTIPLE } from '../fees/spendable';
 import { getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
@@ -60,13 +61,7 @@ function unavailable(reason: Reason, scheme: GuardianSignatureSchemeStatus['sche
 export async function quoteGuardianSignatureSwitch(account: WalletAccount | undefined): Promise<Quote> {
   if (account?.type !== WalletType.Guardian) return unavailable('unsupported-account');
   const { hotPublicKey, coldPublicKey, guardianEndpoint } = account;
-  if (
-    !hotPublicKey ||
-    !guardianEndpoint ||
-    account.requiresHotKeyRotation ||
-    account.hotKeyRotatedOut ||
-    (account.guardianSyncStatus !== undefined && account.guardianSyncStatus !== 'in-sync')
-  ) {
+  if (!hotPublicKey || !guardianEndpoint || account.requiresHotKeyRotation || isGuardianSyncBlocked(account)) {
     return unavailable('account-not-ready');
   }
 
