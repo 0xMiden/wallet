@@ -172,8 +172,7 @@ export async function reconnectIdb(udid: string): Promise<void> {
  */
 export type PromptSettlement =
   | { answered: true }
-  | { answered: false; reason: 'not-answered'; detail: string; taps: number }
-  | { answered: false; reason: 'not-asked' | 'idb-unavailable' | 'no-gate'; detail: string };
+  | { answered: false; reason: 'not-asked' | 'idb-unavailable' | 'not-answered' | 'no-gate'; detail: string };
 
 interface GateOptions {
   /** Consecutive idb failures after which idb counts as broken: it is reconnected, then given up on. */
@@ -186,6 +185,8 @@ interface GateOptions {
   settleMs?: number;
   /** The describe-and-tap step; injectable for tests. Defaults to dismissNotificationPermissionAlert. */
   dismiss?: (udid: string) => Promise<boolean>;
+  /** Reads whether iOS has granted the permission after an Allow tap whose result log was missed. */
+  confirmGranted?: () => Promise<boolean>;
   /** Optional log sink (defaults to console). */
   onLog?: (message: string) => void;
   /** How long a capture waits, while the app's permission request is open, for the alert to be tapped. */
@@ -238,6 +239,7 @@ export function createNotificationAlertGate(
     retapAfterMs = 2_500,
     sleep: pause = sleep,
     dismiss = dismissNotificationPermissionAlert,
+    confirmGranted,
     // eslint-disable-next-line no-console
     onLog = (message: string): void => console.log(message)
   } = options;
@@ -370,10 +372,16 @@ export function createNotificationAlertGate(
           detail: `the app did not call LocalNotifications.requestPermissions within ${timeoutMs}ms`
         };
       }
+      if (taps > 0 && confirmGranted && (await confirmGranted().catch(() => false))) {
+        openPrompts.clear();
+        answered = true;
+        onLog('[system-alerts] confirmed notification permission granted through the native permission read');
+        return { answered: true };
+      }
+      if (answered) return { answered: true };
       return {
         answered: false,
         reason: 'not-answered',
-        taps,
         detail:
           `the app asked, but no answer came within ${timeoutMs}ms after ${taps} tap(s) on Allow` +
           (lastIdbError ? `; last idb error: ${lastIdbError}` : '')
