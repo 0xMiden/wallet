@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { OpenInFullPage, useAppEnv } from 'app/env';
@@ -25,7 +25,7 @@ import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
-import { getMidenNameScope } from 'lib/miden/name/scope';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -99,13 +99,15 @@ function decodeParam(value: string | null | undefined): string | undefined {
 
 const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   const snapshot = useBridgeConfigSnapshot({ load: false });
-  if (isMidenNameSupported()) {
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
+  if (supported) {
     return txId ? (
       <FullScreenPage key={`miden-name-status-${txId}`}>
         <MidenNameStatus txId={txId} />
       </FullScreenPage>
     ) : (
-      <FullScreenPage entrance="slide" key={getMidenNameScope()}>
+      <FullScreenPage entrance="slide" key={scope}>
         <MidenNameClaim />
       </FullScreenPage>
     );
