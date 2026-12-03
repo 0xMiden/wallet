@@ -138,6 +138,7 @@ import {
 } from '../guardian/account';
 import { GuardianHistoryDataError } from '../guardian/history-errors';
 import { withGuardianProbe } from '../guardian/native-http';
+import { normalizeFalconHotSecretKeyHex } from '../guardian/private-key-pair';
 import {
   assertRecoverySignerMatches,
   assertUndeployedStateFromSeed,
@@ -218,6 +219,7 @@ export interface PreparedGuardianHotKeyRecovery {
   guardianEndpoint: string;
   accountIds: string[];
   hotPublicKey: string;
+  guardianWalletAuthScheme?: AuthScheme;
   states: PreparedServedGuardianState[];
   secretKey: AuthSecretKey;
   dispose: () => void;
@@ -1468,16 +1470,18 @@ export class MidenClientInterface {
   private async prepareHotKeyVerification(hotSecretKeyHex: string): Promise<{
     sk: AuthSecretKey;
     hotPublicKey: string;
+    authScheme: AuthScheme;
     verifyAccount: (acc: Account) => Promise<void>;
     noAccountMessage: string;
   }> {
-    const [{ deserializeHotSecretKey }, { getMessage }] = await Promise.all([
+    const [{ deserializeHotSecretKey, hasActiveFalconWalletSigner }, { getMessage }] = await Promise.all([
       import('../guardian/hot-key-import'),
       import('lib/i18n')
     ]);
 
     // Outside any hold: a trap leaves as itself, for the caller to retire, and frees nothing.
     const sk = deserializeHotSecretKey(hotSecretKeyHex);
+    const authScheme = normalizeFalconHotSecretKeyHex(hotSecretKeyHex) ? 'falcon' : 'ecdsa';
     const normalizeCommitment = (hex: string) => hex.replace(/^0x/i, '').toLowerCase();
     const { hotPublicKey, pastedCommitment } = readWasmHandle(sk.publicKey(), publicKey => ({
       hotPublicKey: Buffer.from(publicKey.serialize().slice(1)).toString('hex'),
@@ -1487,13 +1491,18 @@ export class MidenClientInterface {
     const verifyAccount = async (acc: Account) => {
       // Membership, not position: the signer set can hold more than one hot key, and a
       // membership change moves the slots. A key in no slot is rotated out.
-      if (hasSignerCommitment(acc, pastedCommitment)) return;
+      const active =
+        authScheme === 'falcon'
+          ? hasActiveFalconWalletSigner(acc, pastedCommitment)
+          : hasSignerCommitment(acc, pastedCommitment);
+      if (active) return;
       throw new Error(getMessage('importHotKeyNotActive'));
     };
 
     return {
       sk,
       hotPublicKey,
+      authScheme,
       verifyAccount,
       noAccountMessage: getMessage('importHotKeyNoAccount')
     };
@@ -1507,7 +1516,8 @@ export class MidenClientInterface {
     hotSecretKeyHex: string,
     guardianEndpoint: string
   ): Promise<PreparedGuardianHotKeyRecovery> {
-    const { sk, hotPublicKey, verifyAccount, noAccountMessage } = await this.prepareHotKeyVerification(hotSecretKeyHex);
+    const { sk, hotPublicKey, authScheme, verifyAccount, noAccountMessage } =
+      await this.prepareHotKeyVerification(hotSecretKeyHex);
     let disposed = false;
     let handedOff = false;
     const dispose = () => {
@@ -1519,7 +1529,16 @@ export class MidenClientInterface {
     try {
       const states = await withGuardianProbe(
         guardianEndpoint,
-        () => this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount),
+        async () => {
+          const served = await this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount, authScheme);
+          if (authScheme !== 'falcon' || served.length === 0) return served;
+          const chain = await readAccountChainStates(served.map(state => state.accountIdHex));
+          const judged = served.map(state => {
+            const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
+            return { state, verdict: verdict === 'undeployed' ? ('unverified' as const) : verdict };
+          });
+          return (await selectAdoptable(judged)).map(entry => entry.state);
+        },
         found => found.length > 0
       );
 
@@ -1532,6 +1551,7 @@ export class MidenClientInterface {
         guardianEndpoint,
         accountIds: states.map(s => s.accountId ?? s.accountIdHex),
         hotPublicKey,
+        ...(authScheme === 'falcon' && { guardianWalletAuthScheme: authScheme }),
         states,
         secretKey: sk,
         dispose
@@ -1550,11 +1570,15 @@ export class MidenClientInterface {
    */
   async adoptPreparedGuardianHotKeyRecovery(
     prepared: PreparedGuardianHotKeyRecovery
-  ): Promise<{ accountId: string; hotPublicKey: string }[]> {
+  ): Promise<{ accountId: string; hotPublicKey: string; guardianWalletAuthScheme?: AuthScheme }[]> {
     let abortedByPoisonOrTrap = false;
     try {
       const adopted = await this.adoptServedStates(prepared.states, prepared.secretKey);
-      return adopted.map(accountId => ({ accountId, hotPublicKey: prepared.hotPublicKey }));
+      return adopted.map(accountId => ({
+        accountId,
+        hotPublicKey: prepared.hotPublicKey,
+        ...(prepared.guardianWalletAuthScheme && { guardianWalletAuthScheme: prepared.guardianWalletAuthScheme })
+      }));
     } catch (error) {
       abortedByPoisonOrTrap = error instanceof WebAssembly.RuntimeError || isWasmClientPoisonedError(error);
       throw error;
