@@ -17,6 +17,7 @@ import { TestStepRunner } from '../../harness/test-step';
 import { TimelineRecorder } from '../../harness/timeline-recorder';
 import type { EnvironmentConfig, SerializedWalletState, SnapshotCaps } from '../../harness/types';
 import { MidenCli, resolveCliPath } from '../../helpers/miden-cli';
+import { stashAndPoll } from '../../helpers/mobile-store-reads';
 import { CdpBridge, type CdpSession, isCdpNoPagesError } from '../helpers/cdp-bridge';
 import { captureWedgeEvidence, relaunchOnceIfWedged, WEDGED_LAUNCH_ATTEMPTS } from '../helpers/cdp-wedge';
 import { IosWalletPage } from '../helpers/ios-wallet-page';
@@ -183,7 +184,16 @@ async function launchSimWalletInstanceOnce(
   // every capture path, the screen poll and DappBrowserDriver's paint assertions alike, so no frame is
   // shot while it's up. Best-effort; no-op without idb.
   const alertGate = createNotificationAlertGate(udid, {
-    onLog: message => timeline.emit({ category: 'test_lifecycle', severity: 'info', wallet: label, message })
+    onLog: message => timeline.emit({ category: 'test_lifecycle', severity: 'info', wallet: label, message }),
+    confirmGranted: async () => {
+      const permission = await stashAndPoll<{ display: string } | undefined>(
+        js => cdp.eval(js, { timeoutMs: 1_500 }),
+        '__notification_permission',
+        'window.Capacitor?.Plugins?.LocalNotifications?.checkPermissions()',
+        3_000
+      );
+      return permission?.display === 'granted';
+    }
   });
   // The wallet's bridge log says when the app has asked for notification permission, so a capture waits for the
   // alert to be tapped instead of racing its appearance (see createNotificationAlertGate).
