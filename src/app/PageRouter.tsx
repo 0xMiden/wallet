@@ -103,7 +103,7 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   if (supported) {
     return txId ? (
-      <FullScreenPage key={`miden-name-status-${txId}`}>
+      <FullScreenPage key={`miden-name-status-${txId}-${scope}`}>
         <MidenNameStatus txId={txId} />
       </FullScreenPage>
     ) : (
