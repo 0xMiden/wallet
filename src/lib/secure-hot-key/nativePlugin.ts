@@ -13,6 +13,7 @@
  */
 
 import { isAndroid, isIOS } from 'lib/platform';
+import type { AuthScheme } from 'lib/shared/types';
 
 import { commitmentFromPublicKeyHex } from './commitment';
 import { markHotKeyFailure } from './failure';
@@ -36,10 +37,12 @@ async function pluginCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function generateHotKey(): Promise<GeneratedHotKey> {
+export async function generateHotKey(scheme: AuthScheme = 'ecdsa'): Promise<GeneratedHotKey> {
   assertMobile();
 
-  const { ciphertext, publicKeyHex, strongBoxError } = await pluginCall(() => HotKey.generateHotKey());
+  const { ciphertext, publicKeyHex, strongBoxError } = await pluginCall(() =>
+    scheme === 'falcon' ? HotKey.generateHotKey({ scheme }) : HotKey.generateHotKey()
+  );
   if (strongBoxError) {
     // The key works (TEE-backed), but a present StrongBox failed to produce
     // one — surface the report prompt with the raw error without failing the
@@ -51,7 +54,7 @@ export async function generateHotKey(): Promise<GeneratedHotKey> {
       console.warn('[secure-hot-key] failed to surface StrongBox degradation prompt:', reportError);
     }
   }
-  const commitmentHex = await commitmentFromPublicKeyHex(publicKeyHex);
+  const commitmentHex = await commitmentFromPublicKeyHex(publicKeyHex, scheme);
   return { ciphertext, publicKeyHex, commitmentHex };
 }
 
