@@ -1,4 +1,8 @@
+import { getMidenNameDeployment, setMidenNameDeployment } from 'lib/miden/name/deployment';
+import { MidenNameRegistryMismatchError } from 'lib/miden/name/errors';
 import { getMidenNameScope } from 'lib/miden/name/scope';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import { initiateRegisterNameTransaction, tagConsumeAsMidenNameClaim } from './initiate';
 import { ITransaction, ITransactionStatus } from '../db/types';
@@ -58,6 +62,35 @@ beforeEach(() => {
 });
 
 describe('initiateRegisterNameTransaction', () => {
+  it('rejects a request built for the previous registry scope before queueing', async () => {
+    const network = getEffectiveNetworkName();
+    const savedDeployment = getMidenNameDeployment(network);
+    try {
+      setMidenNameDeployment(network, TESTNET_MIDEN_NAME_DEPLOYMENT);
+      const request = { ...REQUEST, registryScope: getMidenNameScope() };
+      setMidenNameDeployment(network, {
+        enabled: true,
+        registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        registryCreationBlock: 1
+      });
+
+      await expect(
+        initiateRegisterNameTransaction({
+          accountId: 'acc-1',
+          label: 'alice',
+          priceBaseUnits: 20_000_000n,
+          networkFeeBaseUnits: 210n,
+          request
+        })
+      ).rejects.toBeInstanceOf(MidenNameRegistryMismatchError);
+      expect(mockQueueOutgoing).not.toHaveBeenCalled();
+      expect(mockRows).toHaveLength(0);
+    } finally {
+      setMidenNameDeployment(network, savedDeployment);
+    }
+  });
+
   it('queues the row through the spending-limit chokepoint with the price as its spend', async () => {
     const authorization: SpendingLimitAuthorization = {
       kind: 'unpriced',
