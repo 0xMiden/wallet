@@ -103,13 +103,9 @@ async function proveSpend(wallet: GuardianAwareWalletPage, recipientAddress: str
     .toBe(true);
   expect(pipeline).toContain(`guardianPipeline entered delegateTransaction=${delegate}`);
   expect(pipeline.some(line => line.startsWith('guardianPipeline delegated prove FAILED'))).toBe(false);
-  if (delegate) {
-    expect(pipeline).toContain('guardianPipeline delegated prove, remoteProver=set');
-    expect(pipeline).not.toContain('guardianPipeline proving in the prove worker');
-  } else {
-    expect(pipeline).toContain('guardianPipeline proving in the prove worker');
-    expect(pipeline.some(line => line.startsWith('guardianPipeline delegated prove'))).toBe(false);
-  }
+  expect(pipeline.some(line => line.startsWith('guardianPipeline delegated prove'))).toBe(delegate);
+  expect(pipeline.includes('guardianPipeline delegated prove, remoteProver=set')).toBe(delegate);
+  expect(pipeline.includes('guardianPipeline proving in the prove worker')).toBe(!delegate);
   await wallet.waitForGuardianSettled();
   await waitForVaultBalance(wallet.page, TOKEN, BALANCE_AFTER_SEND, { decimals: DECIMALS, timeoutMs: 120_000 });
 }
