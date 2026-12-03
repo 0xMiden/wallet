@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { readTransactionRowsInPage } from './history';
 import type { MidenCli } from './miden-cli';
+import { stashAndPoll } from './mobile-store-reads';
 import { nodeAccount } from './node-account';
 import { dismissTelemetryConsent, type TelemetryConsentCdpDriver } from './telemetry-consent';
 import type { GuardianAuthInfo, SendTokensParams } from './wallet-page';
@@ -151,6 +153,40 @@ async function submitPhrase(wallet: MobileFalconWallet, words: readonly string[]
   await tap(wallet, byId('import-seed-submit'));
 }
 
+async function readSwitchDiagnostics(wallet: MobileFalconWallet): Promise<string> {
+  const screen = await wallet
+    .evalJs(
+      `var review = document.querySelector('[data-testid="signature-scheme-review"]');
+       var notice = review?.querySelector('[role="status"]')?.textContent || '';
+       return { review: !!review, startFailed: notice.includes('could not start'), reviewExpired: notice.includes('has expired'),
+         rotation: location.hash.startsWith('#/generating-transaction-full/'),
+         passcode: !!document.querySelector('[data-testid="passcode-entry"]') };`
+    )
+    .catch(() => 'unavailable');
+  const rows = await stashAndPoll(
+    js => wallet.evalJs(js),
+    '__falcon_switch_diagnostics',
+    `(${readTransactionRowsInPage.toString()})({dbName:'TridentMain', storeName:'transactions', type:'switch-signature-scheme'})
+      .then(rows => (rows || []).map(row => {
+        var error = (row.error || '') + ' ' + (row.rawError || '');
+        var reason = [
+          ['missing-finalizer', /Replacement Wallet keys are unavailable/i],
+          ['account-verification', /Could not confirm the signature change|Guardian has not confirmed the replacement/i],
+          ['native-key', /hardware|enclave|secure hot|hot key|falcon|biometric/i],
+          ['guardian-request', /guardian|cosign/i],
+          ['wasm', /wasm|unreachable/i],
+          ['fee', /fee|funds|balance/i]
+        ].find(entry => entry[1].test(error))?.[0] || (error.trim() ? 'other' : null);
+        var stage = /^[a-z-]{1,30}$/.test(row.stage || '') ? row.stage : null;
+        return { status: row.status, stage, hasId: !!row.transactionId,
+          stagedKeys: Boolean(row.extraInputs?.newHotPublicKey && row.extraInputs?.newColdPublicKey),
+          hasSubmitEvidence: !!row.submitEvidence?.length, reason };
+      })).catch(() => 'unavailable')`,
+    15_000
+  ).catch(() => 'unavailable');
+  return JSON.stringify({ screen, rows });
+}
+
 async function applyFalcon(wallet: MobileFalconWallet, words: readonly string[]): Promise<void> {
   await wallet.navigateHome();
   await tap(wallet, 'button[aria-label="Profile"]');
@@ -175,7 +211,12 @@ async function applyFalcon(wallet: MobileFalconWallet, words: readonly string[])
         ),
       { timeout: TRANSACTION_TIMEOUT_MS, message: 'Authorization or confirmed Falcon receipt' }
     )
-    .not.toBeNull();
+    .not.toBeNull()
+    .catch(async () => {
+      throw new Error(
+        'Falcon switch did not reach authorization or its receipt. ' + (await readSwitchDiagnostics(wallet))
+      );
+    });
   if (await isVisible(wallet, byId('import-seed-submit'))) await submitPhrase(wallet, words);
   await tapButtonLabel(wallet, 'Back to homepage', TRANSACTION_TIMEOUT_MS);
   await see(wallet, PQ_BADGE);
