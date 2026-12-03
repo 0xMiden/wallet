@@ -86,15 +86,26 @@ jest.mock('lib/miden/activity', () => ({
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: {} }));
 jest.mock('lib/settings/helpers', () => ({ isDelegateProofEnabled: () => true }));
 
-let mockNativeBalance = 100;
-let mockNativeFeeFaucetId = 'mtst1miden';
+interface BalanceRow {
+  tokenId: string;
+  balance: number;
+  balanceBaseUnits?: string;
+  metadata: { decimals?: number; symbol?: string };
+}
+
+const PAYMENT_ROW = { tokenId: 'mtst1miden', balance: 100, metadata: { decimals: 6, symbol: 'USDCX' } };
+const FUNDED_PAYMENT = { ...PAYMENT_ROW, balance: 20, balanceBaseUnits: '20000000' };
+const NATIVE_ROW = { tokenId: 'mtst1fee', balance: 1, metadata: { decimals: 3, symbol: 'MIDEN' } };
+const FUNDED_NATIVE = { ...NATIVE_ROW, balanceBaseUnits: '3210' };
+const SHORT_NATIVE = { ...NATIVE_ROW, balanceBaseUnits: '3209' };
+
+let mockBalanceRows: BalanceRow[] = [PAYMENT_ROW];
+let mockBalancesLoading = false;
+let mockNativeFeeFaucetId: string | null = 'mtst1miden';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: 'mtst1account', name: 'Account 1' }),
   useAllTokensBaseMetadata: () => ({}),
-  useAllBalances: () => ({
-    data: [{ tokenId: 'mtst1miden', balance: mockNativeBalance, metadata: { decimals: 6, symbol: 'USDCX' } }],
-    isLoading: false
-  })
+  useAllBalances: () => ({ data: mockBalanceRows, isLoading: mockBalancesLoading })
 }));
 jest.mock('lib/miden/front/client', () => ({
   useMidenContext: () => ({ signTransaction: jest.fn() })
@@ -152,6 +163,14 @@ const REQUEST = {
   builtAtBlock: 1000
 };
 
+const SPENDING_LIMIT_BREACH = {
+  accountId: 'mtst1account',
+  usdAmount: 1n,
+  revision: 'revision-1',
+  assessedAt: 100,
+  breach: { spent: 1n, proposedTotal: 2n, limit: 1n, overBy: 1n, resetAt: null }
+};
+
 async function typeLabel(value: string) {
   fireEvent.change(screen.getByTestId('miden-name-input'), { target: { value } });
   await act(async () => {
@@ -164,7 +183,8 @@ describe('MidenNameClaim', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
-    mockNativeBalance = 100;
+    mockBalanceRows = [PAYMENT_ROW];
+    mockBalancesLoading = false;
     mockNativeFeeFaucetId = 'mtst1miden';
     mockFetchMidenNameQuote.mockResolvedValue(quote('alice'));
     mockAssertPreconditions.mockResolvedValue(quote('alice'));
@@ -235,20 +255,104 @@ describe('MidenNameClaim', () => {
     expect(cta).toHaveTextContent('midenNameClaimName_alice.miden_20 USDCX');
   });
 
-  it('checks the payment balance separately when the network fee uses a different asset', async () => {
+  it.each<[string, BalanceRow[], string | RegExp]>([
+    ['the native row is missing after loading', [FUNDED_PAYMENT], /^notEnoughFunds$/],
+    [
+      'the payment is one base unit short',
+      [{ ...FUNDED_PAYMENT, balanceBaseUnits: '19999999' }, FUNDED_NATIVE],
+      'notEnoughCurrencyFunds_USDCX'
+    ],
+    ['the native fee is one base unit short', [FUNDED_PAYMENT, SHORT_NATIVE], 'notEnoughCurrencyFunds_MIDEN'],
+    [
+      'the native fee is short and its symbol is missing',
+      [FUNDED_PAYMENT, { ...SHORT_NATIVE, metadata: { decimals: 3 } }],
+      /^notEnoughFunds$/
+    ],
+    ['the payment row is missing after loading', [FUNDED_NATIVE], 'notEnoughCurrencyFunds_USDCX'],
+    [
+      'the native display balance is short at its own decimals',
+      [FUNDED_PAYMENT, { ...NATIVE_ROW, balance: 3.209 }],
+      'notEnoughCurrencyFunds_MIDEN'
+    ]
+  ])('disables a distinct-asset claim when %s', async (_, rows, shortfall) => {
     mockNativeFeeFaucetId = 'mtst1fee';
-    mockNativeBalance = 20;
+    mockBalanceRows = rows;
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
 
+    const cta = screen.getByTestId('miden-name-claim-cta');
+    expect(cta).toBeDisabled();
+    expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent(shortfall);
+    await act(async () => {
+      fireEvent.click(cta);
+    });
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, string | null, boolean, BalanceRow[]]>([
+    [
+      'the loading same-asset row is a zero placeholder',
+      'mtst1miden',
+      true,
+      [{ ...PAYMENT_ROW, balance: 0, balanceBaseUnits: '0' }]
+    ],
+    [
+      'the loading native row is a zero placeholder',
+      'mtst1fee',
+      true,
+      [FUNDED_PAYMENT, { ...NATIVE_ROW, balance: 0, balanceBaseUnits: '0' }]
+    ],
+    ['the native faucet is not known', null, false, [FUNDED_PAYMENT]],
+    [
+      'the native row has no base units or decimals',
+      'mtst1fee',
+      false,
+      [FUNDED_PAYMENT, { ...NATIVE_ROW, balance: 100, metadata: { symbol: 'MIDEN' } }]
+    ]
+  ])('disables the CTA without a shortfall message when %s', async (_, feeFaucet, loading, rows) => {
+    mockNativeFeeFaucetId = feeFaucet;
+    mockBalancesLoading = loading;
+    mockBalanceRows = rows;
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+
+    const cta = screen.getByTestId('miden-name-claim-cta');
+    expect(cta).toBeDisabled();
+    expect(screen.queryByTestId('miden-name-insufficient')).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(cta);
+    });
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, boolean, BalanceRow]>([
+    ['both assets cover their exact base-unit requirements', false, FUNDED_NATIVE],
+    ['both balances are positive during loading', true, FUNDED_NATIVE],
+    ['the native display balance covers the fee at its own decimals', false, { ...NATIVE_ROW, balance: 3.21 }]
+  ])('enables a distinct-asset claim when %s', async (_, loading, nativeRow) => {
+    mockNativeFeeFaucetId = 'mtst1fee';
+    mockBalancesLoading = loading;
+    mockBalanceRows = [FUNDED_PAYMENT, nativeRow];
     render(<MidenNameClaim />);
     await typeLabel('alice');
 
     expect(screen.getByTestId('miden-name-price')).toHaveTextContent('20 USDCX');
+    expect(screen.getByTestId('miden-name-network-fee')).toHaveTextContent('0.21 MIDEN');
     expect(screen.queryByTestId('miden-name-total')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('miden-name-insufficient')).not.toBeInTheDocument();
     expect(screen.getByTestId('miden-name-claim-cta')).toBeEnabled();
   });
 
   it('disables the CTA when the balance does not cover price + network fee + fee reserve', async () => {
-    mockNativeBalance = 20;
+    mockBalanceRows = [{ ...PAYMENT_ROW, balance: 20 }];
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+    expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent('notEnoughCurrencyFunds_USDCX');
+  });
+
+  it('requires the same-asset verification reserve even when base units cover price and sponsorship', async () => {
+    mockBalanceRows = [{ ...PAYMENT_ROW, balanceBaseUnits: '20000210' }];
     render(<MidenNameClaim />);
     await typeLabel('alice');
     expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
@@ -328,13 +432,7 @@ describe('MidenNameClaim', () => {
   });
 
   it('opens the challenge from the pre-check without queueing', async () => {
-    mockStore.assessSpendingLimit.mockResolvedValue({
-      accountId: 'mtst1account',
-      usdAmount: 1n,
-      revision: 'revision-1',
-      assessedAt: 100,
-      breach: { spent: 1n, proposedTotal: 2n, limit: 1n, overBy: 1n, resetAt: null }
-    });
+    mockStore.assessSpendingLimit.mockResolvedValue(SPENDING_LIMIT_BREACH);
     render(<MidenNameClaim />);
     await typeLabel('alice');
     await act(async () => {
@@ -345,5 +443,70 @@ describe('MidenNameClaim', () => {
       { faucetId: 'mtst1miden', amount: 20_000_000n }
     ]);
     expect(mockInitiateRegister).not.toHaveBeenCalled();
+  });
+
+  it('does not queue an authorized claim when the native balance fell below the fee during the challenge', async () => {
+    mockNativeFeeFaucetId = 'mtst1fee';
+    mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
+    mockStore.assessSpendingLimit.mockResolvedValue(SPENDING_LIMIT_BREACH);
+    const { rerender } = render(<MidenNameClaim />);
+    await typeLabel('alice');
+    const cta = screen.getByTestId('miden-name-claim-cta');
+    expect(cta).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(cta);
+    });
+    expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+    expect(mockRequestSWProcessing).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockBalanceRows = [FUNDED_PAYMENT, SHORT_NATIVE];
+    rerender(<MidenNameClaim />);
+    const ctaDisabled = screen.getByTestId('miden-name-claim-cta').matches(':disabled');
+    const shortfall = screen.queryByTestId('miden-name-insufficient')?.textContent;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+    });
+
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+    expect(mockRequestSWProcessing).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockBuildRequest).toHaveBeenCalledTimes(1);
+    expect(ctaDisabled).toBe(true);
+    expect(shortfall).toBe('notEnoughCurrencyFunds_MIDEN');
+    expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent('notEnoughCurrencyFunds_MIDEN');
+  });
+
+  it('does not queue the first claim when the native balance fell below the fee during spending assessment', async () => {
+    mockNativeFeeFaucetId = 'mtst1fee';
+    mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
+    let finishAssessment: () => void = () => undefined;
+    mockStore.assessSpendingLimit.mockReturnValueOnce(
+      new Promise<undefined>(resolve => {
+        finishAssessment = () => resolve(undefined);
+      })
+    );
+    const { rerender } = render(<MidenNameClaim />);
+    await typeLabel('alice');
+    const cta = screen.getByTestId('miden-name-claim-cta');
+    expect(cta).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(cta);
+    });
+    expect(mockAssertPreconditions).toHaveBeenCalledTimes(1);
+    expect(mockBuildRequest).toHaveBeenCalledTimes(1);
+    expect(mockStore.assessSpendingLimit).toHaveBeenCalledTimes(1);
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+
+    mockBalanceRows = [FUNDED_PAYMENT, SHORT_NATIVE];
+    rerender(<MidenNameClaim />);
+    await act(async () => {
+      finishAssessment();
+    });
+
+    expect(mockInitiateRegister).not.toHaveBeenCalled();
+    expect(mockRequestSWProcessing).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
