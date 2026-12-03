@@ -1,0 +1,14 @@
+name: Falcon direct recovery qualification
+on:
+  push:
+    branches: [ci/falcon-direct-recovery-green]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  green:
+    uses: ./.github/workflows/red-before.yml
+    with:
+      sha: a378b9c5b75e318768c56fb4aab2f3a2c8deae7f
+      expect: green
+      tests: src/lib/miden/guardian/direct-switch.test.ts src/lib/miden/guardian/auth-facts.test.ts src/lib/miden/guardian/signer.test.ts src/lib/miden/guardian/configure.test.ts

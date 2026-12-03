@@ -20,6 +20,32 @@ run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 # and a run on a branch can write only that branch's Actions cache.
 
 on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA, an ancestor of (or equal to) the dispatched branch
+        required: true
+        type: string
+      tests:
+        description: Space-separated test files, relative to the repository root, on one line
+        required: true
+        type: string
+      pattern:
+        description: Optional Jest -t name pattern
+        required: false
+        default: ''
+        type: string
+      failing:
+        description: Optional full names of the tests that must fail, separated by ' | ' (red only)
+        required: false
+        default: ''
+        type: string
+      expect:
+        description: The outcome that counts as a pass
+        required: true
+        default: red
+        type: string
+
   workflow_dispatch:
     inputs:
       sha:
