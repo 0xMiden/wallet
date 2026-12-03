@@ -116,7 +116,7 @@ pub extern "system" fn Java_com_miden_wallet_HotKeyPlugin_generateFalconSecret<'
     mut env: JNIEnv<'local>,
     _plugin: jni::objects::JObject<'local>,
 ) -> jbyteArray {
-    let mut output = [0; miden_client::crypto::rpo_falcon512::SK_LEN];
+    let mut output = [0; falcon::SECRET_KEY_LEN];
     let success = falcon::generate_secret(&mut output);
     let result = falcon_output(&mut env, success.then_some(&output));
     clear_secret(&mut output);
@@ -132,7 +132,7 @@ pub extern "system" fn Java_com_miden_wallet_HotKeyPlugin_falconPublicKey<'local
     let Ok(mut secret) = env.convert_byte_array(secret) else {
         return falcon_output(&mut env, None);
     };
-    let mut output = [0; miden_client::crypto::rpo_falcon512::PK_LEN];
+    let mut output = [0; falcon::PUBLIC_KEY_LEN];
     let success = falcon::public_key(&secret, &mut output);
     clear_secret(&mut secret);
     falcon_output(&mut env, success.then_some(&output))
