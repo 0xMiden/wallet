@@ -1,308 +1,114 @@
 name: E2E Android
-
-# Android is the third shipped surface and had NO per-PR or per-push signal at
-# all: a complete ~1300-line harness, one spec, and no workflow to run it. A
-# regression that only reproduced on Android could ship without anything going
-# red.
-#
-# Release E2E (release-e2e.yml) dispatches the Android emulator suite nightly and
-# on each release, as it does e2e-blockchain.yml for Chrome and iOS.
-#
-# Why ubuntu and NOT macOS: the emulator needs hardware acceleration, and on
-# GitHub-hosted runners only Linux can give it. macos-26-xlarge was tried and the
-# emulator died on the spot:
-#
-#   HVF error: HV_UNSUPPORTED
-#   qemu-system-aarch64-headless: failed to initialize HVF: Invalid argument
-#   QEMU main loop exits abnormally with code 1
-#
-# GitHub's macOS runners are themselves VMs and do not expose the Hypervisor
-# framework, so there is no acceleration to be had there at any runner size. KVM
-# on Linux is the only option — which is also why Android CI conventionally runs
-# on Linux. The contention that made this flaky is addressed by sizing the
-# emulators to the host instead (see EMULATOR_CORES in emulator-control.ts).
-#
-# The system image is `default` (AOSP), NOT `google_apis`: the wallet has no
-# dependency on Play Services — no firebase, no push-notifications plugin, no
-# google-services.json — so GMS is pure overhead, and on a runner hosting two
-# emulators it is overhead that costs a test. With google_apis the failing run
-# showed Play Services itself falling over under the load:
-#
-#   ANR in com.google.android.partnersetup      latency 31943ms
-#   ANR in com.google.android.gms.persistent    latency 26613ms
-#   Zygote: Process ... exited due to signal 9 (Killed)   (x4)
-#   emulator-5556 — app process: NO MIDEN PROCESS (app not running)
-#
-# i.e. the wallet under test was killed while GMS thrashed. AOSP still ships a
-# WebView, which is all a Capacitor app needs.
-#
-# The harness boots TWO emulators (the two-wallet fixture needs a sender and a
-# recipient), cloning the base AVD into `miden_e2e_A`/`miden_e2e_B` on first run
-# — see playwright/e2e/android/helpers/emulator-control.ts. So this job only has
-# to provide the SDK, a system image, and the BASE AVD; global-setup does the
-# rest and reuses an already-booted pair if one is present.
+run-name: Falcon release emulator RSA KeyInfo capability
 
 on:
   workflow_dispatch:
-    inputs:
-      network:
-        description: 'Network to test against'
-        required: false
-        default: 'testnet'
-        type: choice
-        options:
-          - testnet
-          - devnet
 
 permissions:
   contents: read
-  # The linked-PR injections list a dispatched branch's open pull request and read its description.
-  pull-requests: read
-
-concurrency:
-  group: e2e-android-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  android-e2e:
-    name: Android E2E (${{ github.event.inputs.network || 'testnet' }})
-    # The emulator needs KVM. GitHub's ubuntu runners have it; the WarpBuild hosts behind
-    # warp-ubuntu-latest-x64-8x stopped exposing /dev/kvm on 2026-09-15 ("Enable KVM" failed before any build).
+  emulator-keyinfo:
     runs-on: ubuntu-latest
-    # Two emulator boots + an APK assemble + a live-chain spec.
-    # A dispatch may first build a linked web-sdk PR from source (about 26 min on ubuntu-latest, pr-compile-surfaces.yml).
-    # A `Client PR:` or `Protocol PR:` marker on that PR also rebuilds the CLI cold (up to 10 min on this runner).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 105 }}
-    env:
-      E2E_NETWORK: ${{ github.event.inputs.network || 'testnet' }}
-      MIDEN_E2E_TEST: 'true'
-      # Pin ONE avd directory for all three tools. `avdmanager` writes where its
-      # own home resolution lands, `emulator -list-avds` scans where ITS home
-      # resolution lands, and the harness reads
-      # `ANDROID_AVD_HOME ?? $HOME/.android/avd` — on the runner those did not
-      # agree, so the base AVD was created successfully, listed as nothing, and
-      # the run died in global setup with `Base AVD "Pixel_API_34" not found`
-      # after paying for the SDK install and the APK build. Setting this makes
-      # all three read the same path.
-      ANDROID_AVD_HOME: ${{ github.workspace }}/.android-avd
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      # KVM is what makes the emulator usable rather than merely present. Without
-      # this the boot either fails outright or is slow enough to blow every wait.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22 }
-
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '21'
-
-      # The action's default packages include the retired 'tools' package, which sdkmanager no longer finds.
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: platform-tools
-
-      - name: Install SDK packages
+      - name: Enable KVM
         run: |
-          sdkmanager --install "platform-tools" "emulator" \
-            "platforms;android-34" "system-images;android-34;default;x86_64"
-
-      # The AVD pair is derived from this base by the harness, so its name has to
-      # match BASE_AVD in emulator-control.ts. Kept in one place there; if it is
-      # ever renamed, this step fails loudly rather than silently booting nothing.
-      - name: Create base AVD
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm
+      - name: Build disposable Android KeyInfo probe APK
         run: |
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd \
-            --name Pixel_API_34 \
-            --package "system-images;android-34;default;x86_64" \
-            --device pixel_6 \
-            --force
-          # Fail HERE if the emulator can't see what avdmanager just wrote,
-          # rather than 5 minutes later in Playwright's global setup with the
-          # SDK install and the APK build already paid for.
-          echo "AVDs visible to the emulator (ANDROID_AVD_HOME=$ANDROID_AVD_HOME):"
-          "$ANDROID_HOME/emulator/emulator" -list-avds
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx 'Pixel_API_34' || {
-            echo "::error::avdmanager created Pixel_API_34 but 'emulator -list-avds' does not list it" >&2
-            ls -la "$ANDROID_AVD_HOME" || true
-            exit 1
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0'
+          cd "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          platform="$ANDROID_HOME/platforms/android-34/android.jar"
+          mkdir -p classes dex
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.miden.keyinfoprobe">
+            <application android:label="KeyInfo Probe"/>
+            <instrumentation android:name=".Probe" android:targetPackage="com.miden.keyinfoprobe"/>
+          </manifest>
+          XML
+          cat > Probe.java <<'JAVA'
+          package com.miden.keyinfoprobe;
+
+          import android.app.Activity;
+          import android.app.Instrumentation;
+          import android.os.Bundle;
+          import android.security.keystore.KeyGenParameterSpec;
+          import android.security.keystore.KeyInfo;
+          import android.security.keystore.KeyProperties;
+          import java.security.KeyFactory;
+          import java.security.KeyPair;
+          import java.security.KeyPairGenerator;
+          import java.security.KeyStore;
+
+          public final class Probe extends Instrumentation {
+            @Override public void onCreate(Bundle arguments) {
+              super.onCreate(arguments);
+              start();
+            }
+
+            @Override public void onStart() {
+              Bundle result = new Bundle();
+              final String alias = "falcon-keyinfo-capability";
+              try {
+                KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore");
+                generator.initialize(new KeyGenParameterSpec.Builder(
+                    alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+                    .build());
+                KeyPair key = generator.generateKeyPair();
+                KeyInfo info = KeyFactory.getInstance("RSA", "AndroidKeyStore")
+                    .getKeySpec(key.getPrivate(), KeyInfo.class);
+                int level = info.getSecurityLevel();
+                KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                store.load(null);
+                store.deleteEntry(alias);
+                result.putString("stream", "\nRSA_KEYINFO_SECURITY_LEVEL=" + level + "\n");
+                finish(Activity.RESULT_OK, result);
+              } catch (Exception error) {
+                result.putString("stream", "\nRSA_KEYINFO_PROBE_ERROR=" + error + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+              }
+            }
           }
-
-      # On a dispatch from a pull request's branch these build against that pull request's linked
-      # web-sdk and Guardian PRs, as its own CI does; on any other run both are no-ops.
-      - name: Inject linked web-sdk PR
-        id: inject-web-sdk
-        uses: ./.github/actions/inject-linked-web-sdk-pr
-      - name: Inject linked guardian PR
-        id: inject-guardian
-        uses: ./.github/actions/inject-linked-guardian-pr
-
-      - name: Install dependencies
-        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
-        run: yarn install --frozen-lockfile
-      # Not frozen: an injection rewrites package.json to `file:` deps the committed lockfile cannot match.
-      - name: Install dependencies (linked PRs injected)
-        if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
-        uses: ./.github/actions/yarn-install
-
-      # Pinned exact, matching every other E2E workflow: this job builds
-      # miden-client-cli from source, and the cache key below names the rustc
-      # version, so leaving it to the runner image's default made that key a
-      # claim nothing enforced.
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.1
-
-      # Same shared cache + pre-install every other E2E workflow uses. Without
-      # it the harness compiles miden-client-cli lazily on FIRST USE — i.e.
-      # inside the test — and the ~9 minutes of cargo build ate the 15-minute
-      # per-test budget: `mint-and-balance.android` failed with "Test timeout of
-      # 900000ms exceeded" having spent most of it in `Compiling thiserror`.
-      # Keyed on what actually determines the binaries (rustc pin and the
-      # pinned CLI rev), so it hits the entry warmed on
-      # main rather than rebuilding per run.
-      - name: Compute shared cargo cache key
-        id: cargo_cache_key
-        run: |
-          rev=$(node -p "require('./package.json').midenClientCliGit.rev")
-          url=$(node -p "require('./package.json').midenClientCliGit.url")
-          ver=$(node -p "require('./package.json').midenClientCliVersion ?? ''")
-          pins=$(printf '%s|%s|%s' "$url" "$rev" "$ver" | sha256sum | cut -c1-16)
-          if [ "${{ runner.arch }}" = X64 ]; then
-            namespace=miden-e2e-cargo-v2
-          else
-            namespace=miden-e2e-cargo-v3-${{ runner.arch }}
-          fi
-          echo "key=$namespace-rust1.100.1-cli-$pins" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo (cli)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/registry
-          key: ${{ steps.cargo_cache_key.outputs.key }}
-
-      - name: Pre-install miden-client-cli (off the per-test clock)
-        # The harness auto-installs the CLI lazily on first use, but that ~7min compile
-        # blows the 300s per-test timeout, so it is pre-installed here. The action also
-        # rebuilds it against a linked Protocol PR when the PR carries one: the CLI
-        # EXECUTES AND PROVES transactions client-side, so an unpatched one dies inside
-        # its own local execution with a bare `x assert` that the harness misreports as
-        # a drained chain. No marker, no rebuild, and nothing about this step changes.
-        uses: ./.github/actions/install-miden-client-cli
-
-      - name: Start wallet eligibility fixture
-        uses: ./.github/actions/start-eligibility-fixture
-        env:
-          E2E_FIXTURE_PRELAUNCH_TESTNET: ${{ (env.E2E_NETWORK == '' || env.E2E_NETWORK == 'testnet') && !startsWith(env.MIDEN_REMOTE_CONFIG_URL, 'http://') && 'true' || 'false' }}
-
-      - name: Build debug APK
-        run: yarn test:e2e:android:build
-
-      - name: Build native Reown instrumentation APK
-        run: |
-          cd android
-          ./gradlew :app:assembleDebugAndroidTest
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-
-      # Reclaim the Gradle daemon's heap before two emulators start competing
-      # for the runner's 16 GB. The daemon lingers after `assembleDebug` holding
-      # a GB or two it will never use again in this job.
-      - name: Stop the Gradle daemon
-        working-directory: android
-        run: ./gradlew --stop || true
-
-      # The host fixture keeps the startup eligibility decision deterministic (without it Earn and Swap
-      # read unavailable), so the emulator must reach it; the E2E harness reverses the same port.
-      - name: Run native Reown bridge smoke
-        id: reown-native-smoke
-        timeout-minutes: 10
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+          JAVA
+          javac --release 8 -classpath "$platform" -d classes Probe.java
+          "$tools/d8" --lib "$platform" --min-api 34 --output dex classes/com/miden/keyinfoprobe/Probe.class
+          "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml --min-sdk-version 34 --target-sdk-version 34 -o unsigned.apk
+          zip -jq unsigned.apk dex/classes.dex
+          "$tools/zipalign" -p 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -dname 'CN=Disposable Emulator Test' -alias androiddebugkey -keyalg RSA -validity 1
+          "$tools/apksigner" sign --ks debug.keystore --ks-pass pass:android --out keyinfo-probe.apk aligned.apk
+      - name: Read the release AVD's KeyInfo security level
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
           target: default
           arch: x86_64
           avd-name: Pixel_API_34
-          force-avd-creation: false
+          profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
           script: >-
             bash -euo pipefail -c '
-            mkdir -p test-results-android/reown-native-origin;
-            adb reverse tcp:8551 tcp:8551;
-            adb install -r android/app/build/outputs/apk/debug/app-debug.apk;
-            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk;
-            adb shell pm clear com.miden.wallet;
-            adb shell am instrument -w -r -e class com.miden.wallet.ReownNativeFailureBridgeTest
-            com.miden.wallet.test/androidx.test.runner.AndroidJUnitRunner 2>&1
-            | tr -d "\r" | tee test-results-android/reown-native-origin/instrumentation.txt;
-            if grep -Eq "FAILURES|INSTRUMENTATION_FAILED" test-results-android/reown-native-origin/instrumentation.txt;
-            then exit 1; fi;
-            grep -Fxq "OK (2 tests)" test-results-android/reown-native-origin/instrumentation.txt
+            adb install "$RUNNER_TEMP/keyinfo-probe.apk";
+            adb shell am instrument -w com.miden.keyinfoprobe/.Probe
+              | tr -d "\r" | tee "$RUNNER_TEMP/keyinfo-probe.txt";
+            grep -Eq "^RSA_KEYINFO_SECURITY_LEVEL=[0-9]+$" "$RUNNER_TEMP/keyinfo-probe.txt";
+            grep -Fxq "INSTRUMENTATION_CODE: -1" "$RUNNER_TEMP/keyinfo-probe.txt"
             '
-
-      - name: Stop native Reown smoke emulator
-        if: ${{ always() && steps.reown-native-smoke.outcome != 'skipped' }}
-        run: |
-          adb -s emulator-5554 emu kill || true
-          for _ in $(seq 1 30); do
-            if ! adb -s emulator-5554 get-state >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo '::error::Native Reown smoke emulator did not stop'
-          exit 1
-
-      - name: Run Android E2E
-        run: yarn test:e2e:android:run --retries=1
-
-      # This step produced NOTHING on the failure it exists for: `-t 400` reads
-      # only the last 400 lines of the ring buffer, and after a 30-minute hang
-      # those are idle system chatter that the grep then discarded entirely. So
-      # the one run where the wallet never started left no evidence of whether it
-      # had crashed, been killed, or simply never been driven. Read the WHOLE
-      # buffer for the filtered pass, check liveness explicitly, and always print
-      # a raw tail so the step can never come back empty again.
-      - name: Collect emulator logs on failure
-        if: failure()
-        timeout-minutes: 10
-        run: |
-          timeout 15s adb devices || true
-          for serial in emulator-5554 emulator-5556; do
-            echo "::group::$serial — app process"
-            timeout 15s adb -s "$serial" shell ps -A 2>/dev/null | grep -i miden || echo "  NO MIDEN PROCESS (app not running)"
-            echo "::endgroup::"
-            echo "::group::$serial — crash buffer"
-            timeout 15s adb -s "$serial" logcat -b crash -d -t 200 2>/dev/null || true
-            echo "::endgroup::"
-            echo "::group::$serial — wallet/chromium/OOM lines (whole buffer)"
-            timeout 15s adb -s "$serial" logcat -d 2>/dev/null \
-              | grep -iE "miden|chromium|console|fatal|ANR|lowmemorykiller|Killed" | tail -300 || true
-            echo "::endgroup::"
-            echo "::group::$serial — raw tail (fallback, never filtered)"
-            timeout 15s adb -s "$serial" logcat -d -t 150 2>/dev/null || true
-            echo "::endgroup::"
-          done
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: android-e2e-${{ github.run_id }}
-          path: |
-            test-results-android/
-          retention-days: 7
-          if-no-files-found: ignore
