@@ -110,6 +110,45 @@ it('polls the saved Circle attempt after showing a confirmed payout hash until f
   expect(mockFetch).toHaveBeenCalledTimes(3);
 });
 
+it('enriches a finalized attempt without a hash without reopening it', async () => {
+  const circleAttempt = `${CIRCLE}/v1/withdrawal/${ATTEMPT}`;
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), transactionHash: '0x1234' }))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'expired' }))
+    .mockResolvedValueOnce(reply(finalized()));
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.withdrawal?.status).toBe('finalized');
+  expect(burnOf()?.payout).toEqual({});
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenNthCalledWith(3, circleAttempt, expect.any(Object));
+  expect(burnOf()?.withdrawal?.status).toBe('finalized');
+  expect(burnOf()?.payout).toEqual({});
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenNthCalledWith(4, circleAttempt, expect.any(Object));
+  expect(burnOf()?.withdrawal?.status).toBe('finalized');
+  expect(burnOf()?.payout).toEqual({ transactionHash: HASH });
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
+});
+
+it('signals backup on the first Circle failure before a payout exists', async () => {
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'failed' }));
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.withdrawal?.status).toBe('failed');
+  expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+
+  await pollUsdcxDestination(stored);
+  expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+});
+
 it('clears the confirmed payout on expiry and looks up a replacement without refetching the expired attempt', async () => {
   mockFetch
     .mockResolvedValueOnce(reply(mapping()))

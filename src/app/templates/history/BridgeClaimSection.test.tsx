@@ -614,6 +614,16 @@ describe('BridgeClaimSection', () => {
         expect(screen.getByText('t:receivingTx')).toBeInTheDocument();
       });
 
+      it('shows failed destination payout separately from the confirmed Miden burn', () => {
+        const withdrawal = { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' } as const;
+        renderSection({ entry: burnRow({ withdrawal }) });
+
+        expect(screen.getByText('t:usdcxPayoutFailed')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxBurnTitlet:usdcxBurnConfirmed')).toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxCircleWithdrawalNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:receivingTx')).not.toBeInTheDocument();
+      });
+
       it('shows the delayed notice on a delayed row', () => {
         const settled = Date.now() - 3 * 3_600_000;
         renderSection({ entry: burnRow({ confirmedAt: settled }, { bridgeSettledAt: settled }) });
