@@ -4,6 +4,7 @@
 
 - [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
 - [FIX][ios] Restore payout confirmation for USDCx withdrawals.
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
 - [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
 - [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
