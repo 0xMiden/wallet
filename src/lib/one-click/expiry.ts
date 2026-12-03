@@ -50,6 +50,21 @@ export function isNearIntentsDepositWaitingPhase(phase: IOneClickPhase): phase i
 }
 
 /**
+ * Tell if a deposit into Miden already has a recorded origin payment while its address still waits. Activity reads
+ * that row as Pending. An empty hash is not a recorded payment, and the provider status plays no part. An
+ * incomplete deposit is not this row: its address still takes the rest.
+ */
+export function nearIntentsDepositHasKnownPayment(
+  tracking: Pick<IOneClickTrackingData, 'direction' | 'phase' | 'originTransactionHash'>
+): boolean {
+  return (
+    tracking.direction === 'evm-to-miden' &&
+    isNearIntentsDepositWaitingPhase(tracking.phase) &&
+    Boolean(tracking.originTransactionHash)
+  );
+}
+
+/**
  * The displayed funding deadline, or the earlier request and quote deadline for legacy rows. A legacy row
  * with no quote deadline uses the request deadline. An invalid deadline produces NaN.
  */

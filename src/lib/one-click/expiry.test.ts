@@ -7,6 +7,7 @@ import {
   isNearIntentsDepositWaitingPhase,
   NEAR_INTENTS_DEPOSIT_EXPIRY_GRACE_MS,
   nearIntentsDepositDeadlineMs,
+  nearIntentsDepositHasKnownPayment,
   nearIntentsDepositShownExpiryAt
 } from './expiry';
 import { paymentTracking } from './testing/payment-tracking';
@@ -60,6 +61,40 @@ const WAITING_BY_PHASE: Array<[IOneClickPhase, boolean]> = [
 describe('isNearIntentsDepositWaitingPhase', () => {
   it.each(WAITING_BY_PHASE)('%s waits for a deposit: %s', (phase, waits) => {
     expect(isNearIntentsDepositWaitingPhase(phase)).toBe(waits);
+  });
+});
+
+describe('nearIntentsDepositHasKnownPayment', () => {
+  const originTransactionHash = `0x${'a'.repeat(64)}`;
+
+  it('is true for a waiting inbound deposit with a recorded origin transaction', () => {
+    expect(
+      nearIntentsDepositHasKnownPayment(
+        paymentTracking({ phase: 'depositing', providerStatus: undefined, originTransactionHash })
+      )
+    ).toBe(true);
+    expect(
+      nearIntentsDepositHasKnownPayment(
+        paymentTracking({ phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT', originTransactionHash })
+      )
+    ).toBe(true);
+  });
+
+  it('is false for an empty or missing hash, a later phase, or an outbound row', () => {
+    expect(nearIntentsDepositHasKnownPayment(paymentTracking({ originTransactionHash: '' }))).toBe(false);
+    expect(nearIntentsDepositHasKnownPayment(paymentTracking())).toBe(false);
+    expect(
+      nearIntentsDepositHasKnownPayment(paymentTracking({ phase: 'incomplete-deposit', originTransactionHash }))
+    ).toBe(false);
+    expect(
+      nearIntentsDepositHasKnownPayment(paymentTracking({ phase: 'known-deposit-tx', originTransactionHash }))
+    ).toBe(false);
+    expect(nearIntentsDepositHasKnownPayment(paymentTracking({ phase: 'processing', originTransactionHash }))).toBe(
+      false
+    );
+    expect(
+      nearIntentsDepositHasKnownPayment(paymentTracking({ direction: 'miden-to-evm', originTransactionHash }))
+    ).toBe(false);
   });
 });
 

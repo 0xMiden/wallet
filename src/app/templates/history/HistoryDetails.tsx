@@ -58,7 +58,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
-import { isNearIntentsDepositShownExpired } from 'lib/one-click/expiry';
+import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -986,6 +986,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const now = Date.now();
   const oneClickShownExpired =
     entry?.oneClickTracking !== undefined && isNearIntentsDepositShownExpired(entry.oneClickTracking, now);
+  const oneClickKnownPayment =
+    entry?.oneClickTracking !== undefined && nearIntentsDepositHasKnownPayment(entry.oneClickTracking);
   const oneClickDepositProgress =
     entry?.txType === 'bridged-receive' && entry.oneClickTracking !== undefined
       ? nearIntentsDepositProgressOf(entry.oneClickTracking, now)
@@ -1744,13 +1746,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         </DetailRow>
                       </>
                     )}
-                    {/* No address and no memo once expired: a late deposit is refunded minus a fee. */}
-                    {!oneClickShownExpired && (
+                    {/* Payment instructions could prompt a duplicate or late deposit. */}
+                    {!oneClickShownExpired && !oneClickKnownPayment && (
                       <DetailRow label={t('oneClickDepositAddress')}>
                         <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
                       </DetailRow>
                     )}
-                    {!oneClickShownExpired && entry.oneClickTracking.depositMemo && (
+                    {!oneClickShownExpired && !oneClickKnownPayment && entry.oneClickTracking.depositMemo && (
                       <DetailRow label={t('oneClickDepositMemo')}>
                         <span className="select-text break-all">{entry.oneClickTracking.depositMemo}</span>
                       </DetailRow>

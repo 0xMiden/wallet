@@ -27,7 +27,11 @@ import { getSwapTokenByFaucetId } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import { isNearIntentsDepositShownExpired, nearIntentsDepositShownExpiryAt } from 'lib/one-click/expiry';
+import {
+  isNearIntentsDepositShownExpired,
+  nearIntentsDepositHasKnownPayment,
+  nearIntentsDepositShownExpiryAt
+} from 'lib/one-click/expiry';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import {
   bridgeInSourceLabel,
@@ -324,11 +328,14 @@ export const nextNearIntentsEntryExpiryAt = (entries: readonly IHistoryEntry[], 
 
 /**
  * Tell if a NEAR Intents deposit into Miden still waits for the user's deposit: 1Click saw no deposit, or saw only
- * part of it (the address still takes the rest). Expiry is a separate rule (`isNearIntentsEntryExpired`).
+ * part of it (the address still takes the rest). A recorded origin payment reads Pending. Expiry is a separate
+ * rule (`isNearIntentsEntryExpired`).
  */
 const awaitsNearIntentsDeposit = (entry: IHistoryEntry): boolean => {
-  if (entry.txType !== 'bridged-receive' || entry.oneClickTracking?.direction !== 'evm-to-miden') return false;
-  switch (entry.oneClickTracking.phase) {
+  const tracking = entry.oneClickTracking;
+  if (entry.txType !== 'bridged-receive' || tracking?.direction !== 'evm-to-miden') return false;
+  if (nearIntentsDepositHasKnownPayment(tracking)) return false;
+  switch (tracking.phase) {
     case 'depositing':
     case 'pending-deposit':
     case 'incomplete-deposit':
@@ -437,8 +444,8 @@ export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
 
 /**
  * The badge of a bridge row. A NEAR Intents deposit whose address still waits for the deposit reads Waiting for
- * deposit, and an unpaid one past its deadline reads Expired. A USDCx deposit stays
- * Pending until its minted note is received. A faucet-confirmed burn must never be labeled
+ * deposit. A recorded origin payment reads Pending, and an unpaid one past its deadline reads Expired. A USDCx
+ * deposit stays Pending until its minted note is received. A faucet-confirmed burn must never be labeled
  * as a confirmed destination payout: it reads Confirmed once the payout mint is recorded, and Payout delayed when
  * none arrives within 2 hours. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
  * until a retry or a withdrawal recovers it.
@@ -462,8 +469,9 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
       break;
   }
   if (entry.status === ITransactionStatus.Failed) return bridgeStatusOf(entry);
-  // A NEAR Intents deposit reads Waiting for deposit, then Pending once 1Click saw the whole deposit, then Confirmed.
-  // Expired wins, because `bridgeStatusOf` reads it first. A restored row keeps the plain bridge status.
+  // A NEAR Intents deposit reads Waiting for deposit, then Pending for a recorded origin payment or once 1Click
+  // saw the whole deposit, then Confirmed. Expired wins, because `bridgeStatusOf` reads it first. A restored
+  // row keeps the plain bridge status.
   if (!entry.restoredFromBackup && awaitsNearIntentsDeposit(entry) && bridgeStatusOf(entry, now) === 'pending')
     return 'awaitingDeposit';
   if (entry.bridgeInProvider === 'usdcx') {
