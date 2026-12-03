@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   falcon-zero-overlap:
-    name: Falcon zero-overlap Guardian 0.19.1 compatibility probe
+    name: Falcon zero-overlap Guardian 0.19.1 ECDSA-only policy probe
     runs-on: warp-ubuntu-latest-x64-8x
     timeout-minutes: 120
     env:
@@ -94,6 +94,8 @@ jobs:
           grep -Fx 'NODE_SRC_REF=502b7b79fa87a486121b86e2101aafe5e05cd02d' versions.env
           docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian up -d guardian guardian-postgres
           docker image inspect ghcr.io/openzeppelin/guardian:v0.19.1 --format '{{json .RepoDigests}}'
+          guardian_id=$(docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian ps -q guardian)
+          docker inspect "$guardian_id" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -Fx 'GUARDIAN_ALLOWED_ACCOUNT_SCHEMES=ecdsa'
           for _ in $(seq 1 120); do
             if curl -fsS --max-time 2 'http://localhost:3000/pubkey?scheme=ecdsa' >/dev/null; then exit 0; fi
             sleep 2

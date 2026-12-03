@@ -111,6 +111,7 @@ services:
       - RUST_LOG=info
       - GUARDIAN_ENV=dev
       - GUARDIAN_NETWORK_TYPE=MidenLocal
+      - GUARDIAN_ALLOWED_ACCOUNT_SCHEMES=ecdsa
       - GUARDIAN_KEYSTORE_PATH=/var/guardian/keystore
       - DATABASE_URL=postgres://guardian:guardian@guardian-postgres:5432/guardian
       # The guardian's production rate-limit profile, the values its own .env.example sets for

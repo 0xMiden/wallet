@@ -1,11 +1,16 @@
 import type { Account, MidenClient as MidenClientType } from '@miden-sdk/miden-sdk';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { expect, test } from '../fixtures/two-wallets';
 import { waitForPublicNoteCommitment } from '../helpers/public-note-commitment';
 
 const timeout = 90_000;
 
-test('Guardian 0.19.1 promotes an ECDSA-to-Falcon rotation with zero signer overlap', async ({ envConfig, midenCli }) => {
+test('Guardian 0.19.1 promotes a Falcon rotation under ECDSA-only policy and refuses re-registration after metadata loss', async ({
+  envConfig,
+  midenCli
+}) => {
   test.setTimeout(360_000);
   expect(envConfig.name).toBe('localhost');
   expect(envConfig.rpcUrl).toBe('http://localhost:57291');
@@ -225,6 +230,56 @@ test('Guardian 0.19.1 promotes an ECDSA-to-Falcon rotation with zero signer over
       expect(sent.nonce().asInt()).toBe(previousNonce + 2n);
       await waitForNodeCommitment(sent);
       await waitForPublicNoteCommitment(envConfig.rpcUrl, output, timeout);
+    });
+
+    await test.step('the ECDSA-only policy refuses re-registration without prior local metadata', async () => {
+      const recovery = new MultisigClient(client, guardianOptions);
+      const expectedCommitment = (await currentAccount()).to_commitment().toHex();
+      await expect
+        .poll(
+          async () => {
+            const match = (await recovery.recoverByKey(cold)).find(found => found.accountId === id);
+            return match?.state.commitment;
+          },
+          { timeout }
+        )
+        .toBe(expectedCommitment);
+      const loaded = await recovery.load(id, cold);
+
+      expect(id).toMatch(/^0x[0-9a-f]{30}$/);
+      const deleteMetadata = "DELETE FROM account_metadata WHERE account_id = '" + id + "' RETURNING account_id";
+      const removed = await promisify(execFile)(
+        'docker',
+        [
+          'compose',
+          '--env-file',
+          'versions.env',
+          '-f',
+          'docker-compose.local.yml',
+          '--profile',
+          'guardian',
+          'exec',
+          '-T',
+          'guardian-postgres',
+          'psql',
+          '-Atq',
+          '-U',
+          'guardian',
+          '-d',
+          'guardian',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-c',
+          deleteMetadata
+        ],
+        { cwd: 'playwright/e2e/local-stack', timeout: 15_000 }
+      );
+      expect(removed.stdout.trim()).toBe(id);
+      expect(await recovery.recoverByKey(cold)).toEqual([]);
+      await expect(loaded.registerOnGuardian()).rejects.toMatchObject({
+        status: 403,
+        code: 'signature_scheme_not_allowed'
+      });
     });
   } finally {
     await recoveryClient?.terminate();
