@@ -67,6 +67,24 @@ describe('configureGuardianAccount', () => {
     });
   });
 
+  it('posts Falcon wallet approvers with an ECDSA Guardian policy', async () => {
+    const signers: SignerSpec[] = [
+      { commitment: '0xhot', scheme: 'falcon' },
+      { commitment: '0xcold', scheme: 'falcon' }
+    ];
+    fetchSpy.mockResolvedValueOnce(jsonResponse(200, { success: true }));
+
+    await configureGuardianAccount(guardian, { ...REGISTRATION, ...{ signers } });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      account_id: '0xabc',
+      auth: { Miden: { cosigners: signers, guardian_scheme: 'ecdsa' } },
+      initial_state: { data: 'c3RhdGU=', account_id: '0xabc' }
+    });
+  });
+
   it("a success that is not literally true throws without the server's message", async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
