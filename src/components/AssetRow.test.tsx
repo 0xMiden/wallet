@@ -226,7 +226,7 @@ describe('AssetRow', () => {
     expect(screen.getByTestId('row-amount')).toHaveTextContent('2.00 BTC');
     expect(screen.getByTestId('row-price')).toHaveTextContent('$200.00');
 
-    expect(mockUseTokenSparkline).toHaveBeenCalledWith('BTC', '1D');
+    expect(mockUseTokenSparkline).toHaveBeenCalledWith('BTC', '1D', tokenPrices.BTC);
   });
 
   it('expands precision for a small non-zero balance and fiat value', () => {
@@ -255,6 +255,15 @@ describe('AssetRow', () => {
 
     expect(screen.queryByTestId('row-price')).not.toBeInTheDocument();
     expect(screen.getByTestId('row-price-status')).toHaveTextContent('unavailable');
+  });
+
+  it('shows the saved price without a change pill when the move is unknown', () => {
+    tokenPrices = { BTC: priceInfo({ percentageChange24h: Number.NaN }) };
+
+    render(<AssetRow asset={makeAsset()} tokenPrices={tokenPrices} />);
+
+    expect(screen.getByTestId('row-price')).toBeInTheDocument();
+    expect(screen.queryByTestId('row-delta')).not.toBeInTheDocument();
   });
 
   it('treats a move under 0.1% either way as flat: a grey pill and a grey line', () => {
@@ -308,7 +317,7 @@ describe('AssetRow', () => {
 
     expect(screen.getByTestId('row-price')).toHaveTextContent('$900.00');
     expect(screen.getByTestId('row-delta')).toHaveTextContent('+1.50%');
-    expect(mockUseTokenSparkline).toHaveBeenCalledWith('ETH', '1D');
+    expect(mockUseTokenSparkline).toHaveBeenCalledWith('ETH', '1D', tokenPrices.ETH);
   });
 
   it('shows no fiat value and no 24h move for a token the feed does not quote, never a $1 figure', () => {
@@ -358,7 +367,7 @@ describe('AssetRow', () => {
     expect(screen.getByTestId('row-price-status')).toHaveTextContent('assetPriceUnsupported');
     expect(screen.queryByTestId('row-delta')).toBeNull();
     expect(screen.getByTestId('sparkline')).toHaveAttribute('data-color', 'var(--color-text-tertiary)');
-    expect(mockUseTokenSparkline).toHaveBeenCalledWith(undefined, '1D');
+    expect(mockUseTokenSparkline).toHaveBeenCalledWith(undefined, '1D', undefined);
   });
 
   it('falls back to a flat grey sparkline when there are no real points (length <= 1)', () => {
@@ -442,19 +451,20 @@ describe('AssetRow', () => {
     fireEvent.click(item);
   });
 
-  it('draws the sparkline by default, fetched for the price symbol', () => {
+  it('draws the sparkline by default, fetched for the price symbol and provider', () => {
+    tokenPrices = { BTC: priceInfo({ provider: 'kraken' }) };
     render(<AssetRow asset={makeAsset()} tokenPrices={tokenPrices} />);
 
     expect(screen.getByTestId('sparkline')).toBeInTheDocument();
-    expect(mockUseTokenSparkline).toHaveBeenCalledWith('BTC', '1D');
+    expect(mockUseTokenSparkline).toHaveBeenCalledWith('BTC', '1D', tokenPrices.BTC);
   });
 
   it('draws no sparkline, and fetches none, when drawn without one', () => {
     render(<AssetRow asset={makeAsset()} tokenPrices={tokenPrices} sparkline={false} />);
 
     expect(screen.queryByTestId('sparkline')).toBeNull();
-    expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
-    expect(mockUseTokenSparkline).not.toHaveBeenCalledWith('BTC', '1D');
+    expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D', undefined);
+    expect(mockUseTokenSparkline).not.toHaveBeenCalledWith('BTC', '1D', tokenPrices.BTC);
   });
 
   it('forwards the data-testid prop to AssetListItem', () => {
@@ -551,7 +561,7 @@ it('shows a native fixed quote with a flat line and a flat move, fetching no mar
   expect(screen.getByTestId('row-price')).toHaveTextContent('$2.00');
   expect(screen.getByTestId('row-delta')).toHaveTextContent('+0.00%');
   expect(screen.getByTestId('sparkline')).toBeInTheDocument();
-  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
+  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D', undefined);
 });
 
 it("shows a basket's net asset value with its tokens' weighted move and line", () => {
@@ -579,7 +589,21 @@ it("shows a basket's net asset value with its tokens' weighted move and line", (
   expect(spark).toHaveAttribute('data-color', 'var(--status-negative)');
   expect(spark).toHaveAttribute('data-points', JSON.stringify([1.6, 1.55, 1.5]));
   expect(mockUseBasketSparkline).toHaveBeenCalledWith(basketQuote, prices);
-  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
+  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D', undefined);
+});
+
+it('keeps the saved basket move when a constituent refreshes before the basket', () => {
+  const composition = [{ faucetId: 'f-eth', symbol: 'ETH', priceSymbol: 'ETH', weight: 1 }];
+  const liveTokenPrices = { ETH: priceInfo({ price: 2000, percentageChange24h: 5 }) };
+  const tokenPrices = {
+    ...liveTokenPrices,
+    BTC: priceInfo({ price: 1.5, percentageChange24h: -2, kind: 'basket', composition })
+  };
+
+  render(<AssetRow asset={makeAsset({ balance: 2 })} tokenPrices={tokenPrices} liveTokenPrices={liveTokenPrices} />);
+
+  expect(screen.getByTestId('row-price')).toHaveTextContent('$3.00');
+  expect(screen.getByTestId('row-delta')).toHaveTextContent('-2.00%');
 });
 
 it('draws a flat grey line with no move while a basket sparkline is empty or loading', () => {
@@ -598,7 +622,7 @@ it('draws a flat grey line with no move while a basket sparkline is empty or loa
   expect(spark).toHaveAttribute('data-points', JSON.stringify([1, 1]));
   expect(spark).toHaveAttribute('data-color', 'var(--color-text-tertiary)');
   expect(mockUseBasketSparkline).toHaveBeenCalledWith(basketQuote, prices);
-  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
+  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D', undefined);
 });
 
 it('draws a loaded basket line in neutral grey with no move while its tokens lack market quotes', () => {
@@ -636,5 +660,5 @@ it('draws no sparkline and fetches none for a basket when sparkline is false', (
   render(<AssetRow asset={makeAsset({ balance: 2 })} tokenPrices={prices} sparkline={false} />);
   expect(screen.queryByTestId('sparkline')).toBeNull();
   expect(mockUseBasketSparkline).toHaveBeenCalledWith(undefined, prices);
-  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D');
+  expect(mockUseTokenSparkline).toHaveBeenCalledWith('', '1D', undefined);
 });

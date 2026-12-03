@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, Request, Response as PwResponse, Worker } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 
 import { installFetchInstrumentation, SW_FETCH_LOG_PREFIX } from './fetch-instrumentation';
 import type { TimelineRecorder } from './timeline-recorder';
@@ -44,6 +45,48 @@ export function classifyUrl(url: string): NetworkCategory {
 
 export function isMidenRelated(url: string): boolean {
   return classifyUrl(url) !== 'other';
+}
+
+interface ReownRequestEvents {
+  on(event: 'request', listener: (request: Pick<Request, 'method' | 'url'>) => void): void;
+  once(event: 'close', listener: () => void): void;
+}
+
+/** One counter per wallet, shared by its original context and any replacement contexts. */
+export function createReownRpcCounter(outputFile: string) {
+  const byChain: Record<string, number> = {};
+  let total = 0;
+
+  return (context: ReownRequestEvents): void => {
+    // Startup requests before launchPersistentContext resolves and extension requests
+    // Chromium does not surface to Playwright are outside the count.
+    context.on('request', request => {
+      if (request.method() !== 'POST') return;
+      const requestUrl = request.url();
+      let url: URL;
+      try {
+        url = new URL(requestUrl);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_INVALID_URL') return;
+        throw error;
+      }
+      if (url.origin !== 'https://rpc.walletconnect.org' || url.pathname !== '/v1' || url.username || url.password)
+        return;
+      const chainIds = url.searchParams.getAll('chainId');
+      const chainId = chainIds.length === 1 ? /^eip155:([1-9][0-9]{0,31})$/.exec(chainIds[0] ?? '')?.[1] : undefined;
+      if (!chainId) return;
+      byChain[chainId] = (byChain[chainId] ?? 0) + 1;
+      total++;
+    });
+
+    context.once('close', () => {
+      try {
+        writeFileSync(outputFile, JSON.stringify({ total, byChain }) + '\n');
+      } catch {
+        // Diagnostic output must not interrupt browser teardown.
+      }
+    });
+  };
 }
 
 function truncate(s: string, maxLen: number): string {
