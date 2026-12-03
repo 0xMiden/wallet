@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -76,6 +76,114 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : '';
 }
 
+/** One balance row, as far as the claim gate reads it. Decimals and symbol may be absent. */
+interface ClaimBalanceRow {
+  tokenId: string;
+  balance: number;
+  balanceBaseUnits?: string;
+  metadata: { decimals?: number; symbol?: string };
+}
+
+/**
+ * Facts for the queue-time balance gate. Written on every render and read from
+ * the ref, so a tap that is already in flight sees the latest rows.
+ */
+interface ClaimBalanceFacts {
+  rows: readonly ClaimBalanceRow[] | undefined;
+  balancesLoading: boolean;
+  accountId: string;
+  scope: string;
+  paymentFaucetId: string | undefined;
+  nativeFaucetId: string | null;
+  baseFee: number | null;
+}
+
+type ClaimFunding =
+  | { kind: 'unknown' }
+  | { kind: 'short-payment' }
+  | { kind: 'short-native'; symbol: string | undefined }
+  | { kind: 'covered' };
+
+function feeReserveOf(baseFee: number | null): bigint {
+  return baseFee !== null && baseFee > 0 ? BigInt(Math.round(baseFee * FEE_RESERVE_MULTIPLE)) : 0n;
+}
+
+function balanceRow(rows: readonly ClaimBalanceRow[] | undefined, faucetId: string): ClaimBalanceRow | undefined {
+  return rows?.find(row => compareAccountIds(row.tokenId, faucetId));
+}
+
+/**
+ * Base units on hand, when that read can be trusted.
+ * While balances are loading, a missing row or the zero placeholder is unknown,
+ * even when the placeholder carries base units. A positive balance stays known.
+ * A finished read with no row is zero. Base units win over the display balance.
+ * `displayDecimals` is the payment token's scale, or the native row's own.
+ */
+function knownBaseUnits(
+  rows: readonly ClaimBalanceRow[] | undefined,
+  balancesLoading: boolean,
+  faucetId: string | undefined | null,
+  displayDecimals: number | undefined
+): bigint | undefined {
+  if (!faucetId) return undefined;
+  const row = balanceRow(rows, faucetId);
+  if (!row) return balancesLoading ? undefined : 0n;
+  // The placeholder zero row before the first read is not a known balance.
+  if (balancesLoading && row.balance === 0) return undefined;
+  if (row.balanceBaseUnits !== undefined) return BigInt(row.balanceBaseUnits);
+  if (displayDecimals === undefined) return undefined;
+  return BigInt(Math.round(row.balance * 10 ** displayDecimals));
+}
+
+function nonEmptySymbol(symbol: string | undefined): string | undefined {
+  return symbol !== undefined && symbol.length > 0 ? symbol : undefined;
+}
+
+/**
+ * A claim needs every asset it spends to be known and sufficient.
+ * The same faucet pays the price and the native fee together. Two faucets are
+ * judged apart: the payment row against the price, the native row against the
+ * sponsorship fee plus the verification reserve.
+ */
+function claimFunding(
+  facts: Pick<ClaimBalanceFacts, 'rows' | 'balancesLoading' | 'paymentFaucetId' | 'nativeFaucetId' | 'baseFee'>,
+  price: bigint,
+  networkFee: bigint
+): ClaimFunding {
+  const reserve = feeReserveOf(facts.baseFee);
+  const sameAsset = compareAccountIds(facts.paymentFaucetId ?? '', facts.nativeFaucetId ?? '');
+  const payment = knownBaseUnits(
+    facts.rows,
+    facts.balancesLoading,
+    facts.paymentFaucetId,
+    MIDEN_NAME_PAYMENT_METADATA.decimals
+  );
+  if (payment === undefined) return { kind: 'unknown' };
+  if (sameAsset) {
+    return payment < price + networkFee + reserve ? { kind: 'short-payment' } : { kind: 'covered' };
+  }
+  const nativeRow = facts.nativeFaucetId ? balanceRow(facts.rows, facts.nativeFaucetId) : undefined;
+  const native = knownBaseUnits(facts.rows, facts.balancesLoading, facts.nativeFaucetId, nativeRow?.metadata.decimals);
+  if (native === undefined) return { kind: 'unknown' };
+  if (payment < price) return { kind: 'short-payment' };
+  if (native < networkFee + reserve) {
+    return { kind: 'short-native', symbol: nonEmptySymbol(nativeRow?.metadata.symbol) };
+  }
+  return { kind: 'covered' };
+}
+
+function claimShortfall(
+  funding: ClaimFunding | undefined
+): { key: 'notEnoughCurrencyFunds'; currency: string } | { key: 'notEnoughFunds' } | undefined {
+  if (funding?.kind === 'short-payment') {
+    return { key: 'notEnoughCurrencyFunds', currency: MIDEN_NAME_PAYMENT_METADATA.symbol };
+  }
+  if (funding?.kind === 'short-native') {
+    return funding.symbol ? { key: 'notEnoughCurrencyFunds', currency: funding.symbol } : { key: 'notEnoughFunds' };
+  }
+  return undefined;
+}
+
 /**
  * The claim form of a Miden Name: the user types a label, the screen reads its
  * price and availability, and the CTA queues a `register-name` transaction.
@@ -108,30 +216,46 @@ export const MidenNameClaim: FC = () => {
   const baseFee = useVerificationBaseFee();
   const txFeeLabel = useNetworkFeeEstimate();
 
-  const paymentBalance = useMemo(() => {
-    const payment = balances?.find(balance => compareAccountIds(balance.tokenId, paymentFaucetId ?? ''));
-    // The placeholder zero row before the first read is not a known balance.
-    if (!payment || (balancesLoading && payment.balance === 0)) return undefined;
-    if (payment.balanceBaseUnits !== undefined) return BigInt(payment.balanceBaseUnits);
-    return BigInt(Math.round(payment.balance * 10 ** MIDEN_NAME_PAYMENT_METADATA.decimals));
-  }, [balances, balancesLoading, paymentFaucetId]);
-
-  const feeReserve = baseFee !== null && baseFee > 0 ? BigInt(Math.round(baseFee * FEE_RESERVE_MULTIPLE)) : 0n;
+  const feeReserve = feeReserveOf(baseFee);
   const quoteForLabel = quote && quote.label === label ? quote : undefined;
   const shownQuote = quoteState.status === 'available' || quoteState.status === 'checking' ? quote : undefined;
   const sameFeeAsset = compareAccountIds(paymentFaucetId ?? '', nativeFaucetId ?? '');
   const total =
     shownQuote && sameFeeAsset ? shownQuote.priceBaseUnits + shownQuote.networkFeeBaseUnits + feeReserve : undefined;
-  const paymentRequired = total ?? shownQuote?.priceBaseUnits;
-  const insufficient =
-    paymentRequired !== undefined && paymentBalance !== undefined && paymentBalance < paymentRequired;
+  const paymentBalance = knownBaseUnits(
+    balances,
+    balancesLoading,
+    paymentFaucetId,
+    MIDEN_NAME_PAYMENT_METADATA.decimals
+  );
+  const funding =
+    shownQuote === undefined
+      ? undefined
+      : claimFunding(
+          { rows: balances, balancesLoading, paymentFaucetId, nativeFaucetId, baseFee },
+          shownQuote.priceBaseUnits,
+          shownQuote.networkFeeBaseUnits
+        );
+  const shortfall = claimShortfall(funding);
   const feeAsset = balances?.find(balance => compareAccountIds(balance.tokenId, nativeFaucetId ?? ''));
   const sponsorshipFee = shownQuote?.networkFeeBaseUnits;
   const sponsorshipFeeLabel =
     sponsorshipFee !== undefined && feeAsset?.metadata.decimals !== undefined && feeAsset.metadata.symbol
       ? `${formatAmountDisplay(sponsorshipFee, { decimals: feeAsset.metadata.decimals, rounding: 'up' })} ${feeAsset.metadata.symbol}`
       : undefined;
-  const canClaim = quoteState.status === 'available' && quoteForLabel !== undefined && !insufficient;
+  const canClaim = quoteState.status === 'available' && quoteForLabel !== undefined && funding?.kind === 'covered';
+  // The queue reads this ref. A challenge or a spending check can still be in
+  // flight when these rows change, and that tap closed over the earlier ones.
+  const claimFactsRef = useRef<ClaimBalanceFacts | null>(null);
+  claimFactsRef.current = {
+    rows: balances,
+    balancesLoading,
+    accountId: account.publicKey,
+    scope: getMidenNameScope(),
+    paymentFaucetId,
+    nativeFaucetId,
+    baseFee
+  };
 
   // Close the challenge when the account changes while it is open. The backend
   // checks the authorization again when it redeems it.
@@ -190,6 +314,9 @@ export const MidenNameClaim: FC = () => {
 
   const queueRegistration = useCallback(
     async (pending: PendingRegistration, authorization?: SpendingLimitAuthorization) => {
+      const facts = claimFactsRef.current;
+      if (facts === null || facts.accountId !== pending.accountId || facts.scope !== getMidenNameScope()) return;
+      if (claimFunding(facts, pending.priceBaseUnits, pending.networkFeeBaseUnits).kind !== 'covered') return;
       const txId = await initiateRegisterNameTransaction({
         accountId: pending.accountId,
         label: pending.label,
@@ -285,9 +412,11 @@ export const MidenNameClaim: FC = () => {
         onBack={goBack}
         footer={
           <div className="flex w-full flex-col gap-2">
-            {insufficient && paymentRequired !== undefined && (
+            {shortfall !== undefined && (
               <p className="text-center text-caption text-negative-ink" data-testid="miden-name-insufficient">
-                {t('notEnoughCurrencyFunds', { currency: MIDEN_NAME_PAYMENT_METADATA.symbol })}
+                {shortfall.key === 'notEnoughFunds'
+                  ? t('notEnoughFunds')
+                  : t('notEnoughCurrencyFunds', { currency: shortfall.currency })}
               </p>
             )}
             <ErrorLine
