@@ -136,6 +136,30 @@ it('enriches a finalized attempt without a hash without reopening it', async () 
   expect(mockFetch).toHaveBeenCalledTimes(4);
 });
 
+it('replaces the provisional hash once a finalized response supplies the canonical hash', async () => {
+  const provisionalHash = `0x${'a'.repeat(64)}`;
+  const circleAttempt = `${CIRCLE}/v1/withdrawal/${ATTEMPT}`;
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'confirmed', transactionHash: provisionalHash }))
+    .mockResolvedValueOnce(reply({ ...finalized(), transactionHash: '0x1234' }))
+    .mockResolvedValueOnce(reply(finalized()));
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.payout).toEqual({ transactionHash: provisionalHash });
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.withdrawal?.status).toBe('finalized');
+  expect(burnOf()?.payout).toEqual({ transactionHash: provisionalHash });
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenNthCalledWith(4, circleAttempt, expect.any(Object));
+  expect(burnOf()?.payout).toEqual({ transactionHash: HASH });
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
+});
+
 it('signals backup on the first Circle failure before a payout exists', async () => {
   mockFetch
     .mockResolvedValueOnce(reply(mapping()))
