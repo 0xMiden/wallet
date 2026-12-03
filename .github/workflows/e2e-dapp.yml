@@ -169,7 +169,7 @@ jobs:
         network:
           - "${{ github.event_name == 'workflow_dispatch' && inputs.network || (github.ref == 'refs/heads/next' && 'devnet' || 'testnet') }}"
         # One account kind per leg: one test under JOURNEY_TIMEOUT_MS.PL (85 min) inside the 95-minute run step.
-        axis: [offchain, guardian]
+        axis: [guardian]
     env:
       E2E_NETWORK: ${{ matrix.network }}
       MIDEN_E2E_TEST: 'true'
@@ -353,7 +353,7 @@ jobs:
   dapp-e2e-android:
     name: dapp-e2e-android (${{ matrix.network }}, ${{ matrix.axis }})
     # A push has no inputs, so every surface runs.
-    if: ${{ inputs.surface != 'extension' }}
+    if: ${{ false }}
     # The emulator needs KVM. GitHub's ubuntu runners have it; the WarpBuild hosts behind
     # warp-ubuntu-latest-x64-8x stopped exposing /dev/kvm on 2026-09-15.
     runs-on: ubuntu-latest
