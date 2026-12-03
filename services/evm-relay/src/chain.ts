@@ -137,8 +137,8 @@ export function maxFeeOf({ baseFee, priorityFee }: FeeQuote): bigint {
 export interface ChainReader {
   /** Read the address and the balance of each token. The zero address is the native coin. */
   readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState>;
-  /** With a fee token, the state also has the decimals of that token. */
   readRelay(chain: ChainConfig, call: RelayCall): Promise<RelayState>;
+  /** Read the quote state, including the decimals of its fee token. */
   readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState>;
 }
 
@@ -286,12 +286,15 @@ function decimalsCall(token: Hex): RpcCall {
 }
 
 /**
- * The decimals of a fee token. A token in `feeTokens` that does not answer `decimals()`, or answers more than
- * MAX_TOKEN_DECIMALS, is a config error, not an RPC failure: the result is ChainIntegrityError.
+ * A revert of `decimals()`, or an answer that does not decode or exceeds MAX_TOKEN_DECIMALS, is a token config
+ * error. Other RPC errors are unavailable.
  */
 function decodeDecimals(outcome: RpcOutcome | undefined): number {
   if (outcome === undefined) throw unavailable();
-  if ('error' in outcome) throw new ChainIntegrityError('A fee token does not answer decimals().');
+  if ('error' in outcome) {
+    if (isRevert(outcome.error)) throw new ChainIntegrityError('A fee token does not answer decimals().');
+    throw unavailable();
+  }
   let decimals: number;
   try {
     decimals = decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data: hexOf(outcome) });

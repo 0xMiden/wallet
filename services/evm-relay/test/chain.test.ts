@@ -561,6 +561,14 @@ describe('createRpcReader quote read', () => {
     }
   );
 
+  it('maps a non-revert decimals() RPC error to RpcUnavailableError without caching it', async () => {
+    const node = new FakeNode();
+    node.decimals = { code: -32005, message: 'request limit exceeded' };
+    const { reader, decimals } = setup(node);
+    await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    expect(decimals.size).toBe(0);
+  });
+
   it('reads a revert of the batch as a null estimate', async () => {
     const node = new FakeNode();
     node.selfEstimateError = { code: 3, message: 'execution reverted' };

@@ -175,8 +175,8 @@ describe('quoteGasOf', () => {
   });
 
   it('follows a chain whose storage writes cost more: the measured overhead grows with it', () => {
-    // Ethereum Sepolia measured 133438 for the signed path of an empty batch (README, Quote gas).
-    const repriced = { self: 25_000n, signed: 158_438n, signedWithAuthorization: 183_438n };
-    expect(signedOverheadOf({ calibration: repriced, authorization: false })).toBe(133_438n);
+    // Ethereum Sepolia measured about 125700 for the signed path of an empty batch (README, Quote gas).
+    const repriced = { self: 25_000n, signed: 150_700n, signedWithAuthorization: 175_700n };
+    expect(signedOverheadOf({ calibration: repriced, authorization: false })).toBe(125_700n);
   });
 });

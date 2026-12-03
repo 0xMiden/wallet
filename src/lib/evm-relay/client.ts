@@ -286,7 +286,7 @@ export function relayQuoteBody(query: RelayQuoteQuery): RelayQuoteBody {
 
 /**
  * `POST /v1/quote`: the fee that the relay asks now for a batch of the calls paid in the fee token. The relay
- * simulates the calls; it does not store or sign the quote. The caller checks the answer with
+ * simulates the calls, signs the quote and does not store it. The caller checks the answer with
  * `assertRelayQuoteMatches` (or uses `quoteRelayFee`, which does). In `sponsor` mode the relay answers
  * `400 fee_not_needed`.
  */
