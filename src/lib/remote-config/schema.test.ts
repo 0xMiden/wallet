@@ -72,9 +72,7 @@ describe('Miden Name deployment', () => {
   it('reads an enabled Mainnet deployment and a disabled Testnet deployment', () => {
     const mainnet = {
       ...TESTNET_MIDEN_NAME_DEPLOYMENT,
-      registryAccountIdHex: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      paymentFaucetIdHex: '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
-      registryCreationBlock: 1
+      registryAccountIdHex: '0x16FB70069EED60110C6207189C8237'
     };
     const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
     const parsedMainnet = parseBridgeConfig({ network: 'mainnet', version: 1, midenName: mainnet }, 'mainnet')?.midenName;
