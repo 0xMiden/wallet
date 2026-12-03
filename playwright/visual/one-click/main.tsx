@@ -1,6 +1,9 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'framer-motion';
+import { Icon, IconName } from 'app/icons/v2';
+import { BottomNav } from 'components/ui/BottomNav';
+import { SegmentedControl } from 'components/ui/SegmentedControl';
 import '../../../src/i18n';
 import '../../../src/main.css';
 import { EvmBridgeDepositReview } from '../../../src/app/templates/EvmConnectModal/EvmBridgeDepositReview';
@@ -60,9 +63,51 @@ function BridgeReviewFixture({ kind }: { kind: string }) {
   );
 }
 
-// The fixture has two groups of routes: `?tx=` for the transaction views and `?bridge=` for the bridge review.
+function NavigationFixture({ surface }: { surface: 'home' | 'receive' }) {
+  return (
+    <main className="bg-app-bg px-4 py-6 text-ink">
+      <h1 className="mb-3 text-lg font-semibold">{surface === 'home' ? 'Home' : 'Receive'}</h1>
+      {surface === 'home' ? (
+        <footer className="flex justify-center">
+          <BottomNav
+            activeId="home"
+            presentation="expanded"
+            onChange={() => undefined}
+            items={[
+              { id: 'home', label: 'Home', icon: <Icon name={IconName.Home} fill="currentColor" /> },
+              { id: 'explore', label: 'Explore', icon: <Icon name={IconName.Explore} /> },
+              {
+                id: 'activity',
+                label: 'Activity',
+                icon: <Icon name={IconName.Activity} />,
+                unread: { label: 'Unread' }
+              },
+              { id: 'me', label: 'Profile', icon: <Icon name={IconName.User} fill="currentColor" /> }
+            ]}
+          />
+        </footer>
+      ) : (
+        <SegmentedControl
+          items={[
+            { id: 'miden', label: 'Miden' },
+            { id: 'near-intents', label: 'Near Intents', badge: 'BETA', ring: 'rainbow' }
+          ]}
+          value="miden"
+          onChange={() => undefined}
+          accent="receive"
+          layout="fill"
+          size="md"
+          aria-label="Receive method"
+        />
+      )}
+    </main>
+  );
+}
+
 function App() {
   const params = new URLSearchParams(location.search);
+  const navigation = params.get('navigation');
+  if (navigation === 'home' || navigation === 'receive') return <NavigationFixture surface={navigation} />;
   if (params.has('tx')) {
     return (
       <TransactionFixture

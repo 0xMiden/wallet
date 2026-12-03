@@ -29,6 +29,34 @@ test.afterEach(async ({ page }, testInfo) => {
   expect(browserErrors, 'Browser errors while rendering the production fixture').toEqual([]);
 });
 
+test('captures the production Home unread dot and Receive rainbow ring', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('mobile-'), 'Capture the mobile presentation in both themes');
+  const theme = testInfo.project.name.endsWith('dark') ? 'dark' : 'light';
+  const themeQuery = theme === 'dark' ? '&dark' : '';
+  const capture = async (surface: 'home' | 'receive') => {
+    const png = await page.getByRole('main').screenshot({ animations: 'disabled', caret: 'hide' });
+    await sharp(png)
+      .resize({ width: 1800, height: 1800, fit: 'inside', withoutEnlargement: true })
+      .toFile(testInfo.outputPath(`wallet-2510-${surface}-${theme}.png`));
+  };
+
+  await page.goto(`/?navigation=home${themeQuery}`);
+  const nav = page.getByRole('navigation');
+  await expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+  const unreadTab = nav.getByRole('button', { name: 'Activity, Unread' });
+  await expect(unreadTab.getByTestId('bottom-nav-unread')).toBeVisible();
+  await capture('home');
+
+  await page.goto(`/?navigation=receive${themeQuery}`);
+  const receive = page.getByRole('radiogroup', { name: 'Receive method' });
+  await expect(receive.getByRole('radio', { name: 'Miden' })).toBeChecked();
+  await expect(receive.getByRole('radio', { name: 'Near Intents BETA' })).toBeVisible();
+  const ring = receive.getByTestId('segmented-control-rainbow-ring');
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveCSS('background-image', /^conic-gradient\(/);
+  await capture('receive');
+});
+
 type TransactionSurface = 'modal' | 'asset';
 type TransactionVariant = 'main' | 'partial';
 
