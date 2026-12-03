@@ -24,6 +24,7 @@ import { GuardianProbeTimeoutError, isGuardianAccountAlreadyRegistered, withTime
 import { isGuardianKeyCommitment } from './key-commitment';
 import { withGuardianProbe } from './native-http';
 import { guardianRegisterBackoffMs, withGuardianRateLimitRetry } from './serialize';
+import { walletSignerScheme } from './signer';
 import type { AssertLive } from '../sdk/miden-client-interface';
 import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
@@ -249,7 +250,10 @@ export async function findOwnSignerCommitment(account: Account, publicKeyHex: st
   if (onChain.length === 0) return undefined;
   let own: string;
   try {
-    own = await commitmentFromPublicKeyHex(publicKeyHex);
+    own =
+      walletSignerScheme(publicKeyHex) === 'falcon'
+        ? await commitmentFromPublicKeyHex(publicKeyHex, 'falcon')
+        : await commitmentFromPublicKeyHex(publicKeyHex);
   } catch (error) {
     rethrowTrapOrKill(error);
     return undefined;
