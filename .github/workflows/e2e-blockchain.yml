@@ -1269,7 +1269,9 @@ jobs:
         run: |
           test -n "$E2E_FALCON_GUARDIAN_URL"
           yarn playwright test --config playwright.falcon-mobile.config.ts
-          jq -e '.stats | .expected == 1 and .unexpected == 0 and .flaky == 0 and .skipped == 0' test-results-ios/falcon-results.json
+          node scripts/ci/require-playwright-case.mjs test-results-ios/falcon-results.json \
+            guardian-falcon-signature-release.ios.spec.ts \
+            'iOS switches Wallet keys to Falcon, proves a spend and recovers the account' ''
 
       - name: Upload artifacts
         if: always()
@@ -1482,7 +1484,9 @@ jobs:
         run: |
           test -n "$E2E_FALCON_GUARDIAN_URL"
           yarn playwright test --config playwright.falcon-mobile.config.ts
-          jq -e '.stats | .expected == 1 and .unexpected == 0 and .flaky == 0 and .skipped == 0' test-results-ios/falcon-results.json
+          node scripts/ci/require-playwright-case.mjs test-results-ios/falcon-results.json \
+            guardian-falcon-signature-release.ios.spec.ts \
+            'iOS switches Wallet keys to Falcon, proves a spend and recovers the account' ''
 
       - name: Upload artifacts
         if: always()
