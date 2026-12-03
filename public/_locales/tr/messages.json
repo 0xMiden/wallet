@@ -9325,6 +9325,21 @@
     "message": "Para yatırma tutarı",
     "englishSource": "Deposit amount"
   },
+  "oneClickDepositProgress": {
+    "message": "$deposited$'lik $total$'lik $symbol$ yatırıldı",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
+  },
   "oneClickOutputAmount": {
     "message": "Alıntılanan çıktı",
     "englishSource": "Quoted output"

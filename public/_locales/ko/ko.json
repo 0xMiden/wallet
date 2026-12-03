@@ -2028,6 +2028,7 @@
   "oneClickStatusDelivered": "지갑에 수령됨",
   "oneClickDeliveryArriving": "Miden 지갑에 도착",
   "oneClickDepositAmount": "입금 금액",
+  "oneClickDepositProgress": "$deposited$의 $total$ $symbol$ 예치됨",
   "oneClickOutputAmount": "인용된 출력",
   "oneClickFailureReason": "환불 또는 실패 사유",
   "oneClickNetworkMiden": "Miden",

@@ -9333,6 +9333,21 @@
     "message": "Einzahlungsbetrag",
     "englishSource": "Deposit amount"
   },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ von $total$ $symbol$ eingezahlt",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
+  },
   "oneClickOutputAmount": {
     "message": "Zitierte Ausgabe",
     "englishSource": "Quoted output"

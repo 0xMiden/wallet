@@ -9328,6 +9328,21 @@
     "message": "Montant du dépôt",
     "englishSource": "Deposit amount"
   },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ sur $total$ $symbol$ déposés",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
+  },
   "oneClickOutputAmount": {
     "message": "Résultat cité",
     "englishSource": "Quoted output"

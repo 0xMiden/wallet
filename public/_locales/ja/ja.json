@@ -2028,6 +2028,7 @@
   "oneClickStatusDelivered": "ウォレットで受領",
   "oneClickDeliveryArriving": "Midenウォレットへの到着",
   "oneClickDepositAmount": "預入金額",
+  "oneClickDepositProgress": "$deposited$の$total$ $symbol$が預け入れられました",
   "oneClickOutputAmount": "引用された出力",
   "oneClickFailureReason": "返金または失敗理由",
   "oneClickNetworkMiden": "Miden",

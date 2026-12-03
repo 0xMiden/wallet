@@ -2026,6 +2026,7 @@
   "oneClickStatusDelivered": "Otrzymane w portfelu",
   "oneClickDeliveryArriving": "Przybycie do portfela Miden",
   "oneClickDepositAmount": "Kwota wpłaty",
+  "oneClickDepositProgress": "$deposited$ z $total$ zdeponowano $symbol$",
   "oneClickOutputAmount": "Cytowany wynik",
   "oneClickFailureReason": "Zwrot środków lub przyczyna niepowodzenia",
   "oneClickNetworkMiden": "Miden",

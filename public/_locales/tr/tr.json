@@ -2027,6 +2027,7 @@
   "oneClickStatusDelivered": "Cüzdana alındı",
   "oneClickDeliveryArriving": "Miden cüzdanına varış",
   "oneClickDepositAmount": "Para yatırma tutarı",
+  "oneClickDepositProgress": "$deposited$'lik $total$'lik $symbol$ yatırıldı",
   "oneClickOutputAmount": "Alıntılanan çıktı",
   "oneClickFailureReason": "Geri ödeme veya başarısızlık nedeni",
   "oneClickNetworkMiden": "Miden",

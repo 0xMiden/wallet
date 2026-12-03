@@ -2022,6 +2022,7 @@
   "oneClickStatusDelivered": "Recebido na carteira",
   "oneClickDeliveryArriving": "Chegando na carteira Miden",
   "oneClickDepositAmount": "Valor do depósito",
+  "oneClickDepositProgress": "$deposited$ de $total$ $symbol$ depositado",
   "oneClickOutputAmount": "Saída citada",
   "oneClickFailureReason": "Reembolso ou motivo da falha",
   "oneClickNetworkMiden": "Miden",

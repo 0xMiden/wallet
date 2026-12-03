@@ -2028,6 +2028,7 @@
   "oneClickStatusDelivered": "Received in wallet",
   "oneClickDeliveryArriving": "Arriving in Miden wallet",
   "oneClickDepositAmount": "Deposit amount",
+  "oneClickDepositProgress": "$deposited$ of $total$ $symbol$ deposited",
   "oneClickOutputAmount": "Quoted output",
   "oneClickFailureReason": "Refund or failure reason",
   "oneClickNetworkMiden": "Miden",

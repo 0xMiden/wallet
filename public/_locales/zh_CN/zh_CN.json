@@ -2028,6 +2028,7 @@
   "oneClickStatusDelivered": "已存入钱包",
   "oneClickDeliveryArriving": "到达 Miden 钱包",
   "oneClickDepositAmount": "存入金额",
+  "oneClickDepositProgress": "已存入 $deposited$ 的 $total$ $symbol$",
   "oneClickOutputAmount": "引用内容",
   "oneClickFailureReason": "退款或失败原因",
   "oneClickNetworkMiden": "Miden",

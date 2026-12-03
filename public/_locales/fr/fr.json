@@ -2024,6 +2024,7 @@
   "oneClickStatusDelivered": "Reçu dans le portefeuille",
   "oneClickDeliveryArriving": "Arrivée dans le portefeuille Miden",
   "oneClickDepositAmount": "Montant du dépôt",
+  "oneClickDepositProgress": "$deposited$ sur $total$ $symbol$ déposés",
   "oneClickOutputAmount": "Résultat cité",
   "oneClickFailureReason": "Remboursement ou motif de refus",
   "oneClickNetworkMiden": "Miden",
