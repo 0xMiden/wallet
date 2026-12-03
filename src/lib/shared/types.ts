@@ -439,7 +439,18 @@ export interface GetStateResponse extends WalletMessageBase {
 export type GuardianRecoveryAction =
   | { type: 'switch-guardian'; accountId: string; newGuardianEndpoint: string }
   | { type: 'replace-hot-key'; accountId: string; revokedSignerCommitment?: string }
+  | ({ type: 'switch-signature-scheme'; accountId: string } & GuardianSignatureSwitchTerms)
   | { type: 'update-procedure-threshold'; accountId: string; procedure: string; threshold: number };
+
+export interface GuardianSignatureSwitchTerms {
+  guardianEndpoint: string;
+  initialCommitment: string;
+  guardianCommitment: string;
+  oldSignerCommitments: [string, string];
+  maxFee: string;
+  newHotCommitment?: string;
+  newColdCommitment?: string;
+}
 
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
@@ -466,8 +477,7 @@ export interface ReadyWalletState extends WalletState {
  * Auth scheme an account uses for signing.
  *
  * Mirrors `@miden-sdk/miden-sdk` `AuthSchemeType` ("falcon" | "ecdsa").
- * Miden accounts cannot rotate auth, so this field is fixed at account
- * creation time and never mutated.
+ * For the genesis scheme on a WalletAccount, this stays fixed at account creation.
  */
 export type AuthScheme = 'falcon' | 'ecdsa';
 
@@ -584,6 +594,8 @@ export interface WalletAccount {
   hotKeyRotatedOut?: HotKeyRotatedOutVerdict;
   /** Auth scheme this account was created with. See {@link AuthScheme}. */
   authScheme: AuthScheme;
+  /** Active scheme of both Wallet keys after a confirmed Guardian signature switch. */
+  guardianWalletAuthScheme?: AuthScheme;
   /**
    * Key-derivation scheme this account's seed was derived under. See
    * {@link KeyDerivation}. Absent on imported accounts (`hdIndex: -1`), which
