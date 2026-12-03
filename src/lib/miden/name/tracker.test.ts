@@ -1283,7 +1283,7 @@ describe('deployment rotation during a tracker pass', () => {
 
     const whereSpy = watchRegistrationQueries(collection => {
       const filter = collection.filter.bind(collection);
-      collection.filter = predicate =>
+      collection.filter = (predicate: (row: ITransaction) => boolean) =>
         filter(row => {
           rotateDeployment();
           try {
