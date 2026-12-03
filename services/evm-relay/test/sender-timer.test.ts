@@ -80,6 +80,7 @@ class World {
   quote: FeeQuote = { baseFee: 1_000_000_000n, priorityFee: 100_000_000n };
   feeReads = 0;
   receiptError: Error | null = null;
+  readReceipts = (hashes: readonly Hex[]): (ReceiptStatus | null)[] => hashes.map(hash => this.status.get(hash) ?? null);
   feeError: Error | null = null;
   sendOutcome: BroadcastOutcome = 'accepted';
   sendError: Error | null = null;
@@ -118,7 +119,7 @@ class World {
       receipts: async (_chainId, hashes) => {
         this.receiptReads.push([...hashes]);
         if (this.receiptError !== null) throw this.receiptError;
-        return hashes.map(hash => this.status.get(hash) ?? null);
+        return this.readReceipts(hashes);
       },
       fees: async () => {
         this.feeReads += 1;
@@ -466,6 +467,252 @@ describe('RelaySender tick', () => {
       [idOf('01'), 5, 'reverted'],
       [idOf('02'), 6, 'pending']
     ]);
+  });
+});
+
+describe('RelaySender receipt windows', () => {
+  const rowId = idOf('01');
+  const firstHash = idOf('21');
+  const firstEight = [firstHash, ...['22', '23', '24', '25', '26', '27', '28'].map(idOf)];
+  const ninthHash = idOf('29');
+  const nineHashes = [...firstEight, ninthHash];
+  const providerError = new Error('receipt provider unavailable: secret-key');
+
+  function storeHistory(world: World, hashes: readonly Hex[]): void {
+    world.db.run('UPDATE inflight SET sent_hashes = ? WHERE id = ?', JSON.stringify(hashes), rowId);
+  }
+
+  function seedScan(world: World, value: string): void {
+    world.db.run('INSERT INTO meta (key, value) VALUES (?, ?)', 'receipt_scan', value);
+  }
+
+  function expectScan(world: World, hash: Hex, nulls: Hex[]): void {
+    expect(world.meta('receipt_scan')).toBe(JSON.stringify({ rowId, hash, nulls }));
+  }
+
+  function expectTickFailure(): void {
+    expect(jest.mocked(console.error).mock.calls).toEqual([['evm-relay: a Sender tick failed on chain 8453.']]);
+  }
+
+  it.each<[string, number, number]>([
+    ['replacement', 1_900_000_000, START + REPLACE_AFTER_MS],
+    ['cancellation', START / 1000 + 120, START + 120_000 + CANCEL_AFTER_DEADLINE_MS + 1]
+  ])(
+    'leaves a row due for %s unchanged after only eight of its nine hashes are read',
+    async (_, deadline, now) => {
+      const world = new World();
+      await world.submit({ deadline });
+      storeHistory(world, nineHashes);
+      const before = world.rows();
+      world.now = now;
+
+      await world.fire();
+
+      expect(world.receiptReads).toEqual([firstEight]);
+      expect(world.rows()).toEqual(before);
+      expect(world.rows()[0]).toMatchObject({ attempts: 1, cancel_hashes: '[]' });
+      expect(world.sent).toHaveLength(1);
+      expect(world.feeReads).toBe(0);
+      expectScan(world, ninthHash, firstEight);
+    }
+  );
+
+  it('finds a receipt in the second window when the provider limits responses to eight hashes', async () => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, nineHashes);
+    world.readReceipts = hashes => {
+      if (hashes.length > 8) throw providerError;
+      return hashes.map(hash => (hash === ninthHash ? 'success' : null));
+    };
+
+    await world.fire();
+    await world.fire();
+
+    expect(world.sender.get(rowId)?.state).toBe('succeeded');
+    expect(world.receiptReads).toEqual([firstEight, [ninthHash]]);
+    expect(world.meta('receipt_scan')).toBeUndefined();
+  });
+
+  it('reads hashes in nonce order and leaves the later row pending until its window', async () => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, firstEight);
+    const healthyHash = await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    world.status.set(healthyHash, 'success');
+
+    await world.fire();
+    expect(world.sender.get(idOf('02'))?.state).toBe('pending');
+    expect(world.receiptReads).toEqual([firstEight]);
+    await world.fire();
+
+    expect(world.sender.get(idOf('02'))?.state).toBe('succeeded');
+    expect(world.receiptReads).toEqual([firstEight, [healthyHash]]);
+  });
+
+  it('advances past an unavailable window and retries it on the next lap', async () => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, firstEight);
+    const healthyId = idOf('02');
+    const healthyHash = await world.submit({ id: healthyId, evmAddress: ADDRESS_B });
+    const before = world.rows()[0];
+    world.readReceipts = hashes => {
+      if (hashes.some(hash => firstEight.includes(hash))) throw providerError;
+      return hashes.map(hash => (hash === healthyHash ? 'success' : null));
+    };
+
+    await world.fire();
+    const marker = world.meta('receipt_scan');
+    expectTickFailure();
+    await world.fire();
+
+    expect(world.receiptReads[1]).toEqual([healthyHash]);
+    expect(world.sender.get(healthyId)?.state).toBe('succeeded');
+    expect(marker).toBe(JSON.stringify({ rowId: healthyId, hash: healthyHash, nulls: [] }));
+    expect(world.rows()[0]).toEqual(before);
+    await world.fire();
+    expect(world.receiptReads).toEqual([firstEight, [healthyHash], firstEight]);
+    expect(world.rows()[0]).toEqual(before);
+    expectScan(world, firstHash, []);
+  });
+
+  it.each<ReceiptStatus | null>(['success', null])(
+    'advances past an incomplete response to a later receipt status of %s',
+    async ninthStatus => {
+      const world = new World();
+      await world.submit();
+      storeHistory(world, nineHashes);
+      const before = world.rows()[0];
+      world.now = START + REPLACE_AFTER_MS;
+      world.readReceipts = hashes => (hashes.length === 1 ? [ninthStatus] : ['success']);
+
+      await world.fire();
+      expect(world.rows()[0]).toEqual(before);
+      expectTickFailure();
+      await world.fire();
+
+      expect(world.receiptReads[1]).toEqual([ninthHash]);
+      expect(world.receiptReads).toEqual([firstEight, [ninthHash]]);
+      if (ninthStatus === null) {
+        expect(world.rows()[0]).toEqual(before);
+        expectScan(world, firstHash, []);
+      } else {
+        expect(world.sender.get(rowId)).toEqual({ id: rowId, state: 'succeeded', txHash: ninthHash });
+      }
+    }
+  );
+
+  it('preserves earlier null results after an unavailable window within the same lap', async () => {
+    const world = new World();
+    await world.submit();
+    const secondHash = idOf('22');
+    const tenthHash = idOf('2a');
+    storeHistory(world, [...nineHashes, tenthHash]);
+    seedScan(world, JSON.stringify({ rowId, hash: secondHash, nulls: [firstHash] }));
+    const before = world.rows()[0];
+    world.readReceipts = () => {
+      throw providerError;
+    };
+
+    await world.fire();
+
+    expect(world.receiptReads).toEqual([nineHashes.slice(1)]);
+    expectScan(world, tenthHash, [firstHash]);
+    expect(world.rows()[0]).toEqual(before);
+    expectTickFailure();
+  });
+
+  it('clears earlier null results on a failed wrap and replaces only after a full new lap', async () => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, nineHashes);
+    seedScan(world, JSON.stringify({ rowId, hash: ninthHash, nulls: firstEight }));
+    const before = world.rows()[0];
+    world.now = START + REPLACE_AFTER_MS;
+    let firstWindowReads = 0;
+    let lastWindowReads = 0;
+    world.readReceipts = hashes => {
+      if (hashes.length === 8 && ++firstWindowReads === 1) throw providerError;
+      if (hashes.length === 1 && ++lastWindowReads === 1) throw providerError;
+      return hashes.map(() => null);
+    };
+
+    await world.fire();
+    expectScan(world, firstHash, []);
+    expect(world.rows()[0]).toEqual(before);
+    expectTickFailure();
+    await world.fire();
+    expectScan(world, ninthHash, []);
+    await world.fire();
+    expect(world.rows()[0]).toEqual(before);
+    await world.fire();
+    expect(world.rows()[0]?.attempts).toBe(1);
+    await world.fire();
+
+    expect(world.receiptReads).toEqual([[ninthHash], firstEight, [ninthHash], firstEight, [ninthHash]]);
+    expect(world.rows()[0]?.attempts).toBe(2);
+  });
+
+  const validMarker = { rowId, hash: ninthHash, nulls: firstEight };
+
+  it.each([
+    ['invalid JSON', '{'],
+    ['a non-string hash', JSON.stringify({ ...validMarker, hash: false })],
+    ['a non-array null list', JSON.stringify({ ...validMarker, nulls: 'inherited' })],
+    ['a hash absent from the row', JSON.stringify({ ...validMarker, hash: idOf('ee') })]
+  ])('resets a persisted cursor with %s before checking for receipts', async (_, seed) => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, nineHashes);
+    seedScan(world, seed);
+    const before = world.rows()[0];
+    world.now = START + REPLACE_AFTER_MS;
+    world.readReceipts = hashes => {
+      if (hashes.length === 8 && hashes.every((hash, index) => hash === firstEight[index])) throw providerError;
+      return hashes.map(hash => (hashes.length === 1 && hash === ninthHash ? 'success' : null));
+    };
+
+    await world.fire();
+    expect(world.receiptReads).toEqual([firstEight]);
+    expectScan(world, ninthHash, []);
+    expect(world.rows()[0]).toEqual(before);
+    expectTickFailure();
+    await world.fire();
+
+    expect(world.receiptReads).toEqual([firstEight, [ninthHash]]);
+    expect(world.sender.get(rowId)).toEqual({ id: rowId, state: 'succeeded', txHash: ninthHash });
+    expect(world.meta('receipt_scan')).toBeUndefined();
+  });
+
+  it('removes a cursor for a missing row after the pending row finishes', async () => {
+    const world = new World();
+    const hash = await world.submit();
+    world.status.set(hash, 'success');
+    seedScan(world, JSON.stringify({ rowId: idOf('02'), hash, nulls: [] }));
+
+    await world.fire();
+
+    expect(world.sender.get(rowId)?.state).toBe('succeeded');
+    expect(world.receiptReads).toEqual([[hash]]);
+    expect(world.meta('receipt_scan')).toBeUndefined();
+  });
+
+  it('waits for a receipt read of a hash appended by the preceding replacement', async () => {
+    const world = new World();
+    await world.submit();
+    storeHistory(world, firstEight);
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    const replacement = world.rows()[0];
+    expect(replacement?.attempts).toBe(2);
+
+    world.now += REPLACE_AFTER_MS;
+    await world.fire();
+
+    expect(world.rows()[0]).toEqual(replacement);
+    expect(world.receiptReads).toEqual([firstEight, firstEight]);
+    expect(world.sent).toHaveLength(2);
   });
 });
 
