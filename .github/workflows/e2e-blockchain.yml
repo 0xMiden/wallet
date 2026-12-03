@@ -61,6 +61,13 @@ on:
           # 'both' is unpassable by construction rather than merely slow.
           - devnet
           - testnet
+      release_falcon_signature:
+        description: Require the iOS Falcon signature release journey
+        type: boolean
+        default: false
+      falcon_guardian_url:
+        description: Qualified Guardian URL for the release network
+        type: string
 
 permissions:
   contents: read
@@ -1253,6 +1260,16 @@ jobs:
         # Config stays at retries: 0 for fast local dev feedback.
         run: yarn playwright test --config playwright.ios.guardian.config.ts --retries=2
 
+      - name: Require iOS Falcon signature switch and recovery
+        if: inputs.release_falcon_signature
+        env:
+          E2E_FALCON_PLATFORM: ios
+          E2E_FALCON_GUARDIAN_URL: ${{ inputs.falcon_guardian_url }}
+        run: |
+          test -n "$E2E_FALCON_GUARDIAN_URL"
+          yarn playwright test --config playwright.falcon-mobile.config.ts
+          jq -e '.stats | .expected == 1 and .unexpected == 0 and .flaky == 0 and .skipped == 0' test-results-ios/falcon-results.json
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1454,6 +1471,16 @@ jobs:
         # scratch, so a transient webinspectord hiccup doesn't fail the run.
         # Config stays at retries: 0 for fast local dev feedback.
         run: yarn playwright test --config playwright.ios.guardian.config.ts --retries=2
+
+      - name: Require iOS Falcon signature switch and recovery
+        if: inputs.release_falcon_signature
+        env:
+          E2E_FALCON_PLATFORM: ios
+          E2E_FALCON_GUARDIAN_URL: ${{ inputs.falcon_guardian_url }}
+        run: |
+          test -n "$E2E_FALCON_GUARDIAN_URL"
+          yarn playwright test --config playwright.falcon-mobile.config.ts
+          jq -e '.stats | .expected == 1 and .unexpected == 0 and .flaky == 0 and .skipped == 0' test-results-ios/falcon-results.json
 
       - name: Upload artifacts
         if: always()
