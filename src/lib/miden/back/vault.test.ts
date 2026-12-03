@@ -2036,11 +2036,14 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
       if (rejectedKey) {
         const digest = await crypto.subtle.digest('SHA-256', Buffer.from(rejectedKey, 'utf-8'));
         mockRejectStorageRemovalKey = Buffer.from(digest).toString('hex');
-        await expect(vault.finalizeSignatureSwitch(pendingBeforeSwitch)).rejects.toThrow();
-        expect(mockRejectStorageRemovalKey).toBeUndefined();
-      } else {
-        await vault.finalizeSignatureSwitch(pendingBeforeSwitch);
       }
+      const firstFailure = await vault.finalizeSignatureSwitch(pendingBeforeSwitch).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      const storageFailure = expect.any(Error);
+      expect(firstFailure).toEqual(rejectedKey ? storageFailure : undefined);
+      expect(mockRejectStorageRemovalKey).toBeUndefined();
       expect(PublicKey.deserialize).toHaveBeenCalledWith(Uint8Array.from(Buffer.from('01' + oldHotPublicKey, 'hex')));
       expect(PublicKey.deserialize).toHaveBeenCalledWith(Uint8Array.from(Buffer.from('01' + oldColdPublicKey, 'hex')));
 
@@ -2051,36 +2054,33 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
         guardianWalletAuthScheme: 'falcon'
       };
       expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
+      const pending = (await Repo.transactions.get(transaction.id))!;
+      expect(pending.status).toBe(ITransactionStatus.Unconfirmed);
+      expect(rejectedKey ? await isStored(rejectedKey) : undefined).toBe(rejectedKey ? true : undefined);
       if (rejectedKey) {
-        expect(await isStored(rejectedKey)).toBe(true);
-        const pending = (await Repo.transactions.get(transaction.id))!;
-        expect(pending.status).toBe(ITransactionStatus.Unconfirmed);
         await restarted.finalizeSignatureSwitch(pending);
-        expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
       }
 
+      expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
       expect(await restarted.getAuthSecretKey(newHotPublicKey)).toBe('NEW_HOT_CIPHERTEXT');
       expect(await isStored(keys.accAuthPubKey(newHotPublicKey))).toBe(true);
       expect(await fetchAndDecryptOne(keys.accColdSecretKey(newColdPublicKey), vaultKey)).toBe('020304');
       expect(await isStored(unrelatedHot)).toBe(true);
-      if (rejectedKey) {
-        expect(await isStored(rejectedKey)).toBe(false);
-        const oldStorageKeys = [oldHotPublic, oldHotSecret, oldColdSecret, oldColdSdkPublic, oldColdSdkSecret];
-        expect(await Promise.all(oldStorageKeys.map(isStored))).toEqual([false, false, false, false, false]);
-        expect([...sdkKeys.keys()]).toEqual([unrelatedCommitment]);
-        expect(new Set(mockKeystoreRemove.mock.calls.map(([commitment]) => sdkCommitment(commitment)))).toEqual(
-          new Set([oldColdCommitment])
-        );
-      } else {
-        expect((await restarted.fetchAccounts()).find(acc => acc.publicKey === sibling.publicKey)).toEqual(sibling);
-        expect(await isStored(oldColdSecret)).toBe(true);
-        expect(await fetchAndDecryptOne(oldColdSecret, vaultKey)).toBe('OLD_COLD_SECRET');
-        expect(await fetchAndDecryptOne(oldColdSdkPublic, vaultKey)).toBe(oldColdCommitment);
-        expect(await fetchAndDecryptOne(oldColdSdkSecret, vaultKey)).toBe('OLD_SDK_COLD_SECRET');
-        expect(sdkKeys.get(oldColdCommitment)).toBe(sibling.publicKey);
-        expect(mockKeystoreRemove).not.toHaveBeenCalled();
-        expect(await Promise.all([oldHotPublic, oldHotSecret].map(isStored))).toEqual([false, false]);
-      }
+      expect((await restarted.fetchAccounts()).find(acc => acc.publicKey === sibling.publicKey)).toEqual(
+        rejectedKey ? undefined : sibling
+      );
+      expect(await Promise.all([oldHotPublic, oldHotSecret].map(isStored))).toEqual([false, false]);
+      const coldStorageKeys = [oldColdSecret, oldColdSdkPublic, oldColdSdkSecret];
+      expect(await Promise.all(coldStorageKeys.map(isStored))).toEqual(coldStorageKeys.map(() => !rejectedKey));
+      const sharedMirrors = rejectedKey
+        ? []
+        : await Promise.all(coldStorageKeys.map(key => fetchAndDecryptOne(key, vaultKey)));
+      expect(sharedMirrors).toEqual(rejectedKey ? [] : ['OLD_COLD_SECRET', oldColdCommitment, 'OLD_SDK_COLD_SECRET']);
+      expect(sdkKeys.get(oldColdCommitment)).toBe(rejectedKey ? undefined : sibling.publicKey);
+      expect(sdkKeys.get(unrelatedCommitment)).toBe('unrelated-wallet-account');
+      expect(new Set(mockKeystoreRemove.mock.calls.map(([commitment]) => sdkCommitment(commitment)))).toEqual(
+        new Set(rejectedKey ? [oldColdCommitment] : [])
+      );
       expect(mockDeleteHotKey).toHaveBeenCalledWith('OLD_HOT_CIPHERTEXT');
       expect(mockDeleteHotKey).not.toHaveBeenCalledWith('NEW_HOT_CIPHERTEXT');
     } finally {
@@ -2092,6 +2092,59 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
       await Repo.transactions.delete(transaction.id);
     }
   });
+});
+
+describe('Vault.releaseFailedSignatureSwitch', () => {
+  it.each(['unused', 'adopted', 'crossed', 'wrong commitment'])(
+    'releases only a verified unused key (%s)',
+    async mode => {
+      const hotPublicKey = 'bd'.repeat(897);
+      const hotCommitment = '11'.repeat(32);
+      const accounts: WalletAccount[] =
+        mode === 'adopted'
+          ? [
+              {
+                publicKey: 'guardian-sibling',
+                name: 'Sibling',
+                isPublic: false,
+                type: WalletType.Guardian,
+                hdIndex: 0,
+                authScheme: 'ecdsa',
+                guardianWalletAuthScheme: 'falcon',
+                hotPublicKey
+              }
+            ]
+          : [];
+      const vault = await seedVault('pw', { accounts });
+      await vault.persistNewHotKey(hotPublicKey, 'STAGED_CIPHERTEXT');
+      const transaction = new SwitchSignatureSchemeTransaction('guardian-account', {
+        guardianEndpoint: 'https://guardian.example',
+        guardianCommitment: '22'.repeat(32),
+        initialCommitment: '33'.repeat(32),
+        oldSignerCommitments: ['44'.repeat(32), '55'.repeat(32)],
+        maxFee: '1',
+        newHotCommitment: hotCommitment,
+        newColdCommitment: '66'.repeat(32),
+        newHotPublicKey: hotPublicKey,
+        newColdPublicKey: 'ae'.repeat(897)
+      });
+      transaction.status = ITransactionStatus.Failed;
+      await Repo.transactions.add({ ...transaction, mayHaveSubmitted: mode === 'crossed' });
+      const { PublicKey } = jest.requireMock<{ PublicKey: { deserialize: jest.Mock } }>('@miden-sdk/miden-sdk/lazy');
+      const original = PublicKey.deserialize.getMockImplementation()!;
+      PublicKey.deserialize.mockImplementation(() => ({
+        toCommitment: () => ({ toHex: () => (mode === 'wrong commitment' ? '77'.repeat(32) : hotCommitment) })
+      }));
+      try {
+        await vault.releaseFailedSignatureSwitch(transaction.id);
+        expect(await isStored(keys.accAuthSecretKey(hotPublicKey))).toBe(mode !== 'unused');
+        expect(mockDeleteHotKey.mock.calls).toEqual(mode === 'unused' ? [['STAGED_CIPHERTEXT']] : []);
+      } finally {
+        PublicKey.deserialize.mockImplementation(original);
+        await Repo.transactions.delete(transaction.id);
+      }
+    }
+  );
 });
 
 describe('Vault.swapHotKey', () => {
@@ -2173,7 +2226,7 @@ describe('Vault.swapHotKey', () => {
         authScheme: 'ecdsa'
       })
     ]);
-    expect(await isStored(keys.accColdSecretKey('cold-pub-hex'))).toBe(false);
+    expect(await isStored(keys.accColdSecretKey('cold-pub-hex'))).toBe(true);
   });
 
   // A background heal swaps only if the pointer is still where it read it; a rotation that completed

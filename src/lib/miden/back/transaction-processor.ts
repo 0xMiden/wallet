@@ -111,6 +111,8 @@ export const vaultGuardianProvider: GuardianAccountProvider = {
         accountsUpdated(await vault.finalizeSignatureSwitch(transaction));
       })
     ),
+  releaseFailedSignatureSwitch: id =>
+    withUnlocked(({ vault }) => getAccountsWriteQueue().add(() => vault.releaseFailedSignatureSwitch(id))),
   releaseRecoveryAuthorization: async id => {
     clearRecoveryAuthorization(id);
   },

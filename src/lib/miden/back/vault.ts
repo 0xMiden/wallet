@@ -1,3 +1,4 @@
+import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import {
   AccountBuilder,
   AccountComponent,
@@ -21,7 +22,6 @@ import type { Hex } from 'viem';
 import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 
-import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
@@ -123,6 +123,7 @@ import type {
 import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitments';
 import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -328,6 +329,15 @@ async function persistGuardianKeys(vaultKey: CryptoKey, keys: CreatedGuardianKey
  */
 async function persistRecoveredGuardianColdKey(vaultKey: CryptoKey, coldPublicKey: string, coldSecretKeyHex: string) {
   await encryptAndSaveMany([[accColdSecretKeyStrgKey(coldPublicKey), coldSecretKeyHex]], vaultKey);
+}
+
+function hasWalletSignerReference(accounts: WalletAccount[], publicKey: string): boolean {
+  const normalized = normalizeHex(publicKey);
+  return accounts.some(
+    account =>
+      (account.hotPublicKey && normalizeHex(account.hotPublicKey) === normalized) ||
+      (account.coldPublicKey && normalizeHex(account.coldPublicKey) === normalized)
+  );
 }
 
 async function restoredEverydayCiphertext(publicKey: string, taggedSecretHex: string): Promise<string> {
@@ -2093,7 +2103,8 @@ export class Vault {
 
   async finalizeSignatureSwitch(transaction: ITransaction) {
     const action = getRecoveryAction(transaction);
-    const account = (await this.fetchAccounts()).find(acc => sameWalletAccountId(acc.publicKey, transaction.accountId));
+    const accounts = await this.fetchAccounts();
+    const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, transaction.accountId));
     const { newHotPublicKey, newColdPublicKey } = transaction.extraInputs ?? {};
     if (
       action.type !== 'switch-signature-scheme' ||
@@ -2107,19 +2118,52 @@ export class Vault {
     ) {
       throw new PublicError(getMessage('recoveryActionUnavailable'));
     }
-    if (account.hotPublicKey === newHotPublicKey && account.coldPublicKey === newColdPublicKey) {
-      return { accounts: await this.fetchAccounts(), currentAccount: await this.getCurrentAccount() };
+    const matches = (row: ITransaction) =>
+      !row.restoredFromBackup &&
+      (row.status === ITransactionStatus.GeneratingTransaction || row.status === ITransactionStatus.Unconfirmed) &&
+      row.accountId === transaction.accountId &&
+      row.extraInputs?.newHotPublicKey === newHotPublicKey &&
+      row.extraInputs?.newColdPublicKey === newColdPublicKey &&
+      JSON.stringify(getRecoveryAction(row)) === JSON.stringify(action);
+    const pending = await Repo.transactions.get(transaction.id);
+    if (!pending || !matches(pending)) throw new PublicError(getMessage('recoveryActionUnavailable'));
+
+    const swapped =
+      account.guardianWalletAuthScheme === 'falcon' &&
+      account.hotPublicKey === newHotPublicKey &&
+      account.coldPublicKey === newColdPublicKey;
+    const previous = pending.extraInputs?.previousWalletSigners;
+    const oldHotPublicKey = previous?.hotPublicKey ?? account.hotPublicKey;
+    const oldColdPublicKey = previous?.coldPublicKey ?? account.coldPublicKey;
+    if (
+      typeof oldHotPublicKey !== 'string' ||
+      typeof oldColdPublicKey !== 'string' ||
+      (swapped
+        ? !previous
+        : account.guardianWalletAuthScheme === 'falcon' ||
+          account.hotPublicKey !== oldHotPublicKey ||
+          account.coldPublicKey !== oldColdPublicKey)
+    ) {
+      throw new PublicError(getMessage('recoveryActionUnavailable'));
     }
-    const verifiedOldKeys = await withWasmClientLock(async hold => {
-      for (const key of [account.hotPublicKey!, account.coldPublicKey!]) {
-        const commitment = await commitmentFromPublicKeyHex(key, 'ecdsa');
-        assertWasmHoldCurrent(hold, 'signature switch: verify the old key');
-        if (!action.oldSignerCommitments.some(expected => sameCommitment(expected, commitment))) return false;
+
+    const oldColdCommitment = await withWasmClientLock(async hold => {
+      this.assertRealmSinkIsMine();
+      const hot = await commitmentFromPublicKeyHex(oldHotPublicKey, 'ecdsa');
+      assertWasmHoldCurrent(hold, 'signature switch: verify the old everyday key');
+      const cold = await commitmentFromPublicKeyHex(oldColdPublicKey, 'ecdsa');
+      assertWasmHoldCurrent(hold, 'signature switch: verify the old recovery key');
+      if (
+        sameCommitment(hot, cold) ||
+        !action.oldSignerCommitments.some(expected => sameCommitment(expected, hot)) ||
+        !action.oldSignerCommitments.some(expected => sameCommitment(expected, cold))
+      ) {
+        throw new PublicError(getMessage('recoveryActionUnavailable'));
       }
-      return true;
+      return normalizeHex(cold);
     });
-    if (!verifiedOldKeys) throw new PublicError(getMessage('recoveryActionUnavailable'));
-    if ((await this.fetchSeedPhraseStatus()) === 'stored') {
+
+    if (!swapped && (await this.fetchSeedPhraseStatus()) === 'stored') {
       const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
       const key = await deriveFalconRecoveryKey(mnemonic, account.hdIndex, action.initialCommitment, true);
       if (
@@ -2131,10 +2175,95 @@ export class Vault {
       }
       await persistRecoveredGuardianColdKey(this.vaultKey, newColdPublicKey, key.secretHex);
     }
-    return this.swapHotKey(account.publicKey, newHotPublicKey, account.hotPublicKey, {
-      expectedColdPubKey: account.coldPublicKey,
+
+    // Keep public references on the pending row so cleanup can resume after the pointer write.
+    const marked = await Repo.transactions
+      .where({ id: transaction.id })
+      .filter(
+        row => matches(row) && JSON.stringify(row.extraInputs?.previousWalletSigners) === JSON.stringify(previous)
+      )
+      .modify(row => {
+        row.extraInputs = {
+          ...row.extraInputs,
+          previousWalletSigners: { hotPublicKey: oldHotPublicKey, coldPublicKey: oldColdPublicKey }
+        };
+      });
+    if (!marked) throw new PublicError(getMessage('recoveryActionUnavailable'));
+    this.assertRealmSinkIsMine();
+    const result = await this.swapHotKey(account.publicKey, newHotPublicKey, account.hotPublicKey, {
+      expectedColdPubKey: oldColdPublicKey,
       newColdPubKey: newColdPublicKey
     });
+    if (!hasWalletSignerReference(result.accounts, oldHotPublicKey)) {
+      await this.releaseHotKeyBlobs(oldHotPublicKey, 'finalizeSignatureSwitch');
+    }
+    if (!hasWalletSignerReference(result.accounts, oldColdPublicKey)) {
+      await this.releaseRetiredSignatureRecoveryKey(account.publicKey, oldColdPublicKey, oldColdCommitment);
+    }
+    return result;
+  }
+
+  private async releaseRetiredSignatureRecoveryKey(accountPublicKey: string, publicKey: string, commitmentHex: string) {
+    const safeToRemove = await withWasmClientLock(async hold => {
+      this.assertRealmSinkIsMine();
+      const client = await getMidenClient();
+      assertWasmHoldCurrent(hold, 'signature switch: load the keystore');
+      const commitment = Word.fromHex(`0x${commitmentHex}`);
+      let trapped = false;
+      try {
+        const owner = await client.client.keystore.getAccountId(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: find the old recovery key owner');
+        if (!owner) return true;
+        if (!readWasmHandle(owner, id => sameWalletAccountId(id.toString(), accountPublicKey))) return false;
+        await client.client.keystore.remove(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: remove the old recovery key');
+        const retained = await client.client.keystore.getAccountId(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: check the old recovery key removal');
+        if (retained) {
+          retained.free();
+          throw new PublicError(getMessage('recoveryActionUnavailable'));
+        }
+        return true;
+      } catch (error) {
+        trapped = isWasmTrap(error);
+        throw error;
+      } finally {
+        if (!trapped && getCurrentWasmLockHold() === hold) commitment.free();
+      }
+    });
+    if (!safeToRemove) return;
+    await removeMany([
+      accColdSecretKeyStrgKey(publicKey),
+      accAuthPubKeyStrgKey(publicKey),
+      accAuthSecretKeyStrgKey(publicKey),
+      accAuthPubKeyStrgKey(commitmentHex),
+      accAuthSecretKeyStrgKey(commitmentHex)
+    ]);
+  }
+
+  async releaseFailedSignatureSwitch(transactionId: string) {
+    const row = await Repo.transactions.get(transactionId);
+    if (!isFailedSignatureSwitchBeforeSubmit(row)) return;
+    const action = getRecoveryAction(row);
+    const publicKey = row.extraInputs?.newHotPublicKey;
+    if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || typeof publicKey !== 'string') return;
+    if (hasWalletSignerReference(await this.fetchAccounts(), publicKey)) return;
+    const commitment = await withWasmClientLock(async hold => {
+      const derived = await commitmentFromPublicKeyHex(publicKey, 'falcon');
+      assertWasmHoldCurrent(hold, 'signature switch: verify the unused everyday key');
+      return derived;
+    });
+    if (!sameCommitment(commitment, action.newHotCommitment)) return;
+    // The queue protects account references, while the transaction may still receive submit evidence.
+    const current = await Repo.transactions.get(transactionId);
+    if (
+      isFailedSignatureSwitchBeforeSubmit(current) &&
+      current.extraInputs?.newHotPublicKey === publicKey &&
+      JSON.stringify(getRecoveryAction(current)) === JSON.stringify(action)
+    ) {
+      this.assertRealmSinkIsMine();
+      await this.releaseHotKeyBlobs(publicKey, 'releaseFailedSignatureSwitch');
+    }
   }
 
   /**
@@ -2318,11 +2447,8 @@ export class Vault {
 
       // Now best-effort release the old hot key. A crash here only orphans the
       // old blobs (inert) — never a broken pointer.
-      if (oldHotPubKey && oldHotPubKey !== newHotPubKey) {
+      if (!signatureSwitch && oldHotPubKey && oldHotPubKey !== newHotPubKey) {
         await this.releaseHotKeyBlobs(oldHotPubKey, 'swapHotKey');
-      }
-      if (signatureSwitch) {
-        await removeMany([accColdSecretKeyStrgKey(signatureSwitch.expectedColdPubKey)]);
       }
 
       const currentAccount = await this.getCurrentAccount();
