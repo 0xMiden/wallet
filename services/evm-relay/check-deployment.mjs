@@ -6,6 +6,8 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isExactWalletOrigin } from './origin.mjs';
+
 const FOREIGN_ORIGIN = 'https://evm-relay-probe.invalid';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const noStore = response => /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('Cache-Control') ?? '');
@@ -57,7 +59,7 @@ export function validateOrigins(origins) {
   if (
     !Array.isArray(origins) ||
     !origins.length ||
-    origins.some(origin => typeof origin !== 'string' || !origin || origin.includes('*'))
+    origins.some(origin => typeof origin !== 'string' || !isExactWalletOrigin(origin))
   ) {
     throw new Error('Configure exact wallet origins before checking the service');
   }
