@@ -269,6 +269,21 @@ describe('RelaySender tick', () => {
     expect(world.alarm).toBe(START + 60_000 + T);
   });
 
+  it('warns once when two pending broadcasts fail in the same tick', async () => {
+    const world = new World();
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    const before = world.rows();
+    world.sendError = new Error('connect failed: https://rpc.example/secret-key');
+    world.now += T;
+    await world.fire();
+    expect(world.sent.slice(2)).toEqual(before.map(row => row.raw_tx));
+    expect(world.rows()).toEqual(before);
+    expect(world.alarm).toBe(world.now + T);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(jest.mocked(console.warn).mock.calls).toEqual([['evm-relay: a broadcast failed on chain 8453.']]);
+  });
+
   it.each([
     ['the old fees plus 15 %', { baseFee: 1_000_000_000n, priorityFee: 100_000_000n }, 2_415_000_000n, 115_000_000n],
     ['the node fees', { baseFee: 3_000_000_000n, priorityFee: 500_000_000n }, 6_500_000_000n, 500_000_000n]
@@ -401,6 +416,7 @@ describe('RelaySender tick', () => {
     world.status.set(hash, 'success');
     await world.fire();
     expect(world.sender.get(idOf('01'))?.state).toBe('succeeded');
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it('sends the old bytes again when the fee read fails', async () => {
@@ -412,6 +428,7 @@ describe('RelaySender tick', () => {
     expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
     expect(world.rows()[0]?.attempts).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
+    expect(jest.mocked(console.warn).mock.calls).toEqual([['evm-relay: the fee read failed on chain 8453.']]);
   });
 
   it('sends the stored bytes again, with no new hash, when they cannot be decoded for a replacement', async () => {
@@ -794,15 +811,20 @@ describe('RelaySender cancel after the deadline', () => {
     world.now = CANCEL_AT;
     await world.fire();
     const cancel = world.sentAt(1);
-    expect(world.rows()[0]).toMatchObject({ state: 'pending', raw_tx: cancel, attempts: 2 });
+    const stored = world.rows();
+    expect(stored[0]).toMatchObject({ state: 'pending', raw_tx: cancel, attempts: 2, nonce_used: 0 });
 
     world.sendError = null;
     world.now += T;
     await world.fire();
     expect(world.sentAt(2)).toBe(cancel);
-    expect(world.rows()[0]).toMatchObject({ state: 'pending', raw_tx: cancel, attempts: 2 });
+    expect(world.rows()).toEqual(stored);
     expect(world.feeReads).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
+    expect(jest.mocked(console.warn).mock.calls).toEqual([
+      ['evm-relay: cancelled nonce 5 on chain 8453 after its deadline, attempt 1.'],
+      ['evm-relay: a broadcast failed on chain 8453.']
+    ]);
   });
 
   it('bumps the cancel fee after the replacement interval and never signs the batch again', async () => {
@@ -839,16 +861,20 @@ describe('RelaySender cancel after the deadline', () => {
   it('sends the stored bytes again when the fee read fails, and cancels at a later tick', async () => {
     const world = new World();
     await expiring(world);
+    const before = world.rows();
     world.feeError = new Error('fees down');
     world.now = CANCEL_AT;
     await world.fire();
     expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
-    expect(world.rows()[0]?.cancel_hashes).toBe('[]');
+    expect(world.rows()).toEqual(before);
+    const feeFailureWarnings = jest.mocked(console.warn).mock.calls.slice();
 
     world.feeError = null;
     world.now += T;
     await world.fire();
     await expectCancel(world.sentAt(2), 2_415_000_000n, 115_000_000n);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(feeFailureWarnings).toEqual([['evm-relay: the fee read failed on chain 8453.']]);
   });
 
   it('keeps the old bytes when the cancel signature fails', async () => {
