@@ -119,9 +119,9 @@ async function readRecoveryPhrase(wallet: MobileFalconWallet): Promise<string[]>
   await enterPasscode(wallet);
   await see(wallet, byId('reveal-seed-review') + ' ' + byId('seed-word-11'));
   const words = await wallet
-    .evalJs<string[]>(
-      'return Array.from(document.querySelectorAll("[data-testid^=seed-word-]"), el => el.textContent.trim());'
-    )
+    .evalJs<
+      string[]
+    >('return Array.from(document.querySelectorAll("[data-testid^=seed-word-]"), el => el.textContent.trim());')
     .catch(() => {
       throw new Error('Could not read the disposable recovery phrase');
     });
