@@ -38,6 +38,12 @@ async function see(wallet: MobileFalconWallet, selector: string, timeout = READY
   await expect.poll(() => isVisible(wallet, selector), { timeout, message: 'Visible ' + selector }).toBe(true);
 }
 
+async function expectGuardian(wallet: MobileFalconWallet, guardianEndpoint: string): Promise<void> {
+  await expect
+    .poll(() => wallet.evalJs('return window.__TEST_STORE__.getState().currentAccount?.guardianEndpoint;'))
+    .toBe(guardianEndpoint);
+}
+
 async function tap(wallet: MobileFalconWallet, selector: string): Promise<void> {
   const enabled = ':not(:disabled):not([aria-disabled="true"])';
   await see(wallet, selector + enabled);
@@ -85,9 +91,7 @@ async function createWallet(wallet: MobileFalconWallet, guardianEndpoint: string
   await dismissTelemetryConsent(wallet, { nextSurface: HOME, timeoutMs: READY_TIMEOUT_MS });
   await see(wallet, HOME);
   const address = await wallet.getAccountAddress();
-  await expect
-    .poll(() => wallet.evalJs('return window.__TEST_STORE__.getState().currentAccount?.guardianEndpoint;'))
-    .toBe(guardianEndpoint);
+  await expectGuardian(wallet, guardianEndpoint);
   return address;
 }
 
@@ -219,8 +223,16 @@ export async function runFalconSignatureRelease({
   midenCli: MidenCli;
 }): Promise<void> {
   const expectedGuardian = process.env.E2E_FALCON_GUARDIAN_URL;
-  if (!expectedGuardian || envConfig.guardianUrl !== expectedGuardian || envConfig.name === 'mainnet') {
+  if (!expectedGuardian || envConfig.name === 'mainnet') {
     throw new Error('The Falcon release journey requires its explicitly qualified non-mainnet Guardian');
+  }
+  const guardian = new URL(expectedGuardian);
+  if (
+    guardian.username ||
+    guardian.password ||
+    (envConfig.name === 'localhost' ? expectedGuardian !== envConfig.guardianUrl : guardian.protocol !== 'https:')
+  ) {
+    throw new Error('The Falcon release Guardian URL does not match the test network profile');
   }
   const address = await test.step('Create a fresh ECDSA Wallet through onboarding', () =>
     createWallet(walletA, expectedGuardian));
@@ -313,6 +325,7 @@ export async function runFalconSignatureRelease({
 
   await test.step('Recover the same address on a fresh mobile Wallet and confirm a new Falcon spend', async () => {
     expect(await restoreWallet(walletB, words)).toBe(address);
+    await expectGuardian(walletB, expectedGuardian);
     await readMixedPolicy(walletB);
     await spend(walletB);
   });
