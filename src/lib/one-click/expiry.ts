@@ -38,12 +38,51 @@ export function isNearIntentsDepositExpired(tracking: IOneClickTrackingData, now
   return deadline !== undefined && now > deadline + NEAR_INTENTS_DEPOSIT_EXPIRY_GRACE_MS;
 }
 
+/** A phase in which the deposit address still waits for a deposit, and 1Click saw none. */
+export type NearIntentsDepositWaitingPhase = Extract<IOneClickPhase, 'depositing' | 'pending-deposit'>;
+
 /**
- * Tell if the history shows a deposit into Miden as expired: the reconciler recorded the expiry, or the row meets
- * the expiry rule now and the next reconciliation round did not record it yet. The second case keeps an unpaid
- * deposit from reading Pending until the next status read lands.
+ * Tell if the deposit address still waits for a deposit that 1Click did not see. Only a row in such a phase
+ * expires at its funding deadline on screen. An incomplete deposit does not: its address still takes the rest.
+ */
+export function isNearIntentsDepositWaitingPhase(phase: IOneClickPhase): phase is NearIntentsDepositWaitingPhase {
+  return phase === 'depositing' || phase === 'pending-deposit';
+}
+
+/**
+ * The deadline that the screens show for a deposit into Miden, in ms: the funding deadline that the wallet checked
+ * when it saved the row, else the deadline of the quote, else the deadline of the request. NaN when no deadline is
+ * a valid date. The deposit page and Activity read this one function, so they agree on the deadline.
+ */
+export function nearIntentsDepositDeadlineMs(tracking: IOneClickTrackingData): number {
+  const deadline = tracking.fundingDeadline ?? tracking.quote.quote.deadline ?? tracking.request.deadline;
+  return Date.parse(deadline);
+}
+
+/** Tell if a deadline from `nearIntentsDepositDeadlineMs` is past at `now`. An unknown deadline is never past. */
+export function isNearIntentsDeadlinePassed(deadlineMs: number, now: number): boolean {
+  return Number.isFinite(deadlineMs) && now >= deadlineMs;
+}
+
+/**
+ * The time at which the screens start to show a deposit into Miden as expired. Undefined when the row does not
+ * expire by time: it is outbound, it is not in a waiting phase, or it has no valid deadline.
+ */
+export function nearIntentsDepositShownExpiryAt(tracking: IOneClickTrackingData): number | undefined {
+  if (tracking.direction !== 'evm-to-miden' || !isNearIntentsDepositWaitingPhase(tracking.phase)) return undefined;
+  const deadline = nearIntentsDepositDeadlineMs(tracking);
+  return Number.isFinite(deadline) ? deadline : undefined;
+}
+
+/**
+ * Tell if the screens show a deposit into Miden as expired: the reconciler recorded the expiry, or the row still
+ * waits for its deposit and its deadline is past. This rule has no grace time, so Activity and the deposit page
+ * show Expired from the same millisecond. The reconciler keeps its own rule with a grace time
+ * (`isNearIntentsDepositExpired`), because 1Click can see a deposit late.
  */
 export function isNearIntentsDepositShownExpired(tracking: IOneClickTrackingData, now = Date.now()): boolean {
   if (tracking.direction !== 'evm-to-miden') return false;
-  return tracking.phase === 'expired' || isNearIntentsDepositExpired(tracking, now);
+  if (tracking.phase === 'expired') return true;
+  const expiryAt = nearIntentsDepositShownExpiryAt(tracking);
+  return expiryAt !== undefined && isNearIntentsDeadlinePassed(expiryAt, now);
 }

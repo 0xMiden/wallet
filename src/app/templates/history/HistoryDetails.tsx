@@ -25,7 +25,7 @@ import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
 import { earnRowChain } from 'lib/epoch/market-uid';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
-import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { type AmountFormatting, formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { isUserCancelledTransaction, notConfirmedHintKey } from 'lib/miden/activity';
 import { feeTextFromTransaction } from 'lib/miden/activity/fee';
 import {
@@ -58,6 +58,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isNearIntentsDepositShownExpired } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -87,6 +88,7 @@ import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositA
 import { UsdcxDepositSteps } from '../EvmConnectModal/UsdcxDepositSteps';
 import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
 import HashChip from '../HashChip';
+import { AmountProgress } from './AmountProgress';
 import { BridgeClaimSection } from './BridgeClaimSection';
 import { DetailSection } from './DetailSection';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
@@ -110,12 +112,17 @@ import {
   labelHistoryEntry,
   loadedActivityOneClickTracking,
   lockedDepositStateOf,
+  type NearIntentsDepositProgress,
+  nearIntentsDepositProgressOf,
   swapSettlementOf
 } from './transactionUtils';
 import { useEpochReturnState } from './useEpochReturnState';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 import { usePaybackClaimState } from './usePaybackClaimState';
 import { useSwapSettlementNotes } from './useSwapSettlementNotes';
 import { useTransactionActions } from './useTransactionActions';
+
+const NO_HISTORY_ENTRIES: readonly IHistoryEntry[] = [];
 
 const ONE_CLICK_NETWORK_LABELS: Record<string, string> = {
   miden: 'oneClickNetworkMiden',
@@ -173,10 +180,11 @@ function oneClickProviderStatus(t: TFunction, status: IOneClickTrackingData['pro
 /**
  * Return true when an inbound 1Click row can still get a deposit or still waits for one.
  * The deposit page shows the address and the status of this row only. An outbound row, a row that
- * 1Click reports as delivered (`arriving`) and a row in a terminal phase do not get the page.
+ * 1Click reports as delivered (`arriving`), a row in a terminal phase and a row that shows as expired (its deadline
+ * is past, as on the deposit page) do not get the page.
  */
-function isOpenNearIntentsDeposit(tracking: IOneClickTrackingData): boolean {
-  if (tracking.direction !== 'evm-to-miden') return false;
+function isOpenNearIntentsDeposit(tracking: IOneClickTrackingData, now: number): boolean {
+  if (tracking.direction !== 'evm-to-miden' || isNearIntentsDepositShownExpired(tracking, now)) return false;
   switch (tracking.phase) {
     case 'arriving':
     case 'delivered':
@@ -237,10 +245,32 @@ function nearIntentsSendStatus(t: TFunction, phase: IOneClickPhase): string {
   }
 }
 
-function formatOneClickBaseUnit(value: string | undefined, decimals: number): string | undefined {
+/** `formatting` is `exact` for an amount that the user must read in full, such as the amounts of a part deposit. */
+function formatOneClickBaseUnit(
+  value: string | undefined,
+  decimals: number,
+  formatting: AmountFormatting = 'adaptive'
+): string | undefined {
   if (!value || !/^[0-9]{1,78}$/.test(value) || !Number.isInteger(decimals) || decimals < 0 || decimals > 38)
     return undefined;
-  return formatAmountDisplay(BigInt(value), { decimals, rounding: 'down' });
+  return formatAmountDisplay(BigInt(value), { decimals, rounding: 'down', formatting });
+}
+
+/**
+ * The line under the deposit bar: "2 of 3 USDC deposited", in the origin token, exact. Undefined when there is no
+ * bar or the origin decimals are not valid.
+ */
+function oneClickDepositProgressLabel(
+  t: TFunction,
+  tracking: IOneClickTrackingData | undefined,
+  progress: NearIntentsDepositProgress | undefined
+): string | undefined {
+  if (tracking === undefined || progress === undefined) return undefined;
+  const decimals = tracking.originAsset.decimals;
+  const deposited = formatOneClickBaseUnit(progress.deposited.toString(), decimals, 'exact');
+  const total = formatOneClickBaseUnit(progress.total.toString(), decimals, 'exact');
+  if (deposited === undefined || total === undefined) return undefined;
+  return t('oneClickDepositProgress', { deposited, total, symbol: tracking.originAsset.symbol });
 }
 interface HistoryDetailsProps {
   transactionId: string;
@@ -410,12 +440,15 @@ const SectionDivider: FC<{ color: string }> = ({ color }) => (
   />
 );
 
-/** Bridge hero amounts: "IN → OUT" with the destination token greyed, matching the activity row. */
-const BridgeHeroAmounts: FC<{ entry: IHistoryEntry }> = ({ entry }) => {
+/**
+ * Bridge hero amounts: "IN → OUT" with the destination token greyed, matching the activity row. An expired NEAR
+ * Intents deposit got no funds, so its out side reads "-".
+ */
+const BridgeHeroAmounts: FC<{ entry: IHistoryEntry; now: number }> = ({ entry, now }) => {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const bridgeIn = isBridgeInEntry(entry);
   const { inSymbol, inLabel, outLabel, outAmount } = bridgeIn
-    ? bridgeInRowDisplay(bridgeConfig, entry)
+    ? bridgeInRowDisplay(bridgeConfig, entry, now)
     : bridgeRowDisplay(bridgeConfig, entry);
   // A bridge-in's source side is what an Earn withdrawal redeemed (rounded down), what a Fast
   // deposit cost (rounded up) or what was typed on the Slow route. A bridge-out's is the typed
@@ -914,6 +947,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     transaction?.accountId ?? account?.publicKey ?? '',
     transaction?.restoredFromBackup === true
   );
+  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
+  // deposit page.
+  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const { canCancel, canRetry, earnRetryKind, acknowledgement } = actions;
   const heldByGuardian = guardianHoldUntil !== undefined;
 
@@ -946,6 +982,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       })()
     : undefined;
   const sectionPolicy = sectionState?.policy;
+  // Every NEAR Intents rule of this draw reads the same `now`.
+  const now = Date.now();
+  const oneClickShownExpired =
+    entry?.oneClickTracking !== undefined && isNearIntentsDepositShownExpired(entry.oneClickTracking, now);
+  const oneClickDepositProgress =
+    entry?.txType === 'bridged-receive' && entry.oneClickTracking !== undefined
+      ? nearIntentsDepositProgressOf(entry.oneClickTracking, now)
+      : undefined;
+  const oneClickDepositLabel = oneClickDepositProgressLabel(t, entry?.oneClickTracking, oneClickDepositProgress);
   // For an outbound bridge the sender is the Miden account; the EVM destination is
   // shown in the BridgeClaimSection (with the right explorer link), so the Miden
   // "to" row is omitted here. A stamped user cancel keeps the bridge section too: it
@@ -1057,13 +1102,14 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         }
       : transactionSummaryBadgeContent;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
-  // shows it (both round it for display), and historyAmount otherwise.
+  // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
+  // side, so it gets no estimate.
   const heroPrintsRowAmount =
     (entry?.txType === 'swap' && requestedToken !== null) ||
     (transactionSummaryBadgeContent !== undefined && !badgeShowsHistoryAmount);
   const pricedAmount =
     entry && isBridgeIn
-      ? bridgeInRowDisplay(bridgeConfig, entry).outAmount
+      ? bridgeInRowDisplay(bridgeConfig, entry, now).outAmount
       : heroPrintsRowAmount
         ? entry?.amount
         : historyAmount;
@@ -1174,7 +1220,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 <>
                   <TransactionIcon entry={entry} size="lg" />
                   {isBridge ? (
-                    <BridgeHeroAmounts entry={entry} />
+                    <BridgeHeroAmounts entry={entry} now={now} />
                   ) : historySummaryBadgeContent ? (
                     <TransactionSummaryBadge {...historySummaryBadgeContent} className="mt-2" />
                   ) : (
@@ -1205,7 +1251,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   <StatusBadge
                     size="md"
                     live
-                    status={epochReturn.status ?? (entry.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(entry))}
+                    status={
+                      epochReturn.status ?? (entry.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(entry, now))
+                    }
                     data-testid="history-status-pill"
                   />
                 ) : isEarnWithdraw && earnWithdraw ? (
@@ -1240,6 +1288,23 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 )}
               </div>
             </div>
+
+            {/* The deposited part of an incomplete NEAR Intents deposit, the bar of the swap receipt. The hero's own
+                20px is the gap above it, the 20px of the swap receipt's `mt-5`; its `mb-5` keeps that gap above the
+                rule below. */}
+            {oneClickDepositProgress && oneClickDepositLabel !== undefined && (
+              <AmountProgress
+                className="mb-5"
+                percentage={oneClickDepositProgress.progress.value}
+                aboveZero={oneClickDepositProgress.deposited > 0n}
+                label={oneClickDepositLabel}
+                percentageText={t('swapProgressPercent', { percentage: oneClickDepositProgress.progress.text })}
+                labelId="near-intents-deposit-progress-label"
+                fillClassName="bg-[#777487]"
+                fillTestId="near-intents-deposit-progress-fill"
+                labelTestId="near-intents-deposit-progress"
+              />
+            )}
 
             {/* Transfer Details: flush under the hero, whose own 20px is the gap above the rule. */}
             <div>
@@ -1613,8 +1678,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 <SectionDivider color={sectionDividerColor} />
                 <div className="mt-5">
                   <DetailSection title={t('oneClickDepositInstructions')}>
+                    {/* An expired deposit no longer waits: 1Click refunds a late deposit. */}
                     <DetailRow label={t('oneClickProviderStatus')}>
-                      {oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
+                      {oneClickShownExpired
+                        ? t('statusExpired')
+                        : oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
                     </DetailRow>
                     {/* A NEAR Intents send: what 1Click reports now, kept current by the app-root watcher. */}
                     {entry.oneClickTracking.direction === 'miden-to-evm' && (
@@ -1672,10 +1740,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}{' '}
                       {entry.oneClickTracking.destinationAsset.symbol}
                     </DetailRow>
-                    <DetailRow label={t('oneClickDepositAddress')}>
-                      <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
-                    </DetailRow>
-                    {entry.oneClickTracking.depositMemo && (
+                    {/* No address and no memo once expired: a late deposit is refunded minus a fee. */}
+                    {!oneClickShownExpired && (
+                      <DetailRow label={t('oneClickDepositAddress')}>
+                        <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
+                      </DetailRow>
+                    )}
+                    {!oneClickShownExpired && entry.oneClickTracking.depositMemo && (
                       <DetailRow label={t('oneClickDepositMemo')}>
                         <span className="select-text break-all">{entry.oneClickTracking.depositMemo}</span>
                       </DetailRow>
@@ -1761,7 +1832,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   </DetailSection>
                   {transaction &&
                     !transaction.restoredFromBackup &&
-                    isOpenNearIntentsDeposit(entry.oneClickTracking) && (
+                    isOpenNearIntentsDeposit(entry.oneClickTracking, now) && (
                       <Button
                         data-testid="history-near-intents-deposit-button"
                         variant={ButtonVariant.Secondary}
