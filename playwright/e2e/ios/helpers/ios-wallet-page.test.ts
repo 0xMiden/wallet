@@ -355,7 +355,7 @@ describe('IosWalletPage.claimAllNotes', () => {
         claimed = true;
       })
     };
-    const document = {
+    const activityPane = {
       querySelector: (selector: string) =>
         selector === '[data-testid="pending-row-accept-all"]' &&
         !claimed &&
@@ -363,6 +363,10 @@ describe('IosWalletPage.claimAllNotes', () => {
           ? acceptAll
           : null,
       querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
     };
     let metadataAtFirstAttempt: MetadataByFaucet | undefined;
     const scripts: string[] = [];

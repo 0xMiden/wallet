@@ -109,64 +109,74 @@ async function flushFakeTimersUntilSettled<T>(promise: Promise<T>, stepMs = 500,
 describe('AndroidWalletPage.claimAllNotes', () => {
   afterEach(() => jest.useRealTimers());
 
-  it.each(['setAssetsMetadata', 'setState'])('writes metadata through %s before the first Accept All attempt', async path => {
-    const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
-    const faucet = 'mtst1faucet';
-    type MetadataByFaucet = Record<string, typeof existing>;
-    const state: { assetsMetadata: MetadataByFaucet; setAssetsMetadata?: (metadata: MetadataByFaucet) => void } = {
-      assetsMetadata: { existing }
-    };
-    if (path === 'setAssetsMetadata') {
-      state.setAssetsMetadata = metadata => {
-        state.assetsMetadata = { ...state.assetsMetadata, ...metadata };
+  it.each(['setAssetsMetadata', 'setState'])(
+    'writes metadata through %s before the first Accept All attempt',
+    async path => {
+      const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
+      const faucet = 'mtst1faucet';
+      type MetadataByFaucet = Record<string, typeof existing>;
+      const state: { assetsMetadata: MetadataByFaucet; setAssetsMetadata?: (metadata: MetadataByFaucet) => void } = {
+        assetsMetadata: { existing }
       };
-    }
-    const win = {
-      location: { hash: '#/' },
-      __TEST_HEX_TO_BECH32_FAUCET__: jest.fn(() => faucet),
-      __TEST_STORE__: {
-        getState: () => state,
-        setState: (next: Pick<typeof state, 'assetsMetadata'>) => Object.assign(state, next)
+      if (path === 'setAssetsMetadata') {
+        state.setAssetsMetadata = metadata => {
+          state.assetsMetadata = { ...state.assetsMetadata, ...metadata };
+        };
       }
-    };
-    let claimed = false;
-    const acceptAll = {
-      getAttribute: () => null,
-      click: jest.fn(() => {
-        claimed = true;
-      })
-    };
-    const document = {
-      querySelector: (selector: string) =>
-        selector === '[data-testid="pending-row-accept-all"]' &&
-        !claimed &&
-        state.assetsMetadata[faucet]?.symbol === 'TST'
-          ? acceptAll
-          : null,
-      querySelectorAll: () => (claimed ? [] : [{}])
-    };
-    let metadataAtFirstAttempt: MetadataByFaucet | undefined;
-    const clickScript = buildClickAcceptAllScript();
-    const page = createTestPage(async js => {
-      if (js === clickScript) metadataAtFirstAttempt ??= { ...state.assetsMetadata };
-      // eslint-disable-next-line no-new-func
-      return new Function('window', 'location', 'document', js)(win, win.location, document);
-    });
+      const win = {
+        location: { hash: '#/' },
+        __TEST_HEX_TO_BECH32_FAUCET__: jest.fn(() => faucet),
+        __TEST_STORE__: {
+          getState: () => state,
+          setState: (next: Pick<typeof state, 'assetsMetadata'>) => Object.assign(state, next)
+        }
+      };
+      let claimed = false;
+      const acceptAll = {
+        getAttribute: () => null,
+        click: jest.fn(() => {
+          claimed = true;
+        })
+      };
+      const activityPane = {
+        querySelector: (selector: string) =>
+          selector === '[data-testid="pending-row-accept-all"]' &&
+          !claimed &&
+          state.assetsMetadata[faucet]?.symbol === 'TST'
+            ? acceptAll
+            : null,
+        querySelectorAll: () => (claimed ? [] : [{}])
+      };
+      const document = {
+        querySelector: (selector: string) =>
+          selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
+      };
+      let metadataAtFirstAttempt: MetadataByFaucet | undefined;
+      const clickScript = buildClickAcceptAllScript();
+      const page = createTestPage(async js => {
+        if (js === clickScript) metadataAtFirstAttempt ??= { ...state.assetsMetadata };
+        // eslint-disable-next-line no-new-func
+        return new Function('window', 'location', 'document', js)(win, win.location, document);
+      });
 
-    jest.useFakeTimers();
-    const outcome = await flushFakeTimersUntilSettled(
-      page.claimAllNotes(180_000, ['0xdeadbeef']).then(() => 'claimed', (error: unknown) => error)
-    );
+      jest.useFakeTimers();
+      const outcome = await flushFakeTimersUntilSettled(
+        page.claimAllNotes(180_000, ['0xdeadbeef']).then(
+          () => 'claimed',
+          (error: unknown) => error
+        )
+      );
 
-    expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xdeadbeef');
-    expect(metadataAtFirstAttempt).toEqual({
-      existing,
-      [faucet]: { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }
-    });
-    expect(outcome).toBe('claimed');
-    expect(acceptAll.click).toHaveBeenCalledTimes(1);
-    expect(win.location.hash).toBe('#/');
-  });
+      expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xdeadbeef');
+      expect(metadataAtFirstAttempt).toEqual({
+        existing,
+        [faucet]: { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }
+      });
+      expect(outcome).toBe('claimed');
+      expect(acceptAll.click).toHaveBeenCalledTimes(1);
+      expect(win.location.hash).toBe('#/');
+    }
+  );
 });
 
 describe('AndroidWalletPage.sendTokens', () => {
