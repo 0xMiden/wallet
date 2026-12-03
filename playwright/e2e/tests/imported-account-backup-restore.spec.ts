@@ -1,4 +1,4 @@
-import { AuthSecretKey } from '@miden-sdk/miden-sdk';
+import { AuthSecretKey, Signature, Word } from '@miden-sdk/miden-sdk';
 
 import { expect, test } from '../fixtures/two-wallets';
 
@@ -12,9 +12,10 @@ const CHALLENGE_WORD = `0x${Array.from({ length: 32 }, (_, index) =>
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-test('an encrypted wallet file restores an imported account that can sign', async ({ walletA, walletB }) => {
+test('an encrypted wallet file restores an imported Falcon account that can sign', async ({ walletA, walletB }) => {
   const privateKeySeed = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
-  const privateKey = Buffer.from(AuthSecretKey.ecdsaWithRNG(privateKeySeed).serialize()).toString('hex');
+  const key = AuthSecretKey.rpoFalconWithRNG(privateKeySeed);
+  const privateKey = Buffer.from(key.serialize()).toString('hex');
 
   try {
     // A plain off-chain wallet on purpose: nothing here is guardian-specific, and
@@ -42,7 +43,9 @@ test('an encrypted wallet file restores an imported account that can sign', asyn
 
     await walletB.selectAccount(restoredAccountId);
     expect(await walletB.getAccountAddress()).toBe(sourceAccountId);
-    expect(await walletB.signAccountWord(restoredAccountId, CHALLENGE_WORD)).toMatch(/^0x[0-9a-f]+$/i);
+    const signed = await walletB.signAccountWord(restoredAccountId, CHALLENGE_WORD);
+    const signature = Signature.deserialize(Buffer.from(signed.replace(/^0x/, ''), 'hex'));
+    expect(key.publicKey().verify(Word.fromHex(CHALLENGE_WORD), signature)).toBe(true);
   } finally {
     privateKeySeed.fill(0);
   }
