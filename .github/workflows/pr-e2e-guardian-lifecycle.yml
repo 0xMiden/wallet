@@ -321,7 +321,10 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' || failure() }}
         with:
           name: guardian-lifecycle-e2e-report
-          path: test-results/
+          # Playwright can snapshot populated recovery fields even with screenshots off.
+          path: |
+            test-results/
+            !test-results/guardian-signature-scheme-*/error-context.md
           retention-days: 7
       - name: Tear down
         if: always()
