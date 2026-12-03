@@ -1423,7 +1423,11 @@ describe('finalizeDirectGuardianSwitch', () => {
 
   it('registers the landed Falcon Wallet approvers with the same ECDSA Guardian policy', async () => {
     const account = setupFalconAccount();
-    const guardianProvider = { ...provider(), getAccounts: jest.fn(async () => [account]) };
+    const guardianProvider = {
+      ...provider(),
+      getAccounts: jest.fn(async () => [account]),
+      getPublicKeyForCommitment: jest.fn(async () => FALCON_HOT_KEY)
+    };
     mockGuardianConfigure.mockResolvedValue({ success: true });
 
     await finalizeDirectGuardianSwitch('0xacct', 'https://new.guardian.test', guardianProvider);
