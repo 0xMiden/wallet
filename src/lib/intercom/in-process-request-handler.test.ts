@@ -52,7 +52,8 @@ jest.mock('lib/miden/back/actions', () => ({
   retryDeadletteredNotes: () => mockRetryDeadletteredNotes(),
   exportAccountFile: (...args: unknown[]) => mockExportAccountFile(...(args as [string, string | undefined])),
   unlock: (password: string) => mockUnlock(password),
-  getGuardianSignatureSchemeStatus: (accountPublicKey: string) => mockGetGuardianSignatureSchemeStatus(accountPublicKey),
+  getGuardianSignatureSchemeStatus: (accountPublicKey: string) =>
+    mockGetGuardianSignatureSchemeStatus(accountPublicKey),
   switchGuardianSignatureScheme: (accountPublicKey: string, reviewToken: string) =>
     mockSwitchGuardianSignatureScheme(accountPublicKey, reviewToken),
   refreshBackup: (reason: BackupRefreshReason) => mockRefreshBackup(reason),
@@ -101,7 +102,11 @@ describe('processInProcessRequest', () => {
 
   it('starts processing the approved signature scheme switch in-process', async () => {
     const response = await processInProcessRequest(
-      { type: WalletMessageType.SwitchGuardianSignatureSchemeRequest, accountPublicKey: 'pk1', reviewToken: 'approved' },
+      {
+        type: WalletMessageType.SwitchGuardianSignatureSchemeRequest,
+        accountPublicKey: 'pk1',
+        reviewToken: 'approved'
+      },
       'DesktopIntercomAdapter'
     );
 
