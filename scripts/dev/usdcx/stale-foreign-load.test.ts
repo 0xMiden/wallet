@@ -1,19 +1,25 @@
 /** @jest-environment node */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const preload = join(__dirname, 'stale-foreign-load-sdk-preload.mjs');
 const script = join(__dirname, 'stale-foreign-load.mjs');
 
-function runDiagnostic(overrides: Record<string, string>) {
+function runDiagnostic(overrides: Record<string, string>, bootstrap?: string) {
   const home = mkdtempSync(join(tmpdir(), 'wallet-stale-foreign-load-'));
   const traceFile = join(home, 'sdk-trace');
   const storesDir = join(home, '.miden', 'stores');
 
   try {
-    const result = spawnSync(process.execPath, ['--import', preload, script], {
+    const nodeArgs: string[] = [];
+    if (bootstrap) {
+      const bootstrapPath = join(home, 'bootstrap.cjs');
+      writeFileSync(bootstrapPath, bootstrap);
+      nodeArgs.push('--require', bootstrapPath);
+    }
+    const result = spawnSync(process.execPath, [...nodeArgs, '--import', preload, script], {
       env: {
         ...overrides,
         PATH: process.env.PATH,
@@ -37,6 +43,23 @@ function runDiagnostic(overrides: Record<string, string>) {
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+it('boots the fake SDK when the synchronous module hook is unavailable', () => {
+  const result = runDiagnostic({ STALE_FOREIGN_LOAD_FAKE: 'complete' }, `
+    const moduleApi = require('node:module');
+    if (typeof moduleApi.registerHooks === 'function') {
+      moduleApi.registerHooks = undefined;
+      moduleApi.syncBuiltinESMExports();
+    }
+  `);
+
+  expect(result).toMatchObject({
+    status: 0,
+    stdout: expect.stringContaining('RESULT: each step gave the expected result'),
+    stderr: expect.not.stringMatching(/registerHooks/),
+    trace: expect.stringContaining('MidenClient.create')
+  });
+});
 
 it('rejects a non-finite STALE_BLOCKS before creating the Miden client', () => {
   const { trace, status, stderr } = runDiagnostic({ STALE_BLOCKS: 'nope' });
