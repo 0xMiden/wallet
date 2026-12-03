@@ -27,6 +27,9 @@ export const CANCEL_AFTER_DEADLINE_MS = 60_000;
 /** The gas limit of a cancel transaction: a plain transfer with no data. */
 export const CANCEL_GAS = 21_000n;
 
+const RECEIPT_WINDOW_SIZE = 8;
+const RECEIPT_SCAN_KEY = 'receipt_scan';
+
 export type SqlValue = string | number | null;
 
 /** The SQL access of the Sender. The Durable Object gives its SQLite storage; the tests give node:sqlite. */
@@ -157,6 +160,11 @@ interface PendingRow {
   hashes: Hex[];
   /** The hashes of `hashes` that are cancel transactions. The row is cancelling when this is not empty. */
   cancelHashes: Hex[];
+}
+
+interface ReceiptEntry {
+  rowId: Hex;
+  hash: Hex;
 }
 
 /**
@@ -304,6 +312,43 @@ function minedOf(row: PendingRow, mined: ReadonlyMap<Hex, ReceiptStatus>): { has
   return null;
 }
 
+function receiptRing(rows: PendingRow[]): ReceiptEntry[] {
+  return rows.flatMap(row => row.hashes.map(hash => ({ rowId: row.id, hash })));
+}
+
+function scanOf(value: string | null, ring: ReceiptEntry[]): { start: number; nulls: Set<string> } {
+  const reset = { start: 0, nulls: new Set<string>() };
+  if (value === null) return reset;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return reset;
+  }
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('rowId' in parsed) ||
+    typeof parsed.rowId !== 'string' ||
+    !('hash' in parsed) ||
+    typeof parsed.hash !== 'string' ||
+    !('nulls' in parsed) ||
+    !Array.isArray(parsed.nulls) ||
+    !parsed.nulls.every(entry => typeof entry === 'string')
+  ) {
+    return reset;
+  }
+  const { rowId, hash, nulls } = parsed;
+  const start = ring.findIndex(entry => entry.rowId === rowId && entry.hash === hash);
+  if (start === -1) return reset;
+  const pending = new Set<string>(ring.map(entry => entry.hash));
+  return { start, nulls: new Set(nulls.filter(entry => pending.has(entry))) };
+}
+
+function allHashesAbsent(row: PendingRow, nulls: ReadonlySet<string>): boolean {
+  return row.hashes.length > 0 && row.hashes.every(hash => nulls.has(hash));
+}
+
 /** What one submit decided inside the exclusive section. `raw` is set only when it stored a new transaction. */
 interface Stored {
   outcome: SubmitOutcome;
@@ -341,8 +386,8 @@ export class RelaySender {
   }
 
   /**
-   * Follow every pending relay once: the alarm handler. A chain failure does not throw: it changes no row, writes one
-   * log line, and the next alarm still comes while a pending row remains.
+   * Read one receipt window per alarm. A receipt failure changes no relay row, writes one log line, and the next
+   * alarm still comes while a pending row remains.
    */
   async tick(): Promise<void> {
     const chainId = this.boundChain();
@@ -441,27 +486,62 @@ export class RelaySender {
     await this.deps.schedule(now + TICK_INTERVAL_MS);
   }
 
-  /**
-   * Read the receipts of every pending row in one batch, and the fees when a replacement is due. Then store the
-   * results in the exclusive section and send the signed bytes of each row without a receipt, lowest nonce first.
-   */
   private async follow(chainId: number): Promise<void> {
     this.cleanup();
     const rows = this.pendingRows();
-    if (rows.length === 0) return;
-    const hashes = rows.flatMap(row => row.hashes);
-    const statuses = await this.deps.receipts(chainId, hashes);
-    if (statuses.length !== hashes.length) throw new Error('The receipt read has the wrong length.');
+    const ring = receiptRing(rows);
+    if (ring.length === 0) {
+      this.deleteReceiptScan();
+      return;
+    }
+    const { start, nulls } = scanOf(this.meta(RECEIPT_SCAN_KEY), ring);
+    const end = start + RECEIPT_WINDOW_SIZE;
+    const hashes = ring.slice(start, end).map(entry => entry.hash);
+    const next = ring[end];
+    let statuses: (ReceiptStatus | null)[];
+    try {
+      statuses = await this.deps.receipts(chainId, hashes);
+      if (statuses.length !== hashes.length) throw new Error('The receipt read has the wrong length.');
+    } catch (error) {
+      await this.exclusive(async () => this.saveReceiptScan(next, nulls));
+      throw error;
+    }
     const mined = new Map<Hex, ReceiptStatus>();
     hashes.forEach((hash, index) => {
       const status = statuses[index];
-      if (status !== null && status !== undefined) mined.set(hash, status);
+      if (status === null) nulls.add(hash);
+      else if (status !== undefined) mined.set(hash, status);
     });
     const relayer = this.currentRelayer();
-    const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
+    const due = rows.some(
+      row => allHashesAbsent(row, nulls) && minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend'
+    );
     const quote = due ? await this.quote(chainId) : null;
-    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, relayer));
+    const outgoing = await this.exclusive(async () => {
+      const bytes = await this.apply(chainId, mined, nulls, quote, relayer);
+      this.saveReceiptScan(next, nulls);
+      return bytes;
+    });
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
+  }
+
+  private saveReceiptScan(next: ReceiptEntry | undefined, nulls: ReadonlySet<string>): void {
+    const ring = receiptRing(this.pendingRows());
+    const first = ring[0];
+    if (first === undefined) {
+      this.deleteReceiptScan();
+      return;
+    }
+    if (next === undefined || !ring.some(entry => entry.rowId === next.rowId && entry.hash === next.hash)) {
+      this.setMeta(RECEIPT_SCAN_KEY, JSON.stringify({ ...first, nulls: [] }));
+      return;
+    }
+    const pending = new Set<string>(ring.map(entry => entry.hash));
+    this.setMeta(RECEIPT_SCAN_KEY, JSON.stringify({ ...next, nulls: [...nulls].filter(hash => pending.has(hash)) }));
+  }
+
+  private deleteReceiptScan(): void {
+    this.deps.sql.run('DELETE FROM meta WHERE key = ?', RECEIPT_SCAN_KEY);
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */
@@ -480,11 +560,11 @@ export class RelaySender {
   private async apply(
     chainId: number,
     mined: ReadonlyMap<Hex, ReceiptStatus>,
+    nulls: ReadonlySet<string>,
     quote: FeeQuote | null,
     relayer: Hex | null
   ): Promise<Outgoing[]> {
     const outgoing: Outgoing[] = [];
-    // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
       const receipt = minedOf(row, mined);
       if (receipt !== null) {
@@ -493,7 +573,9 @@ export class RelaySender {
         this.finish(row.id, receipt.hash, state);
         continue;
       }
-      outgoing.push({ id: row.id, raw: await this.nextBytes(chainId, row, quote, relayer) });
+      if (allHashesAbsent(row, nulls)) {
+        outgoing.push({ id: row.id, raw: await this.nextBytes(chainId, row, quote, relayer) });
+      }
     }
     return outgoing;
   }
