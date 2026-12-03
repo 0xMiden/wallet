@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "$amount$以上のUSDCxを$network$に送金してください：Circleの手数料は支払額から差し引かれます。",
   "usdcxPayoutFeeVaries": "支払額から差し引かれます。ネットワーク手数料によって異なります。",
   "usdcxPayoutDelayed": "支払いの遅延",
+  "usdcxPayoutFailed": "支払いに失敗しました",
   "usdcxPayoutVerificationDelayedNotice": "ウォレットは現在もUSDCの払い出しを確認中です。",
   "usdcxPayoutReceived": "受信済み",
   "usdcxPayoutAmount": "$amount$ USDC",

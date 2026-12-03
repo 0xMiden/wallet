@@ -501,6 +501,10 @@
     "message": "Pagamento atrasado",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Falha no pagamento",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "A carteira ainda está verificando o pagamento em USDC.",
     "englishSource": "The wallet is still checking for the USDC payout."

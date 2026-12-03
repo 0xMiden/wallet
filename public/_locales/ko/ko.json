@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "$amount$ 이상의 USDCx를 $network$로 전송하세요: Circle의 수수료는 지급 금액에서 공제됩니다.",
   "usdcxPayoutFeeVaries": "지급액에서 공제됩니다. 네트워크 수수료에 따라 다릅니다.",
   "usdcxPayoutDelayed": "지급 지연",
+  "usdcxPayoutFailed": "지급 실패",
   "usdcxPayoutVerificationDelayedNotice": "지갑은 여전히 USDC 지급 여부를 확인 중입니다.",
   "usdcxPayoutReceived": "수신됨",
   "usdcxPayoutAmount": "$amount$ USDC",

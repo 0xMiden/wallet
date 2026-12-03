@@ -106,6 +106,7 @@
   "usdcxSendMoreThanPayoutFee": "Отправьте более $amount$ USDCx в сеть $network$: комиссия Circle удерживается из выплаты.",
   "usdcxPayoutFeeVaries": "Вычитается из выплаты. Размер зависит от сетевых комиссий.",
   "usdcxPayoutDelayed": "Задержка выплаты",
+  "usdcxPayoutFailed": "Выплата не удалась",
   "usdcxPayoutVerificationDelayedNotice": "Кошелек по-прежнему ожидает выплаты в USDC.",
   "usdcxPayoutReceived": "Получено",
   "usdcxPayoutAmount": "$amount$ USDC",

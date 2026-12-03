@@ -107,6 +107,7 @@
   "usdcxSendMoreThanPayoutFee": "Wyślij ponad $amount$ USDCx do $network$: opłata Circle jest potrącana z wypłaty.",
   "usdcxPayoutFeeVaries": "Pobierane z wypłaty. Różni się w zależności od opłat sieciowych.",
   "usdcxPayoutDelayed": "Opóźnienie wypłaty",
+  "usdcxPayoutFailed": "Wypłata nie powiodła się",
   "usdcxPayoutVerificationDelayedNotice": "Portfel nadal sprawdza, czy nastąpiła wypłata w USDC.",
   "usdcxPayoutReceived": "Otrzymano",
   "usdcxPayoutAmount": "$amount$ USDC",

@@ -501,6 +501,10 @@
     "message": "지급 지연",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "지급 실패",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "지갑은 여전히 USDC 지급 여부를 확인 중입니다.",
     "englishSource": "The wallet is still checking for the USDC payout."

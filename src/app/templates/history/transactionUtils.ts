@@ -36,7 +36,7 @@ import {
   midenTokenLabel
 } from 'lib/remote-config/token-labels';
 import { formatAmount } from 'lib/shared/format';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, getChain } from 'lib/walletconnect/config';
 
 import { IHistoryEntry, IHistoryExtraAmount } from './IHistoryEntry';
@@ -405,6 +405,7 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
   if (entry.bridgeProvider !== 'usdcx' || entry.txType !== 'bridged-send') return bridgeStatusOf(entry, now);
   switch (entry.usdcxBurn?.phase) {
     case 'confirmed':
+      if (isUsdcxPayoutFailed(entry.usdcxBurn)) return 'payoutFailed';
       if (isUsdcxPayoutConfirmed(entry.usdcxBurn)) return 'confirmed';
       return isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, now, entry.restoredFromBackup === true)
         ? 'payoutDelayed'

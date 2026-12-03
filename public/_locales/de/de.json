@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "Senden Sie mehr als $amount$ USDCx an $network$: Die Gebühr von Circle wird von der Auszahlung abgezogen.",
   "usdcxPayoutFeeVaries": "Von der Auszahlung abgezogen. Variiert je nach Netzwerkgebühren.",
   "usdcxPayoutDelayed": "Auszahlung verzögert",
+  "usdcxPayoutFailed": "Auszahlung fehlgeschlagen",
   "usdcxPayoutVerificationDelayedNotice": "Die Wallet prüft weiterhin auf die USDC-Auszahlung.",
   "usdcxPayoutReceived": "Erhalten",
   "usdcxPayoutAmount": "$amount$ USDC",

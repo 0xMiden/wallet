@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "Send more than $amount$ USDCx to $network$: Circle's fee is taken from the payout.",
   "usdcxPayoutFeeVaries": "Deducted from the payout. Varies with network fees.",
   "usdcxPayoutDelayed": "Payout delayed",
+  "usdcxPayoutFailed": "Payout failed",
   "usdcxPayoutVerificationDelayedNotice": "The wallet is still checking for the USDC payout.",
   "usdcxPayoutReceived": "Received",
   "usdcxPayoutAmount": "$amount$ USDC",

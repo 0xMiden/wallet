@@ -501,6 +501,10 @@
     "message": "Auszahlung verzögert",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Auszahlung fehlgeschlagen",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "Die Wallet prüft weiterhin auf die USDC-Auszahlung.",
     "englishSource": "The wallet is still checking for the USDC payout."

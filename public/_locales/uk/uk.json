@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "Надіслати понад $amount$ USDCx до $network$: комісія Circle стягується з суми виплати.",
   "usdcxPayoutFeeVaries": "Вираховується з суми виплати. Залежить від комісій мережі.",
   "usdcxPayoutDelayed": "Затримка виплати",
+  "usdcxPayoutFailed": "Не вдалося здійснити виплату",
   "usdcxPayoutVerificationDelayedNotice": "Гаманець все ще перевіряє наявність виплати в USDC.",
   "usdcxPayoutReceived": "Отримано",
   "usdcxPayoutAmount": "$amount$ USDC",

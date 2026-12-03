@@ -503,6 +503,10 @@
     "message": "Задержка выплаты",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Выплата не удалась",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "Кошелек по-прежнему ожидает выплаты в USDC.",
     "englishSource": "The wallet is still checking for the USDC payout."

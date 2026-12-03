@@ -616,7 +616,13 @@ describe('BridgeClaimSection', () => {
 
       it('shows failed destination payout separately from the confirmed Miden burn', () => {
         const withdrawal = { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' } as const;
-        renderSection({ entry: burnRow({ withdrawal }) });
+        render(
+          <BridgeClaimSection
+            entry={burnRow({ withdrawal })}
+            restoredFromBackup={false}
+            destinationTxHash={payout.transactionHash}
+          />
+        );
 
         expect(screen.getByText('t:usdcxPayoutFailed')).toBeInTheDocument();
         expect(screen.getByText('t:usdcxBurnTitlet:usdcxBurnConfirmed')).toBeInTheDocument();

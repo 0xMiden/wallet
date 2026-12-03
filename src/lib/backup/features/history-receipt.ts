@@ -13,6 +13,7 @@ type Field =
   | 'boolean'
   | 'decimal'
   | 'identifier'
+  | { literal: string }
   | { fields: Shape; required?: readonly string[] }
   | { list: Field }
   | { byNoteId: Field };
@@ -139,6 +140,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
         destinationUsdc: 'string',
         phase: 'string',
         confirmedAt: 'number',
+        withdrawal: fields({ status: { literal: 'failed' } }, ['status']),
         destinationBalanceConfirmed: fields({ balance: 'decimal', blockNumber: 'decimal' }, ['balance', 'blockNumber']),
         // Circle can supply the hash after it confirms the payout.
         payout: fields({ transactionHash: 'string', blockNumber: 'decimal', value: 'decimal' })
@@ -230,6 +232,7 @@ function readField(field: Field, value: ReceiptInput | undefined): ReceiptValue 
         return typeof value === 'string' ? value : undefined;
     }
   }
+  if ('literal' in field) return value === field.literal ? field.literal : undefined;
   if ('list' in field) {
     return Array.isArray(value)
       ? value.flatMap(item => {

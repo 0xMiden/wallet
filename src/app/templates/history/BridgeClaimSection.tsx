@@ -32,7 +32,7 @@ import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { USDCX_DECIMALS } from 'lib/usdcx/constant';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { nativeSigningErrorId, nativeSigningErrorMessage } from 'lib/walletconnect/signing-error';
 import { useEvmWalletProvider } from 'lib/walletconnect/useEvmWalletProvider';
@@ -108,6 +108,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   const isAgglayer = entry.bridgeProvider === 'agglayer';
   const isEpoch = entry.bridgeProvider === 'epoch';
   const isUsdcx = entry.bridgeProvider === 'usdcx';
+  const payoutFailed = isUsdcx && isUsdcxPayoutFailed(entry.usdcxBurn);
   const destination = entry.bridgeDestinationAddress ?? '';
   const payoutValue = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout?.value : undefined;
   const destinationChain = getChain(
@@ -421,7 +422,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         </DetailRow>
         {isUsdcx && entry.usdcxBurn && (
           <>
-            {isUsdcxPayoutConfirmed(entry.usdcxBurn) && (
+            {(payoutFailed || isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
               <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
             )}
             {payoutValue && (
@@ -456,7 +457,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             )}
           </>
         )}
-        {isUsdcx && destinationTxHash && destinationChain && (
+        {isUsdcx && !payoutFailed && destinationTxHash && destinationChain && (
           <DetailRow label={t('receivingTx')}>
             <ExternalLinkValue
               displayValue={<HashChip hash={destinationTxHash} trimHash className="ml-2" />}
@@ -473,7 +474,9 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           </DetailRow>
         )}
       </DetailSection>
-      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>}
+      {isUsdcx && !payoutFailed && (
+        <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>
+      )}
       {isUsdcx &&
         !transactionFailed &&
         !entry.isUnconfirmed &&

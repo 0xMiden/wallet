@@ -501,6 +501,10 @@
     "message": "Затримка виплати",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Не вдалося здійснити виплату",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "Гаманець все ще перевіряє наявність виплати в USDC.",
     "englishSource": "The wallet is still checking for the USDC payout."

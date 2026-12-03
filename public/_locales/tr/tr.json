@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "$amount$'dan fazla USDCx'i $network$'a gönderin: Circle'ın ücreti ödeme tutarından kesilir.",
   "usdcxPayoutFeeVaries": "Ödeme tutarından düşülür. Ağ ücretlerine göre değişir.",
   "usdcxPayoutDelayed": "Ödeme gecikti",
+  "usdcxPayoutFailed": "Ödeme başarısız",
   "usdcxPayoutVerificationDelayedNotice": "Cüzdan hâlâ USDC ödemesini kontrol ediyor.",
   "usdcxPayoutReceived": "Alındı",
   "usdcxPayoutAmount": "$amount$ USDC",

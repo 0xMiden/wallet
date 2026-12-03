@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "Envía más de $amount$ USDCx a $network$: la comisión de Circle se deduce del pago.",
   "usdcxPayoutFeeVaries": "Deducido del pago. Varía en función de las comisiones de la red.",
   "usdcxPayoutDelayed": "Retraso en el pago",
+  "usdcxPayoutFailed": "Error en el pago",
   "usdcxPayoutVerificationDelayedNotice": "El monedero sigue comprobando el pago en USDC.",
   "usdcxPayoutReceived": "Recibido",
   "usdcxPayoutAmount": "$amount$ USDC",

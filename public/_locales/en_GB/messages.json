@@ -501,6 +501,10 @@
     "message": "Payout delayed",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Payout failed",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "The wallet is still checking for the USDC payout.",
     "englishSource": "The wallet is still checking for the USDC payout."

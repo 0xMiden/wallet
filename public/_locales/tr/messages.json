@@ -501,6 +501,10 @@
     "message": "Ödeme gecikti",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "Ödeme başarısız",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "Cüzdan hâlâ USDC ödemesini kontrol ediyor.",
     "englishSource": "The wallet is still checking for the USDC payout."

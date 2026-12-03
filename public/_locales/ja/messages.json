@@ -501,6 +501,10 @@
     "message": "支払いの遅延",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "支払いに失敗しました",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "ウォレットは現在もUSDCの払い出しを確認中です。",
     "englishSource": "The wallet is still checking for the USDC payout."

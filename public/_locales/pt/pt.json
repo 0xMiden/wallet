@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "Envie mais de $amount$ USDCx para $network$: a taxa da Circle é deduzida do pagamento.",
   "usdcxPayoutFeeVaries": "Deduzido do pagamento. Varia de acordo com as taxas da rede.",
   "usdcxPayoutDelayed": "Pagamento atrasado",
+  "usdcxPayoutFailed": "Falha no pagamento",
   "usdcxPayoutVerificationDelayedNotice": "A carteira ainda está verificando o pagamento em USDC.",
   "usdcxPayoutReceived": "Recebido",
   "usdcxPayoutAmount": "$amount$ USDC",

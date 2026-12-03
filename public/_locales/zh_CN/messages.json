@@ -501,6 +501,10 @@
     "message": "支付延迟",
     "englishSource": "Payout delayed"
   },
+  "usdcxPayoutFailed": {
+    "message": "支付失败",
+    "englishSource": "Payout failed"
+  },
   "usdcxPayoutVerificationDelayedNotice": {
     "message": "钱包仍在等待 USDC 的支付。",
     "englishSource": "The wallet is still checking for the USDC payout."

@@ -107,6 +107,7 @@
   "usdcxSendMoreThanPayoutFee": "Envoyer plus de $amount$ USDCx vers $network$ : les frais de Circle sont prélevés sur le montant versé.",
   "usdcxPayoutFeeVaries": "Déduit du paiement. Varie en fonction des frais de réseau.",
   "usdcxPayoutDelayed": "Retard de paiement",
+  "usdcxPayoutFailed": "Échec du paiement",
   "usdcxPayoutVerificationDelayedNotice": "Le portefeuille vérifie toujours le versement en USDC.",
   "usdcxPayoutReceived": "Reçu",
   "usdcxPayoutAmount": "$amount$ USDC",

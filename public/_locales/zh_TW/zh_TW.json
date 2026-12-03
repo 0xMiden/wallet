@@ -108,6 +108,7 @@
   "usdcxSendMoreThanPayoutFee": "向 $network$ 網路發送超過 $amount$ 的 USDCx：Circle 的手續費將從支付金額中扣除。",
   "usdcxPayoutFeeVaries": "從收益中扣除。金額因網路手續費而異。",
   "usdcxPayoutDelayed": "支付延遲",
+  "usdcxPayoutFailed": "支付失敗",
   "usdcxPayoutVerificationDelayedNotice": "錢包仍在檢查 USDC 的支付狀況。",
   "usdcxPayoutReceived": "已收到",
   "usdcxPayoutAmount": "$amount$ USDC",
