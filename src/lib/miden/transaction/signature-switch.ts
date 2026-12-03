@@ -135,9 +135,7 @@ export async function completeSignatureSwitch(
 
   await withGuardianProbe(action.guardianEndpoint, async () => {
     const guardian = new GuardianHttpClient(action.guardianEndpoint);
-    guardian.setSigner(
-      new WalletSigner(newHotPublicKey, newCommitments[0]!, word => provider.signWord(newHotPublicKey, word))
-    );
+    guardian.setSigner(new WalletSigner(newHotPublicKey, newCommitments[0]!, provider.signWord));
     const readState = () => withTimeout(guardian.getState(snapshot.accountIdHex), 8_000, 'Guardian Falcon state read');
     let state;
     try {

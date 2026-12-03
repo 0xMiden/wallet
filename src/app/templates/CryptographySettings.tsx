@@ -59,7 +59,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
     <label
       className={cn(
         'relative isolate flex min-w-0 items-center gap-2.5 overflow-hidden rounded-2xl border border-hairline',
-        'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-tint-ink',
+        'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-tint-ink',
         disabled ? 'cursor-default' : 'cursor-pointer',
         featured
           ? 'min-h-44 items-start rounded-3xl border-[#392a49] bg-[radial-gradient(ellipse_at_78%_63%,#4d2e56,#281d39_67%)] px-4 py-5 text-[#fff8f6]'
