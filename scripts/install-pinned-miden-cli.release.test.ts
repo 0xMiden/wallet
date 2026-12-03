@@ -25,7 +25,9 @@ it('selects the attested Apple Silicon CLI only for its exact client, kernel and
       'arm64'
     )
   ).toBeUndefined();
-  expect(attestedRelease({ ...pinnedRelease, midenClientCliProtocolVersion: '0.18.1' }, 'darwin', 'arm64')).toBeUndefined();
+  expect(
+    attestedRelease({ ...pinnedRelease, midenClientCliProtocolVersion: '0.18.1' }, 'darwin', 'arm64')
+  ).toBeUndefined();
   expect(attestedRelease({ ...pinnedRelease, midenClientCliVersion: '0.18.3' }, 'darwin', 'arm64')).toBeUndefined();
   expect(
     attestedRelease(
@@ -34,4 +36,22 @@ it('selects the attested Apple Silicon CLI only for its exact client, kernel and
       'arm64'
     )
   ).toBeUndefined();
+});
+
+it('selects the published 0.19.0 package pin', () => {
+  const release = require('../package.json');
+  const git = release.midenClientCliGit;
+  expect(attestedRelease(release, 'darwin', 'arm64')).toBe('miden-client-aarch64-apple-darwin');
+  expect(attestedRelease(release, 'darwin', 'x64')).toBeUndefined();
+  expect(attestedRelease(release, 'linux', 'arm64')).toBeUndefined();
+
+  const mismatches = [
+    { ...release, midenClientCliGit: { ...git, url: 'https://example.invalid/sdk' } },
+    { ...release, midenClientCliGit: { ...git, rev: 'a'.repeat(40) } },
+    { ...release, midenClientCliVersion: '0.19.1' },
+    { ...release, midenClientCliProtocolVersion: '0.19.1' }
+  ];
+  for (const mismatch of mismatches) {
+    expect(attestedRelease(mismatch, 'darwin', 'arm64')).toBeUndefined();
+  }
 });
