@@ -1,0 +1,16 @@
+name: Falcon key import qualification
+on:
+  push:
+    branches: [ci/falcon-key-import-red]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  red:
+    uses: ./.github/workflows/red-before.yml
+    with:
+      sha: 772422629462896b2994c648cf9b9e5af718cba9
+      expect: red
+      tests: src/lib/miden/guardian/hot-key-import.test.ts src/lib/miden/guardian/private-key-pair.test.ts src/lib/miden/guardian/discover.test.ts src/lib/miden/sdk/miden-client-interface.test.ts
+      pattern: frames a raw Falcon hot key|round-trips exported Falcon hot keys|only selects an operator for a pasted Falcon key|adopts a pasted Falcon key only
+      failing: deserializeHotSecretKey frames a raw Falcon hot key and preserves its tagged form | private key pair transfer round-trips exported Falcon hot keys and still requires an EVM scalar | discoverGuardianForHotKey only selects an operator for a pasted Falcon key with a current, matching policy | MidenClientInterface miscellaneous branches adopts a pasted Falcon key only for its current verified Guardian account
