@@ -137,6 +137,11 @@ export interface RelayConfig {
   feeRecipient: Hex | null;
   /** The chains that the Worker serves: each chain with an `RPC_URL_<chainId>` secret, in chain id order. */
   chains: ReadonlyMap<number, ChainConfig>;
+  /**
+   * The local price fixture of `PRICE_FIXTURE_URL`, for a local run only, or null. When it is set, it is the only
+   * price source (prices.ts).
+   */
+  priceFixtureUrl: string | null;
 }
 
 export class ConfigError extends Error {}
@@ -297,6 +302,31 @@ export function parseOrigins(allowedOrigins: string | undefined): Set<string> {
   return origins;
 }
 
+/** The hosts of a local price fixture: the loopback hosts that the wallet accepts for a local Worker. */
+const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost'];
+
+const PRICE_FIXTURE_RULE = 'PRICE_FIXTURE_URL must be http://127.0.0.1 or http://localhost, with an optional port.';
+
+/**
+ * `PRICE_FIXTURE_URL`: the price fixture of a local run, or null when the variable is absent. A value must be an
+ * `http:` URL on a loopback host, with no credentials, query or fragment. Any other value, the empty string also, is
+ * a config error and never ignored: a deploy cannot send the price reads to another host. The release check refuses
+ * the variable in each form (prepare-deployment.mjs, check-deployment.mjs).
+ */
+export function parsePriceFixtureUrl(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError(PRICE_FIXTURE_RULE);
+  }
+  const loopback = url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname);
+  const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
+  if (!loopback || !plain) throw new ConfigError(PRICE_FIXTURE_RULE);
+  return url.href;
+}
+
 /** The parsed `RELAY_CONFIG`: the shared values, and the config of each served chain. */
 export interface ParsedRelayConfig {
   calibur: CaliburConfig;
@@ -363,7 +393,13 @@ export function parseConfig(env: Env): RelayConfig {
   const gasMode = parseGasMode(env.GAS_MODE);
   const allowedOrigins = parseOrigins(env.ALLOWED_ORIGINS);
   const relayer = relayerAddress(env);
-  return { gasMode, allowedOrigins, ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer) };
+  const priceFixtureUrl = parsePriceFixtureUrl(env.PRICE_FIXTURE_URL);
+  return {
+    gasMode,
+    allowedOrigins,
+    ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer),
+    priceFixtureUrl
+  };
 }
 
 /** The config of a route. A variable that does not parse gives `503 service_unavailable`. */

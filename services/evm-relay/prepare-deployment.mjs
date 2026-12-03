@@ -30,6 +30,12 @@ export const REQUIRED_SETTINGS = [
   'DEPLOYMENT_REVISION'
 ];
 
+/**
+ * The Worker variable of a local price fixture (src/config.ts). A local run only sets it, so the release refuses it in
+ * the step environment, with or without the `EVM_RELAY_` prefix, and in the committed wrangler.jsonc.
+ */
+export const LOCAL_ONLY_VARIABLES = ['PRICE_FIXTURE_URL', 'EVM_RELAY_PRICE_FIXTURE_URL'];
+
 /** Bundle the Worker's config parse and key check, and import them. */
 export async function loadWorkerChecks() {
   const { build } = await import('esbuild');
@@ -123,6 +129,9 @@ export function validateRelease(env, worker) {
   for (const key of REQUIRED_SETTINGS) {
     if (!env[key]) throw new Error(`Missing production setting: ${key}`);
   }
+  for (const key of LOCAL_ONLY_VARIABLES) {
+    if (env[key] !== undefined) throw new Error(`${key} is for a local run only; a deploy must not set it`);
+  }
   const gasMode = checkGasMode(env.EVM_RELAY_GAS_MODE);
   if (!PRIVATE_KEY.test(env.EVM_RELAY_RELAYER_PRIVATE_KEY)) {
     throw new Error('EVM_RELAY_RELAYER_PRIVATE_KEY must be 0x and 64 hex characters');
@@ -178,6 +187,11 @@ export function readWranglerConfig(path) {
 
 /** The release copy of the committed config: the same bindings, an absolute `main` and the release variables. */
 export function renderRelease(config, vars, service = SERVICE) {
+  for (const key of LOCAL_ONLY_VARIABLES) {
+    if (record(config.vars) && Object.hasOwn(config.vars, key)) {
+      throw new Error(`wrangler.jsonc must not set ${key}: it is for a local run only`);
+    }
+  }
   const readLimit = config.ratelimits?.find(binding => binding.name === 'READ_RATE_LIMIT');
   const relayLimit = config.ratelimits?.find(binding => binding.name === 'RELAY_RATE_LIMIT');
   if (

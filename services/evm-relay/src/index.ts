@@ -1,10 +1,26 @@
 import { createRpcReader, type ChainReader } from './chain';
-import { ConfigError, parseOrigins } from './config';
+import { ConfigError, parseOrigins, parsePriceFixtureUrl } from './config';
 import { corsHeaders, errorResponse, json, preflight, withHeaders } from './http';
-import { createPriceSource, type PriceSource } from './prices';
+import { PriceUnavailableError, createPriceSource, type PriceSource } from './prices';
 import { dispatch } from './router';
 import { durableSenders, type SenderDirectory } from './sender';
 import type { Env, ErrorBody } from './types';
+
+/**
+ * The price source of the env: the local fixture when PRICE_FIXTURE_URL is set, else the production sources. A bad
+ * PRICE_FIXTURE_URL gives a source that has no price: each route parses the config first and answers `503
+ * service_unavailable`, and the source never falls back to the production sources.
+ */
+function priceSourceOf(env: Env): PriceSource {
+  try {
+    return createPriceSource({ fixtureUrl: parsePriceFixtureUrl(env.PRICE_FIXTURE_URL) });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return {
+      usdPrices: () => Promise.reject(new PriceUnavailableError('PRICE_FIXTURE_URL is not valid.'))
+    };
+  }
+}
 
 function allowedOrigins(env: Env): Set<string> | null {
   try {
@@ -24,7 +40,7 @@ export async function handleRequest(
   env: Env,
   reader: ChainReader = createRpcReader(env),
   senders: SenderDirectory = durableSenders(env),
-  prices: PriceSource = createPriceSource()
+  prices: PriceSource = priceSourceOf(env)
 ): Promise<Response> {
   const origins = allowedOrigins(env);
   if (origins === null) {

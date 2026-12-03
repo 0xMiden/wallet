@@ -170,6 +170,24 @@ test('fails when the service is not ready', async () => {
   await assert.rejects(checkDeployment({ ...options, fetchImpl }), /not ready/);
 });
 
+test('fails at once when the service reports a local price fixture, with a valid or a bad value', async () => {
+  for (const [body, status] of [
+    [{ ok: true, revision: 'release-sha', priceFixture: true }, 200],
+    [{ ok: false, revision: 'release-sha', priceFixture: true }, 503]
+  ]) {
+    let attempts = 0;
+    const { calls, fetchImpl } = fixture({
+      health: () => {
+        attempts += 1;
+        return health(body, status);
+      }
+    });
+    await assert.rejects(checkDeployment({ ...options, fetchImpl, healthAttempts: 3 }), /local fixture/);
+    assert.equal(attempts, 1);
+    assert.deepEqual(calls, ['GET /healthz']);
+  }
+});
+
 test('fails when the service reports another revision', async () => {
   const { fetchImpl } = fixture({ health: () => health({ ok: true, revision: 'older-sha' }) });
   await assert.rejects(checkDeployment({ ...options, fetchImpl }), /release revision/);

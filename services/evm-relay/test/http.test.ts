@@ -151,6 +151,24 @@ describe('health route', () => {
     expect(response.status).toBe(200);
   });
 
+  it('reports a loopback price fixture, so the deploy probe can refuse it', async () => {
+    const response = await send(createHarness({ priceFixtureUrl: 'http://127.0.0.1:9100' }), '/healthz');
+    expect(response.status).toBe(200);
+    await expect(bodyOf(response)).resolves.toEqual({ ok: true, revision: 'test-revision', priceFixture: true });
+  });
+
+  it('answers 503 for a price fixture that is not a loopback URL, and the routes answer service_unavailable', async () => {
+    const harness = createHarness({ priceFixtureUrl: 'https://prices.example/secret' });
+    const health = await send(harness, '/healthz');
+    expect(health.status).toBe(503);
+    const text = await health.text();
+    expect(JSON.parse(text)).toEqual({ ok: false, revision: 'test-revision', priceFixture: true });
+    expect(text).not.toContain('secret');
+    const chains = await send(harness, '/v1/chains');
+    expect(chains.status).toBe(503);
+    await expect(bodyOf(chains)).resolves.toEqual(CONFIG_ERROR);
+  });
+
   it('marks every JSON response private and no-store', async () => {
     const response = await send(createHarness(), '/healthz');
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');

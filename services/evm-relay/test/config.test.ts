@@ -164,6 +164,37 @@ describe('parseConfig', () => {
     expect(DEFAULT_NATIVE_PRICES.get(5042)).toBe('usd');
   });
 
+  it('has no price fixture without PRICE_FIXTURE_URL', () => {
+    expect(parseConfig(env({}, 'deduct', ['8453'])).priceFixtureUrl).toBeNull();
+  });
+
+  it.each([
+    ['http://127.0.0.1:9100', 'http://127.0.0.1:9100/'],
+    ['http://localhost:9100/prices', 'http://localhost:9100/prices'],
+    ['http://127.0.0.1', 'http://127.0.0.1/']
+  ])('accepts the loopback price fixture %s', (value, parsed) => {
+    expect(parseConfig({ ...env({}, 'deduct', ['8453']), PRICE_FIXTURE_URL: value }).priceFixtureUrl).toBe(parsed);
+  });
+
+  it.each([
+    '',
+    'not a url',
+    'https://127.0.0.1:9100',
+    'http://prices.example',
+    'http://10.0.0.1:9100',
+    'http://[::1]:9100',
+    'http://127.0.0.2:9100',
+    'http://localhost.example:9100',
+    'http://user:pass@127.0.0.1:9100',
+    'http://127.0.0.1:9100/?symbols=x',
+    'http://127.0.0.1:9100/#x',
+    'https://data-api.binance.vision/api/v3/ticker/price'
+  ])('refuses the price fixture %p as a config error', value => {
+    expect(parseError({ ...env({}, 'deduct', ['8453']), PRICE_FIXTURE_URL: value })).toBe(
+      'PRICE_FIXTURE_URL must be http://127.0.0.1 or http://localhost, with an optional port.'
+    );
+  });
+
   it('lets the nativePrice of an entry replace the default of the chain', () => {
     const parsed = parseConfig(env({ '8453': { nativePrice: 'usd' } }, 'deduct'));
     expect(parsed.chains.get(8453)?.nativePrice).toBe('usd');

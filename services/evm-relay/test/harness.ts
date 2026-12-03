@@ -313,6 +313,8 @@ export interface EnvOptions {
   /** More `RPC_URL_<chainId>` secrets, keyed by chain id. They replace the URL of a chain in `chains`. */
   rpcUrls?: Record<string, string>;
   senderBinding?: boolean;
+  /** The variable PRICE_FIXTURE_URL. Absent by default. */
+  priceFixtureUrl?: string;
 }
 
 export interface Harness {
@@ -341,6 +343,7 @@ export function createHarness(options: EnvOptions = {}): Harness {
   if (gasMode !== null) env.GAS_MODE = gasMode;
   const relayConfig = options.relayConfig === undefined ? relayConfigOf() : options.relayConfig;
   if (relayConfig !== null) env.RELAY_CONFIG = relayConfig;
+  if (options.priceFixtureUrl !== undefined) env.PRICE_FIXTURE_URL = options.priceFixtureUrl;
   return {
     env,
     readLimit,

@@ -24,9 +24,13 @@ function isReady(env: Env): boolean {
   return bound && relayerAddress(env) !== null && rpcReady;
 }
 
-/** Report readiness and the revision. Never put a config value or a secret in the body. */
+/**
+ * Report readiness and the revision, and `priceFixture: true` when PRICE_FIXTURE_URL is set, so the deploy probe can
+ * refuse such a deployment. Never put a config value or a secret in the body.
+ */
 export function healthz({ env }: RequestContext): Response {
   const ready = isReady(env);
   const body: HealthResponse = { ok: ready, revision: env.DEPLOYMENT_REVISION ?? 'unknown' };
+  if (env.PRICE_FIXTURE_URL !== undefined) body.priceFixture = true;
   return json(body, ready ? 200 : 503);
 }
