@@ -155,12 +155,80 @@ describe('command-ai standalone Worker', () => {
     expect(legacy.messages[0].content).toBe(SYSTEM_PROMPT);
     expect(JSON.stringify(help.response_format)).toContain('"help"');
     expect(JSON.stringify(legacy.response_format)).not.toContain('"help"');
-    const refused = await send(service, env, '/v1/compile', {
+    const combined = await send(service, env, '/v1/compile', {
       method: 'POST',
       body: { redactedText: 'what is a note?', helpContext: null, snapshot: { missingSlot: 'recipient' } }
     });
-    expect(refused.status).toBe(400);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(combined.status).toBe(200);
+    await expect(combined.json()).resolves.toEqual({ output: answerFor('privacy_overview') });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const combinedReq = readRequest(3);
+    expect(JSON.parse(combinedReq.messages[1].content)).toEqual({
+      snapshot: { missingSlot: 'recipient' },
+      utterance: 'what is a note?'
+    });
+    expect(combinedReq.messages[0].content).toContain('Always reply as {"result": <command>}');
+    expect(JSON.stringify(combinedReq.response_format)).toContain('"help"');
+    expect(JSON.stringify(combinedReq.response_format)).toContain('"patch_slots"');
+  });
+
+  it('compiles a single-request clarification follow-up with snapshot and helpContext without calling the help selector', async () => {
+    const patch = {
+      result: {
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: 'agglayer',
+          note_type: null,
+          earn_op: null
+        }
+      }
+    };
+    const fetchMock = groqOkFetch(patch);
+    const service = createService({ fetchImpl: fetchMock });
+    const { env } = makeEnv();
+    const response = await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'agglayer',
+        helpContext: 'Bridge',
+        snapshot: { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } }
+      }
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ output: patch });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(JSON.parse(body.messages[1].content)).toEqual({
+      snapshot: { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } },
+      utterance: 'agglayer',
+      previousHelpTopic: 'Bridge'
+    });
+  });
+
+  it('keeps unsupported clarification follow-ups as unsupported instead of routing them to not_covered', async () => {
+    const unsupported = { result: { op: 'unsupported', reason: 'Unclear reply', suggested_route: null } };
+    const fetchMock = groqOkFetch(unsupported);
+    const service = createService({ fetchImpl: fetchMock });
+    const { env } = makeEnv();
+    const response = await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'purple elephant',
+        helpContext: null,
+        snapshot: { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } }
+      }
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ output: unsupported });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('offers the performance answer only to an app that says it can show one', async () => {

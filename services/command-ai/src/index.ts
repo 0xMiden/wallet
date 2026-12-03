@@ -492,8 +492,8 @@ function parseCompileBody(body: Record<string, unknown>): {
   }
   if (
     helpContext !== undefined &&
-    (snapshot !== undefined ||
-      (helpContext !== null && (typeof helpContext !== 'string' || !HELP_TOPICS.includes(helpContext))))
+    helpContext !== null &&
+    (typeof helpContext !== 'string' || !HELP_TOPICS.includes(helpContext))
   ) {
     throw new HttpError(400, 'bad_request', 'Invalid help context.');
   }
@@ -715,7 +715,11 @@ async function handleCompile(
     }
   }
   const userPayload = snapshot
-    ? JSON.stringify({ snapshot, utterance: redactedText })
+    ? JSON.stringify({
+        snapshot,
+        utterance: redactedText,
+        ...(helpContext ? { previousHelpTopic: helpContext } : {})
+      })
     : helpContext
       ? JSON.stringify({ utterance: redactedText, previousHelpTopic: helpContext })
       : redactedText;
@@ -743,7 +747,9 @@ async function handleCompile(
           {
             role: 'system',
             content: snapshot
-              ? `${commandPrompt}\n\n${SNAPSHOT_RULES}`
+              ? helpContext === undefined
+                ? `${commandPrompt}\n\n${SNAPSHOT_RULES}`
+                : buildHelpPrompt(`${commandPrompt}\n\n${SLOT_RULES}\n\n${SNAPSHOT_RULES}`, dataset)
               : helpContext === undefined
                 ? commandPrompt
                 : buildHelpPrompt(`${commandPrompt}\n\n${SLOT_RULES}`, dataset)
@@ -832,6 +838,7 @@ async function handleCompile(
       !bareAction &&
       !unsupportedHelp &&
       !takeBack &&
+      !(snapshot && routed.op === 'unsupported') &&
       !isTypedReply(redactedText) &&
       needsSelection(routed.op, redactedText)
     ) {
