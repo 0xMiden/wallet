@@ -4,6 +4,7 @@ name: Local E2E (Chrome)
 # running the suite.
 on:
   pull_request:
+    branches: [main, next]
   workflow_dispatch: {}
   workflow_call: {}
 concurrency:
@@ -17,8 +18,7 @@ permissions:
 jobs:
   # The name is literal text, because it is the required check name. GitHub does not evaluate the name expression
   # of a job that its `if` skips: it reports the expression text as the check name, and the required name stays
-  # missing on every pull request. A by-hand workflow_dispatch run is built against the linked PRs that the
-  # branch's open pull request names.
+  # missing. The branch filter keeps this check off stacked pull requests.
   chrome-local:
     name: local-e2e (chrome)
     if: github.event_name != 'pull_request'
