@@ -6,8 +6,9 @@ import { isLikelyNetworkError, isPermanentHttpRejection } from './connectivity-c
 import { grantManualSyncProbe, isSyncFused, noteProbeFailure, noteSyncSuccess } from '../front/sync-fuse';
 import { addToNoteDeadletter, listDeadletteredNotes, removeManyFromNoteDeadletter } from '../note-deadletter';
 import { getCurrentWasmLockHold, withWasmClientLock } from '../sdk/miden-client';
-import { pipelineKillIn } from '../sdk/sdk-error-code';
+import { pipelineKillIn, someInCauseChain } from '../sdk/sdk-error-code';
 import { WasmClientPoisonedError, WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
 
@@ -564,9 +565,10 @@ export const importAllNotes = async () => {
             // takes the bounded poison-style cap instead of a day of lock-held
             // retries. A kill is decided first, so a wrapper whose own text names a status
             // cannot shadow the abandonment in its cause.
-            const killed = pipelineKillIn(e) !== undefined;
-            const permanentRejection = !killed && isPermanentHttpRejection(e);
-            const transient = killed || (!permanentRejection && isLikelyNetworkError(e));
+            const retryableFailure =
+              pipelineKillIn(e) !== undefined || someInCauseChain(e, link => link instanceof WalletStorageUnavailableError);
+            const permanentRejection = !retryableFailure && isPermanentHttpRejection(e);
+            const transient = retryableFailure || (!permanentRejection && isLikelyNetworkError(e));
             const poisonAttempts = (note.poisonAttempts ?? 0) + (transient ? 0 : 1);
             // The transient give-up needs BOTH the wall-clock budget and a plausible number
             // of attempts to have been spent. The budget alone is a single wall-clock
