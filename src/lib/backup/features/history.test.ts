@@ -338,6 +338,52 @@ describe('history projection', () => {
     expect(restoredDeposit.extraInputs).not.toHaveProperty('epochLockedDeposit.intentData');
   });
 
+  it.each([
+    { name: 'Circle confirmation with a payout hash', payout: { transactionHash: `0x${'a'.repeat(64)}` } },
+    { name: 'Circle confirmation before the hash arrives', payout: {} },
+    { name: 'older record with payout details', payout: { transactionHash: '0xabc', blockNumber: '4', value: '90' } },
+    { name: 'burn awaiting Circle confirmation', payout: undefined }
+  ])('preserves a USDCx $name across backup and restore', ({ payout }) => {
+    const original = row('burn', {
+      type: 'bridged-send',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 8453,
+        usdcxBurn: { noteId: 'burn-note', destinationDomain: 6, phase: 'confirmed', payout }
+      }
+    });
+    const [stored] = parseHistoryChunk(JSON.stringify([projectTransaction(original)]));
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs?.usdcxBurn?.phase).toBe('confirmed');
+    expect(restored.extraInputs?.usdcxBurn?.payout).toEqual(payout);
+  });
+
+  it('preserves a terminal USDCx payout failure without Circle correlation fields', () => {
+    const original = row('burn', {
+      type: 'bridged-send',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 8453,
+        usdcxBurn: {
+          noteId: 'burn-note',
+          destinationDomain: 6,
+          phase: 'confirmed',
+          withdrawal: { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' }
+        }
+      }
+    });
+    const [stored] = parseHistoryChunk(JSON.stringify([projectTransaction(original)]));
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs?.usdcxBurn).toMatchObject({ phase: 'confirmed' });
+    expect(restored.extraInputs?.usdcxBurn?.withdrawal).toEqual({ status: 'failed' });
+  });
+
   it('keeps NEAR Intents receipt fields without provider credentials or signed request data', () => {
     const asset = { blockchain: 'sol', symbol: 'USDC', decimals: 6 };
     const original = row('near', {

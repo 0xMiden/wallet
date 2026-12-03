@@ -90,7 +90,7 @@ import { USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
 import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
-import { isUsdcxWithdrawalAvailable, UsdcxBurnError, usdcxMinimumBurnShortfall } from 'lib/usdcx/withdrawal';
+import { isUsdcxWithdrawalAvailable, UsdcxBurnError, usdcxBurnAmountIssue } from 'lib/usdcx/withdrawal';
 import { createLocationState, HistoryAction, navigate, Redirect, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
@@ -1606,19 +1606,9 @@ export const ReviewTransaction: React.FC = () => {
   }, [publicKey, spendingLimitChallenge]);
 
   function renderReview(): React.ReactElement {
-    const minimumBurnShortfall =
-      isUsdcxBurn && amountBaseUnits !== undefined
-        ? usdcxMinimumBurnShortfall(amountBaseUnits, burnMinimum)
-        : undefined;
-    const burnValidationErrorId =
-      !isUsdcxBurn || !token
-        ? undefined
-        : amountBaseUnits === undefined || amountBaseUnits <= 0n
-          ? 'usdcxInvalidAmount'
-          : minimumBurnShortfall
-            ? 'usdcxBelowMinimumBurn'
-            : undefined;
-    const burnValidationError = burnValidationErrorId ? t(burnValidationErrorId, minimumBurnShortfall) : undefined;
+    const burnIssue =
+      isUsdcxBurn && token ? usdcxBurnAmountIssue(amountBaseUnits, burnMinimum, bridgeNetworkObj?.chainId) : undefined;
+    const burnValidationError = burnIssue ? t(burnIssue.key, burnIssue.values) : undefined;
 
     // Deep-link guards — after all hooks. Address/amount are checkable
     // immediately; token existence and balance only once balances load. A cross-chain
@@ -1675,7 +1665,7 @@ export const ReviewTransaction: React.FC = () => {
       ? 'unknownTokenScale'
       : submitError !== undefined
         ? submitErrorId
-        : (precisionErrorId ?? (recallInvalid ? 'recallTimeInPast' : burnValidationErrorId));
+        : (precisionErrorId ?? (recallInvalid ? 'recallTimeInPast' : burnIssue?.key));
     if (
       command &&
       sendAdmission?.status === 'admitted' &&
@@ -2118,7 +2108,7 @@ export const ReviewTransaction: React.FC = () => {
           )}
           {isUsdcxBurn && (
             <p className="mt-3 px-4 text-caption face-heading text-muted" data-testid="usdcx-burn-notice">
-              {t('usdcxWithdrawalNotice')}
+              {t('usdcxCircleWithdrawalNotice')}
             </p>
           )}
           {/* The reassurance about an unclaimed payment is one caption under the card, not a paragraph
