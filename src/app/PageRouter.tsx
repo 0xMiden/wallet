@@ -107,7 +107,7 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
         <MidenNameStatus txId={txId} />
       </FullScreenPage>
     ) : (
-      <FullScreenPage entrance="slide" key={scope}>
+      <FullScreenPage entrance="slide" key="miden-name-claim">
         <MidenNameClaim />
       </FullScreenPage>
     );
