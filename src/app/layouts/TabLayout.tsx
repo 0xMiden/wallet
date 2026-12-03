@@ -120,6 +120,7 @@ const NEAR_SCROLL_TOP_PX = 8;
 
 export interface FloatingNavBarHandle {
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
+  handleTouchStart: (event: React.TouchEvent<HTMLDivElement>) => void;
 }
 
 interface FloatingNavBarProps {
@@ -134,13 +135,32 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
   ({ items, activeId, pathname, onChange }, ref) => {
     const [condensed, setCondensed] = useState(false);
     const scroll = useRef<{ target: HTMLElement; edge: number; condensed: boolean } | null>(null);
+    const touchStart = useRef<{ target: HTMLElement; top: number } | null>(null);
     const reset = useCallback(() => {
       scroll.current = null;
+      touchStart.current = null;
       setCondensed(false);
     }, []);
     useLayoutEffect(reset, [pathname, reset]);
 
     useImperativeHandle(ref, () => ({
+      handleTouchStart: ({ target, currentTarget }) => {
+        touchStart.current = null;
+        if (!(target instanceof Element) || document.body.hasAttribute('data-hide-navbar')) return;
+        const pane = target.closest('[data-tab-pane]');
+        if (pane?.getAttribute('data-tab-pane') !== activeId) return;
+
+        for (let node: Element | null = target; node && node !== currentTarget; node = node.parentElement) {
+          if (
+            node instanceof HTMLElement &&
+            node.scrollHeight > node.clientHeight &&
+            /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)
+          ) {
+            touchStart.current = { target: node, top: node.scrollTop };
+            break;
+          }
+        }
+      },
       handleScroll: event => {
         const { target, currentTarget } = event;
         if (
@@ -155,10 +175,13 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         const max = target.scrollHeight - target.clientHeight;
         if (max <= 0 && scroll.current?.target !== target) return;
         const top = Math.max(0, Math.min(max, target.scrollTop));
+        const start = touchStart.current;
+        touchStart.current = null;
+        const wasCondensed = scroll.current?.condensed ?? false;
         if (scroll.current?.target !== target) {
-          scroll.current = { target, edge: top, condensed: false };
-          setCondensed(false);
-          return;
+          // WebKit can deliver the first scroll event after a short pane reaches its end.
+          const edge = start?.target === target ? Math.max(0, Math.min(max, start.top)) : top;
+          scroll.current = { target, edge, condensed: false };
         }
 
         // Measure from the directional extreme so small reversals neither toggle the bar nor hide real travel.
@@ -170,8 +193,8 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         if (next !== track.condensed) {
           track.condensed = next;
           track.edge = top;
-          setCondensed(next);
         }
+        if (next !== wasCondensed) setCondensed(next);
       }
     }));
 
@@ -393,6 +416,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         isMobile() ? 'overflow-x-clip' : 'overflow-hidden'
       )}
       style={containerStyles}
+      onTouchStartCapture={isMobile() && onScreen ? event => navBar.current?.handleTouchStart(event) : undefined}
       onScrollCapture={isMobile() && onScreen ? event => navBar.current?.handleScroll(event) : undefined}
     >
       {/* Every visited tab keeps its pane mounted under the same key, so a tab
