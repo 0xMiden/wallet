@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 976e3a4cf0192026890e67edd430582687058e4e
+          ref: 5fb499bb731bc17a4c7b9ba3b6832d93b1338a97
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -16,7 +16,8 @@ jobs:
       - name: Check the exact Chrome Guardian rosters
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 976e3a4cf0192026890e67edd430582687058e4e
+          test "$(git rev-parse HEAD)" = 5fb499bb731bc17a4c7b9ba3b6832d93b1338a97
+          yarn eslint playwright.guardian.config.ts playwright/e2e/helpers/falcon-signature-mobile.ts
           for network in localhost testnet devnet; do
             E2E_NETWORK="$network" yarn playwright test --config playwright.guardian.config.ts --list > "${RUNNER_TEMP}/roster-$network"
             grep -F guardian-onboarding-create.spec.ts "${RUNNER_TEMP}/roster-$network"
