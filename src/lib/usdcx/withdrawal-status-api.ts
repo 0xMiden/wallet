@@ -35,19 +35,29 @@ export async function readUsdcxWithdrawal(network: WithdrawalNetwork, noteId: st
   return undefined;
 }
 
-export async function readConfirmedCircleWithdrawal(network: WithdrawalNetwork, noteId: string, withdrawalId: string) {
+export async function readCircleWithdrawalStatus(
+  network: WithdrawalNetwork,
+  noteId: string,
+  withdrawalId: string
+): Promise<{ status: 'confirmed' | 'finalized' | 'failed' | 'expired'; transactionHash?: `0x${string}` } | undefined> {
+  if (!WITHDRAWAL_ID.test(withdrawalId)) return;
   const { circle } = PUBLIC_WITHDRAWAL_ENDPOINTS[network];
   const body = await getCircleJson(`${circle}/v1/withdrawal/${withdrawalId}`, WITHDRAWAL_TIMEOUT_MS);
   if (!isRecord(body)) return;
   const { withdrawalId: id, burnTxId, status, transactionHash } = body;
   if (
-    (status !== 'confirmed' && status !== 'finalized') ||
     typeof id !== 'string' ||
-    id.toLowerCase() !== withdrawalId ||
+    id.toLowerCase() !== withdrawalId.toLowerCase() ||
     typeof burnTxId !== 'string' ||
     burnTxId.toLowerCase() !== noteId.toLowerCase()
   ) {
     return;
   }
-  return typeof transactionHash === 'string' && isHash(transactionHash) ? { transactionHash } : {};
+  if (status === 'failed' || status === 'expired') return { status };
+  if (status === 'confirmed' || status === 'finalized') {
+    return {
+      status,
+      transactionHash: typeof transactionHash === 'string' && isHash(transactionHash) ? transactionHash : undefined
+    };
+  }
 }

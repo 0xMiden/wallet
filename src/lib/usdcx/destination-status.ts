@@ -6,7 +6,7 @@ import * as Repo from 'lib/miden/repo';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { EVM_CHAIN_DEFINITIONS } from 'lib/walletconnect/config';
 
-import { readConfirmedCircleWithdrawal, readUsdcxWithdrawal } from './withdrawal-status-api';
+import { readCircleWithdrawalStatus, readUsdcxWithdrawal } from './withdrawal-status-api';
 
 export function isUsdcxPayoutConfirmed(burn: IUsdcxBurn | undefined): boolean {
   return burn?.phase === 'confirmed' && (!!burn.payout || !!burn.destinationBalanceConfirmed);
@@ -21,7 +21,9 @@ export function needsUsdcxDestinationCheck(burn: IUsdcxBurn): boolean {
     burn.phase === 'confirmed' &&
     isHash(burn.noteId) &&
     !burn.destinationBalanceConfirmed &&
-    !burn.payout?.transactionHash
+    burn.withdrawal?.status !== 'finalized' &&
+    burn.withdrawal?.status !== 'failed' &&
+    (!burn.payout?.transactionHash || !!burn.withdrawal?.id)
   );
 }
 
@@ -64,7 +66,10 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
   const network = burn.sourceNetwork ?? extra.bridgeOperation?.walletScope?.network ?? tx.badgeNetwork ?? legacyNetwork;
   if (network !== currentNetwork || (network !== 'mainnet' && network !== 'testnet')) return;
 
-  const lookup = await readUsdcxWithdrawal(network, burn.noteId);
+  const lookup =
+    burn.payout?.transactionHash && burn.withdrawal?.id
+      ? burn.withdrawal
+      : await readUsdcxWithdrawal(network, burn.noteId);
   if (!lookup) return;
 
   const rows = Repo.transactions.where({ id: tx.id });
@@ -92,33 +97,48 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
   };
 
   let currentLookup = false;
+  let payoutChanged = false;
   await rows.modify(row =>
     updateBurn(row, previous => {
       const saved = previous.withdrawal;
       if (saved && saved.revision > lookup.revision) return;
       if (saved?.revision === lookup.revision && saved.id !== lookup.id) return;
+      if (saved?.status === 'expired' && (!lookup.id || lookup.id === saved.id)) {
+        return lookup.revision > saved.revision
+          ? { ...previous, withdrawal: { ...saved, revision: lookup.revision } }
+          : undefined;
+      }
       currentLookup = true;
       if (saved?.revision === lookup.revision) return;
-      return {
-        ...previous,
-        withdrawal: lookup,
-        payout: saved?.id === lookup.id ? previous.payout : undefined
-      };
+      const payout = saved?.id === lookup.id ? previous.payout : undefined;
+      payoutChanged = previous.payout !== payout;
+      return { ...previous, withdrawal: lookup, payout };
     })
   );
+  if (payoutChanged) signalTransactionCompleted();
   if (!currentLookup || !lookup.id) return;
 
-  const payout = await readConfirmedCircleWithdrawal(network, burn.noteId, lookup.id);
-  if (!payout) return;
+  const result = await readCircleWithdrawalStatus(network, burn.noteId, lookup.id);
+  if (!result) return;
 
-  let recorded = false;
+  payoutChanged = false;
   await rows.modify(row =>
     updateBurn(row, previous => {
-      if (previous.withdrawal?.revision !== lookup.revision || previous.withdrawal.id !== lookup.id) return;
-      if (previous.payout && !payout.transactionHash) return;
-      recorded = true;
-      return { ...previous, payout };
+      const saved = previous.withdrawal;
+      if (saved?.revision !== lookup.revision || saved.id !== lookup.id || saved.status === 'expired') return;
+      const { status, transactionHash } = result;
+      if (status === 'failed' || status === 'expired') {
+        payoutChanged = !!previous.payout;
+        return { ...previous, withdrawal: { ...saved, status }, payout: undefined };
+      }
+      const payout =
+        transactionHash && transactionHash !== previous.payout?.transactionHash
+          ? { transactionHash }
+          : (previous.payout ?? {});
+      payoutChanged = previous.payout !== payout;
+      if (!payoutChanged && status === 'confirmed') return;
+      return { ...previous, withdrawal: status === 'finalized' ? { ...saved, status } : saved, payout };
     })
   );
-  if (recorded) signalTransactionCompleted();
+  if (payoutChanged) signalTransactionCompleted();
 }
