@@ -105,10 +105,12 @@ export function claimForNote(row: ITransaction, noteId: string): IMidenNameClaim
 export async function bindMidenNameClaimRegistration(
   registerId: string,
   consumeId: string,
-  mode: 'manual' | 'completed'
+  mode: 'manual' | 'completed',
+  assertCurrent?: () => void
 ): Promise<boolean> {
   return Repo.db.transaction('rw', Repo.transactions, async () => {
     const consume = await Repo.transactions.where({ id: consumeId }).first();
+    assertCurrent?.();
     let written = false;
     await Repo.transactions.where({ id: registerId }).modify(row => {
       const inputs = registerNameInputsOf(row);
