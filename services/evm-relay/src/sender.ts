@@ -336,7 +336,9 @@ export class RelaySender {
       if (stored.raw === null) await this.armIfIdle();
       return stored;
     });
-    if (raw !== null) await this.send(job.chainId, job.id, raw);
+    if (raw !== null && !(await this.send(job.chainId, job.id, raw))) {
+      console.warn(`evm-relay: a broadcast failed on chain ${job.chainId}.`);
+    }
     return outcome;
   }
 
@@ -461,7 +463,11 @@ export class RelaySender {
     const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
     const quote = due ? await this.quote(chainId) : null;
     const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, relayer));
-    for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
+    let broadcastFailed = false;
+    for (const { id, raw } of outgoing) {
+      if (!(await this.send(chainId, id, raw))) broadcastFailed = true;
+    }
+    if (broadcastFailed) console.warn(`evm-relay: a broadcast failed on chain ${chainId}.`);
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */
@@ -469,6 +475,7 @@ export class RelaySender {
     try {
       return await this.deps.fees(chainId);
     } catch {
+      console.warn(`evm-relay: the fee read failed on chain ${chainId}.`);
       return null;
     }
   }
@@ -621,19 +628,20 @@ export class RelaySender {
   }
 
   /** Broadcast signed bytes. A failure changes nothing: the next tick sends the stored bytes again. */
-  private async send(chainId: number, id: Hex, raw: Hex): Promise<void> {
+  private async send(chainId: number, id: Hex, raw: Hex): Promise<boolean> {
     let outcome: BroadcastOutcome;
     try {
       outcome = await this.deps.broadcast(chainId, raw);
     } catch {
-      return;
+      return false;
     }
     switch (outcome) {
       case 'accepted':
-        return;
+        return true;
       case 'nonce_used':
         // A mined transaction holds the nonce, so a new fee cannot help. A later tick reads its receipt.
         this.deps.sql.run("UPDATE inflight SET nonce_used = 1 WHERE id = ? AND state = 'pending'", id);
+        return true;
     }
   }
 
