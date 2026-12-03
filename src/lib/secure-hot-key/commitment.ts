@@ -13,16 +13,21 @@
 import { Buffer } from 'buffer';
 
 import { b64ToU8 } from 'lib/shared/helpers';
+import type { AuthScheme } from 'lib/shared/types';
 
-export async function commitmentFromPublicKeyHex(publicKeyHex: string): Promise<string> {
+export async function commitmentFromPublicKeyHex(
+  publicKeyHex: string,
+  scheme: AuthScheme = 'ecdsa'
+): Promise<string> {
   const { PublicKey } = await import('@miden-sdk/miden-sdk/lazy');
   const unprefixed = publicKeyHex.startsWith('0x') ? publicKeyHex.slice(2) : publicKeyHex;
   const raw = Buffer.from(unprefixed, 'hex');
-  if (raw.length !== 33) {
-    throw new Error(`unexpected public key length ${raw.length} (expected 33)`);
+  const length = scheme === 'falcon' ? 897 : 33;
+  if (raw.length !== length || unprefixed.length !== length * 2) {
+    throw new Error(`unexpected public key length ${raw.length} (expected ${length})`);
   }
   const framed = new Uint8Array(raw.length + 1);
-  framed[0] = 1; // ECDSA k256 type prefix expected by PublicKey.deserialize
+  framed[0] = scheme === 'falcon' ? 2 : 1;
   framed.set(raw, 1);
   return PublicKey.deserialize(framed).toCommitment().toHex();
 }
