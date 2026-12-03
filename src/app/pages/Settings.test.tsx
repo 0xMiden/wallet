@@ -566,6 +566,16 @@ describe('Settings page - root menu (non-guardian)', () => {
     });
   });
 
+  it('routes Cryptography from the Profile security group', () => {
+    render(<Settings tabSlug={null} />);
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'security' });
+    const cryptography = screen.getByTestId('row-cryptography');
+    expect(heading.closest('section')).toContainElement(cryptography);
+    expect(cryptography).toHaveAttribute('data-slug', '/settings/cryptography');
+    expect(screen.getByTestId('row-keys').nextElementSibling).toBe(cryptography);
+  });
+
   it('passes the per-item testID through to menu items', () => {
     render(<Settings tabSlug={null} />);
 
