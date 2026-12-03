@@ -106,6 +106,13 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon', secretKeyHex });
     });
 
+    it('rejects trailing whitespace before sending Falcon key material to native storage', async () => {
+      await expect(secureHotKey.importHotKey(`${'cd'.repeat(1281)}\n`, 'falcon')).rejects.toThrow(
+        'Invalid raw Falcon hot key'
+      );
+      expect(mockGenerateHotKey).not.toHaveBeenCalled();
+    });
+
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {
       const compressedHex = '02' + 'ab'.repeat(32);
       mockGenerateHotKey.mockResolvedValue({
