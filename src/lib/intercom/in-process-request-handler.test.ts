@@ -10,6 +10,7 @@ import {
   type BackupRefreshOutcome,
   type BackupRefreshReason,
   type BackupRefreshRequest,
+  type GuardianSignatureSchemeStatus,
   type RelaySignRequest,
   type RelaySignResult,
   type SignEvmRequest,
@@ -36,6 +37,14 @@ const mockEstimateUsdcxBurnFee = jest.fn(async (_req: unknown) => ({
 }));
 const mockSignEvm = jest.fn(async (..._args: unknown[]) => '0xsigned');
 const mockSignRelay = jest.fn(async (_accountPublicKey: string, _request: RelaySignRequest) => RELAY_RESULT);
+const signatureSchemeStatus: GuardianSignatureSchemeStatus = {
+  scheme: 'ecdsa',
+  pending: false,
+  eligibility: { canSwitch: true },
+  reviewToken: 'review-token'
+};
+const mockGetGuardianSignatureSchemeStatus = jest.fn(async (_accountPublicKey: string) => signatureSchemeStatus);
+const mockSwitchGuardianSignatureScheme = jest.fn(async (_accountPublicKey: string, _reviewToken: string) => 'tx1');
 jest.mock('lib/miden/back/actions', () => ({
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
@@ -43,6 +52,9 @@ jest.mock('lib/miden/back/actions', () => ({
   retryDeadletteredNotes: () => mockRetryDeadletteredNotes(),
   exportAccountFile: (...args: unknown[]) => mockExportAccountFile(...(args as [string, string | undefined])),
   unlock: (password: string) => mockUnlock(password),
+  getGuardianSignatureSchemeStatus: (accountPublicKey: string) => mockGetGuardianSignatureSchemeStatus(accountPublicKey),
+  switchGuardianSignatureScheme: (accountPublicKey: string, reviewToken: string) =>
+    mockSwitchGuardianSignatureScheme(accountPublicKey, reviewToken),
   refreshBackup: (reason: BackupRefreshReason) => mockRefreshBackup(reason),
   deleteBackup: () => mockDeleteBackup()
 }));
@@ -72,6 +84,30 @@ describe('processInProcessRequest', () => {
         'DesktopIntercomAdapter'
       )
     ).rejects.toThrow();
+  });
+
+  it('returns the signature scheme status for an in-process account', async () => {
+    const response = await processInProcessRequest(
+      { type: WalletMessageType.GuardianSignatureSchemeStatusRequest, accountPublicKey: 'pk1' },
+      'MobileIntercomAdapter'
+    );
+
+    expect(response).toEqual({
+      type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+      status: signatureSchemeStatus
+    });
+    expect(mockGetGuardianSignatureSchemeStatus).toHaveBeenCalledWith('pk1');
+  });
+
+  it('starts processing the approved signature scheme switch in-process', async () => {
+    const response = await processInProcessRequest(
+      { type: WalletMessageType.SwitchGuardianSignatureSchemeRequest, accountPublicKey: 'pk1', reviewToken: 'approved' },
+      'DesktopIntercomAdapter'
+    );
+
+    expect(response).toEqual({ type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId: 'tx1' });
+    expect(mockSwitchGuardianSignatureScheme).toHaveBeenCalledWith('pk1', 'approved');
+    expect(mockStartTransactionProcessing).toHaveBeenCalledTimes(1);
   });
 
   it('SignRelayRequest runs the relay sign action and returns its result', async () => {
