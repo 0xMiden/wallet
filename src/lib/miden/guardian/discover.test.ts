@@ -431,12 +431,18 @@ describe('discoverGuardianForSeed', () => {
       falconAccountsByIndex: { 1: ['acct-rotated'] },
       nonces: { 'acct-original': 1n, 'acct-rotated': 7n }
     });
-    const options = { ...testnet, maxHdIndex: 2, deriveFalconColdSeed: fakeDeriveSeed };
+    const derive = jest.fn((hdIndex: number, scheme?: 'ecdsa' | 'falcon') => {
+      const seed = fakeDeriveSeed(hdIndex);
+      if (scheme === 'falcon') seed[1] = 9;
+      return seed;
+    });
 
-    const result = await discoverGuardianForSeed(fakeDeriveSeed, options);
+    const result = await discoverGuardianForSeed(derive, { ...testnet, maxHdIndex: 2 });
 
     expect(result.best?.endpoint).toBe(OZ);
     expect(new Set(result.best?.accountIds)).toEqual(new Set(['acct-original', 'acct-rotated']));
+    expect(derive).toHaveBeenCalledWith(1, 'ecdsa');
+    expect(derive).toHaveBeenCalledWith(1, 'falcon');
   });
 
   it('picks the operator holding the highest nonce when several answer', async () => {

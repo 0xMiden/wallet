@@ -2929,9 +2929,15 @@ describe('MidenClientInterface', () => {
 
     it('adopts a confirmed rotated Guardian account with the recovered Falcon cold key', async () => {
       const { adopt, client, insert } = await setupRecovery(undefined, { finds: false, falconFinds: true });
-      const derive = (hdIndex: number) => new Uint8Array(32).fill(hdIndex + 1);
+      const derive = jest.fn((hdIndex: number, scheme?: 'ecdsa' | 'falcon') => {
+        const seed = new Uint8Array(32).fill(hdIndex + 1);
+        if (scheme === 'falcon') seed[1] = 9;
+        return seed;
+      });
 
-      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example', derive);
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
+      expect(derive).toHaveBeenCalledWith(0, 'ecdsa');
+      expect(derive).toHaveBeenCalledWith(0, 'falcon');
       expect(adopt).not.toHaveBeenCalled();
       expect(insert).not.toHaveBeenCalled();
 
