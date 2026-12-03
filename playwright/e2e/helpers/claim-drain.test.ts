@@ -62,6 +62,15 @@ describe('buildPendingSampleScript', () => {
     expect(run<PendingSample>(buildPendingSampleScript()).loading).toBe(true);
   });
 
+  it('ignores the retained Profile badge meter when the Pending list has drained', () => {
+    show(
+      PENDING,
+      '<div data-tab-pane="activity"></div>' +
+        '<div data-tab-pane="me" inert><div role="progressbar" aria-valuenow="1"></div></div>'
+    );
+    expect(isDrained(run<PendingSample>(buildPendingSampleScript()))).toBe(true);
+  });
+
   it.each([
     ['#/history?filter=pending&view=list', true],
     ['#/history?view=list&filter=pending', true],
