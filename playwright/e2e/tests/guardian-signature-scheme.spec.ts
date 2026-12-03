@@ -49,9 +49,9 @@ async function openPopup(wallet: ChromeWalletPageApi): Promise<Page> {
   return popup;
 }
 
-async function openSettings(page: Page) {
-  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+async function openCryptography(page: Page) {
   const security = page
+    .getByTestId('profile-scroll')
     .locator('section')
     .filter({ has: page.getByRole('heading', { name: 'Security', exact: true }) });
   await security.getByTestId('Settings/CryptographyButton').click();
@@ -76,8 +76,7 @@ async function readRecoveryPhrase(popup: Page) {
   const mnemonic = (await words.allTextContents()).join(' ');
   if (mnemonic.split(' ').length !== 12) throw new Error('The recovery phrase screen did not expose 12 words');
   await popup.getByRole('button', { name: 'Hide Recovery Phrase', exact: true }).click();
-  await expect(popup.getByTestId('recovery-phrase-settings')).toBeVisible();
-  await popup.getByTestId('page-back').click();
+  await popup.getByTestId('recovery-phrase-settings').getByTestId('page-back').click();
   await expect(popup.getByTestId('profile-scroll')).toBeVisible();
   return mnemonic;
 }
@@ -143,7 +142,7 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       mnemonic = await readRecoveryPhrase(popup);
     });
     await test.step('Review Falcon from Profile and complete the key rotation', async () => {
-      await openSettings(popup);
+      await openCryptography(popup);
       await openPicker(popup);
       await expect(popup.getByRole('radio', { name: 'ECDSA', exact: true })).toBeChecked();
       await expect(popup.getByRole('radio', { name: 'SPHINCS+ (coming soon)', exact: true })).toBeDisabled();
@@ -171,7 +170,8 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       await expect(success).toBeVisible({ timeout: 180_000 });
       await popup.getByRole('button', { name: 'Back to homepage', exact: true }).click();
       await expect(popup.getByTestId(BADGE)).toBeVisible({ timeout: 120_000 });
-      await openSettings(popup);
+      await popup.getByRole('button', { name: 'Profile', exact: true }).click();
+      await openCryptography(popup);
       await openPicker(popup);
       await expect(popup.getByRole('radio', { name: 'Falcon', exact: true })).toBeChecked();
     });
