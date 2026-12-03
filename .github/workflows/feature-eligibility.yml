@@ -93,6 +93,7 @@ jobs:
           .github/workflows/e2e-usdcx-live.yml
           .github/workflows/e2e-usdcx.yml
           .github/workflows/pr-e2e-bridge-guardian.yml
+          .github/workflows/pr-e2e-deposit-address.yml
           .github/workflows/pr-e2e-earn.yml
           .github/workflows/pr-e2e-guardian-lifecycle.yml
           .github/workflows/pr-e2e-local.yml

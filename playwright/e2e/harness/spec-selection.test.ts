@@ -39,7 +39,8 @@ const overridingConfigs = [
   'playwright.resilience.config.ts',
   'playwright.swap.config.ts',
   'playwright.usdcx.config.ts',
-  'playwright.stored-override.config.ts'
+  'playwright.stored-override.config.ts',
+  'playwright.deposit-address.config.ts'
 ];
 
 /** A config's `testIgnore` value: one line, or a whole array literal however prettier wraps it. */
@@ -56,6 +57,7 @@ describe('dedicated e2e configs override the base testIgnore', () => {
     expect(testIgnore).toMatch(/swap/);
     expect(testIgnore).toMatch(/usdcx/);
     expect(testIgnore).toMatch(/stored-override/);
+    expect(testIgnore).toMatch(/deposit-address/);
   });
 });
 
@@ -296,6 +298,11 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
     const src = configSource('.github/workflows/pr-e2e-earn.yml');
     expect(jobIf('.github/workflows/pr-e2e-earn.yml', 'earn-e2e', src)).toBe("github.event_name != 'pull_request'");
     expect(src).not.toMatch(/select-earn-e2e/);
+  });
+
+  it('deposit-address-e2e is skipped on pull_request', () => {
+    const file = '.github/workflows/pr-e2e-deposit-address.yml';
+    expect(jobIf(file, 'deposit-address-e2e', configSource(file))).toBe("github.event_name != 'pull_request'");
   });
 
   // 0.17 expires a transaction 20 blocks after its reference block, so 500ms blocks left 10s

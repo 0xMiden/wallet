@@ -111,6 +111,8 @@
     "e2e:real": "node scripts/e2e-real.mjs",
     "test:e2e:earn:run": "playwright test --config playwright.earn.config.ts",
     "test:e2e:earn": "cross-env MIDEN_REMOTE_CONFIG_URL=http://127.0.0.1:8550 E2E_EVM_RPC_URL=http://127.0.0.1:8545 E2E_NETWORK=localhost yarn test:e2e:blockchain:build && cross-env E2E_EVM_RPC_URL=http://127.0.0.1:8545 yarn test:e2e:earn:run",
+    "test:e2e:deposit-address:build": "cross-env E2E_NETWORK=localhost MIDEN_REMOTE_CONFIG_URL=http://127.0.0.1:8550 E2E_EVM_RPC_URL=http://127.0.0.1:8545 MIDEN_EVM_RELAY_URL=http://127.0.0.1:8788 yarn test:e2e:blockchain:build",
+    "test:e2e:deposit-address:run": "cross-env E2E_NETWORK=localhost E2E_EVM_RPC_URL=http://127.0.0.1:8545 playwright test --config playwright.deposit-address.config.ts",
     "test:e2e:resilience:run": "playwright test --config playwright.resilience.config.ts",
     "test:e2e:resilience": "cross-env E2E_NETWORK=localhost yarn test:e2e:blockchain:build && yarn test:e2e:resilience:run",
     "test:e2e:stress:build": "yarn install && yarn test:e2e:blockchain:build",
