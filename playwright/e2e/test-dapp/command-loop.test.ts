@@ -150,7 +150,8 @@ const startupShell = (): string =>
   commandShell('<meta charset="utf-8" /><script type="module" src="/test-dapp.js"></script>');
 
 function startInlineProbe(): void {
-  const script = /<script>([\s\S]*?)<\/script>/.exec(startupShell())?.[1];
+  const shell = new DOMParser().parseFromString(startupShell(), 'text/html');
+  const script = shell.querySelector('script:not([src])')?.textContent;
   expect(script).toBeDefined();
   window.eval(script ?? '');
 }
