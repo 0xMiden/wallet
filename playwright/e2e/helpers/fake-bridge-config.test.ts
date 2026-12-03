@@ -52,6 +52,52 @@ describe('served documents', () => {
     expect(config.supportedEvmChains.sepolia?.bridges.agglayer).toBeUndefined();
   });
 
+  it('serves no relay and no deposit-mode section unless the suite asks for one', () => {
+    const document = localnetEpochDocument();
+    expect(document.relay).toBeUndefined();
+    expect(document.deposit).toBeUndefined();
+    expect(document.features.relayDeposit).toBeUndefined();
+    const config = parseBridgeConfig(document, 'localnet', { allowLocalHttp: true });
+    expect(config?.relay).toBeUndefined();
+    expect(config?.deposit).toBeUndefined();
+  });
+
+  it('the relay and deposit-mode sections pass the wallet parser, and the relay turns its switch on', () => {
+    const document = localnetEpochDocument(undefined, {
+      relay: {
+        baseUrl: 'https://relay.e2e.invalid',
+        executor: '0x00000000000000000000000000000000000e4ec1',
+        calibur: {
+          address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+          runtimeHash: `0x${'ab'.repeat(32)}`,
+          domainName: 'Calibur',
+          domainVersion: '1.0.0'
+        },
+        maxFee: { l1: '5', l2: '0.05' },
+        feeRecipient: '0x00000000000000000000000000000000000fee01'
+      },
+      deposit: { defaultMode: 'deposit-address', userSelectable: true }
+    });
+    const config = parseBridgeConfig(document, 'localnet', { allowLocalHttp: true });
+    expect(config?.features.relayDeposit).toBe(true);
+    expect(config?.relay).toMatchObject({
+      baseUrl: 'https://relay.e2e.invalid',
+      maxFee: { l1: 5_000_000, l2: 50_000 },
+      feeRecipient: '0x00000000000000000000000000000000000fee01'
+    });
+    expect(config?.deposit).toEqual({ defaultMode: 'deposit-address', userSelectable: true });
+  });
+
+  it('a deposit-mode section alone keeps the relay off', () => {
+    const document = localnetEpochDocument(undefined, {
+      deposit: { defaultMode: 'deposit-address', userSelectable: false }
+    });
+    const config = parseBridgeConfig(document, 'localnet', { allowLocalHttp: true });
+    expect(config?.relay).toBeUndefined();
+    expect(config?.features.relayDeposit).toBeUndefined();
+    expect(config?.deposit).toEqual({ defaultMode: 'deposit-address', userSelectable: false });
+  });
+
   it('the bridge-in document takes the Miden side from the published one and the EVM side from Anvil', () => {
     const document = testnetBridgeInDocument(PUBLISHED_TESTNET);
     const config = parseBridgeConfig(document, 'testnet', { allowLocalHttp: true });
