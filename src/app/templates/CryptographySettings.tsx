@@ -25,6 +25,14 @@ import { WalletType } from 'screens/onboarding/types';
 type Scheme = 'ecdsa' | 'falcon';
 const schemeLabel = { ecdsa: 'ECDSA', falcon: 'Falcon', sphincs: 'SPHINCS+' } as const;
 
+const unavailableReason: Record<string, string> = {
+  'unsupported-account': 'signatureSchemeGuardianRequired',
+  'guardian-unqualified': 'signatureSchemeGuardianUnqualified',
+  'account-not-ready': 'signatureSchemeAccountNotReady',
+  'multiple-devices': 'signatureSchemeMultipleDevices',
+  'insufficient-fee': 'signatureSchemeInsufficientFee'
+};
+
 function openRotation(id: string) {
   navigate(`/generating-transaction-full/${encodeURIComponent(id)}`);
 }
@@ -309,6 +317,11 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
 
   const pendingId = status?.pending ? status.pendingTransactionId : undefined;
   const confirmed = !status?.pending && status?.scheme;
+  const reason = status?.eligibility.reason;
+  const unavailable =
+    (reason && unavailableReason[reason]) ||
+    (account?.type === WalletType.Guardian ? 'signatureSchemeUnavailable' : 'signatureSchemeGuardianRequired');
+
   return (
     <SubPageLayout key="cryptography" data-testid="cryptography">
       <SubPageSection title={t('signatureSchemeLabel')} description={t('signatureSchemeSettingsDescription')}>

@@ -96,6 +96,13 @@ it('fails closed if eligibility arrives without a review token', async () => {
   expect(mockSwitch).not.toHaveBeenCalled();
 });
 
+it('shows fee funding as the prerequisite when the Wallet cannot cover the switch', async () => {
+  mockGetStatus.mockResolvedValue({ ...ecdsaStatus, eligibility: { canSwitch: false, reason: 'insufficient-fee' } });
+  render(<CryptographySettings />);
+  await screen.findByText('signatureSchemeInsufficientFee');
+  expect(screen.getByTestId('signature-scheme-open')).toBeDisabled();
+});
+
 it('resumes the recorded rotation without starting another switch', async () => {
   mockGetStatus.mockResolvedValue({ ...ecdsaStatus, pending: true, pendingTransactionId: 'original' });
   render(<CryptographySettings />);
