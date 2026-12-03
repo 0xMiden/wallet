@@ -11,7 +11,8 @@ import {
   type Address,
   type Hash,
   type Hex,
-  type Log
+  type Log,
+  type TransactionReceipt
 } from 'viem';
 
 import { XRESERVE_HARNESS_ABI } from './arc-usdcx';
@@ -56,13 +57,17 @@ function mintLog(overrides: MintLog = {}): Log {
 /** gatewayMint calldata: Circle's TransferSpec carries the burn note id as its salt. */
 const MINT_INPUT: Hex = `0x2a3b4c5d${'00'.repeat(32)}${NOTE_ID.slice(2)}${'00'.repeat(16)}`;
 
-function fakeClient(logs: Log[], input: Hex = MINT_INPUT): PayoutReadClient & { asked: string[] } {
+function fakeClient(
+  logs: Log[],
+  input: Hex = MINT_INPUT,
+  receipt: Pick<TransactionReceipt, 'transactionHash' | 'status'> = { transactionHash: MINT, status: 'success' }
+): PayoutReadClient & { asked: string[] } {
   const asked: string[] = [];
   return {
     asked,
-    async getTransactionReceipt({ hash }) {
+    async waitForTransactionReceipt({ hash }) {
       asked.push(`receipt ${hash}`);
-      return { logs };
+      return { ...receipt, logs };
     },
     async getTransaction({ hash }) {
       asked.push(`transaction ${hash}`);
@@ -71,14 +76,13 @@ function fakeClient(logs: Log[], input: Hex = MINT_INPUT): PayoutReadClient & { 
   };
 }
 
-const args = (client: PayoutReadClient, walletValue = 4_990_000n) => ({
+const args = (client: PayoutReadClient) => ({
   chainId: 8453,
   transactionHash: MINT,
   recipient: KEY,
   usdc: BASE_USDC,
   burnNoteId: NOTE_ID,
   burnUnits: BURN_UNITS,
-  walletValue,
   gatewayMinter: MINTER,
   depositor: DEPOSITOR,
   client
@@ -91,11 +95,22 @@ describe('verifyMainnetPayout', () => {
     expect(client.asked).toEqual([`receipt ${MINT}`, `transaction ${MINT}`]);
   });
 
-  it('refuses a value the wallet did not record', async () => {
-    const failure = verifyMainnetPayout(args(fakeClient([mintLog()]), 4_980_000n));
-    await expect(failure).rejects.toThrow(/chain 8453/);
-    await expect(failure).rejects.toThrow(NOTE_ID);
-    await expect(failure).rejects.toThrow(/value 4990000, the wallet recorded 4980000/);
+  it('rejects a replacement receipt before checking calldata', async () => {
+    const replacement = pad('0x02');
+    const client = fakeClient([{ ...mintLog(), transactionHash: replacement }], MINT_INPUT, {
+      transactionHash: replacement,
+      status: 'success'
+    });
+
+    await expect(verifyMainnetPayout(args(client))).rejects.toThrow('receipt belongs to another transaction');
+    expect(client.asked).toEqual([`receipt ${MINT}`]);
+  });
+
+  it('rejects a reverted receipt before checking calldata', async () => {
+    const client = fakeClient([mintLog()], MINT_INPUT, { transactionHash: MINT, status: 'reverted' });
+
+    await expect(verifyMainnetPayout(args(client))).rejects.toThrow('receipt is not successful');
+    expect(client.asked).toEqual([`receipt ${MINT}`]);
   });
 
   it('refuses a log from another minter', async () => {
@@ -129,11 +144,11 @@ describe('verifyMainnetPayout', () => {
     );
   });
 
-  it('refuses a zero mint and a mint above the burn, even when the wallet recorded it', async () => {
-    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 0n })]), 0n))).rejects.toThrow(
+  it('refuses a zero mint and a mint above the burn', async () => {
+    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 0n })])))).rejects.toThrow(
       /value 0 is not between 1 and the burn's 5000000/
     );
-    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 5_000_001n })]), 5_000_001n))).rejects.toThrow(
+    await expect(verifyMainnetPayout(args(fakeClient([mintLog({ value: 5_000_001n })])))).rejects.toThrow(
       /value 5000001 is not between 1 and the burn's 5000000/
     );
   });

@@ -28,6 +28,7 @@ import {
   isReceiveEntry
 } from './transactionUtils';
 import { useEpochReturnState } from './useEpochReturnState';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 
 type HistoryItemProps = {
   entry: IHistoryEntry;
@@ -184,8 +185,13 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
   const { t } = useTranslation();
   const epochReturn = useEpochReturnState(entry, entry.address, entry.restoredFromBackup === true);
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  // The row is memoized, so it sets its own timer for the deadline of a NEAR Intents deposit.
+  useNearIntentsExpiryRender([entry]);
+  const now = Date.now();
   const { inLabel, outLabel, outAmount, providerLabel, network, status } =
-    entry.txType === 'bridged-send' ? bridgeRowDisplay(bridgeConfig, entry) : bridgeInRowDisplay(bridgeConfig, entry);
+    entry.txType === 'bridged-send'
+      ? bridgeRowDisplay(bridgeConfig, entry)
+      : bridgeInRowDisplay(bridgeConfig, entry, now);
 
   return (
     <div
@@ -219,7 +225,9 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
             {outAmount} {outLabel}
           </span>
         )}
-        <StatusBadge status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry) : status)} />
+        <StatusBadge
+          status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : status)}
+        />
       </div>
     </div>
   );

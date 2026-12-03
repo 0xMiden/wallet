@@ -395,9 +395,9 @@
     "message": "Solo quema",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "«Burn confirmed» significa que se ha quemado USDCx en Miden. «Confirmed» significa que el saldo de USDC en el destino ha aumentado. La note que quema el USDCx y la dirección de destino son públicas. Una note publicada no se puede recuperar.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "«Burn confirmed» significa que se ha quemado USDCx en Miden. «Confirmed» significa que Circle informa de que la retirada se ha confirmado. La note que quema el USDCx y la dirección de destino son públicas. Una note publicada no se puede recuperar.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Esta prueba faucet quema USDCx en Miden sin un pago de destino. La quema note y la dirección de destino son públicas. La quema publicada notes no se puede recuperar.",
@@ -460,6 +460,14 @@
     "message": "Introduce un importe positivo en USDCx con un máximo de seis decimales.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "No se ha podido comprobar el importe mínimo del faucet de USDCx. Inténtalo de nuevo.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "No se puede comprobar la cantidad de USDC que recibirá esta retirada. Inténtalo de nuevo.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Envía al menos $amount$ en USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -493,9 +501,13 @@
     "message": "Retraso en el pago",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle aún no ha abonado esta retirada. Se vuelve a intentar automáticamente; una comisión superior al límite del servicio puede retrasarla.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Error en el pago",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "El monedero sigue comprobando el pago en USDC.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Recibido",
@@ -9329,6 +9341,21 @@
   "oneClickDepositAmount": {
     "message": "Importe del depósito",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ de $total$ $symbol$ depositado",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Resultado de la cotización",

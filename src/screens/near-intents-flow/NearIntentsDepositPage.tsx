@@ -72,7 +72,9 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
   const tracking = nearIntentsTrackingOf(row);
   const deadline = tracking ? depositDeadlineMs(tracking) : Number.NaN;
   const waitingPhase = tracking?.phase === 'depositing' || tracking?.phase === 'pending-deposit';
-  const now = useNow(waitingPhase && Number.isFinite(deadline));
+  const hasKnownPayment =
+    waitingPhase && tracking?.direction === 'evm-to-miden' && Boolean(tracking.originTransactionHash);
+  const now = useNow(waitingPhase && !hasKnownPayment && Number.isFinite(deadline));
 
   if (!loaded) {
     return (
@@ -85,7 +87,7 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
 
   const deadlineKnown = Number.isFinite(deadline);
   const deadlinePassed = deadlineKnown && now >= deadline;
-  const status = nearIntentsDepositStatus(tracking.phase, deadlinePassed);
+  const status = nearIntentsDepositStatus(hasKnownPayment ? 'known-deposit-tx' : tracking.phase, deadlinePassed);
   const display = DEPOSIT_STATUS_DISPLAY[status];
   const open = acceptsDeposit(status);
   const origin = tracking.originAsset;
@@ -95,7 +97,7 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
   const depositAddress = tracking.depositAddress ?? '';
   const depositMemo = tracking.depositMemo;
   const amountIn = tracking.quote.quote.amountInFormatted;
-  const sendBefore = deadlineKnown ? sendBeforeText(deadline, now, waitingPhase && !deadlinePassed) : undefined;
+  const sendBefore = deadlineKnown ? sendBeforeText(deadline, now, status === 'waiting') : undefined;
 
   return (
     <SubPageLayout title={t('nearIntentsDepositTitle')} onBack={back} data-testid="near-intents-deposit-page">

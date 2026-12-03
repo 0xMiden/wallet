@@ -3,8 +3,12 @@
 ## 1.18.4 (TBD)
 
 - [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
+- [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
+- [FIX][ios] Restore payout confirmation for USDCx withdrawals.
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
 - [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
 - [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
+- [FIX][all] An unpaid NEAR Intents deposit reads Waiting for deposit in Activity, reads Expired at its deadline as on the deposit page, and once expired shows no amount, no deposit address and no memo; an incomplete deposit shows the deposited part as a progress bar in its details (#2514).
 - [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
 - [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
 - [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
@@ -31,6 +35,7 @@
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
 - [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
 
+- [FEATURE][all] Track USDCx withdrawals through Miden and Circle. Activity shows Confirmed when Circle confirms the withdrawal and links to the transaction Circle reports. The wallet accepts burns from 1 USDCx when the faucet minimum and Circle fee allow it.
 - [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).
 - [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
 - [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
