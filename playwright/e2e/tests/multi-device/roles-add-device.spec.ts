@@ -37,8 +37,8 @@ const SEND_AMOUNT = '0.1';
  *
  * Each device then signs a transaction with its own key: B claims a native note
  * (both automatic claims are off, A lists the note first, and only B presses
- * Accept), and A sends a native note
- * to a third wallet. The other device makes no row for that transaction.
+ * Accept), and A sends a native note to a third wallet. Each write is
+ * attributed to the device that initiated it.
  *
  * Both devices then reopen. Settings > Devices on each lists the same two hot
  * keys, and each marks its own key "This device" (membership, never a slot:
@@ -128,14 +128,20 @@ test.describe('Multi-device roles: add this device', () => {
       await walletB.claimAllNotes(180_000);
       const claim = await waitForTerminalRow(
         walletB.page,
-        row => row.type === 'consume' && (row.noteIds ?? []).some(id => sameCommitment(id, noteId)),
+        row =>
+          !row.restoredFromBackup &&
+          row.type === 'consume' &&
+          (row.noteIds ?? []).some(id => sameCommitment(id, noteId)),
         `B's claim of ${noteId}`,
         300_000
       );
       expect(claim.status, `B's claim must land: ${describeTransactionRow(claim)}`).toBe(TxStatus.Completed);
       expect(claim.transactionId, 'the claim has an on-chain transaction').toBeTruthy();
       const claimsOnA = (await readTransactionRows(walletA.page)).filter(
-        row => row.type === 'consume' && (row.noteIds ?? []).some(id => sameCommitment(id, noteId))
+        row =>
+          !row.restoredFromBackup &&
+          row.type === 'consume' &&
+          (row.noteIds ?? []).some(id => sameCommitment(id, noteId))
       );
       expect(claimsOnA.map(describeTransactionRow), 'A made no claim of the note').toEqual([]);
       // A follows B's claim: the note leaves A's pending list.
@@ -159,14 +165,14 @@ test.describe('Multi-device roles: add this device', () => {
       });
       const send = await waitForTerminalRow(
         walletA.page,
-        row => row.type === 'send' && row.secondaryAccountId === recipient,
+        row => !row.restoredFromBackup && row.type === 'send' && row.secondaryAccountId === recipient,
         `A's send to ${recipient}`,
         300_000
       );
       expect(send.status, `A's send must land: ${describeTransactionRow(send)}`).toBe(TxStatus.Completed);
       expect(send.transactionId, 'the send has an on-chain transaction').toBeTruthy();
       const sendsOnB = (await readTransactionRows(walletB.page)).filter(
-        row => row.type === 'send' && row.secondaryAccountId === recipient
+        row => !row.restoredFromBackup && row.type === 'send' && row.secondaryAccountId === recipient
       );
       expect(sendsOnB.map(describeTransactionRow), 'B made no send').toEqual([]);
       await walletA.waitForGuardianSettled();
