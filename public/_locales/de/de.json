@@ -2022,6 +2022,7 @@
   "oneClickStatusDelivered": "In der Wallet empfangen",
   "oneClickDeliveryArriving": "Ankunft in der Miden-Wallet",
   "oneClickDepositAmount": "Einzahlungsbetrag",
+  "oneClickDepositProgress": "$deposited$ von $total$ $symbol$ eingezahlt",
   "oneClickOutputAmount": "Zitierte Ausgabe",
   "oneClickFailureReason": "Rückerstattung oder Grund für das Scheitern",
   "oneClickNetworkMiden": "Miden",
