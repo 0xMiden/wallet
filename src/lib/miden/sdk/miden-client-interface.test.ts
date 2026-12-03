@@ -4359,6 +4359,30 @@ describe('MidenClientInterface', () => {
       expect(importMock).toHaveBeenCalledWith({ kind: 'notefile' });
     });
 
+    it('rejects explicit note import when recovery journaling fails', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      const noteFileDeserialize = jest.fn(() => ({
+        noteType: () => 'NoteDetails',
+        noteId: () => undefined,
+        serialize: () => Uint8Array.of(3, 4),
+        free: jest.fn()
+      }));
+      jest.doMock('./storage-recovery-bridge', () => ({
+        ...jest.requireActual('./storage-recovery-bridge'),
+        retainIncomingNotes: jest.fn().mockRejectedValue(journalError)
+      }));
+
+      try {
+        const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize: jest.fn() });
+
+        await expect(client.importNoteBytes(Uint8Array.of(1, 2), NO_HOLD)).rejects.toBe(journalError);
+        expect(importMock).not.toHaveBeenCalled();
+      } finally {
+        jest.dontMock('./storage-recovery-bridge');
+      }
+    });
+
     it('wraps a serialized Note (e.g. note.serialize()) into a NoteFile and imports it', async () => {
       const noteFileDeserialize = jest.fn(() => {
         throw new Error('notefile deserialization failed: invalid utf-8 sequence of 1 bytes from index 1');
