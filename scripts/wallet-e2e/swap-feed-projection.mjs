@@ -1,19 +1,11 @@
 import invocations from './invocations.cjs';
 import producer from './report.cjs';
 
-const { INVOCATIONS, TITLES } = invocations;
-const { formatReport, matches, schema, testId } = producer;
-const defs = schema.$defs;
-const identityFields = ['sourceSha', 'sourceRef', 'event', 'runId', 'runNumber', 'runAttempt'];
-const gateKeys = new Set(['setup', 'recovery_gate']);
-const solverOperations = new Map([
-  ['swap-prepare', ['swap-forward', 'setup']],
-  ['swap-forward', ['swap-forward', 'swap']],
-  ['swap-reverse', ['swap-reverse', 'swap']],
-  ['swap-recover', ['swap-recovery', 'recovery']],
-  ['swap-recovery-grant', ['swap-recovery', 'recovery']],
-  ['swap-recovered-return', ['swap-recovery', 'recovery']]
-]);
+const identity = ['sourceSha', 'sourceRef', 'event', 'runId', 'runNumber', 'runAttempt'];
+const times = ['startAt', 'endAt', 'elapsedMs', 'timeoutMs'];
+const measuredQuote = ['endpoint', 'httpStatus', 'priceAgeMs'];
+const amounts = ['offered', 'minimum', 'received', 'fee'];
+const ran = new Set(['passed', 'failed', 'timed_out', 'interrupted', 'in_progress']);
 const swapStages = new Set([
   'wallet_session',
   'quote_request',
@@ -31,168 +23,109 @@ const swapStages = new Set([
   'usable_receipt',
   'cleanup'
 ]);
-const ran = new Set(['passed', 'failed', 'timed_out', 'interrupted', 'in_progress']);
-
-// Keep one allowlist for the public copy and the independent writer-side validation.
-// Leaf types (including nullable measurements and stock error explanations) are the producer's.
-function fields(source, keys, children = {}) {
-  const properties = Object.fromEntries(keys.map(key => [key, source.properties[key]]));
-  Object.assign(properties, children);
-  return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
-}
-
-const arrayOf = (source, items) => ({ type: 'array', maxItems: source.maxItems, items });
-const times = ['startAt', 'endAt', 'elapsedMs', 'timeoutMs'];
-const stage = fields(defs.stage, [
-  'key',
-  'status',
-  'origin',
-  'evidence',
-  'reason',
-  ...times,
-  'deadlineAt',
-  'error',
-  'endpoint',
-  'httpStatus',
-  'priceAgeMs'
-]);
-const operation = fields(
-  defs.operation,
-  ['key', 'kind', 'surface', 'sourceRunId', 'recoveryEffect', 'outcome', 'offered', 'minimum', 'received', 'fee'],
-  { stages: arrayOf(defs.operation.properties.stages, stage) }
-);
-const attempt = fields(defs.attempt, ['retry', 'status', 'expectedStatus', 'error', ...times], {
-  operations: arrayOf(defs.attempt.properties.operations, operation)
-});
-const test = fields(defs.test, ['id', 'title', 'project', 'status', 'outcome'], {
-  attempts: arrayOf(defs.test.properties.attempts, attempt)
-});
-const invocation = fields(
-  defs.invocation,
-  ['id', 'suite', 'spec', 'status', ...times, 'deadlineAt', 'exitCode', 'playwrightOutcome', 'shard'],
-  { tests: arrayOf(defs.invocation.properties.tests, test) }
-);
-const publicReport = fields(
-  schema,
-  [
-    'schemaVersion',
-    'synthetic',
-    'fixture',
-    'network',
-    'repository',
-    'workflowId',
-    'workflowPath',
-    ...identityFields,
-    'jobKey',
-    'jobId',
-    'availability'
-  ],
-  {
-    coverage: fields(schema.properties.coverage, ['swap', 'freshSwapsStarted']),
-    stages: arrayOf(schema.properties.stages, fields(defs.stage, ['key', 'status', 'error'])),
-    invocations: arrayOf(schema.properties.invocations, invocation)
-  }
-);
-
-function copyFields(value, rule) {
-  if (rule.type === 'array') return value.map(item => copyFields(item, rule.items));
-  if (rule.type === 'object') {
-    return Object.fromEntries(
-      Object.entries(rule.properties).map(([key, child]) => [key, copyFields(value[key], child)])
-    );
-  }
-  return value;
-}
+const operations = {
+  'swap-prepare': ['swap-forward', 'setup'],
+  'swap-forward': ['swap-forward', 'swap'],
+  'swap-reverse': ['swap-reverse', 'swap'],
+  'swap-recover': ['swap-recovery', 'recovery'],
+  'swap-recovery-grant': ['swap-recovery', 'recovery'],
+  'swap-recovered-return': ['swap-recovery', 'recovery']
+};
 
 function requireValid(condition) {
   if (!condition) throw new Error('Invalid wallet swap report');
 }
 
-function requireIdentity(report, row, job) {
-  requireValid(row.trustedSource === true && report.fixture === false && report.jobKey === 'mainnet');
-  requireValid(job.jobKey === report.jobKey && matches(job.jobId, defs.id));
-  requireValid(report.jobId.value === null || report.jobId.value === job.jobId);
-  requireValid(identityFields.every(key => report[key] === row[key]));
+// A v1 field is a scalar, a stock error or a { value, reason } measurement. Name the
+// nested amount fields too so additions to the producer cannot enter public Git history.
+function publicValue(key, field) {
+  if (key === 'error') {
+    requireValid(field?.code !== 'bridge_failed');
+    return field && producer.errorFor(field.code);
+  }
+  if (field === null || typeof field !== 'object') return field;
+  const { value, reason } = field;
+  if (value !== null && typeof value === 'object') {
+    const { asset, decimals, baseUnits } = value;
+    return { value: { asset, decimals, baseUnits }, reason };
+  }
+  return { value, reason };
 }
 
-function requireDistinct(items, key) {
-  requireValid(new Set(items.map(item => item[key])).size === items.length);
+function fields(record, ...keys) {
+  return Object.fromEntries(keys.map(key => [key, publicValue(key, record[key])]));
 }
 
-function requireTimes(record) {
-  for (const key of ['startAt', 'endAt', 'deadlineAt']) {
-    const value = record[key]?.value;
-    if (value == null) continue;
-    const time = new Date(value);
-    requireValid(Number.isFinite(time.valueOf()) && time.toISOString().slice(0, 19) === value.slice(0, 19));
-  }
-  const start = record.startAt?.value;
-  const end = record.endAt?.value;
-  requireValid(start == null || end == null || Date.parse(start) <= Date.parse(end));
+function projectOperation(op, invocationId) {
+  const [key, kind] = operations[invocationId];
+  requireValid(op.key === key && op.kind === kind && op.outcome !== 'bridge_completion_asserted');
+  return {
+    ...fields(op, 'key', 'kind', 'surface', 'sourceRunId', 'recoveryEffect', 'outcome', ...amounts),
+    stages: op.stages.map(stage => {
+      requireValid(swapStages.has(stage.key));
+      return fields(
+        stage,
+        'key',
+        'status',
+        'origin',
+        'evidence',
+        'reason',
+        ...times,
+        'deadlineAt',
+        'error',
+        ...measuredQuote
+      );
+    })
+  };
 }
 
-function requireTests(inv) {
-  requireDistinct(inv.tests, 'id');
-  for (const test of inv.tests) {
-    requireValid(TITLES.get(inv.suite).includes(test.title) && test.id === testId(inv.spec, test.title));
-    requireDistinct(test.attempts, 'retry');
-    for (const attempt of test.attempts) {
-      requireTimes(attempt);
-      requireValid(attempt.error?.code !== 'bridge_failed');
-      requireDistinct(attempt.operations, 'key');
-      for (const op of attempt.operations) {
-        const [key, kind] = solverOperations.get(inv.id);
-        requireValid(op.key === key && op.kind === kind && op.outcome !== 'bridge_completion_asserted');
-        for (const stage of op.stages) {
-          requireValid(swapStages.has(stage.key));
-          requireValid(stage.error?.code !== 'bridge_failed');
-          requireTimes(stage);
-        }
-      }
-    }
-  }
-}
-
-export function validateProjectedReport(report, row, job) {
-  requireValid(matches(report, publicReport));
-  requireIdentity(report, row, job);
-  requireDistinct(report.stages, 'key');
-  for (const stage of report.stages) {
-    const error = stage.key === 'setup' ? 'setup_failed' : 'recovery_gate_failed';
-    requireValid(gateKeys.has(stage.key) && (stage.error === null || stage.error.code === error));
-  }
-  requireDistinct(report.invocations, 'id');
-  for (const inv of report.invocations) {
-    requireValid(solverOperations.has(inv.id) && inv.suite === 'solver' && inv.spec === INVOCATIONS.get(inv.id).spec);
-    requireTimes(inv);
-    requireTests(inv);
-  }
-  return report;
+function projectInvocation(inv) {
+  requireValid(Object.hasOwn(operations, inv.id));
+  return {
+    ...fields(inv, 'id', 'suite', 'spec', 'status', ...times, 'deadlineAt', 'exitCode', 'playwrightOutcome', 'shard'),
+    tests: inv.tests.map(test => {
+      requireValid(invocations.TITLES.get('solver').includes(test.title));
+      requireValid(test.id === producer.testId(inv.spec, test.title));
+      return {
+        ...fields(test, 'id', 'title', 'project', 'status', 'outcome'),
+        attempts: test.attempts.map(attempt => ({
+          ...fields(attempt, 'retry', 'status', 'expectedStatus', 'error', ...times),
+          operations: attempt.operations.map(op => projectOperation(op, inv.id))
+        }))
+      };
+    })
+  };
 }
 
 export function projectReport(report, row, job) {
-  // The producer validates its complete closed schema, calendar times, duplicate IDs and maximum byte size.
-  formatReport(report);
-  requireIdentity(report, row, job);
+  producer.formatReport(report);
+  requireValid(row.trustedSource === true && !report.fixture);
+  requireValid(report.jobKey === 'mainnet' && job.jobKey === report.jobKey);
+  requireValid(producer.matches(job.jobId, producer.schema.$defs.id));
+  requireValid(report.jobId.value === null || report.jobId.value === job.jobId);
+  requireValid(identity.every(key => report[key] === row[key]));
   for (const inv of report.invocations) {
-    const definition = INVOCATIONS.get(inv.id);
-    requireValid(
-      definition.jobKey === job.jobKey && ['mode', 'suite', 'spec'].every(key => definition[key] === inv[key])
-    );
+    const def = invocations.INVOCATIONS.get(inv.id);
+    requireValid(def?.jobKey === job.jobKey && ['mode', 'suite', 'spec'].every(key => def[key] === inv[key]));
   }
-  const projected = copyFields(
-    {
-      ...report,
-      stages: report.stages.filter(stage => gateKeys.has(stage.key)),
-      invocations: report.invocations.filter(inv => inv.suite === 'solver')
+  const gates = report.stages.filter(stage => ['setup', 'recovery_gate'].includes(stage.key));
+  requireValid(new Set(gates.map(stage => stage.key)).size === gates.length);
+  return {
+    ...fields(report, 'schemaVersion', 'synthetic', 'fixture', 'network', 'repository', 'workflowId', 'workflowPath'),
+    ...fields(report, ...identity, 'jobKey', 'jobId', 'availability'),
+    coverage: {
+      swap: fields(report.coverage.swap, 'selection', 'status', 'reason'),
+      ...fields(report.coverage, 'freshSwapsStarted')
     },
-    publicReport
-  );
-  return validateProjectedReport(projected, row, job);
+    stages: gates.map(stage => {
+      requireValid(stage.error === null || stage.error.code === `${stage.key}_failed`);
+      return fields(stage, 'key', 'status', 'error');
+    }),
+    invocations: report.invocations.filter(inv => inv.suite === 'solver').map(projectInvocation)
+  };
 }
 
-// Keep the index consistent with the swap dashboard's v1 detail reader. A recovery test can
-// precede a fresh swap, and a passing, empty recovery check never counts as recovery work.
+// Match the dashboard's v1 detail summary. An empty recovery check is not recovery work.
 export function summarizeSwap(report) {
   const { swap, freshSwapsStarted } = report.coverage;
   let testedAt = null;
@@ -209,9 +142,7 @@ export function summarizeSwap(report) {
         inv.status !== 'passed' ||
         inv.tests.some(test =>
           test.attempts.some(attempt =>
-            attempt.operations.some(
-              op => op.key === 'swap-recovery' && !['no_work', 'not_applicable'].includes(op.recoveryEffect)
-            )
+            attempt.operations.some(op => !['no_work', 'not_applicable'].includes(op.recoveryEffect))
           )
         );
     }

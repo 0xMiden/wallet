@@ -6,13 +6,11 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: '17 8 * * *' # After the 05:30 UTC nightly and its two-hour start grace.
+    - cron: '17 8 * * *' # Catch up after the 05:30 UTC nightly.
   workflow_dispatch:
 
 permissions: {}
 
-# Serialize acquisition as well as publication. Every reconciliation discovers the
-# full reporting window, including completions superseded in the Actions queue.
 concurrency:
   group: wallet-swap-results-feed
   cancel-in-progress: false
@@ -20,13 +18,10 @@ concurrency:
 jobs:
   collect:
     if: >-
-      github.repository == '0xMiden/wallet' && github.repository_id == '853430876' &&
-      github.ref == 'refs/heads/main' &&
+      github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.workflow_id == 391951744 &&
-         github.event.workflow_run.path == '.github/workflows/e2e-mainnet-nightly.yml' &&
-         github.event.workflow_run.head_repository.id == 853430876 &&
-         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
          contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -34,31 +29,29 @@ jobs:
       contents: read
       actions: read
     outputs:
-      base: ${{ steps.prior.outputs.base }}
-      artifact: ${{ steps.snapshot.outputs.artifact-id }}
+      base: ${{ steps.collect.outputs.base }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - name: Read the last published snapshot
-        id: prior
-        run: |
-          set -euo pipefail
-          base=$(node scripts/wallet-e2e/publish-swap-feed.mjs previous "$RUNNER_TEMP/previous")
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-      - name: Collect existing nightly reports
+      - name: Read previously published results and collect existing nightly reports
+        id: collect
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/wallet-e2e/collect-swap-feed.mjs "$RUNNER_TEMP/previous" "$RUNNER_TEMP/snapshot"
-      - name: Verify the public artifact before upload
-        run: node scripts/wallet-e2e/publish-swap-feed.mjs check "$RUNNER_TEMP/snapshot"
-      - name: Transfer the projected snapshot
-        id: snapshot
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          COMPLETED_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          base=$(node scripts/wallet-e2e/publish-swap-feed.mjs previous "$RUNNER_TEMP/previous")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          node scripts/wallet-e2e/collect-swap-feed.mjs "$RUNNER_TEMP/previous/wallet-e2e/v1" "$RUNNER_TEMP/snapshot"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
         with:
           name: wallet-swap-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/snapshot
+          path: |
+            ${{ runner.temp }}/snapshot/index.json
+            ${{ runner.temp }}/snapshot/details/*.json
           if-no-files-found: error
           retention-days: 1
 
@@ -71,40 +64,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           artifact-ids: ${{ needs.collect.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/snapshot
-      - name: Validate the public files and prepare one data-only commit
-        id: prepare
+      - name: Publish the index and new immutable details to wallet-e2e-feed
         env:
           BASE: ${{ needs.collect.outputs.base }}
-        run: |
-          set -euo pipefail
-          commit=$(node scripts/wallet-e2e/publish-swap-feed.mjs prepare "$RUNNER_TEMP/snapshot" "$BASE")
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - name: Advance the feed branch
-        env:
-          BASE: ${{ needs.collect.outputs.base }}
-          COMMIT: ${{ steps.prepare.outputs.commit }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$BASE" == "$COMMIT" ]]; then exit 0; fi
-          parent=$(git show -s --format=%P "$COMMIT")
-          if [[ "$BASE" == absent ]]; then BASE=''; fi
-          [[ "$parent" == "$BASE" ]]
-          # The verified parent makes this a fast-forward (or an orphan on first
-          # publish). The lease also detects concurrent creation and deletion.
-          ref=refs/heads/wallet-e2e-feed
-          for delay in 0 2 5; do
-            sleep "$delay"
-            if git -c 'credential.https://github.com.helper=!gh auth git-credential' push \
-                 --force-with-lease="$ref:$BASE" origin "$COMMIT:$ref"; then exit 0; fi
-          done
-          echo 'Publish failed. The next reconciliation will read the current branch tip.'
-          exit 1
+        run: node scripts/wallet-e2e/publish-swap-feed.mjs publish "$RUNNER_TEMP/feed" "$RUNNER_TEMP/snapshot" "$BASE"

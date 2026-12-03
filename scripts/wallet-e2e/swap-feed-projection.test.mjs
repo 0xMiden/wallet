@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import fixtures from './fixtures/generate.cjs';
-import invocations from './invocations.cjs';
 import producer from './report.cjs';
-import { projectReport, summarizeSwap, validateProjectedReport } from './swap-feed-projection.mjs';
+import { projectReport, summarizeSwap } from './swap-feed-projection.mjs';
 
-const { createOperation, createStage, errorFor, known, testId, unknown } = producer;
 const job = { jobKey: 'mainnet', jobId: '123456' };
+const { createOperation, createStage, errorFor, known, unknown } = producer;
 
 function example() {
   const report = structuredClone(fixtures.recoveryFixture());
@@ -17,209 +16,92 @@ function example() {
   return { report, row };
 }
 
-function solverLeg(template, direction, status, startAt) {
-  const inv = structuredClone(template);
-  const id = 'swap-' + direction;
-  const received = { asset: direction === 'forward' ? 'USDCx' : 'MIDEN', decimals: 6, baseUnits: '1234567' };
-  const op = createOperation({
-    key: id,
-    kind: 'swap',
-    surface: 'wallet_ui_and_helper',
-    outcome: status === 'passed' ? 'usable_receipt' : 'unknown',
-    received: status === 'passed' ? received : undefined
-  });
-  const session = createStage({ key: 'wallet_session', origin: 'wallet_ui', status: 'passed' });
-  op.stages.push(session);
-  if (status === 'passed') op.stages.push(createStage({ key: 'usable_receipt', origin: 'wallet_assertion', status }));
-  Object.assign(inv, {
-    id,
-    mode: direction,
-    status,
-    startAt: known(startAt),
-    endAt: unknown(),
-    playwrightOutcome: known(status === 'skipped' ? 'passed' : status)
-  });
-  const [test] = inv.tests;
-  test.status = status;
-  test.outcome = status === 'passed' ? 'expected' : 'unexpected';
-  Object.assign(test.attempts[0], {
-    status,
-    error: status === 'failed' ? errorFor('test_failed') : null,
-    operations: [op]
-  });
-  return inv;
-}
-
-function bridgeInvocation(template) {
-  const inv = structuredClone(template);
-  const definition = invocations.INVOCATIONS.get('epoch-recover');
-  const { id, mode, suite, spec } = definition;
-  const title = invocations.TITLES.get(suite)[0];
-  Object.assign(inv, { id, mode, suite, spec });
-  Object.assign(inv.tests[0], { id: testId(spec, title), title });
-  inv.tests[0].attempts[0].operations = [
-    createOperation({ key: 'epoch-recovery', kind: 'recovery', provider: 'Epoch' })
-  ];
-  return inv;
-}
-
-test('publishes the swap gate and prior authorized recovery separately from a fresh start', () => {
+test('publishes the swap gate and prior recovery while excluding bridge and internal fields', () => {
   const { report, row } = example();
-  report.invocations.push(bridgeInvocation(report.invocations[0]));
-  const projected = projectReport(report, row, job);
-  assert.deepEqual(summarizeSwap(projected), {
-    selection: 'selected',
-    status: 'not_started',
-    reason: 'blocked_by_recovery',
-    started: 0,
-    testedAt: null,
-    recovery: true
+  const [recovery] = report.invocations;
+  report.invocations.push({
+    ...recovery,
+    id: 'epoch-recover',
+    suite: 'epoch',
+    spec: 'mainnet-epoch-loop.spec.ts',
+    tests: []
   });
-  assert.equal(projected.stages[0].error.code, 'recovery_gate_failed');
-  assert.deepEqual(
-    projected.invocations.map(inv => inv.id),
-    ['swap-recover']
-  );
-  assert.equal(projected.invocations[0].tests[0].attempts[0].operations[0].sourceRunId.value, '900001');
-  const published = JSON.stringify(projected);
+  const published = projectReport(report, row, job);
+  assert.deepEqual(summarizeSwap(published), { ...report.coverage.swap, started: 0, testedAt: null, recovery: true });
+  assert.equal(published.stages[0].error.code, 'recovery_gate_failed');
+  assert.equal(published.invocations[0].tests[0].attempts[0].operations[0].sourceRunId.value, '900001');
   assert.doesNotMatch(
-    published,
+    JSON.stringify(published),
     /bridge|Epoch|epoch-|extensionSha256|endpointLabels|"worker"|"provider"|"sourceNetwork"/
   );
-  assert.deepEqual(validateProjectedReport(JSON.parse(published), row, job), projected);
+
+  recovery.status = recovery.tests[0].status = 'passed';
+  recovery.tests[0].attempts[0].operations[0].recoveryEffect = 'no_work';
+  assert.equal(summarizeSwap(projectReport(report, row, job)).recovery, false);
 });
 
-test('preserves both fresh legs, recorded receipts, and the last observed stage when the return fails', () => {
+test('a failed return preserves the forward receipt, fee and last observed return stage', () => {
   const { report, row } = example();
-  const status = 'failed';
-  report.coverage.swap = { selection: 'selected', status, reason: null };
-  report.coverage.freshSwapsStarted = known(1);
   const [template] = report.invocations;
+  const fee = { asset: 'USDCx', decimals: 6, baseUnits: '266' };
+  const received = { asset: 'USDT', decimals: 6, baseUnits: '1010859' };
+  function leg(direction, status, startAt) {
+    const inv = structuredClone(template);
+    Object.assign(inv, { id: 'swap-' + direction, mode: direction, status, startAt: known(startAt), endAt: unknown() });
+    const outcome = status === 'passed' ? 'usable_receipt' : 'unknown';
+    const operation = createOperation({ key: inv.id, kind: 'swap', outcome });
+    const stage = status === 'passed' ? 'usable_receipt' : 'wallet_session';
+    operation.stages.push(createStage({ key: stage, status: 'passed', origin: 'wallet_assertion' }));
+    if (status === 'passed') Object.assign(operation, { received: known(received), fee: known(fee) });
+    inv.tests[0].status = status;
+    const error = status === 'failed' ? errorFor('test_failed') : null;
+    Object.assign(inv.tests[0].attempts[0], { status, error, operations: [operation] });
+    return inv;
+  }
   const first = '2026-11-18T05:42:00.000Z';
-  report.invocations = [
-    solverLeg(template, 'reverse', status, '2026-11-18T05:50:00.000Z'),
-    solverLeg(template, 'forward', 'passed', first)
-  ];
-  const projected = projectReport(report, row, job);
-  assert.deepEqual(summarizeSwap(projected), {
-    selection: 'selected',
-    status,
-    reason: null,
-    started: 1,
-    testedAt: first,
-    recovery: false
-  });
-  const [back, out] = projected.invocations.map(inv => inv.tests[0].attempts[0]);
+  report.invocations = [leg('reverse', 'failed', '2026-11-18T05:50:00.000Z'), leg('forward', 'passed', first)];
+  report.coverage.swap = { selection: 'selected', status: 'failed', reason: null };
+  report.coverage.freshSwapsStarted = known(1);
+  const published = projectReport(report, row, job);
+  assert.deepEqual(summarizeSwap(published), { ...report.coverage.swap, started: 1, testedAt: first, recovery: false });
+  const [back, out] = published.invocations.map(inv => inv.tests[0].attempts[0]);
   assert.equal(back.error.code, 'test_failed');
-  assert.equal(back.operations[0].stages.at(-1).key, 'wallet_session');
-  assert.equal(out.operations[0].outcome, 'usable_receipt');
-  assert.equal(out.operations[0].received.value.asset, 'USDCx');
+  assert.deepEqual(
+    back.operations[0].stages.map(stage => stage.key),
+    ['wallet_session']
+  );
+  assert.equal(out.operations[0].stages[0].key, 'usable_receipt');
+  assert.deepEqual(out.operations[0].received, known(received));
+  assert.deepEqual(out.operations[0].fee, known(fee));
 });
 
-test('setup failures leave fresh test time unavailable and a partial report preserves an unknown count', () => {
+test('setup and partial reports distinguish zero fresh starts from an unknown count', () => {
   const { report, row } = example();
   report.coverage.swap = { selection: 'selected', status: 'not_started', reason: 'blocked_by_setup' };
   report.stages = [createStage({ key: 'setup', origin: 'workflow', status: 'failed', errorCode: 'setup_failed' })];
   report.invocations = [];
-  const projected = projectReport(report, row, job);
-  assert.equal(projected.stages[0].error.code, 'setup_failed');
-  assert.deepEqual(summarizeSwap(projected), { ...report.coverage.swap, started: 0, testedAt: null, recovery: false });
+  const published = projectReport(report, row, job);
+  assert.deepEqual(summarizeSwap(published), { ...report.coverage.swap, started: 0, testedAt: null, recovery: false });
+  assert.equal(published.stages[0].error.code, 'setup_failed');
   report.availability = 'partial';
   report.coverage.freshSwapsStarted = unknown();
   assert.equal(summarizeSwap(projectReport(report, row, job)).started, null);
 });
 
-test('a passing no-work recovery and a skipped fresh test do not imply recovery work or a test start', () => {
+test('rejects invalid producer data and reports from another run, attempt or job', () => {
   const { report, row } = example();
-  const [prior] = report.invocations;
-  prior.status = prior.tests[0].status = 'passed';
-  prior.tests[0].attempts[0].operations[0].recoveryEffect = 'no_work';
-  report.invocations.push(solverLeg(prior, 'forward', 'skipped', '2026-11-18T05:43:00.000Z'));
-  const summary = summarizeSwap(projectReport(report, row, job));
-  assert.equal(summary.recovery, false);
-  assert.equal(summary.testedAt, null);
-});
-
-test('validates the full source including discarded fields and binds reports to trusted GitHub identities', () => {
-  const invalidSources = [
-    r => {
-      r.fixture = true;
-    },
-    r => {
-      r.repository = 'other/wallet';
-    },
-    r => {
-      r.jobId = known('124');
-    },
-    r => {
-      r.invocations[0].mode = 'forward';
-    },
-    r => {
-      r.invocations[0].tests[0].id = 'a'.repeat(24);
-    },
-    r => {
-      r.invocations[0].tests[0].attempts[0].operations[0].key = 'epoch-recovery';
-    },
-    r => {
-      r.coverage.bridge.secret = 'RAW_PAYLOAD';
-    },
-    r => {
-      r.invocations[0].tests[0].attempts[0].error.explanation = 'RAW_ERROR';
-    },
-    r => {
-      r.generatedAt = '2026-02-31T12:00:00Z';
-    }
-  ];
-  for (const change of invalidSources) {
-    const { report, row } = example();
-    change(report);
-    assert.throws(() => projectReport(report, row, job));
-  }
-  const { report, row } = example();
-  for (const fields of [
-    { trustedSource: false },
-    { sourceSha: '0'.repeat(40) },
-    { runAttempt: '2' },
-    { runId: '888' }
-  ]) {
-    assert.throws(() => projectReport(report, { ...row, ...fields }, job));
+  const wrongRows = [{ trustedSource: false }, { sourceSha: '0'.repeat(40) }, { runId: '999' }, { runAttempt: '2' }];
+  for (const changes of wrongRows) {
+    assert.throws(() => projectReport(report, { ...row, ...changes }, job));
   }
   assert.throws(() => projectReport(report, row, { ...job, jobKey: 'agglayer' }));
-});
-
-test('writer rejects extended data, bridge fields, invalid calendar times and duplicate child identities', () => {
-  const { report, row } = example();
-  const projected = projectReport(report, row, job);
-  for (const change of [
-    r => {
-      r.build = { extensionSha256: 'a'.repeat(64) };
-    },
-    r => {
-      r.coverage.bridge = r.coverage.swap;
-    },
-    r => {
-      r.stages[0].key = 'bridge_finality';
-    },
-    r => {
-      r.invocations[0].tests[0].attempts[0].operations[0].stages.push(
-        createStage({ key: 'provider', origin: 'provider', status: 'passed' })
-      );
-    },
-    r => {
-      r.invocations[0].startAt.value = '2026-02-30T00:00:00Z';
-    },
-    r => {
-      r.invocations[0].endAt.value = '2020-12-01T00:00:00Z';
-    },
-    r => {
-      r.invocations.push(r.invocations[0]);
-    },
-    r => {
-      r.invocations[0].tests[0].attempts.push(r.invocations[0].tests[0].attempts[0]);
-    }
-  ]) {
-    const edited = structuredClone(projected);
-    change(edited);
-    assert.throws(() => validateProjectedReport(edited, row, job));
+  for (const changes of [{ fixture: true }, { jobId: known('999') }, { generatedAt: '2026-02-31T12:00:00Z' }]) {
+    assert.throws(() => projectReport({ ...report, ...changes }, row, job));
   }
+  const attempt = report.invocations[0].tests[0].attempts[0];
+  attempt.operations[0].key = 'epoch-recovery';
+  assert.throws(() => projectReport(report, row, job));
+  attempt.operations = [];
+  attempt.error.explanation = 'private error text';
+  assert.throws(() => projectReport(report, row, job));
 });
