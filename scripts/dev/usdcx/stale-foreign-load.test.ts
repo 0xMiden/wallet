@@ -133,3 +133,12 @@ it('gives independent invocations at one mocked time different owned store names
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+it('accepts a pruned stale call at measured lag 55 when the request was 45', () => {
+  const result = runDiagnostic({ STALE_BLOCKS: '45', STALE_FOREIGN_LOAD_FAKE: 'complete' });
+
+  expect(result).toMatchObject({
+    status: 0,
+    stdout: expect.stringContaining('RESULT: each step gave the expected result')
+  });
+});
