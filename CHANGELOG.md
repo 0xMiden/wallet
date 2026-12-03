@@ -2,6 +2,7 @@
 
 ## 1.19.0 (TBD)
 
+- [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
 - [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
 - [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
 - [FIX][ios] Restore payout confirmation for USDCx withdrawals.
