@@ -91,6 +91,67 @@ it.each(['confirmed', 'finalized'])('records Circle status %s and its hash using
   expect(mockFetch).toHaveBeenCalledTimes(2);
 });
 
+it('polls the saved Circle attempt after showing a confirmed payout hash until finalization', async () => {
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'confirmed' }))
+    .mockResolvedValueOnce(reply(finalized()));
+
+  await pollUsdcxDestination(stored);
+  expect(isUsdcxPayoutConfirmed(burnOf())).toBe(true);
+  expect(burnOf()?.payout?.transactionHash).toBe(HASH);
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenNthCalledWith(3, `${CIRCLE}/v1/withdrawal/${ATTEMPT}`, expect.any(Object));
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(3);
+});
+
+it('clears the confirmed payout on expiry and looks up a replacement without refetching the expired attempt', async () => {
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'confirmed' }))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'expired' }))
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply(mapping(REPLACEMENT, 258)))
+    .mockResolvedValueOnce(reply(finalized(REPLACEMENT)));
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.payout?.transactionHash).toBe(HASH);
+
+  await pollUsdcxDestination(stored);
+  expect(isUsdcxPayoutConfirmed(burnOf())).toBe(false);
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
+
+  await pollUsdcxDestination(stored);
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+    `${LOOKUP}/withdrawals/${NOTE}.json`,
+    `${CIRCLE}/v1/withdrawal/${ATTEMPT}`,
+    `${CIRCLE}/v1/withdrawal/${ATTEMPT}`,
+    `${LOOKUP}/withdrawals/${NOTE}.json`,
+    `${LOOKUP}/withdrawals/${NOTE}.json`,
+    `${CIRCLE}/v1/withdrawal/${REPLACEMENT}`
+  ]);
+  expect(burnOf()).toMatchObject({ withdrawal: { id: REPLACEMENT, revision: 258 }, payout: { transactionHash: HASH } });
+});
+
+it('clears the confirmed payout and stops polling when Circle reports failure', async () => {
+  mockFetch
+    .mockResolvedValueOnce(reply(mapping()))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'confirmed' }))
+    .mockResolvedValueOnce(reply({ ...finalized(), status: 'failed' }));
+
+  await pollUsdcxDestination(stored);
+  expect(burnOf()?.payout?.transactionHash).toBe(HASH);
+
+  await pollUsdcxDestination(stored);
+  expect(isUsdcxPayoutConfirmed(burnOf())).toBe(false);
+  await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(3);
+});
+
 it('uses the mainnet public endpoints for a mainnet burn', async () => {
   stored = row({ sourceNetwork: 'mainnet' });
   mockNetwork = 'mainnet';
