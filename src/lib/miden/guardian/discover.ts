@@ -24,7 +24,7 @@
  *
  * Frontend-only: no intercom, no vault, no shared WASM `WebClient`. The
  * guardian lookup/state endpoints are plain authenticated HTTP; the only WASM
- * touched is `AuthSecretKey.ecdsaWithRNG` (deterministic, static) and
+ * touched is deterministic `AuthSecretKey` construction and
  * `Account.deserialize` for the nonce. Deliberately does NOT import
  * `lib/miden/sdk/miden-client` — that pulls the offscreen prover and the whole
  * client interface into whatever chunk imports this.
@@ -57,9 +57,9 @@
  * ranking as it was, so an offline probe is no worse than before.
  */
 import { Account, AccountId, AuthSecretKey, Endpoint, RpcClient } from '@miden-sdk/miden-sdk/lazy';
-import type { LookupResponse, StateObject } from '@openzeppelin/guardian-client';
+import type { LookupResponse, Signer, StateObject } from '@openzeppelin/guardian-client';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
-import { EcdsaSigner } from '@openzeppelin/miden-multisig-client';
+import { EcdsaSigner, FalconSigner } from '@openzeppelin/miden-multisig-client';
 import { Buffer } from 'buffer';
 
 import {
@@ -73,6 +73,7 @@ import type { MIDEN_NETWORK_NAME, ResolvedGuardianOption } from 'lib/miden-chain
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { setRunningTimeout } from 'lib/mobile/background-time';
 import { sameGuardianEndpoint, sanitizeGuardianUrl } from 'lib/settings/helpers';
+import type { AuthScheme } from 'lib/shared/types';
 
 /** One operator that answered the probe with at least one account. */
 export interface GuardianProbeMatch {
@@ -131,6 +132,7 @@ export interface GuardianDiscoveryOptions {
   maxHdIndex?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  deriveFalconColdSeed?: (hdIndex: number) => Uint8Array;
 }
 
 /**
@@ -348,7 +350,7 @@ class GuardianProbeFetchUnavailableError extends Error {
 
 async function withGuardianProbeRequest<T>(
   endpoint: string,
-  signer: EcdsaSigner,
+  signer: Signer,
   signal: AbortSignal,
   timeoutMs: number,
   call: (client: GuardianHttpClient) => Promise<T>
@@ -662,9 +664,18 @@ interface ProbeTarget {
   option?: ResolvedGuardianOption;
 }
 
+interface ProbeKey {
+  scheme: AuthScheme;
+  makeKey: (hdIndex: number) => AuthSecretKey;
+}
+
+const makeProbeSigner = (secretKey: AuthSecretKey, scheme: AuthScheme) =>
+  scheme === 'falcon' ? new FalconSigner(secretKey) : new EcdsaSigner(secretKey);
+
 interface ProbeHit {
   endpoint: string;
   hdIndex: number;
+  key: ProbeKey;
   accountId: string;
   /** Absent when the follow-up getState failed — the lookup match still stands. */
   state?: StateObject;
@@ -689,7 +700,6 @@ async function refreshSettlingHit(
   hit: ProbeHit,
   nonce: bigint,
   chainCommitment: string,
-  makeKey: (hdIndex: number) => AuthSecretKey,
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<{ waited: boolean; state?: StateObject; decoded?: DecodedStates }> {
@@ -709,8 +719,8 @@ async function refreshSettlingHit(
   let waited = false;
   try {
     if (deadlineController.signal.aborted) return { waited: false };
-    secretKey = makeKey(hit.hdIndex);
-    const signer = new EcdsaSigner(secretKey);
+    secretKey = hit.key.makeKey(hit.hdIndex);
+    const signer = makeProbeSigner(secretKey, hit.key.scheme);
     const delta = await withProbeRequestTimeout(
       attemptSignal =>
         withGuardianProbeRequest(hit.endpoint, signer, attemptSignal, timeoutMs, client =>
@@ -817,7 +827,14 @@ export async function discoverGuardianForSeed(
   deriveColdSeed: (hdIndex: number) => Uint8Array,
   options: GuardianDiscoveryOptions = {}
 ): Promise<GuardianDiscoveryResult> {
-  return discoverGuardianForKeys(hdIndex => AuthSecretKey.ecdsaWithRNG(deriveColdSeed(hdIndex)), options);
+  const keys: ProbeKey[] = [
+    { scheme: 'ecdsa', makeKey: hdIndex => AuthSecretKey.ecdsaWithRNG(deriveColdSeed(hdIndex)) }
+  ];
+  const { deriveFalconColdSeed } = options;
+  if (deriveFalconColdSeed) {
+    keys.push({ scheme: 'falcon', makeKey: hdIndex => AuthSecretKey.rpoFalconWithRNG(deriveFalconColdSeed(hdIndex)) });
+  }
+  return discoverGuardianForKeys(keys, options);
 }
 
 /**
@@ -832,7 +849,10 @@ export async function discoverGuardianForHotKey(
   options: GuardianDiscoveryOptions = {}
 ): Promise<GuardianDiscoveryResult> {
   const { deserializeHotSecretKey } = await import('./hot-key-import');
-  return discoverGuardianForKeys(() => deserializeHotSecretKey(hotSecretKeyHex), { ...options, maxHdIndex: 1 });
+  return discoverGuardianForKeys([{ scheme: 'ecdsa', makeKey: () => deserializeHotSecretKey(hotSecretKeyHex) }], {
+    ...options,
+    maxHdIndex: 1
+  });
 }
 
 /**
@@ -841,13 +861,13 @@ export async function discoverGuardianForHotKey(
  * that holds the account.
  */
 async function discoverGuardianForKeys(
-  makeKey: (hdIndex: number) => AuthSecretKey,
+  keys: readonly ProbeKey[],
   options: GuardianDiscoveryOptions = {}
 ): Promise<GuardianDiscoveryResult> {
   const targets = resolveTargets(options);
   const probes = targets.map(({ endpoint }) => ({ endpoint, settle: probeGuardianOrigin(endpoint) }));
   try {
-    const result = await probeTargets(targets, makeKey, options);
+    const result = await probeTargets(targets, keys, options);
     for (const probe of probes) {
       if (result.matches.some(match => match.endpoint === probe.endpoint)) probe.settle(true);
     }
@@ -865,7 +885,7 @@ async function discoverGuardianForKeys(
  */
 async function probeTargets(
   targets: readonly ProbeTarget[],
-  makeKey: (hdIndex: number) => AuthSecretKey,
+  keys: readonly ProbeKey[],
   options: GuardianDiscoveryOptions
 ): Promise<GuardianDiscoveryResult> {
   const { maxHdIndex = GUARDIAN_PROBE_MAX_HD_INDEX, timeoutMs = GUARDIAN_PROBE_TIMEOUT_MS, signal } = options;
@@ -878,22 +898,22 @@ async function probeTargets(
     attempts: GUARDIAN_PROBE_REQUEST_ATTEMPTS
   });
 
-  const tasks: { target: ProbeTarget; hdIndex: number }[] = [];
+  const tasks: { target: ProbeTarget; hdIndex: number; key: ProbeKey }[] = [];
   for (const target of targets) {
     for (let hdIndex = 0; hdIndex < maxHdIndex; hdIndex++) {
-      tasks.push({ target, hdIndex });
+      for (const key of keys) tasks.push({ target, hdIndex, key });
     }
   }
 
-  const settled = await runPooled(tasks, GUARDIAN_PROBE_CONCURRENCY, async ({ target, hdIndex }) => {
+  const settled = await runPooled(tasks, GUARDIAN_PROBE_CONCURRENCY, async ({ target, hdIndex, key }) => {
     if (signal?.aborted) return [];
-    // One AuthSecretKey + EcdsaSigner PER TASK. Key construction is
+    // One AuthSecretKey and signer per task. Key construction is
     // deterministic, so per-task instances are byte-identical to a shared one —
     // and sharing a WASM handle across concurrent `sign` calls is exactly the
     // "recursive use of an object … unsafe aliasing" hazard.
-    const secretKey = makeKey(hdIndex);
+    const secretKey = key.makeKey(hdIndex);
     try {
-      const signer = new EcdsaSigner(secretKey);
+      const signer = makeProbeSigner(secretKey, key.scheme);
       // The commitment is the public key digest the operator indexes accounts
       // by, so it is safe to print and is what to compare against the operator.
       console.info(`[guardian/discover] Lookup at ${target.endpoint} for hd index ${hdIndex}`, {
@@ -941,7 +961,7 @@ async function probeTargets(
         } catch {
           // Already logged per-attempt by attemptWithRetries; nonce stays unknown.
         }
-        hits.push({ endpoint: target.endpoint, hdIndex, accountId: account.accountId, state });
+        hits.push({ endpoint: target.endpoint, hdIndex, key, accountId: account.accountId, state });
       }
       return hits;
     } finally {
@@ -1020,7 +1040,7 @@ async function probeTargets(
       if (decoded?.nonce === undefined || servedCommitment === undefined || chainCommitment === undefined) continue;
       if (servedCommitment === chainCommitment) continue;
 
-      const refreshed = await refreshSettlingHit(hit, decoded.nonce, chainCommitment, makeKey, timeoutMs, signal);
+      const refreshed = await refreshSettlingHit(hit, decoded.nonce, chainCommitment, timeoutMs, signal);
       if (refreshed.waited) waitedForSettlement = true;
       if (refreshed.state && refreshed.decoded) {
         settledHits.set(hit, { state: refreshed.state, decoded: refreshed.decoded });

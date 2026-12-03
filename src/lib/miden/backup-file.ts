@@ -102,6 +102,8 @@ export const isWalletAccount = (value: unknown): value is WalletAccount => {
     isWalletType(value.type) &&
     Number.isSafeInteger(value.hdIndex) &&
     isAuthScheme(value.authScheme) &&
+    (value.guardianWalletAuthScheme === undefined ||
+      (value.type === WalletType.Guardian && isAuthScheme(value.guardianWalletAuthScheme))) &&
     (value.keyDerivation === undefined || isKeyDerivation(value.keyDerivation))
   );
 };
