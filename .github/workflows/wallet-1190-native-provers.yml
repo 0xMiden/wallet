@@ -1,0 +1,76 @@
+name: Wallet 1.19.0 native prover artifacts
+
+on:
+  push:
+    branches: [ci/wallet-1190-native-provers]
+
+permissions:
+  contents: read
+
+env:
+  SDK_RELEASE_SHA: '836a771b00ba93e5a86e95daab30ab1239169d29'
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: 0xMiden/web-sdk
+          ref: ${{ env.SDK_RELEASE_SHA }}
+          path: web-sdk-source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Build both iOS prover slices
+        shell: bash
+        run: |
+          test "$(git -C web-sdk-source rev-parse HEAD)" = "$SDK_RELEASE_SHA"
+          (cd web-sdk-source && rustup target add aarch64-apple-ios aarch64-apple-ios-sim)
+          packages/native-prover/scripts/build-ios.sh web-sdk-source
+          test -s packages/native-prover/ios/MidenMobileProver.xcframework/ios-arm64/libmiden_mobile_prover.a
+          test -s packages/native-prover/ios/MidenMobileProver.xcframework/ios-arm64-simulator/libmiden_mobile_prover.a
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-native-prover
+          path: packages/native-prover/ios/MidenMobileProver.xcframework
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: 0xMiden/web-sdk
+          ref: ${{ env.SDK_RELEASE_SHA }}
+          path: web-sdk-source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Build both Android prover libraries
+        shell: bash
+        run: |
+          test "$(git -C web-sdk-source rev-parse HEAD)" = "$SDK_RELEASE_SHA"
+          node packages/native-prover/scripts/verify-release-lock.mjs packages/native-prover/android/rust-bridge/Cargo.lock web-sdk-source/Cargo.lock
+          sdkmanager 'ndk;28.0.13004108'
+          cargo install --locked cargo-ndk --version 4.1.2
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108" packages/native-prover/scripts/build-android.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-native-prover
+          path: packages/native-prover/android/src/main/jniLibs
+          if-no-files-found: error
