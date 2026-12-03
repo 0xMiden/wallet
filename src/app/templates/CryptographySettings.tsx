@@ -360,11 +360,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </Button>
         )}
         {!loading && !failed && !status?.pending && !canSwitch && confirmed !== 'falcon' && (
-          <p className="text-body-sm text-muted">
-            {t(
-              account?.type === WalletType.Guardian ? 'signatureSchemeUnavailable' : 'signatureSchemeGuardianRequired'
-            )}
-          </p>
+          <p className="text-body-sm text-muted">{t(unavailable)}</p>
         )}
       </SubPageSection>
     </SubPageLayout>
