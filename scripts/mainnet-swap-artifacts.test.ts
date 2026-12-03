@@ -62,7 +62,8 @@ describe('mainnet swap recovery artifact discovery', () => {
     id: 43562192705,
     head_sha: '46d7fcf8ac612ca48997753574b53b308e365070',
     head_branch: 'main',
-    event: 'schedule'
+    event: 'schedule',
+    run_attempt: 1
   };
   const readOnlyLegacyReport = {
     id: 14100963457,
@@ -128,7 +129,8 @@ describe('mainnet swap recovery artifact discovery', () => {
       name: `mainnet-swap-final-${retainedSwapRun}`,
       bootstrap: false
     });
-    await expect(legacyHistory({ ...source, run_attempt: 2 } as typeof source, report)).rejects.toThrow(/legacy|unresolved/i);
+    await expect(legacyHistory({ ...source, run_attempt: 2 }, report)).rejects.toThrow(/legacy|unresolved/i);
+    await expect(legacyHistory({ ...source, event: 'schedule' }, report)).rejects.toThrow(/legacy|unresolved/i);
     await expect(legacyHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
   });
 
@@ -173,7 +175,8 @@ describe('mainnet swap recovery artifact discovery', () => {
       id: 45762536645,
       head_sha: '1838f5af5b61314c7d54389f27eb11755a49f594',
       head_branch: 'main',
-      event: 'schedule'
+      event: 'schedule',
+      run_attempt: 1
     };
     const fixtureReport = {
       id: 15090921188,
