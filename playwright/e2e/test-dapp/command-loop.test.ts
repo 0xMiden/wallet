@@ -162,7 +162,9 @@ test('reports the first parser observation when the provider appears before a de
   startLoop();
 
   expect(eventsOf('provider')).toEqual([
-    expect.objectContaining({ data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false }) })
+    expect.objectContaining({
+      data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false })
+    })
   ]);
 });
 
@@ -172,7 +174,9 @@ test('reports a provider present before the first parser observation as early', 
   window.dispatchEvent(new Event('load'));
   startLoop();
 
-  expect(eventsOf('provider')).toEqual([expect.objectContaining({ data: expect.objectContaining({ atBoot: true }) })]);
+  expect(eventsOf('provider')).toEqual([
+    expect.objectContaining({ data: expect.objectContaining({ atBoot: true, beforeLoad: true, providerAtLoad: true }) })
+  ]);
 });
 
 test('stops its loop when a newer poll for its key is answered 409', async () => {

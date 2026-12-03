@@ -245,6 +245,7 @@ describe('mobile cell assertions', () => {
       held: { w4: { noteId: 'w4', amount: 0n }, r7: { noteId: 'r7', amount: 0n } },
       produced: { noteId: '', bytesB64: '', nullifierHex: '', amount: 0n },
       providerAtBoot: false,
+      providerBeforeLoad: false,
       memo: new Map(),
       outputNoteIds: new Set(),
       senders: () => ['mtst1a', 'mtst1b'],
@@ -280,6 +281,12 @@ describe('mobile cell assertions', () => {
     };
     return { run, record, ctx, softFail, send, j };
   }
+
+  it('detects readiness in S1 after both startup checks pass', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
+    await expect(f.run()).resolves.toBeUndefined();
+    expect(f.send).toHaveBeenCalledWith('detect', { timeoutMs: 10_000 }, expect.anything());
+  });
 
   it('rejects S1 when the provider appeared before load after an empty parser observation', async () => {
     const f = fixture('S1', { name: 'Error', message: 'unused' });

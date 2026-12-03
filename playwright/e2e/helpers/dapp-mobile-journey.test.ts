@@ -531,7 +531,15 @@ describe('mobile journey hooks and setup', () => {
           at: 1,
           receivedAt: 2,
           visibility: 'visible',
-          data: { origin, isSecureContext: true, atBoot: true, path: 'gated', detail: 'ready() resolved' }
+          data: {
+            origin,
+            isSecureContext: true,
+            pageStartedAt: 0,
+            providerAtBoot: false,
+            beforeLoad: false,
+            path: 'gated',
+            detail: 'ready() resolved'
+          }
         };
         if (!predicate(event)) throw new Error(`unexpected event wait: ${what}`);
         return event;
