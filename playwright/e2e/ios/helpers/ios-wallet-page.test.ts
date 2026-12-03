@@ -53,6 +53,30 @@ describe('IosWalletPage.screenshot', () => {
   });
 });
 
+describe('IosWalletPage notification permission', () => {
+  it('confirms a granted native permission when the prompt result log is missing', async () => {
+    const checkPermissions = jest.fn(async () => ({ display: 'granted' }));
+    const window = { Capacitor: { Plugins: { LocalNotifications: { checkPermissions } } } };
+    const page = new IosWalletPage({
+      cdp: {
+        eval: async (body: string) => vm.runInNewContext(`(function () { ${body} })()`, { window })
+      } as unknown as CdpSession,
+      sim: {} as SimulatorControl,
+      udid: 'udid',
+      bundleId: 'bundle',
+      settleNotificationPrompt: async () => ({
+        answered: false,
+        reason: 'not-answered',
+        detail: 'the app asked, but no answer came after 1 tap(s) on Allow',
+        taps: 1
+      })
+    });
+
+    await expect(page.settleNotificationPrompt()).resolves.toEqual({ answered: true });
+    expect(checkPermissions).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('IosWalletPage app switching', () => {
   it('starts watching for the hidden document before it leaves, and reports it on return', async () => {
     const order: string[] = [];
