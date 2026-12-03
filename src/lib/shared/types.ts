@@ -58,6 +58,10 @@ export enum WalletMessageType {
   RemoveSeedPhraseResponse = 'REMOVE_SEED_PHRASE_RESPONSE',
   ProvideRecoverySeedRequest = 'PROVIDE_RECOVERY_SEED_REQUEST',
   ProvideRecoverySeedResponse = 'PROVIDE_RECOVERY_SEED_RESPONSE',
+  GuardianSignatureSchemeStatusRequest = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_REQUEST',
+  GuardianSignatureSchemeStatusResponse = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_RESPONSE',
+  SwitchGuardianSignatureSchemeRequest = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_REQUEST',
+  SwitchGuardianSignatureSchemeResponse = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_RESPONSE',
   PrepareRecoveryRequest = 'PREPARE_RECOVERY_REQUEST',
   PrepareRecoveryResponse = 'PREPARE_RECOVERY_RESPONSE',
   ReleaseRecoveryRequest = 'RELEASE_RECOVERY_REQUEST',
@@ -452,6 +456,24 @@ export interface GuardianSignatureSwitchTerms {
   newColdCommitment?: string;
 }
 
+export interface GuardianSignatureSchemeStatus {
+  scheme: AuthScheme | null;
+  pending: boolean;
+  pendingTransactionId?: string;
+  eligibility: {
+    canSwitch: boolean;
+    reason?:
+      | 'unsupported-account'
+      | 'guardian-unqualified'
+      | 'account-not-ready'
+      | 'multiple-devices'
+      | 'insufficient-fee'
+      | 'already-falcon';
+  };
+  feeMaximum?: string;
+  reviewToken?: string;
+}
+
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
 export interface WalletState {
@@ -817,6 +839,23 @@ export interface ProvideRecoverySeedRequest extends WalletMessageBase {
 }
 export interface ProvideRecoverySeedResponse extends WalletMessageBase {
   type: WalletMessageType.ProvideRecoverySeedResponse;
+}
+export interface GuardianSignatureSchemeStatusRequest extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusRequest;
+  accountPublicKey: string;
+}
+export interface GuardianSignatureSchemeStatusResponse extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusResponse;
+  status: GuardianSignatureSchemeStatus;
+}
+export interface SwitchGuardianSignatureSchemeRequest extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeRequest;
+  accountPublicKey: string;
+  reviewToken: string;
+}
+export interface SwitchGuardianSignatureSchemeResponse extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeResponse;
+  transactionId: string;
 }
 export interface PrepareRecoveryRequest extends WalletMessageBase {
   type: WalletMessageType.PrepareRecoveryRequest;
@@ -1502,6 +1541,8 @@ export type WalletRequest =
   | RevealHotKeyRequest
   | RemoveSeedPhraseRequest
   | ProvideRecoverySeedRequest
+  | GuardianSignatureSchemeStatusRequest
+  | SwitchGuardianSignatureSchemeRequest
   | PrepareRecoveryRequest
   | ReleaseRecoveryRequest
   | RevealMnemonicRequest
@@ -1584,6 +1625,8 @@ export type WalletResponse =
   | RevealHotKeyResponse
   | RemoveSeedPhraseResponse
   | ProvideRecoverySeedResponse
+  | GuardianSignatureSchemeStatusResponse
+  | SwitchGuardianSignatureSchemeResponse
   | PrepareRecoveryResponse
   | ReleaseRecoveryResponse
   | RevealMnemonicResponse

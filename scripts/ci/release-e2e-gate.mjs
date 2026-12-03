@@ -4,11 +4,16 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const falconMobileInputs = {
+  network: 'testnet',
+  release_falcon_signature: 'true',
+  falcon_guardian_url: 'https://guardian-testnet.openzeppelin.com'
+};
 
 export const RELEASE_SUITES = [
   { file: 'bread-connect-sdks.yml', inputs: {} },
-  { file: 'e2e-android.yml', inputs: { network: 'testnet' } },
-  { file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } },
+  { file: 'e2e-android.yml', inputs: falconMobileInputs },
+  { file: 'e2e-blockchain.yml', inputs: falconMobileInputs },
   { file: 'e2e-bridge.yml', inputs: {} },
   { file: 'e2e-bridge-in.yml', inputs: {} },
   { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },

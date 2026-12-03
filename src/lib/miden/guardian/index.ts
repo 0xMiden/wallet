@@ -16,8 +16,10 @@ import {
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { sameCommitment } from 'lib/secure-hot-key/commitment';
+import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
-import type { WalletAccount } from 'lib/shared/types';
+import type { GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
 import {
   annotateCrash,
   currentProposalServiceLoadObserver,
@@ -58,6 +60,7 @@ import {
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
 import { WalletSigner, type SignWordFunction } from './signer';
+import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
@@ -1504,7 +1507,11 @@ export class MultisigService {
           NEW_GUARDIAN_PUBKEY_TIMEOUT_MS,
           `New guardian ${newGuardianEndpoint} pubkey fetch`
         );
-        return assertGuardianKeyCommitment(answer.commitment, newGuardianEndpoint);
+        const ack = assertGuardianKeyCommitment(answer.commitment, newGuardianEndpoint);
+        if (this.requestSigner?.scheme === 'falcon' && !isQualifiedFalconGuardian(newGuardianEndpoint, ack)) {
+          throw new Error('The new Guardian has not been verified for Falcon Wallet keys');
+        }
+        return ack;
       });
       // `createSwitchGuardianProposal` already creates and returns the proposal;
       // calling `createProposal` again would duplicate it (nonce collision).
@@ -1554,7 +1561,11 @@ export class MultisigService {
    * Each call first runs `syncBeforeRotationBuild`, so a retry after a
    * pending-delta 409 builds on the settled state.
    */
-  async createReplaceHotKeyProposal(_account: Account, newHotCommitmentHex: string): Promise<Proposal> {
+  async createReplaceHotKeyProposal(
+    _account: Account,
+    newHotCommitmentHex: string,
+    signatureSwitch?: GuardianSignatureSwitchTerms
+  ): Promise<Proposal> {
     const coldPublicKey = this.requestSigner?.publicKey;
     if (!coldPublicKey) {
       throw new Error(
@@ -1587,10 +1598,40 @@ export class MultisigService {
           throw new Error(`Account ${this.accountId}: the recovery (cold) key is not an on-chain signer`);
         }
         const targetSignerCommitments = [ensure0x(newHotCommitmentHex), ensure0x(coldCommitment)];
+        if (signatureSwitch) {
+          const current = inspectSignaturePolicy(freshAccount);
+          const { initialCommitment, guardianCommitment, oldSignerCommitments, newHotCommitment, newColdCommitment } =
+            signatureSwitch;
+          if (
+            !newHotCommitment ||
+            !newColdCommitment ||
+            !sameCommitment(newHotCommitment, newHotCommitmentHex) ||
+            sameCommitment(newHotCommitment, newColdCommitment) ||
+            !sameGuardianEndpoint(this.guardianEndpoint, signatureSwitch.guardianEndpoint) ||
+            !isQualifiedFalconGuardian(this.guardianEndpoint, guardianCommitment) ||
+            !sameCommitment(current.commitment, initialCommitment) ||
+            !sameCommitment(current.guardianCommitment, guardianCommitment) ||
+            current.threshold !== targetThreshold ||
+            current.signers.length !== oldSignerCommitments.length ||
+            current.signers.some(
+              (signer, index) =>
+                signer.scheme !== 'ecdsa' ||
+                !sameCommitment(signer.commitment, oldSignerCommitments[index]!) ||
+                sameCommitment(signer.commitment, newHotCommitment) ||
+                sameCommitment(signer.commitment, newColdCommitment)
+            )
+          ) {
+            throw new Error('The Guardian account no longer matches the reviewed signature change');
+          }
+          targetSignerCommitments[1] = ensure0x(newColdCommitment);
+        }
+        const targets = signatureSwitch
+          ? targetSignerCommitments.map(commitment => ({ commitment, scheme: 'falcon' as const }))
+          : targetSignerCommitments;
         const { request, salt } = await buildUpdateSignersTransactionRequest(
           webClient,
           targetThreshold,
-          targetSignerCommitments,
+          targets,
           // This site drives the low-level builder directly (it needs the request AND
           // salt back to build the proposal by hand), so it names the account the
           // multisig auth args are committed for. That account id is what selects the
@@ -1600,7 +1641,7 @@ export class MultisigService {
           // `boundBlockNum` and a rebuild pins it.
           {
             accountId: this.accountId,
-            signatureScheme: 'ecdsa'
+            signatureScheme: this.requestSigner?.scheme ?? 'ecdsa'
           }
         );
         assertWasmHoldCurrent(hold, 'replace-hot-key: after the update-signers request build');
@@ -1620,16 +1661,17 @@ export class MultisigService {
           proposalType: 'add_signer',
           targetThreshold,
           targetSignerCommitments,
+          ...(signatureSwitch && { targetSignerSchemes: ['falcon', 'falcon'] }),
           saltHex,
           boundBlockNum,
           requiredSignatures: this.multisig.getEffectiveThreshold('add_signer'),
-          description: 'Replace device (hot) signer'
+          description: signatureSwitch ? 'Switch Wallet keys to Falcon' : 'Replace device (hot) signer'
         };
 
         return this.proposalStep(
           'proposal_create',
           () => this.createCheckedProposal(hold, nonce, summaryBase64, metadata, summaryCommitmentHex),
-          'replace-hot-key'
+          signatureSwitch ? 'switch-signature-scheme' : 'replace-hot-key'
         );
       },
       { label: 'replace-hot-key-build' }
@@ -1693,7 +1735,7 @@ export class MultisigService {
         const { request, salt } = await buildUpdateSignersTransactionRequest(webClient, targetThreshold, targets, {
           // The account id selects the fee-aware builder (see createReplaceHotKeyProposal).
           accountId: this.accountId,
-          signatureScheme: 'ecdsa'
+          signatureScheme: this.requestSigner?.scheme ?? 'ecdsa'
         });
         assertWasmHoldCurrent(hold, 'add-hot-key: after the update-signers request build');
         const boundBlockNum = requireRequestBoundBlockNum(request, this.accountId, 'update-signers');
@@ -1759,7 +1801,7 @@ export class MultisigService {
           webClient,
           targetThreshold,
           targetSignerCommitments,
-          { accountId: this.accountId, signatureScheme: 'ecdsa' }
+          { accountId: this.accountId, signatureScheme: this.requestSigner?.scheme ?? 'ecdsa' }
         );
         assertWasmHoldCurrent(hold, 'revoke device', 'after request build');
         const boundBlockNum = requireRequestBoundBlockNum(request, this.accountId, 'update-signers');

@@ -4178,7 +4178,8 @@ describe('Vault hardware branches', () => {
     );
     expect(mockPrepareGuardianRecoveryBySeed).toHaveBeenCalledWith(
       expect.any(Function),
-      'https://probed-guardian.example'
+      'https://probed-guardian.example',
+      expect.any(Function)
     );
     // createGuardianMidenWallet must NOT run on the recovery path.
     expect(mockMidenClient.createGuardianMidenWallet).not.toHaveBeenCalled();

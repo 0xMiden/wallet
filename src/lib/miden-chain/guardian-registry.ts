@@ -48,6 +48,7 @@ const sameOption = (a: ResolvedGuardianOption, b: ResolvedGuardianOption): boole
   a.operatedBy === b.operatedBy &&
   a.location === b.location &&
   a.endpoint === b.endpoint &&
+  a.falconWalletKeyAckCommitment === b.falconWalletKeyAckCommitment &&
   a.about === b.about &&
   a.kind === b.kind;
 

@@ -104,6 +104,12 @@ export async function swSignCallback(publicKey: string, signingInputs: string): 
  */
 export const vaultGuardianProvider: GuardianAccountProvider = {
   prepareRecoveryTransaction: id => withUnlocked(({ vault }) => vault.prepareRecoveryTransaction(id)),
+  finalizeSignatureSwitch: transaction =>
+    withUnlocked(({ vault }) =>
+      getAccountsWriteQueue().add(async () => {
+        accountsUpdated(await vault.finalizeSignatureSwitch(transaction));
+      })
+    ),
   releaseRecoveryAuthorization: async id => {
     clearRecoveryAuthorization(id);
   },
@@ -197,6 +203,7 @@ export async function startTransactionProcessing(): Promise<void> {
   isProcessing = true;
 
   let browser: BrowserPolyfill | null = null;
+  let signatureSwitchPending = false;
   try {
     // In the Vite SW build, the activity module's re-export of lib/miden/transaction
     // doesn't await the async transaction module init (Rolldown treats
@@ -231,6 +238,7 @@ export async function startTransactionProcessing(): Promise<void> {
       browser = null;
     }
 
+    const { hasPendingSignatureSwitch, reconcileSignatureSwitches } = await import('../transaction/signature-switch');
     let attempts = 0;
     // Loop-pass ceiling, not a wall-clock bound: a single pass can spend a
     // minute or more (a structural op waiting out a Guardian conflict in process,
@@ -240,6 +248,7 @@ export async function startTransactionProcessing(): Promise<void> {
     const maxAttempts = 60;
 
     while (attempts < maxAttempts) {
+      signatureSwitchPending = await reconcileSignatureSwitches(vaultGuardianProvider);
       attempts++;
       console.log('[TransactionProcessor] Loop attempt', attempts);
       const result = await safeGenerateTransactionsLoop(swSignCallback, false, vaultGuardianProvider);
@@ -253,7 +262,10 @@ export async function startTransactionProcessing(): Promise<void> {
       }
 
       const remaining = await getAllUncompletedTransactions();
-      if (remaining.length === 0) break;
+      if (remaining.length === 0) {
+        signatureSwitchPending ||= await hasPendingSignatureSwitch();
+        break;
+      }
 
       // Straight on only after a pass whose row left the queue or was parked, and only toward a row the loop's own
       // pick would take. A pass whose row was turned away waits, so one refusal is not followed at once by the next
@@ -283,7 +295,12 @@ export async function startTransactionProcessing(): Promise<void> {
     // Extension-only: `isExtension()`, never `browser !== null`, because the mobile build's polyfill alias makes
     // `browser` non-null there too. Arming it there would waste a vault probe and a queue read for an alarm that's
     // a no-op off the extension's service worker.
-    if (isExtension() && browser && !processingRequested) await armQueuedRowWake(browser);
+    if (isExtension() && browser && !processingRequested) await armQueuedRowWake(browser, signatureSwitchPending);
+    if (!isExtension() && signatureSwitchPending && !processingRequested) {
+      setTimeout(() => {
+        if (isUnlocked(store.getState())) void startTransactionProcessing();
+      }, 30_000);
+    }
     isProcessing = false;
     if (processingRequested) {
       processingRequested = false;
@@ -298,10 +315,11 @@ export async function startTransactionProcessing(): Promise<void> {
  * restarts processing itself (#924), and a wake would only reap claims while locked, doubling each expired auto-claim's
  * retry backoff (#215).
  */
-async function armQueuedRowWake(browser: BrowserPolyfill): Promise<void> {
+async function armQueuedRowWake(browser: BrowserPolyfill, signatureSwitchPending = false): Promise<void> {
   if (!isUnlocked(store.getState())) return;
   try {
-    const delayMs = nextQueuedWakeDelayMs(await getAllUncompletedTransactions());
+    const queuedDelay = nextQueuedWakeDelayMs(await getAllUncompletedTransactions());
+    const delayMs = signatureSwitchPending ? Math.min(queuedDelay ?? 30_000, 30_000) : queuedDelay;
     if (delayMs !== undefined) browser.alarms.create(QUEUED_ROW_WAKE_ALARM, { when: Date.now() + delayMs });
   } catch (e) {
     console.warn('[TransactionProcessor] Could not arm the queued-row wake:', e);
@@ -458,9 +476,12 @@ export function setupTransactionProcessor(): void {
   // clock catches back up to it. Combined with the bounded retry policy in
   // `initiateConsumeTransaction`, the cancel cascade documented in #216 is
   // bounded by #215's per-noteId retry cap.
-  getAllUncompletedTransactions()
-    .then(uncompleted => {
-      if (uncompleted.length > 0) {
+  Promise.all([
+    getAllUncompletedTransactions(),
+    import('../transaction/signature-switch').then(module => module.hasPendingSignatureSwitch())
+  ])
+    .then(([uncompleted, signatureSwitchPending]) => {
+      if (uncompleted.length > 0 || signatureSwitchPending) {
         console.log('[TransactionProcessor] Resuming orphaned transactions:', uncompleted.length);
         startTransactionProcessing();
       }

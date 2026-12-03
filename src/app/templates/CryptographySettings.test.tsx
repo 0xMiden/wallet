@@ -17,6 +17,7 @@ const ecdsaStatus = {
 };
 const falconStatus = { scheme: 'falcon', pending: false, eligibility: { canSwitch: false } };
 const guardianAccount: WalletAccount = {
+  authScheme: 'ecdsa',
   publicKey: 'account-ecdsa',
   name: 'Wallet',
   type: WalletType.Guardian,

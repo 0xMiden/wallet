@@ -5,6 +5,7 @@ import { annotateCrash, withProposalStep, type ProposalGuard } from 'lib/telemet
 import { WalletType } from 'screens/onboarding/types';
 
 import { midenClientProxy } from '../back/miden-client-proxy';
+import type { ITransaction } from '../db/types';
 import { findOwnSignerCommitment, getSignerCommitmentsFromAccount, resolveGuardianEndpoint } from '../guardian/account';
 import { readGuardianAuthFacts, withGuardianAuthFacts } from '../guardian/auth-facts';
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
@@ -67,6 +68,7 @@ let serviceClearGeneration = 0;
  */
 export interface GuardianAccountProvider {
   prepareRecoveryTransaction?: (transactionId: string) => Promise<RecoveryPreparation>;
+  finalizeSignatureSwitch?: (transaction: ITransaction) => Promise<void>;
   releaseRecoveryAuthorization?: (transactionId: string) => Promise<void>;
   getAccounts: () => Promise<WalletAccount[]>;
   getPublicKeyForCommitment: (commitment: string) => Promise<string>;

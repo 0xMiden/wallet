@@ -83,6 +83,7 @@ jobs:
     env:
       E2E_NETWORK: ${{ github.event.inputs.network || 'testnet' }}
       MIDEN_E2E_TEST: 'true'
+      MIDEN_E2E_FALCON_GUARDIAN_URL: ${{ inputs.release_falcon_signature && inputs.falcon_guardian_url || '' }}
       # Pin ONE avd directory for all three tools. `avdmanager` writes where its
       # own home resolution lands, `emulator -list-avds` scans where ITS home
       # resolution lands, and the harness reads
