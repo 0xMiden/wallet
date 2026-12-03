@@ -2,7 +2,7 @@
  * The hot key's COMMITMENT, derived from its serialized public key.
  *
  * Two things speak different languages about the same key: a `WalletAccount`
- * stores `hotPublicKey` (the 33-byte compressed public key, hex), while the
+ * stores `hotPublicKey` (scheme-specific raw public key bytes as hex), while the
  * account's on-chain signer slots and the guardian's request-auth allowlist both
  * hold COMMITMENTS. Anything that has to answer "is this device still a signer
  * of that account?" needs this bridge.
@@ -15,10 +15,7 @@ import { Buffer } from 'buffer';
 import { b64ToU8 } from 'lib/shared/helpers';
 import type { AuthScheme } from 'lib/shared/types';
 
-export async function commitmentFromPublicKeyHex(
-  publicKeyHex: string,
-  scheme: AuthScheme = 'ecdsa'
-): Promise<string> {
+export async function commitmentFromPublicKeyHex(publicKeyHex: string, scheme: AuthScheme = 'ecdsa'): Promise<string> {
   const { PublicKey } = await import('@miden-sdk/miden-sdk/lazy');
   const unprefixed = publicKeyHex.startsWith('0x') ? publicKeyHex.slice(2) : publicKeyHex;
   const raw = Buffer.from(unprefixed, 'hex');
