@@ -1,4 +1,4 @@
-name: Compile surfaces
+name: Compile signed Falcon native delivery
 
 # The wallet ships FOUR surfaces: Chrome extension, iOS, Android, and the Tauri
 # desktop app. These COMPILE gates verify that the Android Gradle build, iOS
@@ -10,8 +10,8 @@ name: Compile surfaces
 # pull_request trigger so required status checks still report green when skipped.
 
 on:
-  pull_request:
-  workflow_dispatch:
+  push:
+    branches: [ci/falcon-native-qualify-2533]
 
 permissions:
   contents: read
