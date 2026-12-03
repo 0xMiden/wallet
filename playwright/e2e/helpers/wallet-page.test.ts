@@ -106,7 +106,12 @@ function makeSendPage(
           click: jest.fn(async () => clickedTokenIds.push(opts.requestedSymbol!.tokenId))
         };
       }
-      if (opts.pickerTestIds && id.startsWith('send-token-') && id !== 'send-token-search' && id !== 'send-token-selector') {
+      if (
+        opts.pickerTestIds &&
+        id.startsWith('send-token-') &&
+        id !== 'send-token-search' &&
+        id !== 'send-token-selector'
+      ) {
         return {
           ...noopLocator,
           first: () => ({

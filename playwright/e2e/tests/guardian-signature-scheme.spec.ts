@@ -9,7 +9,7 @@ import { readTransactionRows } from '../helpers/history';
 import { openGuardianPickerFromMeetGuardian } from '../helpers/meet-guardian';
 import { acknowledgeNetworkNotice } from '../helpers/network-notice';
 import { dismissTelemetryConsent } from '../helpers/telemetry-consent';
-import type { ChromeWalletPageApi } from '../helpers/wallet-page';
+import { fillRecoveryPhraseFields, type ChromeWalletPageApi } from '../helpers/wallet-page';
 
 const PASSWORD = 'Test1234!Wallet';
 const TOKEN = 'TST';
@@ -162,9 +162,7 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       const firstSeedWord = popup.locator('#seed-phrase-input-0');
       await expect(success.or(firstSeedWord)).toBeVisible({ timeout: 180_000 });
       if (await firstSeedWord.isVisible()) {
-        for (const [index, word] of mnemonic.split(' ').entries()) {
-          await popup.locator(`#seed-phrase-input-${index}`).fill(word);
-        }
+        await fillRecoveryPhraseFields(popup, mnemonic.split(' '));
         await popup.getByTestId('import-seed-submit').click();
       }
       await expect(success).toBeVisible({ timeout: 180_000 });
