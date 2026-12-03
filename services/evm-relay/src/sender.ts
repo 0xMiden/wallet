@@ -316,9 +316,9 @@ function receiptRing(rows: PendingRow[]): ReceiptEntry[] {
   return rows.flatMap(row => row.hashes.map(hash => ({ rowId: row.id, hash })));
 }
 
-function scanOf(value: string | null, ring: ReceiptEntry[]): { start: number; nulls: Set<string> } {
+function scanOf(value: unknown, ring: ReceiptEntry[]): { start: number; nulls: Set<string> } {
   const reset = { start: 0, nulls: new Set<string>() };
-  if (value === null) return reset;
+  if (typeof value !== 'string') return reset;
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
@@ -496,7 +496,8 @@ export class RelaySender {
       this.deleteReceiptScan();
       return;
     }
-    const { start, nulls } = scanOf(this.meta(RECEIPT_SCAN_KEY), ring);
+    const [marker] = this.deps.sql.run('SELECT value FROM meta WHERE key = ?', RECEIPT_SCAN_KEY);
+    const { start, nulls } = scanOf(marker?.value, ring);
     const end = start + RECEIPT_WINDOW_SIZE;
     const hashes = ring.slice(start, end).map(entry => entry.hash);
     const next = ring[end];
