@@ -127,6 +127,7 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     fee: options.fee
   };
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
+  let sendQueue: Promise<void> = Promise.resolve();
 
   /** The call of an `eth_sendTransaction`. Gas fields are ignored: the relayer sets the gas. */
   function transactionCall(params: unknown): BatchCall {
@@ -167,12 +168,20 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * parameter error. Every relay error goes to the caller as it is (viem keeps it as the `cause` of its own error).
    */
   async function sendCalls(calls: BatchCall[]): Promise<Hash> {
-    try {
-      return (await submitter.submit(calls, await sendOptions(calls))).hash;
-    } catch (error) {
-      if (error instanceof TypeError) throw invalidParams(error.message);
-      throw error;
-    }
+    const send = async (): Promise<Hash> => {
+      try {
+        return (await submitter.submit(calls, await sendOptions(calls))).hash;
+      } catch (error) {
+        if (error instanceof TypeError) throw invalidParams(error.message);
+        throw error;
+      }
+    };
+    const result = sendQueue.then(send, send);
+    sendQueue = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
   }
 
   function switchChain(params: unknown): null {

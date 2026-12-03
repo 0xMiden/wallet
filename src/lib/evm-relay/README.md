@@ -209,9 +209,10 @@ const feeFor: RelaySendFee = async calls => {
 buildRelayWalletClient(source, chainId, { beforeSign, onJob, feeFor });
 ```
 
-The quote of the second send runs after the first send is final, so the relay simulates it on the state after the
-first one (for example with the allowance of the `approve`). A throw of `feeFor` ends that send before any read or
-signature. `fee` and `feeFor` together are a `TypeError`. A flow that can put all calls in one batch
+The provider queues each send's quote and relay together. The quote of the second send runs after the first send is
+final, so the relay simulates it on the state after the first one (for example with the allowance of the `approve`).
+A throw of `feeFor` ends that send before any read or signature, and the next queued send still runs. `fee` and
+`feeFor` together are a `TypeError`. A flow that can put all calls in one batch
 (`sendCalls([approve, bridgeCall])`) pays one fee and needs no `feeFor`.
 
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)
