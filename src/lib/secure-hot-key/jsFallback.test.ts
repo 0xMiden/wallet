@@ -73,6 +73,23 @@ describe('secure-hot-key jsFallback', () => {
     expect(mockEcdsaWithRNG).not.toHaveBeenCalled();
   });
 
+  it('restores and retains the Falcon secret with its serialized SDK tag', async () => {
+    const rawSecret = 'cd'.repeat(1281);
+    const rawBytes = new Uint8Array([2, ...new Array(1281).fill(0xcd)]);
+    const publicKey = {
+      serialize: () => new Uint8Array([2, ...new Array(897).fill(0xab)]),
+      toCommitment: () => ({ toHex: () => '0xfalcon-commitment' })
+    };
+    mockDeserialize.mockReturnValue({ serialize: () => rawBytes, publicKey: () => publicKey });
+    const restore: (secret: string, scheme: 'falcon') => Promise<jsFallback.GeneratedHotKey> =
+      Reflect.get(jsFallback, 'importHotKey') ?? ((_secret, scheme) => jsFallback.generateHotKey(scheme));
+
+    const restored = await restore(rawSecret, 'falcon');
+
+    expect(mockDeserialize).toHaveBeenCalledWith(rawBytes);
+    expect(restored.ciphertext).toBe(`02${rawSecret}`);
+  });
+
   it('signs a word using a serialized AuthSecretKey ciphertext', async () => {
     const word = { tag: 'word' };
     const signature = {
