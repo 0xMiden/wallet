@@ -1961,6 +1961,40 @@ describe('Vault.swapHotKey', () => {
     expect(mockDeleteHotKey).toHaveBeenCalledWith('OPAQUE_CIPHERTEXT');
   });
 
+  it('commits both Falcon pointers together and only after both replacement keys are durable', async () => {
+    const newHotPublicKey = 'a1'.repeat(897);
+    const newColdPublicKey = 'b2'.repeat(897);
+    const vault = await seedGuardianAccount([
+      [keys.accAuthSecretKey(newHotPublicKey), 'NEW_CIPHERTEXT'],
+      [keys.accColdSecretKey('cold-pub-hex'), 'OLD_RECOVERY_KEY']
+    ]);
+    const vaultKey = (vault as any).vaultKey as CryptoKey;
+    const commit = () =>
+      Reflect.apply(vault.swapHotKey, vault, [
+        'guardian-acc-1',
+        newHotPublicKey,
+        'hot-pub-hex',
+        { expectedColdPubKey: 'cold-pub-hex', newColdPubKey: newColdPublicKey }
+      ]);
+
+    await expect(commit()).rejects.toMatchObject({ code: HOT_KEY_NOT_STORED });
+    expect(await vault.fetchAccounts()).toEqual([
+      expect.objectContaining({ hotPublicKey: 'hot-pub-hex', coldPublicKey: 'cold-pub-hex' })
+    ]);
+    await encryptAndSaveMany([[keys.accColdSecretKey(newColdPublicKey), 'NEW_RECOVERY_KEY']], vaultKey);
+    await commit();
+    await commit();
+    expect(await vault.fetchAccounts()).toEqual([
+      expect.objectContaining({
+        hotPublicKey: newHotPublicKey,
+        coldPublicKey: newColdPublicKey,
+        guardianWalletAuthScheme: 'falcon',
+        authScheme: 'ecdsa'
+      })
+    ]);
+    expect(await isStored(keys.accColdSecretKey('cold-pub-hex'))).toBe(false);
+  });
+
   // A background heal swaps only if the pointer is still where it read it; a rotation that completed
   // meanwhile owns the account's key (#1233).
   it('refuses a stale expectation and changes nothing (#1233)', async () => {
