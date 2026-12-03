@@ -78,9 +78,9 @@ describe('recovery verification', () => {
         procedureThresholds: new Map()
       });
 
-      await expect(
-        Reflect.apply(assertRecoverySignerMatches, undefined, [account(), '0xaabb', 'falcon'])
-      ).rejects.toMatchObject({ code: 'GUARDIAN_RECOVERY_UNVERIFIED' });
+      await expect(assertRecoverySignerMatches(account(), '0xaabb', 'falcon')).rejects.toMatchObject({
+        code: 'GUARDIAN_RECOVERY_UNVERIFIED'
+      });
     });
 
     it('passes an equal recovery slot', async () => {
@@ -331,9 +331,9 @@ describe('recovery verification', () => {
 
     it('refuses to rebuild undeployed genesis from a Falcon recovery key', async () => {
       rebuild.mockResolvedValue(same);
-      await expect(
-        Reflect.apply(assertUndeployedStateFromSeed, undefined, [served(), coldSeed, '0xcold', 'falcon'])
-      ).rejects.toMatchObject(refusal);
+      await expect(assertUndeployedStateFromSeed(served(), coldSeed, '0xcold', 'falcon')).rejects.toMatchObject(
+        refusal
+      );
       expect(rebuild).not.toHaveBeenCalled();
     });
 

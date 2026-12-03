@@ -89,18 +89,14 @@ export function makeSeedDeriver(mnemonic: string): (spec: ClientSeedSpec) => Uin
   };
 }
 
-/** Guardian cold keys are always ECDSA under the 3-key model. */
-const COLD_KEY_AUTH_SCHEME: AuthScheme = 'ecdsa';
-
 /**
- * Build a `deriveColdSeed(hdIndex)` closure for Guardian cold keys that
+ * Build a `deriveColdSeed(hdIndex, authScheme)` closure for Guardian cold keys that
  * computes the master seed once (see {@link makeSeedDeriver}).
  */
 export function makeColdSeedDeriver(
   mnemonic: string,
   walletType: WalletType = WalletType.Guardian
-): (hdIndex: number) => Uint8Array {
+): (hdIndex: number, authScheme?: AuthScheme) => Uint8Array {
   const deriveSeed = makeSeedDeriver(mnemonic);
-  return (hdIndex: number) =>
-    deriveSeed({ keyDerivation: 'v1', walletType, authScheme: COLD_KEY_AUTH_SCHEME, hdIndex });
+  return (hdIndex, authScheme = 'ecdsa') => deriveSeed({ keyDerivation: 'v1', walletType, authScheme, hdIndex });
 }

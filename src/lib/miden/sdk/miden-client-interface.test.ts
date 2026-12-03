@@ -2931,11 +2931,7 @@ describe('MidenClientInterface', () => {
       const { adopt, client, insert } = await setupRecovery(undefined, { finds: false, falconFinds: true });
       const derive = (hdIndex: number) => new Uint8Array(32).fill(hdIndex + 1);
 
-      const prepared = await Reflect.apply(client.prepareGuardianRecoveryBySeed, client, [
-        derive,
-        'https://guardian.example',
-        derive
-      ]);
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example', derive);
       expect(adopt).not.toHaveBeenCalled();
       expect(insert).not.toHaveBeenCalled();
 
