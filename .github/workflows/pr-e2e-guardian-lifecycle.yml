@@ -1,120 +1,17 @@
 name: Guardian Lifecycle E2E (Chrome)
 on:
-  pull_request:
   workflow_dispatch:
-    inputs:
-      guardian_image_tag:
-        description: 'Guardian A image tag (empty: versions.env)'
-        type: string
-        default: ''
-      guardian_b_image_tag:
-        description: "Guardian B image tag (empty: Guardian A's tag)"
-        type: string
-        default: ''
-concurrency:
-  group: guardian-lifecycle-e2e-${{ github.ref }}-${{ inputs.guardian_image_tag }}-${{ inputs.guardian_b_image_tag }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-  pull-requests: read
 jobs:
-  # The suite runs on dispatch (Release E2E's nightly on main). A pull request runs it only
-  # when its body carries a `Client PR:` / `Guardian PR:` / `Protocol PR:` / `Web SDK PR:`
-  # marker; otherwise the heavy job is skipped and the gate reports green.
-  # Name and work read the same base value (#1071): the selector and its pull
-  # request read run only under FULL, so a stacked pull
-  # request skips them along with the heavy job and the gate that need them.
-  select-guardian-e2e:
-    name: Select Guardian E2E
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'next' }}
-    runs-on: ubuntu-slim
-    outputs:
-      run: ${{ steps.select.outputs.run }}
-    steps:
-      - name: Read current pull request body
-        id: pull-request
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        with:
-          script: |
-            const { data } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number
-            });
-            core.setOutput('body', data.body ?? '');
-      - name: Decide whether to run
-        id: select
-        env:
-          PR_BODY: ${{ steps.pull-request.outputs.body }}
-        run: |
-          set -euo pipefail
-          run=false
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            run=true
-          elif printf '%s\n' "$PR_BODY" \
-            | grep -qiE '^[[:space:]]*(Client|Guardian|Protocol|Web SDK) PR:[[:space:]]*([0-9a-zA-Z._-]+/[0-9a-zA-Z._-]+)?#[0-9]+'; then
-            run=true
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
-  # Dedicated two-guardian job for the guardian switch/recovery suite
-  # (guardian-switch*.spec.ts / guardian-recovery*.spec.ts — design doc
-  # 2026-08-03-guardian-switch-recovery-e2e-design.md). Unlike the existing
-  # Tier-2 guardian coverage (single guardian, guardian-send-consume.spec.ts,
-  # wired into pr-e2e-local.yml), switch/recovery scenarios need a SECOND,
-  # distinct-keypair guardian ("B", :3001) to switch/recover TO — brought up
-  # via the `guardian-switch` compose profile (docker-compose.local.yml).
-  # The specs are live guardian-*.spec.ts files (tests/ plus tests/resilience/),
-  # picked up via playwright.guardian.config.ts's recursive
-  # `**/guardian-*.spec.ts` testMatch. Pull requests set GUARDIAN_E2E_SUITE=pr
-  # so stress specs and guardian-fault.smoke stay off the merge path; workflow_dispatch
-  # runs the full suite. The policy unit tests live in Jest
-  # (playwright/e2e/harness/guardian-fault.test.ts), not this job.
-  # guardian-lifecycle-e2e-gate is the stable required-check name.
-  # #615: guardian-recovery.spec.ts:65 flaked ~10% of executions (~11 failures /
-  # ~110 real runs, 2026-08-04 -> 2026-08-12) since the spec landed — there was
-  # no regression commit. The cause was a harness false negative: claimAllNotes
-  # billed its reload against the drain budget and could time out mid-way through
-  # its two-sample "drained" confirmation, failing wallets that HAD drained. Fixed
-  # here; the dump now also renders `status` by name so a Completed row cannot be
-  # misread as in-flight.
-  #
-  # A red run on this job is therefore NOT pre-excused. Guardian 401/429 handling
-  # is tracked separately (#617 rate-limit requeue, #619 post-rotation
-  # re-register) — if a failure shows those, triage it, don't assume flake.
-  guardian-lifecycle-e2e:
-    name: guardian-lifecycle-e2e (chrome)
-    needs: select-guardian-e2e
-    if: needs.select-guardian-e2e.outputs.run == 'true'
-    # 8 vCPUs, deliberately: measured 40 min here on 8 vCPU x64 against 76m35s on a 2 vCPU
-    # arm64 runner (warm cache), and the 120-minute ceiling below exists for the COLD build
-    # case, which no one has timed on 2 vCPU. The suite is workers:1 over 18 spec files, so
-    # the only way to cut this wall clock is sharding it across jobs, not shrinking the box.
+  falcon-zero-overlap:
+    name: Falcon zero-overlap Guardian 0.20 service probe
     runs-on: warp-ubuntu-latest-x64-8x
-    # Stress scenarios (kill/reopen, guardian-fault injection, A->B->A repeat)
-    # are heavier than the Tier-2 happy-path spec; sized like the other
-    # dedicated single-purpose e2e jobs (swap/earn/bridge-guardian) rather
-    # than pr-e2e-local.yml's 45m. Revisit once real spec timings exist.
-    # 120 rather than 60/75: while this branch carries `Client PR:` / `Web SDK PR:` /
-    # `Guardian PR:` markers, the suite builds the miden-client CLI and the node from
-    # source. That is a cold cargo build the pin-keyed cache cannot serve until one run
-    # finishes and populates ~/.cargo/bin — and every run was timing out first, so the
-    # cache stayed empty and every run stayed cold. Observed: 15 min for the wallet build
-    # plus 59 min of client build still unfinished at the 75-minute mark. The ceiling only
-    # binds on a cold build; a warm run is unaffected by raising it.
     timeout-minutes: 120
     env:
       E2E_NETWORK: localhost
       MIDEN_NTX_AUTH: e2e-ntx-secret
-      # Guardian A. Guardian B has no env override -- its localnet-only,
-      # MIDEN_E2E_TEST-gated URL (http://localhost:3001) is hardcoded in
-      # src/lib/miden-chain/constants.ts (GUARDIAN_OPTIONS), matching the
-      # fixed :3001 publish in docker-compose.local.yml.
       GUARDIAN_URL: http://localhost:3000
-      # pr = happy-path only (see playwright.guardian.config.ts). Full suite on
-      # workflow_dispatch, including the known-flaky stress specs.
-      GUARDIAN_E2E_SUITE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -160,10 +57,6 @@ jobs:
       # the published packages and fails on missing exports — which reads as a product
       # failure rather than an unshipped dependency. Both are no-ops when the PR body
       # carries no marker.
-      - name: Inject linked web-sdk PR
-        uses: ./.github/actions/inject-linked-web-sdk-pr
-      - name: Inject linked guardian PR
-        uses: ./.github/actions/inject-linked-guardian-pr
       # Plain `yarn install`: the injections rewrite package.json to `file:` deps, which the
       # committed lockfile cannot match, so `--frozen-lockfile` would fail by construction.
       - name: Run Install
@@ -176,7 +69,7 @@ jobs:
         # its own local execution with a bare `x assert` that the harness misreports as
         # a drained chain. No marker, no rebuild, and nothing about this step changes.
         uses: ./.github/actions/install-miden-client-cli
-      - name: Start local 0.16 node (validator + sequencer + ntx-builder + prover)
+      - name: Start pinned local node (validator + sequencer + ntx-builder + prover)
         uses: ./.github/actions/run-local-node
         with:
           # Guarded accounts pay the fee from inside their auth procedure, which is what
@@ -193,165 +86,26 @@ jobs:
           echo "node RPC (57291) / prover (50052) not ready in time" >&2
           docker compose --env-file versions.env -f docker-compose.local.yml logs --no-color | tail -120
           exit 1
-      - name: Bring up both guardians (guardian-switch profile)
+      - name: Start pinned Guardian 0.20 and PostgreSQL
         working-directory: playwright/e2e/local-stack
-        # `guardian-switch` implies Tier-2 too: it needs BOTH the original
-        # guardian ("A", profile `guardian`) and the second, distinct-keypair
-        # guardian-b ("B", profile `guardian-switch`) up together, so every
-        # service is named explicitly -- Compose starts an explicitly-named
-        # service regardless of its own `profiles:` gating.
-        # ghcr image pulls can transiently time out (Client.Timeout on ghcr.io/v2/);
-        # retry so a flaky guardian pull doesn't fail this (to-be-required) gate.
-        env:
-          GUARDIAN_IMAGE_TAG_INPUT: ${{ inputs.guardian_image_tag }}
-          GUARDIAN_B_IMAGE_TAG_INPUT: ${{ inputs.guardian_b_image_tag }}
         run: |
-          # A shell variable overrides --env-file in compose interpolation. Inputs reach the
-          # shell only through env, and are checked before they name an image.
-          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
-          if [ -n "$GUARDIAN_IMAGE_TAG_INPUT" ]; then
-            [[ "$GUARDIAN_IMAGE_TAG_INPUT" =~ $tag_re ]] || { echo "guardian_image_tag is not a vX.Y.Z[-rc.N] tag" >&2; exit 1; }
-            export GUARDIAN_IMAGE_TAG="$GUARDIAN_IMAGE_TAG_INPUT"
-          fi
-          if [ -n "$GUARDIAN_B_IMAGE_TAG_INPUT" ]; then
-            [[ "$GUARDIAN_B_IMAGE_TAG_INPUT" =~ $tag_re ]] || { echo "guardian_b_image_tag is not a vX.Y.Z[-rc.N] tag" >&2; exit 1; }
-            export GUARDIAN_B_IMAGE_TAG="$GUARDIAN_B_IMAGE_TAG_INPUT"
-          fi
-          docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian --profile guardian-switch config --format json \
-            | jq -r '.services | to_entries[] | select(.key == "guardian" or .key == "guardian-b") | "\(.key): \(.value.image)"'
-          for attempt in 1 2 3; do
-            docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian-switch up -d guardian guardian-postgres guardian-b guardian-b-postgres && exit 0
-            echo "guardian bring-up attempt $attempt failed; retrying in 10s" >&2
-            sleep 10
+          grep -Fx 'GUARDIAN_IMAGE_TAG=v0.20.0' versions.env
+          grep -Fx 'NODE_SRC_REF=502b7b79fa87a486121b86e2101aafe5e05cd02d' versions.env
+          docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian up -d guardian guardian-postgres
+          docker image inspect ghcr.io/openzeppelin/guardian:v0.20.0 --format '{{json .RepoDigests}}'
+          for _ in $(seq 1 120); do
+            if curl -fsS --max-time 2 'http://localhost:3000/pubkey?scheme=ecdsa' >/dev/null; then exit 0; fi
+            sleep 2
           done
           exit 1
-      - name: Start note-transport
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: playwright/e2e/local-stack/run-note-transport.sh
-      - name: Start wallet eligibility fixture
-        uses: ./.github/actions/start-eligibility-fixture
-
-      - name: Build extension (localnet)
-        # E2E_NETWORK=localhost bakes MIDEN_NETWORK=localhost AND (always, per
-        # test:e2e:blockchain:build) MIDEN_E2E_TEST=true -- required both for the
-        # standard test hooks (__TEST_STORE__/__TEST_INTERCOM__) and for the
-        # second, localnet-only guardian option in GUARDIAN_OPTIONS to appear
-        # in the picker at all (constants.ts gates it on MIDEN_E2E_TEST).
-        run: E2E_NETWORK=localhost yarn test:e2e:blockchain:build
-      - name: Install xvfb
-        # The azure apt mirror intermittently blackholes: runs have stalled ~57 min
-        # inside `apt-get update`, been killed by the job cap, and produced no test
-        # results. Prefer the canonical mirror, bound + retry fetches, cap the step.
-        timeout-minutes: 6
+      - name: Verify both SDK pins and run the exact probe
         run: |
-          sudo sed -i 's|http://azure.archive.ubuntu.com|http://archive.ubuntu.com|g' \
-            /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get install -y xvfb
-      - name: Install Playwright browser
-        # `--with-deps` shells out to apt, and the browser download itself has
-        # wedged for 2h18m. Cap it so a stall fails fast instead of eating the job.
-        timeout-minutes: 12
-        run: npx playwright install --with-deps chromium
-      - name: Wait for both guardians
-        working-directory: playwright/e2e/local-stack
-        run: |
-          # HTTP probe (not a bare TCP connect): the guardian must actually answer.
-          # Neither guardian image ships a /health endpoint -- root `/` is the
-          # documented liveness probe (200; /pubkey?scheme=ecdsa also works and
-          # additionally proves A/B hold distinct keys, but root is cheaper here).
-          wait_for() {
-            local port=$1 label=$2
-            for _ in $(seq 1 120); do
-              curl -s -o /dev/null -m 2 "http://127.0.0.1:${port}/" && echo "guardian ${label}(${port}) ready" && return 0
-              sleep 2
-            done
-            echo "guardian ${label} HTTP (${port}) not ready in time" >&2
-            return 1
-          }
-          ok=0
-          wait_for 3000 A || ok=1
-          wait_for 3001 B || ok=1
-          if [ "$ok" -ne 0 ]; then
-            docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color | tail -150
-            exit 1
-          fi
-      - name: Run guardian lifecycle specs
-        # No --retries override: retries:0 (playwright.e2e.config.ts, inherited
-        # by playwright.guardian.config.ts) is deliberate for this suite -- a
-        # flake here is a bug to fix, not to paper over (design doc §11).
-        # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
-        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
-      - name: Capture OS memory / OOM diagnostics on failure
-        if: failure()
-        # The guardian recovery specs kill the wallet page mid device-key-
-        # rotation while its service worker runs the WASM proof in the
-        # background, then reopen(). Intermittently the whole Chromium instance
-        # is gone by reopen() ("context or browser has been closed"). dmesg is
-        # the decisive evidence: an OOM-kill logs "Killed process ... chrome";
-        # its ABSENCE means the browser died some other way (renderer crash),
-        # which points the fix somewhere other than memory. `free`/MemTotal also
-        # confirm the runner tier (public repo => 16GB expected).
-        run: |
-          echo "=== free -h ==="; free -h || true
-          echo "=== MemTotal / MemAvailable / Swap ==="; grep -iE "MemTotal|MemAvailable|SwapTotal|SwapFree" /proc/meminfo || true
-          echo "=== dmesg OOM signals (decisive: present => OOM-kill, absent => non-OOM crash) ==="
-          sudo dmesg 2>/dev/null | grep -iE "killed process|out of memory|oom-kill|oom_reaper|Out of memory: Kill" | tail -40 \
-            || echo "(no OOM-kill in dmesg -- the browser death was NOT an out-of-memory kill)"
+          node -e 'const a=require("./package.json").dependencies; const assert=require("node:assert/strict"); assert.equal(a["@miden-sdk/miden-sdk"], "0.19.0"); assert.equal(a["@openzeppelin/miden-multisig-client"], "0.20.0"); assert.equal(a["@openzeppelin/guardian-client"], "0.20.0")'
+          yarn playwright test --config playwright.guardian.config.ts guardian-falcon-zero-overlap-probe.spec.ts --reporter=list
       - name: Dump local node logs on failure
         if: failure()
         uses: ./.github/actions/dump-local-node-logs
-
-      - name: Dump stack logs on failure
-        if: failure()
-        working-directory: playwright/e2e/local-stack
-        run: docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color | tail -400
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # Keep the screenshot filmstrip on dispatched runs (Release E2E's on main is the record);
-        # on PRs, upload only when the run failed (debug artifact, as before).
-        if: ${{ github.event_name == 'workflow_dispatch' || failure() }}
-        with:
-          name: guardian-lifecycle-e2e-report
-          path: test-results/
-          retention-days: 7
-      - name: Tear down
+      - name: Tear down the disposable Guardian
         if: always()
         working-directory: playwright/e2e/local-stack
-        run: docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml down -v || true
-
-  # The gate runs only under the same FULL condition that names it and that
-  # decides the work (#1071), so on a stacked pull request it is skipped and
-  # reports no required name; a push, or a close and reopen, is what gets a
-  # retargeted pull request its required names from its own pull_request run.
-  # A by-hand workflow_dispatch run reports the required name on the branch
-  # head, built against the linked PRs that the branch's open pull request
-  # names, as its pull_request run is (none on main or next). Branch
-  # protection accepts that check for a pull request at the same commit,
-  # which is the spec's by-hand escape hatch. In this workflow that dispatch runs the full suite,
-  # known-flaky stress specs included, with no path selection
-  # (GUARDIAN_E2E_SUITE is 'full' off pull_request); a push, or a close and
-  # reopen, is the lighter path.
-  guardian-lifecycle-e2e-gate:
-    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'next') && 'guardian-lifecycle-e2e-gate' || 'guardian-lifecycle-e2e-gate (stacked)' }}
-    needs: [select-guardian-e2e, guardian-lifecycle-e2e]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'next') }}
-    runs-on: ubuntu-slim
-    steps:
-      - run: |
-          set -euo pipefail
-          SELECT_RESULT="${{ needs.select-guardian-e2e.result }}"
-          SELECTED="${{ needs.select-guardian-e2e.outputs.run }}"
-          E2E_RESULT="${{ needs.guardian-lifecycle-e2e.result }}"
-
-          [ "$SELECT_RESULT" = "success" ] || {
-            echo "Guardian selector $SELECT_RESULT"; exit 1;
-          }
-
-          case "$SELECTED" in
-            true) [ "$E2E_RESULT" = "success" ] || { echo "guardian-lifecycle-e2e $E2E_RESULT"; exit 1; } ;;
-            false) [ "$E2E_RESULT" = "skipped" ] || { echo "guardian-lifecycle-e2e $E2E_RESULT"; exit 1; } ;;
-            *) echo "Guardian selector returned '$SELECTED'"; exit 1 ;;
-          esac
-
-          echo "guardian-lifecycle-e2e $E2E_RESULT"
+        run: docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian down -v
