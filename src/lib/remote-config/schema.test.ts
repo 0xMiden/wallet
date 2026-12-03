@@ -77,7 +77,10 @@ describe('Miden Name deployment', () => {
       registryCreationBlock: 1
     };
     const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
-    const parsedMainnet = parseBridgeConfig({ network: 'mainnet', version: 1, midenName: mainnet }, 'mainnet')?.midenName;
+    const parsedMainnet = parseBridgeConfig(
+      { network: 'mainnet', version: 1, midenName: mainnet },
+      'mainnet'
+    )?.midenName;
     expect(parsedMainnet).toEqual({
       enabled: true,
       registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
