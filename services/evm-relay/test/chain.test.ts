@@ -436,10 +436,16 @@ describe('readRelay', () => {
     await expect(setup(node).reader.readRelay(chainOf(), call)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
-  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError', async failWith => {
+  // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.
+  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError with no secret in its message', async failWith => {
     const node = new FakeNode();
     node.failWith = failWith;
-    await expect(setup(node).reader.readRelay(chainOf(), call)).rejects.toBeInstanceOf(RpcUnavailableError);
+    const error = await setup(node)
+      .reader.readRelay(chainOf(), call)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(String(error)).not.toContain(TEST_RPC_URL);
+    expect(String(error)).not.toContain('secret');
   });
 });
 
@@ -636,10 +642,16 @@ describe('createRpcReader quote read', () => {
     await expect(setup(node).reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
-  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError', async failWith => {
+  // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.
+  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError with no secret in its message', async failWith => {
     const node = new FakeNode();
     node.failWith = failWith;
-    await expect(setup(node).reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    const error = await setup(node)
+      .reader.readQuote(chainOf(), quoteCall)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(String(error)).not.toContain(TEST_RPC_URL);
+    expect(String(error)).not.toContain('secret');
   });
 });
 
