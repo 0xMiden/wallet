@@ -114,7 +114,7 @@ let mockEpochQuote: {
   symbol: 'USDC'
 };
 let mockEpochQuoteArgs: { amount?: bigint } = {};
-let mockBurnMinimum = 5_000_000n;
+let mockBurnMinimum = 1_000_000n;
 let mockUseRealBurnMinimum = false;
 const REVIEWED_BURN_FEE: BurnFeeReserve = {
   status: 'measured',
@@ -826,7 +826,7 @@ beforeEach(() => {
   actualSendDraft.clearSendDraft();
   jest.mocked(clearSendDraft).mockImplementation(actualSendDraft.clearSendDraft);
   jest.mocked(useFeatureAvailability).mockImplementation(() => mockBridgeAvailability);
-  mockBurnMinimum = 5_000_000n;
+  mockBurnMinimum = 1_000_000n;
   jest.mocked(initiateUsdcxBurn).mockResolvedValue('burn-tx');
   mockAuthorizationAccountOverride = undefined;
 
@@ -1845,7 +1845,7 @@ describe('USDCx burn review', () => {
   it('submits the exact base-unit burn and shows Circle fee as varying, with no payout bound', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('usdcxWithdrawalNotice')).toBeInTheDocument();
+    expect(screen.getByText('usdcxCircleWithdrawalNotice')).toBeInTheDocument();
     expect(screen.getByText('networkFeeMax')).toBeInTheDocument();
     expect(screen.getByText('0.000298 USDCX')).toBeInTheDocument();
     expect(useBurnFeeReserve).toHaveBeenCalledWith({ accountPublicKey: 'pubkey-1', destinationChainId: 5042002 });
@@ -1954,21 +1954,30 @@ describe('USDCx burn review', () => {
   });
 
   it('disables submission below the minimum burn, naming it', async () => {
-    mockBurnMinimum = 5_000_000n;
-    mockSearch = mockSearch.replace('amount=5.000001', 'amount=4.999999');
+    mockBurnMinimum = 1_000_000n;
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=0.999999');
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('5 USDCx')).toBeInTheDocument();
+    expect(screen.getByText('1 USDCx')).toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeDisabled();
-    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|5');
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|1');
   });
 
   it('accepts a burn at the minimum', async () => {
-    mockBurnMinimum = 5_000_000n;
-    mockSearch = mockSearch.replace('amount=5.000001', 'amount=5');
+    mockBurnMinimum = 1_000_000n;
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=1');
     render(<ReviewTransaction />);
     await flush();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+  });
+
+  it('disables a 1 USDCx burn to Ethereum Sepolia because of the payout fee', async () => {
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=1').replace('network=arc-testnet', 'network=sepolia');
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxSendMoreThanPayoutFee|1.5|Sepolia');
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
   });
 
   it('rejects precision that would otherwise silently round', async () => {
@@ -1982,7 +1991,7 @@ describe('USDCx burn review', () => {
   it('marks the withdrawal notice for the e2e harness', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxWithdrawalNotice');
+    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxCircleWithdrawalNotice');
   });
 
   it('names the native fee asset in the burn fee row, never MIDEN', async () => {
@@ -4713,7 +4722,7 @@ describe('ReviewTransaction user-visible errors', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockUseRealBurnMinimum = true;
-    jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(5_000_000n);
+    jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(1_000_000n);
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -4917,13 +4926,13 @@ describe('ReviewTransaction user-visible errors', () => {
     jest.mocked(readUsdcxMinimumBurn).mockReturnValueOnce(minimum.promise);
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('5 USDCx')).toBeVisible();
+    expect(screen.getByText('1 USDCx')).toBeVisible();
     expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
     await act(async () => jest.advanceTimersByTimeAsync(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
 
-    await act(async () => minimum.resolve(5_000_000n));
+    await act(async () => minimum.resolve(1_000_000n));
     await act(async () => jest.advanceTimersByTimeAsync(1000));
     expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
@@ -5018,7 +5027,7 @@ describe('ReviewTransaction user-visible errors', () => {
   it.each([
     { amount: '5.0000001', minimum: 5_000_000n, id: 'usdcxInvalidAmount', text: 'usdcxInvalidAmount' },
     { amount: '5.000001', minimum: 6_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|6' },
-    { amount: '4.999999', minimum: 5_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|5' }
+    { amount: '0.999999', minimum: 1_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|1' }
   ])('reports the displayed $id burn validation refusal after 1000 ms', async ({ amount, minimum, id, text }) => {
     setBurnRoute(amount);
     jest.mocked(readUsdcxMinimumBurn).mockResolvedValueOnce(minimum);

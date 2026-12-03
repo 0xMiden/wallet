@@ -29,6 +29,7 @@ describe('StatusBadge', () => {
     ['burnConfirmed', 'usdcxBurnConfirmed', 'positive'],
     ['burnDiscarded', 'usdcxBurnDiscarded', 'negative'],
     ['payoutDelayed', 'usdcxPayoutDelayed', 'pending'],
+    ['payoutFailed', 'usdcxPayoutFailed', 'negative'],
     ['stoppedBeforeSource', 'bridgeStoppedBeforeSending', 'neutral'],
     ['depositLocked', 'epochDepositLocked', 'negative'],
     ['depositWithdrawn', 'epochDepositWithdrawn', 'neutral'],
@@ -69,7 +70,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(40);
+    expect(STATUSES).toHaveLength(41);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {
