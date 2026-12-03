@@ -222,10 +222,11 @@ WalletConnect provider. The provider is a thin adapter over the submitter: it ad
 
 - `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, fee?, feeFor? })` gives
   `{ chainId, address, request, sendCalls, submitter }`. It builds one submitter from the same options (tests also
-  inject the submitter's dependencies and `readRpc`). `beforeSign`, `onJob` and `fee` go to EACH `submit`, so a flow
-  that uses the provider also gets the review check and the durable job reference. With `feeFor`, each send gets its
-  own reviewed fee (see "Several relays for one user action"). `submitter.resume(job)` follows a job that `onJob`
-  recorded.
+  inject the submitter's dependencies and `readRpc`). `beforeSign` and `onJob` go to EACH `submit`, so a flow that
+  uses the provider also gets the review check and the durable job reference. A provider `fee` pays only the send
+  that uses its quoted sequence; a later send with it is refused as `quote-expired` before signing. Use `feeFor` when
+  a flow sends more than once so each send gets its own reviewed fee (see "Several relays for one user action").
+  `submitter.resume(job)` follows a job that `onJob` recorded.
 - `request` fits viem's `Pick<EIP1193Provider, 'request'>` with no cast (an overload gives the caller's result type):
   - `eth_accounts`, `eth_requestAccounts`: the relay address. `eth_chainId`: the hex chain id.
     `wallet_switchEthereumChain`: `null` for its own chain.

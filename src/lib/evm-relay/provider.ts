@@ -109,8 +109,9 @@ function calldata(value: unknown): Hex {
 }
 
 /**
- * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign`, `onJob` and `fee` go to
- * each `submit`, so a flow that uses the provider also gets the review check and the durable job reference. With
+ * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign` and `onJob` go to each
+ * `submit`, so a flow that uses the provider also gets the review check and the durable job reference. A provider
+ * `fee` pays only the send that uses its quoted sequence; use `feeFor` when a flow sends more than once. With
  * `feeFor`, each send asks it for its own reviewed fee first. Throws a `TypeError` when both `fee` and `feeFor` are
  * given. See the module comment.
  */

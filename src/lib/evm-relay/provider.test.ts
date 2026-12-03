@@ -372,7 +372,7 @@ describe('sendCalls', () => {
 });
 
 describe('the submit options', () => {
-  it('passes beforeSign, onJob and the reviewed fee to each submit', async () => {
+  it('uses a provider fee for one send at its quoted sequence', async () => {
     const events: string[] = [];
     const refs: RelayJobRef[] = [];
     const h = harness({
@@ -385,11 +385,15 @@ describe('the submit options', () => {
       },
       fee: { token: USDC, amount: 1000n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
     });
-    h.accounts = [DEDUCT];
+    h.accounts = [DEDUCT, { ...DEDUCT, sequence: 4n }];
     await sendTransaction(h.provider, { to: TARGET, data: '0xcafe0001' });
-    await h.provider.sendCalls([CALL]);
-    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign', 'onJob']);
+    const secondSend = await failure(h.provider.sendCalls([CALL]));
+    expect(secondSend).toBeInstanceOf(RelayRefusedError);
+    expect(secondSend).toMatchObject({ reason: 'quote-expired' });
+    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign']);
     expect(refs.map(ref => ref.id)).toEqual(h.submissions.map(digestOf));
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(1);
     expect(submitted(h).calls).toEqual([CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n })]);
   });
 
