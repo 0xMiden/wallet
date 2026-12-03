@@ -2251,9 +2251,10 @@ describe('generateTransaction - Guardian routing', () => {
   const proposalFor = () =>
     jest.fn(async (_account: unknown, _newHotCommitmentHex: string) => ({ id: 'prop-replace', nonce: 7 }));
 
-  it('Guardian signature switch: parks a confirmed submission when custody finalization fails', async () => {
-    const waitForTransactionCommit = jest.fn(async () => {});
-    const createProposal = proposalFor();
+  const arrangeSignatureSwitch = (
+    createProposal = proposalFor(),
+    waitForTransactionCommit = jest.fn(async () => {})
+  ) => {
     const {
       tx: rotation,
       row,
@@ -2275,11 +2276,68 @@ describe('generateTransaction - Guardian routing', () => {
     transaction.id = rotation.id;
     Object.assign(row()!, transaction);
     const finalizeSignatureSwitch = jest.fn(async () => {});
-    const provider: GuardianAccountProvider = {
+    const statusesAtRelease: unknown[] = [];
+    const releaseFailedSignatureSwitch = jest.fn(async (_transactionId: string) => {
+      statusesAtRelease.push(row()?.status);
+    });
+    const provider = {
       ...rotationProvider,
       prepareRecoveryTransaction: async () => ({ ready: true }),
-      finalizeSignatureSwitch
+      finalizeSignatureSwitch,
+      releaseFailedSignatureSwitch
     };
+    return { transaction, row, coldService, client, provider, statusesAtRelease };
+  };
+
+  it('Guardian signature switch: releases its staged hot key after a definite proposal failure', async () => {
+    const refusal = 'The Guardian account no longer matches the reviewed signature change';
+    const createProposal = proposalFor().mockRejectedValueOnce(new Error(refusal));
+    const { transaction, row, client, provider, statusesAtRelease } = arrangeSignatureSwitch(createProposal);
+    expect(row()?.extraInputs).toMatchObject({ newHotPublicKey: 'a1'.repeat(897) });
+
+    await generateTransactionsLoop(
+      jest.fn(async () => new Uint8Array([1])),
+      false,
+      provider
+    );
+
+    expect(createProposal).toHaveBeenCalledTimes(1);
+    expect(client.transactions.submitProven).not.toHaveBeenCalled();
+    expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({ status: ITransactionStatus.Failed, error: expect.stringContaining(refusal) });
+    expect(provider.releaseFailedSignatureSwitch.mock.calls).toEqual([[transaction.id]]);
+    expect(statusesAtRelease).toEqual([ITransactionStatus.Failed]);
+  });
+
+  it('Guardian signature switch: retains its staged hot key when submission is uncertain', async () => {
+    const createProposal = proposalFor();
+    const { row, client, coldService, provider } = arrangeSignatureSwitch(createProposal);
+    client.transactions.submitProven.mockRejectedValue(new Error(INDEFINITE));
+    const sign = jest.fn(async () => new Uint8Array([1]));
+
+    await generateTransactionsLoop(sign, false, provider);
+    await generateTransactionsLoop(sign, false, provider);
+
+    expect(createProposal).toHaveBeenCalledTimes(1);
+    expect(client.transactions.submitProven).toHaveBeenCalledTimes(1);
+    expect(coldService.abandonCandidate).not.toHaveBeenCalled();
+    expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
+    expect(provider.releaseFailedSignatureSwitch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({
+      status: ITransactionStatus.Unconfirmed,
+      stage: 'confirming',
+      extraInputs: { newHotPublicKey: 'a1'.repeat(897) },
+      submitEvidence: [expect.objectContaining({ candidateKept: true, guardianProposalNonce: 7 })]
+    });
+  });
+
+  it('Guardian signature switch: parks a confirmed submission when custody finalization fails', async () => {
+    const waitForTransactionCommit = jest.fn(async () => {});
+    const createProposal = proposalFor();
+    const { transaction, row, coldService, client, provider } = arrangeSignatureSwitch(
+      createProposal,
+      waitForTransactionCommit
+    );
     const complete = jest.mocked(completeSignatureSwitch);
     const originalCompletion = complete.getMockImplementation()!;
     complete.mockRejectedValue(new Error('Temporary custody write failure'));
@@ -2289,7 +2347,7 @@ describe('generateTransaction - Guardian routing', () => {
       expect(waitForTransactionCommit).toHaveBeenCalledWith('exec-tx-hash');
       expect(complete).toHaveBeenCalledWith(
         expect.objectContaining({ id: transaction.id }),
-        expect.objectContaining({ finalizeSignatureSwitch }),
+        expect.objectContaining({ finalizeSignatureSwitch: provider.finalizeSignatureSwitch }),
         'exec-tx-hash'
       );
       expect(waitForTransactionCommit.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
