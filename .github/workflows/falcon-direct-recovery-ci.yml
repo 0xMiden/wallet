@@ -1,0 +1,16 @@
+name: Falcon direct recovery qualification
+on:
+  push:
+    branches: [ci/falcon-direct-recovery-red]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  red:
+    uses: ./.github/workflows/red-before.yml
+    with:
+      sha: 6946e1bcb3bfdebbcc83441ad26cb28b7f8ab148
+      expect: red
+      tests: src/lib/miden/guardian/direct-switch.test.ts src/lib/miden/guardian/auth-facts.test.ts
+      pattern: recognizes a Falcon recovery key|uses both Falcon Wallet signatures|refuses an unqualified destination|registers the landed Falcon Wallet approvers
+      failing: readGuardianAuthFacts recognizes a Falcon recovery key in the current signer set | createDirectSwitchGuardianRequest uses both Falcon Wallet signatures while installing an ECDSA Guardian | createDirectSwitchGuardianRequest refuses an unqualified destination before preparing Falcon recovery effects | finalizeDirectGuardianSwitch registers the landed Falcon Wallet approvers with the same ECDSA Guardian policy
