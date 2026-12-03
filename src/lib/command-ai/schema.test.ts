@@ -109,4 +109,36 @@ describe('command-ai schema', () => {
       parseAiCompilerOutput({ result: { op: 'set_plan', steps: [step1, step2, step1, step2, step1] } })
     ).toBeNull();
   });
+
+  it('reads a performance query as its own answer and its windows on the other queries', () => {
+    const performance = {
+      op: 'query_ledger',
+      query: 'performance',
+      asset: null,
+      counterparty_ref: null,
+      direction: 'all',
+      window: 'last_30d'
+    };
+    expect(parseAiCompilerOutput({ result: performance })).toEqual({
+      op: 'query_performance',
+      asset: null,
+      window: 'last_30d'
+    });
+    expect(parseAiCompilerOutput({ ...performance, asset: 'ETH', window: 'this_year' })).toEqual({
+      op: 'query_performance',
+      asset: 'ETH',
+      window: 'this_year'
+    });
+    expect(parseAiCompilerOutput({ ...performance, window: 'last_decade' })).toBeNull();
+    expect(parseAiCompilerOutput({ ...performance, asset: 7 })).toBeNull();
+    // The Worker offers the performance windows to every query_ledger reply, so "received this week" is one.
+    expect(parseAiCompilerOutput({ ...performance, query: 'tx_sum', direction: 'in', window: 'this_week' })).toEqual({
+      ...performance,
+      query: 'tx_sum',
+      direction: 'in',
+      window: 'this_week'
+    });
+    expect(parseAiCompilerOutput({ ...performance, query: 'tx_sum', window: 'last_decade' })).toBeNull();
+    expect(parseAiCompilerOutput({ op: 'query_performance', asset: null, window: 'last_30d' })).toBeNull();
+  });
 });

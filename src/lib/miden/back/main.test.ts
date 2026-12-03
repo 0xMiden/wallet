@@ -1058,11 +1058,12 @@ describe('processRequest', () => {
     const protectors = await dispatch({ type: WalletMessageType.GetStrictAuthenticationProtectorsRequest });
     const verified = await dispatch({
       type: WalletMessageType.VerifyStrictActionAuthenticationRequest,
-      credential: 'secret'
+      credential: 'secret',
+      purpose: 'switch-guardian'
     });
 
     expect(Actions.getStrictAuthenticationProtectors).toHaveBeenCalled();
-    expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('secret');
+    expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('secret', 'switch-guardian');
     expect(protectors).toEqual({
       type: WalletMessageType.GetStrictAuthenticationProtectorsResponse,
       protectors: { hardware: true, password: false }
@@ -1811,6 +1812,38 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     await flushStorage();
     expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: 'IndexedDB closed' });
     expect(signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE' }, ownSender, jest.fn())).toBe(false);
+  });
+
+  it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {
+    const retractReply = jest.fn();
+    expect(
+      signListener()(
+        { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'retract' },
+        ownSender,
+        retractReply
+      )
+    ).toBe(true);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith({
+      target: 'sw',
+      type: 'OFFSCREEN_SUBMIT_GATE',
+      op_id: 'op-gate',
+      action: 'retract',
+      evidence: undefined
+    });
+    expect(retractReply).toHaveBeenCalledWith({ ok: true });
+
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+    const badReply = jest.fn();
+    expect(
+      signListener()(
+        { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'bogus' },
+        ownSender,
+        badReply
+      )
+    ).toBe(true);
+    expect(badReply).toHaveBeenCalledWith({ ok: false, error: 'Invalid submit gate action' });
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
   });
 
   it('ignores an OFFSCREEN_STAGE_EVENT missing op_id or stage (no handler call, no crash)', () => {

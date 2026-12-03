@@ -37,19 +37,23 @@ submitter.resume(job: RelayJobRef): Promise<RelayResult>
 2. Build the batch: the calls, and in `deduct` mode the fee call last (see the fee rule). Refuse more than 8 calls
    (the fee call counts) and a call outside `allowedTargets` (the fee call excepted).
 3. Await `options.beforeSign()`.
-4. Have the backend sign the EIP-7702 authorization when `needsAuthorization`, then the batch with
-   `batchNonceOf(sequence)` and a deadline 30 minutes ahead. Check that the backend signed what the submitter asked
-   for (the authorization of the pinned Calibur, chain and nonce, and the digest that the submitter computed).
+4. Have the backend sign the EIP-7702 authorization when `needsAuthorization` and await `options.beforeSign()` again,
+   then have it sign the batch with `batchNonceOf(sequence)` and a deadline 30 minutes ahead. Check that the backend
+   signed what the submitter asked for (the authorization of the pinned Calibur, chain and nonce, and the digest that
+   the submitter computed).
 5. Await `options.onJob(job)`. `job` is `{ chainId, id, deadline }`: `id` is the batch digest, which is the job id of
    the relay, and `deadline` is in unix seconds.
 6. `POST /v1/relay`, and check that the job id is the digest.
 7. Read `GET /v1/relay/{id}` every 5 seconds until the job is final, for at most 10 minutes. A passing read failure
-   (`relayErrorAction` gives `wait`) does not end the wait.
+   (`relayErrorAction` gives `wait`) does not end the wait, and its `retryAfter` never stretches the wait past 10
+   minutes. Any other failed read ends it with `RelayUnknownOutcomeError`: the job is stored, so a refusal code from a
+   read never means that the batch cannot execute.
 
 ### The hooks
 
-- `beforeSign`: runs before EACH signature request, the first one and each one after a retry. It checks that the
-  user's review (account, route, quote) still holds. A throw ends the submit, and nothing new is signed.
+- `beforeSign`: runs immediately before EACH signature request: before the authorization when an attempt signs one,
+  again before its batch signature, and so in each retry. It checks that the user's review (account, route, quote)
+  still holds. A throw ends the submit, and nothing new is signed.
 - `onJob`: runs after the batch is signed and BEFORE each POST, also before the POST of a retry (its id is new). The
   caller stores the job durably (for example on the transaction row). A throw ends the submit, and nothing is posted.
 - `fee`: `deduct` mode only. The fee that the user reviewed, from a checked quote (see the fee rule). Each attempt and
@@ -65,8 +69,8 @@ after a POST that the relay refused (the job was not stored):
 - `simulation_failed`: sign again only when a fresh account read shows another `sequence` than the signed one
   (another batch of the address landed). Else, or when the read fails, the error goes to the caller.
 - These two share one limit: at most 2 retries for one submit.
-- `busy`: wait once for the open job that the error names to be final or gone, then start again. When that job is
-  still pending after 10 minutes, the `busy` error goes to the caller.
+- `busy`: wait once for the open job that the error names to be final or gone (`not_found`), then start again. When
+  that job is still pending after 10 minutes, or a read of it fails otherwise, the `busy` error goes to the caller.
 
 Every other refusal goes to the caller as it is.
 
@@ -104,7 +108,7 @@ follows the job to its final state as usual. `not_found` or another failed read:
 | `reverted` | `RelayRevertedError` (`id`, `txHash`) |
 | `expired` | `RelayExpiredError` (`id`, `txHash` = the relayer's cancel transaction). The batch never executes |
 | `pending` after 10 minutes | `RelayStillPendingError` (`job`, `txHash`). Not a failure of the job: call `resume(job)` later |
-| The relay no longer knows a job that it answered before | `RelayUnknownOutcomeError` (`job`) |
+| The relay no longer knows a job that it answered before, or a read fails other than in passing | `RelayUnknownOutcomeError` (`job`, `cause` = the read's error) |
 
 ### `resume(job)`
 

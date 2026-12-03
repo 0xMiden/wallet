@@ -217,4 +217,74 @@ describe('serializeEvent', () => {
       }
     });
   });
+
+  describe('task step progression', () => {
+    const stepEvent: TelemetryEvent = {
+      phase: 'step',
+      flow: 'send',
+      flowId: 'f1',
+      runId: 'r1',
+      step: 'select_amount',
+      stepAction: 'continue',
+      order: 2,
+      visibleMs: 1450.6,
+      complete: true
+    };
+
+    it('serializes allowed step fields with rounded visible duration', () => {
+      expect(serializeEvent(stepEvent, context)).toEqual({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'f1',
+        runId: 'r1',
+        step: 'select_amount',
+        stepAction: 'continue',
+        order: 2,
+        durationMs: 1451,
+        complete: true,
+        appVersion: '1.15.21',
+        platform: 'extension',
+        network: 'mainnet'
+      });
+      expect(serializeEvent({ ...stepEvent, complete: false }, context).complete).toBe(false);
+    });
+
+    it('emits only allowlisted wire keys and no extra caller fields', () => {
+      const poisoned = {
+        ...stepEvent,
+        address: 'mid1qq...',
+        amount: '100',
+        clipboard: 'secret'
+      } as unknown as TelemetryEvent;
+      const payload = serializeEvent(poisoned, context);
+      for (const key of Object.keys(payload)) expect(WIRE_KEYS).toContain(key);
+      expect('address' in payload).toBe(false);
+      expect('amount' in payload).toBe(false);
+      expect('clipboard' in payload).toBe(false);
+    });
+
+    it.each([
+      ['send step borrowed from fund', { flow: 'send', step: 'connect_wallet' }],
+      ['fund step borrowed from send', { flow: 'fund', step: 'select_recipient' }],
+      ['unknown step action', { stepAction: 'hack' }],
+      ['empty flowId', { flowId: '' }],
+      ['malformed flowId with space', { flowId: 'flow 1' }],
+      ['overlong flowId', { flowId: 'f'.repeat(33) }],
+      ['non-string flowId', { flowId: 123 }],
+      ['empty runId', { runId: '' }],
+      ['malformed runId with punctuation', { runId: 'run:1' }],
+      ['overlong runId', { runId: 'r'.repeat(33) }],
+      ['non-string runId', { runId: null }],
+      ['non-finite order', { order: Number.NaN }],
+      ['negative visibleMs', { visibleMs: -1 }],
+      ['missing complete', { complete: undefined }],
+      ['non-boolean complete string', { complete: 'true' }],
+      ['non-boolean complete number', { complete: 1 }]
+    ])('withholds flow identity when %s is invalid', (_label, patch) => {
+      const payload = serializeEvent({ ...stepEvent, ...patch } as unknown as TelemetryEvent, context);
+      expect(payload.stepAction).toBeUndefined();
+      expect(payload.flow).toBeUndefined();
+      expect(payload.complete).toBeUndefined();
+    });
+  });
 });

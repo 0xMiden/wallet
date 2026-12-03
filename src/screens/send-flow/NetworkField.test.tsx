@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 import type { SendNetwork } from './bridge-networks';
@@ -54,6 +55,48 @@ it('opens the destination list, changes network and closes the picker', () => {
   fireEvent.click(screen.getByTestId('send-network-arbitrum'));
   expect(select).toHaveBeenCalledWith('arbitrum');
   expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed');
+});
+
+it('in Command, opens the destination list as a dropdown under the row, not a sheet', async () => {
+  const select = jest.fn();
+  render(
+    <FlowPresentationProvider value="command">
+      <NetworkField chain="ethereum" networks={networks} network="base" onSelect={select} testIdPrefix="send" />
+    </FlowPresentationProvider>
+  );
+  const anchor = screen.getByTestId('send-network-picker');
+  // The open list repeats the button label, so the spy matches this element. jsdom's document client
+  // box is 0×0, which would flip and shift a zero-size panel off the row.
+  const clientBox = (element: HTMLElement) => {
+    Object.defineProperty(element, 'clientWidth', { configurable: true, get: () => 1024 });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => 768 });
+  };
+  clientBox(document.documentElement);
+  clientBox(document.body);
+  const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this === anchor ? new DOMRect(48, 100, 172, 40) : new DOMRect(0, 0, 0, 0);
+  });
+  try {
+    fireEvent.click(anchor);
+    const menu = screen.getByRole('dialog', { name: 'selectNetwork' });
+    await waitFor(() => {
+      expect(menu.style.top).toBe('148px');
+      expect(menu.style.left).toBe('48px');
+    });
+    expect(menu).toHaveAttribute('data-command-popover');
+    expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+    fireEvent.click(screen.getByTestId('send-network-arbitrum'));
+    expect(select).toHaveBeenCalledWith('arbitrum');
+    await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
+  } finally {
+    bounds.mockRestore();
+    Reflect.deleteProperty(document.documentElement, 'clientWidth');
+    Reflect.deleteProperty(document.documentElement, 'clientHeight');
+    Reflect.deleteProperty(document.body, 'clientWidth');
+    Reflect.deleteProperty(document.body, 'clientHeight');
+  }
 });
 
 it('shows a single available destination as a fact', () => {

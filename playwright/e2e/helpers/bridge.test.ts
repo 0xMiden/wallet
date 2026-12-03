@@ -3,6 +3,7 @@
  */
 import type { Page } from '@playwright/test';
 import fs from 'fs';
+import { JSDOM } from 'jsdom';
 import os from 'os';
 import path from 'path';
 import { formatUnits } from 'viem';
@@ -223,22 +224,39 @@ describe('usdcxChipsProblem', () => {
       'send-network-arbitrum-sepolia'
     ].map(testId => ({ testId, pressed: testId === pressed ? 'true' : 'false' }));
 
-  it('accepts exactly the four USDCx destinations with only the selected one pressed', () => {
-    expect(usdcxChipsProblem(chips('send-network-arc-testnet'), 'send-network-arc-testnet')).toBeUndefined();
+  it('accepts the four unpressed destinations in any order, with other EVM destinations', () => {
+    const reversed = chips('').reverse();
+    expect(usdcxChipsProblem(reversed)).toBeUndefined();
+    expect(usdcxChipsProblem([...reversed, { testId: 'send-network-optimism', pressed: 'false' }])).toBeUndefined();
   });
 
-  it('names a fifth chip, a missing chip, and a wrongly pressed chip', () => {
-    expect(
-      usdcxChipsProblem(
-        [...chips('send-network-arc-testnet'), { testId: 'send-network-miden', pressed: null }],
-        'send-network-arc-testnet'
-      )
-    ).toContain('send-network-miden');
-    expect(usdcxChipsProblem(chips('send-network-arc-testnet').slice(1), 'send-network-arc-testnet')).toContain(
-      'expected exactly'
+  it('checks that only the explicitly selected destination is pressed', () => {
+    const selected = 'send-network-base-sepolia';
+    const rows = chips(selected);
+    expect(usdcxChipsProblem(rows, selected)).toBeUndefined();
+    const withArc = rows.map(row => (row.testId === 'send-network-arc-testnet' ? { ...row, pressed: 'true' } : row));
+    expect(usdcxChipsProblem(withArc, selected)).toBe(
+      'aria-pressed send-network-arc-testnet=true; only send-network-base-sepolia may be pressed'
     );
-    expect(usdcxChipsProblem(chips('send-network-sepolia'), 'send-network-arc-testnet')).toBe(
-      'aria-pressed send-network-arc-testnet=false, send-network-sepolia=true; only send-network-arc-testnet may be pressed'
+  });
+
+  it('names missing and duplicate destinations', () => {
+    const rows = chips('');
+    expect(usdcxChipsProblem(rows.slice(1))).toBe('missing network row send-network-arc-testnet');
+    expect(usdcxChipsProblem([...rows, { testId: 'send-network-sepolia', pressed: 'false' }])).toBe(
+      'duplicate network row send-network-sepolia'
+    );
+    expect(usdcxChipsProblem(rows, 'send-network-optimism')).toBe('missing network row send-network-optimism');
+  });
+
+  it.each(['miden', 'solana', 'bitcoin', 'near'])('rejects a non-EVM %s row without pressed state', network => {
+    const testId = `send-network-${network}`;
+    expect(usdcxChipsProblem([...chips(''), { testId, pressed: null }])).toBe(`unexpected network row ${testId}`);
+  });
+
+  it('names any row pressed before an explicit choice', () => {
+    expect(usdcxChipsProblem(chips('send-network-arc-testnet'))).toBe(
+      'aria-pressed send-network-arc-testnet=true; no row may be pressed'
     );
   });
 });
@@ -398,76 +416,107 @@ describe('bridgeOutUsdcx', () => {
 });
 
 describe('expectArcPreselected', () => {
-  const SHEET_ROWS = '[role="dialog"][data-state="open"] [data-testid^="send-network-"]';
-  // NetworkField: the four destinations are rows of a sheet the summary row opens, and exist only while it is open.
-  const pageWithSheet = (pressed: string, extraRow?: string) => {
-    const actions: string[] = [];
-    let open = false;
+  const pageWithPicker = (pressed: string, extraRow?: string, presentation: 'compact' | 'command' = 'compact') => {
+    const { document } = new JSDOM().window;
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const title = document.createElement('h2');
+    title.id = 'network-title';
+    title.textContent = 'Select network';
+    dialog.setAttribute('aria-labelledby', title.id);
+    dialog.append(title);
+    if (presentation === 'compact') dialog.dataset.state = 'open';
+    else dialog.dataset.commandPopover = '';
+    for (const id of [
+      'picker',
+      'options',
+      'arc-testnet',
+      'sepolia',
+      'base-sepolia',
+      'arbitrum-sepolia',
+      'optimism',
+      'miden'
+    ]) {
+      if (['optimism', 'miden'].includes(id) && `send-network-${id}` !== extraRow) continue;
+      const row = document.createElement('button');
+      row.dataset.testid = `send-network-${id}`;
+      if (!['picker', 'options', 'miden'].includes(id)) {
+        row.setAttribute('aria-pressed', String(row.dataset.testid === pressed));
+      }
+      dialog.append(row);
+    }
+    const dismiss = () => dialog.remove();
+    const evaluate = (root: ParentNode, selector: string) => ({
+      evaluateAll: async (read: (elements: Element[]) => unknown) => read([...root.querySelectorAll(selector)])
+    });
     const page = {
       getByTestId: (testId: string) => ({
         click: async () => {
-          actions.push(`click ${testId}`);
-          if (testId === 'send-network-picker') open = true;
+          expect(testId).toBe('send-network-picker');
+          document.body.append(dialog);
         },
         waitFor: async ({ state }: { state: string }) => {
-          actions.push(`${state} ${testId}`);
+          expect(state).toBe('hidden');
+          expect(document.querySelector(`[data-testid="${testId}"]`)).toBeNull();
         }
       }),
       locator: (selector: string) => ({
-        evaluateAll: async (read: (elements: Array<Pick<Element, 'getAttribute'>>) => unknown) =>
-          read(
-            open && selector === SHEET_ROWS
-              ? [
-                  'send-network-picker',
-                  'send-network-options',
-                  'send-network-arc-testnet',
-                  'send-network-sepolia',
-                  'send-network-base-sepolia',
-                  'send-network-arbitrum-sepolia',
-                  ...(extraRow ? [extraRow] : [])
-                ].map(testId => ({
-                  getAttribute: name =>
-                    name === 'data-testid'
-                      ? testId
-                      : ['send-network-picker', 'send-network-options', extraRow].includes(testId)
-                        ? null
-                        : String(testId === pressed)
-                }))
-              : []
-          ),
+        ...evaluate(document, selector),
         getByRole: (role: string, { name }: { name: string }) => ({
           click: async () => {
-            actions.push(`click ${role} ${name} in ${selector}`);
-            open = false;
+            expect(document.querySelector(selector)).toBe(dialog);
+            expect(role).toBe('button');
+            expect(name).toBe('Close');
+            expect(presentation).toBe('compact');
+            dismiss();
           }
         })
-      })
+      }),
+      getByRole: (role: string, { name }: { name: string }) => ({
+        locator: (selector: string) => {
+          expect(role).toBe('dialog');
+          expect(name).toBe(title.textContent);
+          return evaluate(document, selector);
+        }
+      }),
+      keyboard: {
+        press: async (key: string) => {
+          expect(key).toBe('Escape');
+          dismiss();
+        }
+      }
     } as unknown as Page;
-    return { page, actions };
+    return { page, dialog };
   };
 
-  it('opens the network sheet, resolves once Arc Testnet alone is pressed among its four rows, and closes it', async () => {
-    const { page, actions } = pageWithSheet('send-network-arc-testnet');
+  it.each(['compact', 'command'] as const)(
+    'checks unselected USDCx destinations and dismisses the %s picker',
+    async presentation => {
+      const { page, dialog } = pageWithPicker('', undefined, presentation);
 
-    await expect(expectArcPreselected(page, 1_000)).resolves.toBeUndefined();
-
-    expect(actions).toEqual([
-      'click send-network-picker',
-      `click button ${enText('close')} in [role="dialog"][data-state="open"]`,
-      'hidden send-network-arc-testnet'
-    ]);
-  });
+      await expect(expectArcPreselected(page, 300)).resolves.toBeUndefined();
+      expect(dialog.isConnected).toBe(false);
+    }
+  );
 
   it('rejects an unexpected destination even if it has no pressed state', async () => {
     await expect(
-      expectArcPreselected(pageWithSheet('send-network-arc-testnet', 'send-network-miden').page, 300)
+      expectArcPreselected(pageWithPicker('send-network-arc-testnet', 'send-network-miden').page, 300)
     ).rejects.toThrow('send-network-miden');
   });
 
-  it('says it checks the destination set and the default, not USDCx mode', async () => {
-    await expect(expectArcPreselected(pageWithSheet('send-network-sepolia').page, 300)).rejects.toThrow(
-      'checks the destination set and its default'
-    );
+  it('allows another configured EVM destination without clicking any destination', async () => {
+    const { page, dialog } = pageWithPicker('', 'send-network-optimism');
+
+    await expect(expectArcPreselected(page, 300)).resolves.toBeUndefined();
+    expect(dialog.isConnected).toBe(false);
+  });
+
+  it('rejects a preselected Arc row before closing the sheet', async () => {
+    const { page, dialog } = pageWithPicker('send-network-arc-testnet');
+
+    await expect(expectArcPreselected(page, 300)).rejects.toThrow('send-network-arc-testnet=true');
+    expect(dialog.isConnected).toBe(true);
   });
 });
 

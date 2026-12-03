@@ -11,7 +11,7 @@ import { SendAmount, SendAmountProps } from './SendAmount';
 
 export interface CommandSendComposerProps {
   recipient: Omit<SelectRecipientProps, 'onAddressChange' | 'onConfirm'>;
-  onRecipientChange: (value: string) => void;
+  onRecipientChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   amount: SendAmountProps;
   onReview: () => void;
   routeBlocked?: boolean;
@@ -61,12 +61,7 @@ export function CommandSendComposer({
         }}
       >
         <div className="min-w-0">
-          <SelectRecipient
-            {...recipient}
-            embedded
-            onAddressChange={event => onRecipientChange(event.target.value)}
-            onConfirm={onReview}
-          />
+          <SelectRecipient {...recipient} embedded onAddressChange={onRecipientChange} onConfirm={onReview} />
         </div>
         <div className="min-w-0 rounded-2xl border border-hairline bg-page p-4 sm:p-5">
           <p className="mb-2 text-body-sm text-muted">{t('youSend')}</p>

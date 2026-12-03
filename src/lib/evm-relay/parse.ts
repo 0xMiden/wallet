@@ -30,6 +30,11 @@ const UINT256_LIMIT = 1n << 256n;
 export const MAX_RETRY_AFTER_SECONDS = 3600;
 const MAX_MESSAGE_LENGTH = 500;
 
+/** True when two hex strings (addresses, hashes) are equal in any case. */
+export function sameHex(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 function malformed(what: string): RelayUnavailableError {
   return new RelayUnavailableError('bad_response', `relay: ${what} does not match the contract`);
 }

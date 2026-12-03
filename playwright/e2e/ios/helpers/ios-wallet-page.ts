@@ -13,12 +13,11 @@ import {
   burnSubmitFailure,
   enText,
   reviewQueryParam,
-  USDCX_DESTINATION_CHIPS,
+  usdcxChipIdsProblem,
   usdcxPayoutRowsText,
-  type BridgedSendRow,
-  type NetworkChipState
+  type BridgedSendRow
 } from '../../helpers/bridge';
-import { claimFromPendingList } from '../../helpers/claim-drain';
+import { claimFromPendingList, injectTestMetadataForFaucets } from '../../helpers/claim-drain';
 import { SEPOLIA_NETWORK } from '../../helpers/contact-network';
 import {
   CONFIRMATION_SUBMIT,
@@ -45,6 +44,8 @@ import {
 import {
   BRIDGE_DEPOSIT_LAYER,
   BRIDGE_SOURCE_NETWORK_JS,
+  buildSelectSendTokenScript,
+  buildSendTokenReadyScript,
   OPEN_SHEET,
   scopedJs,
   SEND_FLOW,
@@ -163,15 +164,6 @@ interface UsdcxReviewView {
   networkFee: string | null;
   fee: string | null;
   notice: string | null;
-}
-
-function sameChipSet(chips: readonly NetworkChipState[]): boolean {
-  return (
-    chips
-      .map(chip => chip.testId)
-      .sort()
-      .join(',') === [...USDCX_DESTINATION_CHIPS].sort().join(',')
-  );
 }
 
 /** The details page's own layer: it slides over the retained tabs. */
@@ -566,7 +558,7 @@ export class IosWalletPage implements WalletPage {
   /**
    * Burns the native USDCx to an address on `opts.payout` (Arc Testnet by default) through the real Send UI and returns
    * once the wallet is on the generating page. Every read is scoped (SEND_FLOW, the network sheet, SEND_REVIEW). Checks
-   * on the way: exactly the four USDCx destinations in the network sheet, the closed field naming the payout chain, the
+   * on the way: the required USDCx destinations in the network sheet, the closed field naming the payout chain, the
    * route card, the payout fee row and the notice on the route and the review, and the review's network and fee rows; a
    * refusal is named from `review-error`, never left to a timeout. Nothing is submitted once `signal` has aborted (R26).
    */
@@ -599,7 +591,7 @@ export class IosWalletPage implements WalletPage {
     const offered = await this.pollEval<SendNetworkView | null>(
       'the four USDCx destinations in the network sheet',
       SEND_NETWORK_JS,
-      view => view !== null && sameChipSet(view.rows),
+      view => view !== null && usdcxChipIdsProblem(view.rows) === undefined,
       15_000
     );
     const defaultPressed = (offered?.rows ?? []).filter(row => row.pressed === 'true').map(row => row.testId);
@@ -1090,7 +1082,7 @@ export class IosWalletPage implements WalletPage {
     // SDK-fetched notes (read via the existing `__TEST_STORE__`-driven
     // path) — no test-side `faucetId` plumbing needed.
     if (knownFaucetIds.length > 0) {
-      await this.injectTestMetadataForFaucets(knownFaucetIds);
+      await injectTestMetadataForFaucets(js => this.cdp.eval(js), knownFaucetIds);
     }
 
     // Block-time + sync-cycle math: even after the mint commits, the wallet
@@ -1099,59 +1091,6 @@ export class IosWalletPage implements WalletPage {
     // additional WASM-lock contention if a prove/sign is in flight. 60s
     // was too tight on testnet under CI load, so the first click may take 120s.
     await claimFromPendingList(this, { label: 'IosWalletPage.claimAllNotes', firstClickMs: 120_000, timeoutMs });
-  }
-
-  /**
-   * Stuff synthetic metadata into the wallet's Zustand `assetsMetadata` for
-   * the given faucet ids. Makes `attachMetadataToNotes` (in
-   * `src/lib/miden/front/claimable-notes.ts`) treat the test's custom
-   * faucet as "metadata known" so the consumable note survives the filter
-   * and "Claim All" registers. Mirrors Chrome's claimAllNotes workaround
-   * (`playwright/e2e/helpers/wallet-page.ts:762-792`) where Chrome reads
-   * the cached consumable notes from `chrome.storage.local` and does the
-   * same `store.setState({ assetsMetadata: ... })`. iOS has no chrome
-   * storage, so we feed the faucet ids in from the test side.
-   */
-  private async injectTestMetadataForFaucets(hexFaucetIds: string[]): Promise<void> {
-    if (hexFaucetIds.length === 0) return;
-    // The wallet's `parseNotes` (`src/lib/miden/front/claimable-notes.ts:61`)
-    // stores `faucetId` in bech32 form (e.g. `mtst1a...`), not hex.
-    // `attachMetadataToNotes` keys the metadata lookup by that bech32 form.
-    // The CLI hands us a hex account id (e.g. `0xba55e5...`), so we need to
-    // do the conversion in the same way the wallet does, by calling into
-    // the loaded SDK's `Address.fromAccountId(id, 'BasicWallet').toBech32(networkId)`.
-    // We use `evaluateAsync` with the wallet's already-loaded SDK module —
-    // the dynamic `import('@miden-sdk/miden-sdk/lazy')` hits the module
-    // cache instantly because the wallet already imported it at boot.
-    const hexJson = JSON.stringify(hexFaucetIds);
-    // Poll for the hex→bech32 hook to be exposed — it's set asynchronously
-    // when the wallet boots (the SDK eager-import in store/index.ts under
-    // MIDEN_E2E_TEST). On a freshly-installed app the SDK chunk takes a few
-    // seconds to resolve, so the hook may not be ready when we navigate.
-    const start = Date.now();
-    let hookReady = false;
-    while (Date.now() - start < 60_000) {
-      const ready = await this.cdp
-        .eval<boolean>(`return typeof window.__TEST_HEX_TO_BECH32_FAUCET__ === 'function';`)
-        .catch(() => false);
-      if (ready) {
-        hookReady = true;
-        break;
-      }
-      await sleep(500);
-    }
-    if (!hookReady) {
-      // eslint-disable-next-line no-console
-      console.log('[injectTestMetadataForFaucets] hook never exposed; skipping');
-      return;
-    }
-    const result = await this.cdp
-      .eval<
-        { before: string[]; injected: string[]; after: string[] } | { error: string }
-      >(`var conv = window.__TEST_HEX_TO_BECH32_FAUCET__; var bech32 = ${hexJson}.map(hex => conv(hex)); var injected = {}; for (var i = 0; i < bech32.length; i++) injected[bech32[i]] = { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }; var s = window.__TEST_STORE__; if (!s) return { error: 'no __TEST_STORE__' }; var st = s.getState(); var before = Object.keys(st.assetsMetadata || {}); if (typeof st.setAssetsMetadata === 'function') { st.setAssetsMetadata(injected); } else { s.setState({ assetsMetadata: Object.assign({}, st.assetsMetadata || {}, injected) }); } var after = Object.keys(s.getState().assetsMetadata || {}); return { before: before, injected: bech32, after: after };`)
-      .catch((e: Error) => ({ error: e.message }));
-    // eslint-disable-next-line no-console
-    console.log(`[injectTestMetadataForFaucets] hex=${hexJson} -> ${JSON.stringify(result)}`);
   }
 
   // ── Send Flow ─────────────────────────────────────────────────────────────
@@ -1217,20 +1156,9 @@ export class IosWalletPage implements WalletPage {
       // and the amount Confirm would never enable.
       await this.pollForSelector(`[data-testid="send-token-${tokenSymbol}"]`, 30_000);
     } else {
-      await this.pollForCondition(`return !!document.querySelector('[data-testid^="send-token-"]');`, 15_000);
+      await this.pollForCondition(buildSendTokenReadyScript(), 15_000);
     }
-    const clickedToken = await this.cdp.eval<boolean>(
-      `var symbol = ${JSON.stringify(tokenSymbol ?? '')}; ` +
-        `if (symbol) { ` +
-        `  var want = document.querySelector('[data-testid="send-token-' + symbol + '"]'); ` +
-        `  if (want) { want.click(); return true; } ` +
-        `} ` +
-        `var rows = Array.from(document.querySelectorAll('[data-testid^="send-token-"]')); ` +
-        `var skip = ['send-token-selector', 'send-token-search', 'send-token-USDCX']; ` +
-        `var pick = rows.find(function(r) { return skip.indexOf(r.getAttribute('data-testid') || '') === -1; }); ` +
-        `if (!pick) pick = rows[0]; ` +
-        `if (!pick) return false; pick.click(); return true;`
-    );
+    const clickedToken = await this.cdp.eval<boolean>(buildSelectSendTokenScript(tokenSymbol));
     if (!clickedToken) {
       throw new Error('IosWalletPage.sendTokens: no token row to select');
     }

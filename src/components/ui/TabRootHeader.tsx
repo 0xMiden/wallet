@@ -34,7 +34,7 @@ export interface TabRootHeaderProps<T extends string = string> {
  * page's own content).
  *
  * Two numbers are the point of this component. The title row plus the rule is 60px, which is what
- * Home's `SegmentedActionBar` occupies, so switching tabs never moves the content line. And what
+ * Home's `SegmentedActionBar` and rule occupy, so switching tabs never moves the content line. What
  * follows the rule is 8 + 48px, in place of the 72px of padding each page used to choose for
  * itself.
  *

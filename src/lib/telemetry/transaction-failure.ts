@@ -1,6 +1,6 @@
 import { GUARDIAN_ERROR_CODES } from '@openzeppelin/guardian-client';
 
-import { isOperationAbortedError } from 'lib/miden/back/offscreen-codec';
+import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/back/offscreen-codec';
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
 import {
   causeChain,
@@ -66,9 +66,16 @@ export { AUTH_LAYOUTS, COMMITMENT_MATCHES, ACCOUNT_AUTH_CODES } from './transact
 export { SUBMIT_HIDDEN_ANSWERS, SUBMIT_LEG_BUCKETS } from './terminal-report-diagnostics';
 
 export const AUTH_PREPARATIONS = ['provided', 'wallet_enriched', 'unchanged', 'failed', 'unavailable'] as const;
+const AUTH_PREPARATION_FAILURE_PHASES = [
+  'hold_check',
+  'request_deserialize',
+  'auth_observation',
+  'request_rebuild'
+] as const;
 
 export interface TransactionFailureDiagnostics {
   authPreparation: (typeof AUTH_PREPARATIONS)[number];
+  authPreparationFailurePhase?: (typeof AUTH_PREPARATION_FAILURE_PHASES)[number];
   authLayout: (typeof AUTH_LAYOUTS)[number];
   commitmentMatch: (typeof COMMITMENT_MATCHES)[number];
   accountAuthCode?: (typeof ACCOUNT_AUTH_CODES)[number];
@@ -436,6 +443,8 @@ export const HOT_KEY_CODES = [
   'AUTH_UNAVAILABLE',
   'BAD_CIPHERTEXT',
   'BIOMETRIC_BUSY',
+  'APPROVAL_EXPIRED',
+  'APPROVAL_MISMATCH',
   'DEVICE_LOCKED',
   'HARDWARE_UNAVAILABLE',
   'INVALID_INPUT',
@@ -626,6 +635,14 @@ function offscreenAbortFacts(link: unknown, kill: PipelineKill): string {
     OFFSCREEN_OP_STARTED,
     'unavailable'
   );
+  if (kill === 'offscreen_aborted_transport') {
+    const transportReason = closedFact(
+      () => safeOwnDiagnosticData(safeOwnDiagnosticData(link, 'facts'), 'transportReason'),
+      OFFSCREEN_TRANSPORT_REASONS,
+      'unknown'
+    );
+    return `${kill}; op start reported ${started}; transport reason ${transportReason}`;
+  }
   if (kill !== 'offscreen_aborted_deadline' && kill !== 'offscreen_aborted_deadline_no_kill') {
     return `${kill}; op start reported ${started}`;
   }
@@ -901,6 +918,7 @@ const CLOSED_NAMES: ReadonlySet<string> = new Set<string>([
   ...OFFSCREEN_DEADLINE_TIMERS,
   ...OFFSCREEN_DEADLINE_KILLERS,
   ...OFFSCREEN_OP_STARTED,
+  ...OFFSCREEN_TRANSPORT_REASONS,
   ...EXECUTION_CAUSES,
   ...SIGNING_STEPS,
   ...CONFIRMING_STEPS,
@@ -932,6 +950,7 @@ const CLOSED_NAMES: ReadonlySet<string> = new Set<string>([
   ...FAILURE_PLATFORMS,
   ...FAILURE_POINTS,
   ...AUTH_PREPARATIONS,
+  ...AUTH_PREPARATION_FAILURE_PHASES,
   ...AUTH_LAYOUTS,
   ...COMMITMENT_MATCHES,
   ...ACCOUNT_AUTH_CODES,
@@ -952,6 +971,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const facts = failure.diagnostics;
     const execution = snapshotTransactionExecution(failure.error);
     const preparation = diagnostic(facts?.authPreparation, AUTH_PREPARATIONS, 'unavailable');
+    const preparationFailurePhase =
+      preparation === 'failed'
+        ? diagnostic<string>(
+            safeOwnDiagnosticData(facts, 'authPreparationFailurePhase'),
+            AUTH_PREPARATION_FAILURE_PHASES,
+            ''
+          )
+        : '';
+    const preparationDetails =
+      preparationFailurePhase === '' ? preparation : `${preparation}; failure phase ${preparationFailurePhase}`;
     const layout = diagnostic(execution?.authLayout ?? facts?.authLayout, AUTH_LAYOUTS, 'unavailable');
     const match = diagnostic(execution?.commitmentMatch ?? facts?.commitmentMatch, COMMITMENT_MATCHES, 'unavailable');
     const accountCode = diagnostic(
@@ -1074,7 +1103,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const report = new Error(
       [
         `Transaction ${outcome}: ${operation}; stage ${stage}${signingStep === undefined ? '' : `; signing step ${signingStep}`}; realm ${realm}; proving preference ${proving}; platform ${platform}${claim}${reap}${startup}${queueAge}${queueSighting}${preflightSync}${queueHidden}${submitCrossing}; point ${point}; ${identity}${bridge}`,
-        `authentication preparation ${preparation}; layout ${layout}; commitment match ${match}; account code ${accountCode}`,
+        `authentication preparation ${preparationDetails}; layout ${layout}; commitment match ${match}; account code ${accountCode}`,
         `SDK ${softwareVersion(packageJson.dependencies['@miden-sdk/miden-sdk'])}; Guardian client ${softwareVersion(packageJson.dependencies['@openzeppelin/miden-multisig-client'])}`
       ].join('. ')
     );

@@ -34,14 +34,15 @@ import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
-import { priceSymbolFor, tokenQuote } from 'lib/miden/swap/tokens';
+import { formatMidenName } from 'lib/miden/name/encoding';
+import { useOwnedMidenName } from 'lib/miden/name/registrations';
+import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
 import { isExtension, isMobile } from 'lib/platform';
-import { pricesLoaded } from 'lib/prices';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -243,7 +244,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     allTokenBalances.map(token => [
       token,
       hasKnownScale(token.metadata)
-        ? token.balance * (tokenQuote(tokenPrices, token.tokenId, token.metadata.symbol)?.price ?? 0)
+        ? token.balance * (tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol)?.price ?? 0)
         : 0
     ])
   );
@@ -255,13 +256,26 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   });
   // Put hidden tokens in a separate list. A dust token is in neither list while the setting is on.
   const sortedTokens = sorted.filter(
-    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, tokenPrices, midenFaucetId))
+    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, displayQuotes, midenFaucetId))
   );
   const hiddenTokens = sorted.filter(token => isHidden(token.tokenId));
 
-  const totalPriceSymbols = allTokenBalances
-    .filter(token => token.balance > 0 && !isHidden(token.tokenId) && hasKnownScale(token.metadata))
-    .map(token => priceSymbolFor(token.tokenId, token.metadata.symbol));
+  const totalTokens = allTokenBalances.filter(
+    token => token.balance > 0 && !isHidden(token.tokenId) && hasKnownScale(token.metadata)
+  );
+  const totalPriceSymbols = totalTokens.map(token => priceSymbolFor(token.tokenId, token.metadata.symbol));
+  // Only a held token whose quote may still arrive holds the total for the feed: one no source can price (MICO on
+  // mainnet), a fixed rate, or one already valued holds it back for nothing.
+  const awaitingQuote = totalTokens.some(
+    token =>
+      !tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol) &&
+      quoteMayArrive(token.tokenId, token.metadata.symbol)
+  );
+  const marketLookupHolding = totalTokens.some(
+    token =>
+      !tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol) &&
+      marketLookupPending(token.tokenId, token.metadata.symbol)
+  );
 
   const refreshExplore = useCallback(async () => {
     if (isRefreshing) return;
@@ -297,8 +311,8 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     const deltaY = touch.clientY - gesture.startY;
     const deltaX = Math.abs(touch.clientX - gesture.startX);
 
-    // Give horizontal gestures to HomeSwipeContainer and upward gestures to
-    // the native scroller. We only take over once the intent is clearly down.
+    // Leave horizontal gestures to the content under the finger and upward
+    // gestures to the native scroller. We only take over once the intent is clearly down.
     if (deltaY <= 0 || deltaX > deltaY) {
       pullGestureRef.current = null;
       setIsPulling(false);
@@ -374,6 +388,8 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             sortedTokens={sortedTokens}
             hiddenTokens={hiddenTokens}
             totalPriceSymbols={totalPriceSymbols}
+            awaitingQuote={awaitingQuote}
+            marketLookupHolding={marketLookupHolding}
             onUnhide={unhide}
             account={account}
             balancesLoading={balancesLoading}
@@ -401,6 +417,8 @@ interface HomeOverviewProps {
   sortedTokens: TokenBalanceData[];
   hiddenTokens: TokenBalanceData[];
   totalPriceSymbols: readonly (string | undefined)[];
+  awaitingQuote: boolean;
+  marketLookupHolding: boolean;
   onUnhide: (tokenId: string) => Promise<boolean>;
   account: WalletAccount;
   balancesLoading: boolean;
@@ -418,6 +436,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   sortedTokens,
   hiddenTokens,
   totalPriceSymbols,
+  awaitingQuote,
+  marketLookupHolding,
   onUnhide,
   account,
   balancesLoading,
@@ -428,11 +448,14 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 }) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const { t } = useTranslation();
+  // Undefined on a network with no Miden Name deployment.
+  const ownedMidenName = useOwnedMidenName(address);
   // Handed to HiddenAssets so an unhide that empties the section can still land focus somewhere.
   const assetListRef = useRef<HTMLDivElement>(null);
   const assetsHeadingId = useId();
   const numberSymbols = getNumberSymbols();
-  const livePricesReady = pricesLoaded(tokenPrices, totalPriceSymbols);
+  const pricesStatus = useWalletStore(s => s.tokenPricesStatus);
+  const livePricesReady = !marketLookupHolding && (!awaitingQuote || pricesStatus === 'ready');
   const usesCachedTotal = totalPriceSymbols.some(
     symbol => symbol !== undefined && displayQuotes[symbol] !== tokenPrices[symbol]
   );
@@ -445,11 +468,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
     : null;
   const now = Date.now();
   const totalReady = usesCachedTotal
-    ? !balancesLoading &&
-      hiddenReady &&
-      snapshot?.capturedAt !== undefined &&
-      snapshot.capturedAt <= now &&
-      now - snapshot.capturedAt <= 15 * 60_000
+    ? !balancesLoading && hiddenReady && snapshot?.capturedAt !== undefined && snapshot.capturedAt <= now
     : livePricesReady;
   return (
     <>
@@ -459,11 +478,12 @@ const HomeOverview: FC<HomeOverviewProps> = ({
             accountNumber={truncateAddress(address, false, 8)}
             accountId={address}
             accountName={account.name}
+            accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
             // The dash when there is no total to show: the live feed has not loaded and a cached
             // total is not ready (balances still loading, hidden tokens unread, or the rows are
             // not this account's snapshot), or tokens are held and none can be valued (Balance
             // hands null). Once any live price lands (stale-but-real via keepPreviousData
-            // counts), the total shows. The change pill stays on that live feed.
+            // counts), the total shows.
             amount={
               balance !== null && totalReady ? (
                 // Keyed by the account: a switch lands on the new account's total instead of
@@ -487,7 +507,11 @@ const HomeOverview: FC<HomeOverviewProps> = ({
             currency="USD"
             // The total's 24h move from the same quotes the asset rows show theirs with.
             delta={
-              change && livePricesReady && !usesCachedTotal
+              change &&
+              totalReady &&
+              !awaitingQuote &&
+              Number.isFinite(change.absolute) &&
+              Number.isFinite(change.percentage)
                 ? {
                     absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
                       separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
@@ -542,7 +566,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               // Keyed by the account too, for the same reason as the total: a new account's row lands.
               key={`${address}:${asset.tokenId}`}
               asset={asset}
-              tokenPrices={tokenPrices}
+              tokenPrices={displayQuotes}
+              liveTokenPrices={tokenPrices}
               onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
             />
           ))
@@ -553,7 +578,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         <HiddenAssets
           key={address}
           tokens={hiddenTokens}
-          tokenPrices={tokenPrices}
+          tokenPrices={displayQuotes}
+          liveTokenPrices={tokenPrices}
           onUnhide={onUnhide}
           assetListRef={assetListRef}
         />
@@ -565,12 +591,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
+  liveTokenPrices: TokenPrices;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
 
 /** The held tokens the user hid (#813), folded under the asset list: each opens its page or comes back. */
-const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, assetListRef }) => {
+const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPrices, onUnhide, assetListRef }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const [open, setOpen] = useState(false);
@@ -641,6 +668,7 @@ const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, as
                     <AssetRow
                       asset={asset}
                       tokenPrices={tokenPrices}
+                      liveTokenPrices={liveTokenPrices}
                       sparkline={false}
                       onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
                     />

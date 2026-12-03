@@ -84,6 +84,7 @@ class World {
   sendOutcome: BroadcastOutcome = 'accepted';
   sendError: Error | null = null;
   signError: Error | null = null;
+  scheduleError: Error | null = null;
   /** The stored `raw_tx` of every row at the start of each broadcast. */
   readonly storedAtSend: unknown[][] = [];
   signDelayMs = 0;
@@ -126,6 +127,7 @@ class World {
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
+        if (this.scheduleError !== null) throw this.scheduleError;
         this.alarm = atMs;
         this.schedules.push(atMs);
       },
@@ -204,10 +206,37 @@ describe('RelaySender alarm', () => {
     await world.submit();
     expect(world.schedules).toEqual([START + T]);
   });
+
+  it('rejects a submit that cannot arm the alarm, stores nothing, and stores the row on the next submit', async () => {
+    const world = new World();
+    world.scheduleError = new Error('The alarm is down');
+    await expect(world.submit()).rejects.toThrow('The alarm is down');
+    expect(world.rows()).toEqual([]);
+    expect(world.meta('next_nonce')).toBeUndefined();
+    expect(world.sent).toEqual([]);
+
+    world.scheduleError = null;
+    await world.submit();
+    expect(world.rows()).toHaveLength(1);
+    expect(world.rows()[0]).toMatchObject({ nonce: 5, state: 'pending' });
+    expect(world.schedules).toEqual([START + T]);
+    expect(world.sent).toHaveLength(1);
+  });
+
+  it('arms again when the same id is submitted while a pending row has no alarm', async () => {
+    const world = new World();
+    await world.submit();
+    world.alarm = null;
+    await world.submit();
+    expect(world.schedules).toEqual([START + T, START + T]);
+    expect(world.rows()).toHaveLength(1);
+    expect(world.sent).toHaveLength(1);
+  });
 });
 
 describe('RelaySender tick', () => {
-  it.each(RECEIPTS)('records a %s receipt and drops the signed bytes and the request', async (status, state) => {
+  // The state follows the receipt status only.
+  it.each(RECEIPTS)('records a %s receipt and drops the signed bytes', async (status, state) => {
     const world = new World();
     const hash = await world.submit();
     world.status.set(hash, status);
@@ -217,7 +246,6 @@ describe('RelaySender tick', () => {
       state,
       tx_hash: hash,
       raw_tx: null,
-      request: null,
       attempts: 1,
       updated_at: START + 5_000
     });
@@ -308,12 +336,6 @@ describe('RelaySender tick', () => {
     const data = encodeExecution(envelope, calls, `0x${'11'.repeat(65)}`);
     const world = new World();
     await world.submit({ data });
-    expect(JSON.parse(String(world.rows()[0]?.request))).toEqual({
-      to: ADDRESS_A,
-      data,
-      gas: '240000',
-      authorization: null
-    });
     world.now = START + REPLACE_AFTER_MS;
     await world.fire();
 
@@ -389,6 +411,16 @@ describe('RelaySender tick', () => {
     expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
     expect(world.rows()[0]?.attempts).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('sends the stored bytes again, with no new hash, when they cannot be decoded for a replacement', async () => {
+    const world = new World();
+    const hash = await world.submit();
+    world.db.run("UPDATE inflight SET raw_tx = '0x01'");
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    expect(world.sent).toEqual([world.sentAt(0), '0x01']);
+    expect(world.rows()[0]).toMatchObject({ tx_hash: hash, raw_tx: '0x01', attempts: 1 });
   });
 
   it('keeps every row and arms the next alarm when the receipt read fails', async () => {
@@ -606,7 +638,7 @@ describe('RelaySender cancel after the deadline', () => {
       await world.fire();
       expect(world.receiptReads.at(-1)).toEqual([old, cancel]);
       expect(world.sender.get(idOf('01'))).toEqual({ id: idOf('01'), state, txHash: old });
-      expect(world.rows()[0]).toMatchObject({ raw_tx: null, request: null });
+      expect(world.rows()[0]).toMatchObject({ raw_tx: null });
     }
   );
 
@@ -627,7 +659,6 @@ describe('RelaySender cancel after the deadline', () => {
         state: 'expired',
         tx_hash: cancel,
         raw_tx: null,
-        request: null,
         updated_at: CANCEL_AT + T
       });
       expect(world.alarm).toBeNull();
