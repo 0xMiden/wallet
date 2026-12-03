@@ -132,7 +132,7 @@ describe('usdcx-constants', () => {
     expect(HARNESS_ARC_KEY_FILE).toBe(path.join(os.homedir(), '.miden-e2e', 'arc-keys', 'harness.json'));
   });
 
-  it("sizes the run on the wallet's minimum burn, one 10 USDCx grant and a deposit the wallet claims", () => {
+  it('uses a 5 USDCx test burn, one 10 USDCx grant, and a deposit the wallet claims', () => {
     expect([BURN_UNITS, GRANT_UNITS, GRANT_MARGIN_UNITS, DEPOSIT_UNITS, GAS_RESERVE_UNITS]).toEqual([
       5_000_000n,
       10_000_000n,
@@ -1490,20 +1490,18 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     logBlock: 66483823n,
     transactionHash: hexOf(payoutAt(4).transaction.hash)
   };
-  const minted = { transactionHash: payout.transactionHash, blockNumber: '66483823', value: '983600' };
-  const before = { balance: String(HELD), blockNumber: '66483822' };
+  const minted = { transactionHash: payout.transactionHash };
+  const withdrawalRevision = 257;
   const where = async () => 'route #/ (visible)';
 
-  function burnRow(id: string, paid?: { transactionHash: string; blockNumber: string; value: string }): BridgedSendRow {
+  function burnRow(id: string, paid?: { transactionHash?: string }): BridgedSendRow {
     const usdcxBurn = { noteId: hexOf(payoutAt(4).burnNoteId), destinationDomain: 26, phase: 'confirmed' };
     return {
       id,
       status: TxStatus.Completed,
       extraInputs: {
         provider: 'usdcx',
-        usdcxBurn: paid
-          ? { ...usdcxBurn, destinationBalanceBefore: before, payout: paid }
-          : { ...usdcxBurn, destinationBalanceBefore: before }
+        usdcxBurn: { ...usdcxBurn, withdrawalRevision, payout: paid }
       }
     };
   }
@@ -1514,7 +1512,7 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     return async () => reads[Math.min(next++, reads.length - 1)] ?? [];
   }
 
-  it('passes once the wallet recorded the same mint and value', async () => {
+  it('passes once the wallet recorded the same mint hash', async () => {
     const clock = fakeClock(1_000);
     const evidence = newRunEvidence('usdcx-live-ios');
 
@@ -1534,36 +1532,29 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
 
     expect(confirmedAt).toBe(4_000);
     expect(clock.slept).toEqual([3_000]);
-    expect(evidence.ids.walletPayoutValue).toBe('983600');
+    expect(evidence.hashes.walletPayout).toBe(payout.transactionHash);
   });
 
-  it('fails naming both values when the wallet recorded another value', async () => {
-    // Each case differs from the harness's mint in one field, so none of them is proven only through another.
-    for (const recorded of [
-      { ...minted, value: '983599' },
-      { ...minted, transactionHash: hexOf(payoutAt(1).transaction.hash) },
-      { ...minted, blockNumber: '66483824' }
-    ]) {
-      const evidence = newRunEvidence('usdcx');
-      const failure = waitForWalletPayoutConfirmation({
-        readRows: rowReads([[burnRow('burn', recorded)]]),
-        rowId: 'burn',
-        payout,
-        key: { address: KEY },
-        arc: { endpoints: [ARC_DRPC_URL], clock: fakeClock() },
-        where,
-        evidence
-      });
+  it('fails when the wallet records a different mint hash', async () => {
+    const evidence = newRunEvidence('usdcx');
+    const wrongHash = hexOf(payoutAt(1).transaction.hash);
+    const failure = waitForWalletPayoutConfirmation({
+      readRows: rowReads([[burnRow('burn', { transactionHash: wrongHash })]]),
+      rowId: 'burn',
+      payout,
+      key: { address: KEY },
+      arc: { endpoints: [ARC_DRPC_URL], clock: fakeClock() },
+      where,
+      evidence
+    });
 
-      await expect(failure).rejects.toThrow(
-        `the wallet recorded mint ${recorded.transactionHash} in Arc block ${recorded.blockNumber} of ` +
-          `${recorded.value}; Circle paid this burn with mint ${payout.transactionHash} in block 66483823 of 983600`
-      );
-      expect(evidence.ids.walletPayoutValue).toBeUndefined();
-    }
+    await expect(failure).rejects.toThrow(
+      `the wallet recorded mint ${wrongHash} on Arc, and the test found mint ${payout.transactionHash}`
+    );
+    expect(evidence.hashes.walletPayout).toBeUndefined();
   });
 
-  it('names the saved balance, the key now on its endpoints and on arc.io, and the page when the wallet never confirms', async () => {
+  it('reports the mapping revision, current balances, and page when the wallet never confirms', async () => {
     const clock = fakeClock();
     const operator = 'https://arc.example/v2/token-in-path';
     // arc.io lags the operator's endpoint, which already reads the payout.
@@ -1588,8 +1579,8 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
       `the wallet confirming the payout: not reached within ${WALLET_CONFIRM_TIMEOUT_MS} ms; last read {"id":"burn"`
     );
     await expect(failure).rejects.toThrow(
-      `; Circle paid this burn (harness proof) but the wallet never confirmed it; destinationBalanceBefore ` +
-        `${JSON.stringify(before)}, key balance now ${payout.balance}, arc.io reads ${HELD}; route #/ (visible)`
+      `; Circle paid this burn (harness proof) but the wallet never confirmed it; withdrawal mapping revision ` +
+        `${withdrawalRevision}, key balance now ${payout.balance}, arc.io reads ${HELD}; route #/ (visible)`
     );
     await expect(failure).rejects.not.toThrow('token-in-path');
     expect(clock.slept).toEqual(Array(WALLET_CONFIRM_TIMEOUT_MS / 3_000).fill(3_000));
@@ -1658,9 +1649,10 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     await expect(failure).rejects.not.toThrow('operator-project');
   });
 
-  it("names the L2's block when the wallet recorded another mint there", async () => {
+  it('names the L2 when the wallet records a different mint hash', async () => {
+    const wrongHash = hexOf(payoutAt(1).transaction.hash);
     const failure = waitForWalletPayoutConfirmation({
-      readRows: rowReads([[burnRow('burn', { ...minted, value: '983599' })]]),
+      readRows: rowReads([[burnRow('burn', { transactionHash: wrongHash })]]),
       rowId: 'burn',
       payout,
       key: { address: KEY },
@@ -1670,7 +1662,7 @@ describe('waitForWalletPayoutConfirmation (usdcx-legs.ts)', () => {
     });
 
     await expect(failure).rejects.toThrow(
-      `the wallet recorded mint ${payout.transactionHash} in Base Sepolia block 66483823 of 983599`
+      `the wallet recorded mint ${wrongHash} on Base Sepolia, and the test found mint ${payout.transactionHash}`
     );
   });
 });

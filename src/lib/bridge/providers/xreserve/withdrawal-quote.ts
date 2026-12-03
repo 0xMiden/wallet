@@ -3,34 +3,53 @@ import { formatUnits, isAddress, padHex, parseUnits } from 'viem';
 
 import type { QuoteRequest, QuoteResult } from 'lib/bridge/core/quote';
 import { validateTransferAmount } from 'lib/bridge/core/rules';
-import { getUsdcxDestination, usdcxSourceChains } from 'lib/usdcx/constant';
+import { getUsdcxDestination, type UsdcxDestination, usdcxSourceChains } from 'lib/usdcx/constant';
 import { usdcxExpectedRemoteTokenFor, usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
 
 import { field, unsignedDecimal } from './cctp-schema';
 import { postCircleJson } from './circle-http';
 
-/** Estimate only: no Circle-returned script, intent or signature is passed to native signing. */
 export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<QuoteResult> {
   const { route, amount, midenAccount, evmAddress } = request;
   validateTransferAmount(route, amount);
   const chain = route.recovery.config.supportedEvmChains[route.destination.network];
-  const sources = [...usdcxSourceChains().values()].filter(source => source.route === 'xreserve');
-  const arc = sources.length === 1 ? sources[0] : undefined;
   if (
     route.provider !== 'xreserve' ||
     route.mode !== 'send' ||
     route.source.kind !== 'miden' ||
     route.destination.kind !== 'erc20' ||
-    !chain ||
-    !arc ||
-    arc.route !== 'xreserve' ||
-    !isAddress(evmAddress)
+    !chain
   )
     throw new Error('Circle withdrawal route unavailable');
-  const target = getUsdcxDestination(chain.chainId);
-  const value = parseUnits(amount, 6);
+  return readXReserveWithdrawalQuote({
+    amount: parseUnits(amount, 6),
+    faucetId: route.source.faucetId,
+    midenAccount,
+    evmAddress,
+    destination: getUsdcxDestination(chain.chainId)
+  });
+}
+
+/** Read a payout estimate for the exact native burn. The estimate supplies no signing data. */
+export async function readXReserveWithdrawalQuote({
+  amount,
+  faucetId,
+  midenAccount,
+  evmAddress,
+  destination
+}: {
+  amount: bigint;
+  faucetId: string;
+  midenAccount: string;
+  evmAddress: string;
+  destination: UsdcxDestination;
+}): Promise<QuoteResult> {
+  const sources = [...usdcxSourceChains().values()].filter(source => source.route === 'xreserve');
+  const arc = sources.length === 1 ? sources[0] : undefined;
+  if (!arc || arc.route !== 'xreserve' || !isAddress(evmAddress))
+    throw new Error('Circle withdrawal route unavailable');
   const recipient = padHex(evmAddress, { size: 32 }).toLowerCase();
-  const token = padHex(target.usdc, { size: 32 }).toLowerCase();
+  const token = padHex(destination.usdc, { size: 32 }).toLowerCase();
   const depositor = usdcxRemoteRecipientFor(midenAccount).toLowerCase();
   const body = await postCircleJson(`${arc.attestationApi}/v1/prepare-withdrawal`, {
     batches: [
@@ -38,9 +57,9 @@ export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<Qu
         token: 'USDC',
         remoteDomain: arc.midenDomain,
         remoteDepositor: depositor,
-        finalDestinationDomain: target.domain,
+        finalDestinationDomain: destination.domain,
         finalDestinationRecipient: recipient,
-        valueIncludingFees: formatUnits(value, 6),
+        valueIncludingFees: formatUnits(amount, 6),
         useCircleForwarding: true,
         forwardingOptions: { maxFee: '0.300000', usesFastFinality: true }
       }
@@ -48,7 +67,7 @@ export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<Qu
   });
   const batches = field(body, 'batches');
   const intents = Array.isArray(batches) && batches.length === 1 ? field(batches[0], 'burnIntents') : undefined;
-  const intent: unknown = Array.isArray(intents) && intents.length === 1 ? intents[0] : undefined;
+  const intent = Array.isArray(intents) && intents.length === 1 ? intents[0] : undefined;
   const spec = field(intent, 'spec');
   const hook = field(spec, 'hookData');
   const fee = field(intent, 'maxFee');
@@ -58,18 +77,18 @@ export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<Qu
   if (
     field(spec, 'version') !== 1 ||
     field(spec, 'sourceDomain') !== arc.domain ||
-    field(spec, 'destinationDomain') !== target.domain ||
+    field(spec, 'destinationDomain') !== destination.domain ||
     !matches(field(spec, 'destinationRecipient'), recipient) ||
     !matches(field(spec, 'destinationToken'), token) ||
     field(hook, 'remoteDomain') !== arc.midenDomain ||
     !matches(field(hook, 'remoteDepositor'), depositor) ||
-    !matches(field(hook, 'remoteToken'), usdcxExpectedRemoteTokenFor(route.source.faucetId).toLowerCase()) ||
+    !matches(field(hook, 'remoteToken'), usdcxExpectedRemoteTokenFor(faucetId).toLowerCase()) ||
     !matches(field(hook, 'forwardingContractAddress'), '0x0000000000000000000000000000000000000000') ||
     field(hook, 'forwardingCalldata') !== '0x' ||
     !unsignedDecimal(fee) ||
     !unsignedDecimal(payout) ||
     BigInt(payout) <= 0n ||
-    BigInt(payout) + BigInt(fee) !== value
+    BigInt(payout) + BigInt(fee) !== amount
   )
     throw new Error('Circle withdrawal quote terms changed');
   return {
