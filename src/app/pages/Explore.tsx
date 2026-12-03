@@ -12,6 +12,7 @@ import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
+import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
@@ -584,6 +585,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
+      <WalletPostQuantumBadge account={account} />
     </>
   );
 };

@@ -159,7 +159,10 @@ describe('TransactionSuccess', () => {
     const onDoneClick = jest.fn();
     const { container, root } = await renderInto(
       <TransactionSuccess
-        transaction={baseTransaction({ type: 'switch-signature-scheme' as ITransaction['type'], status: ITransactionStatus.Completed })}
+        transaction={baseTransaction({
+          type: 'switch-signature-scheme' as ITransaction['type'],
+          status: ITransactionStatus.Completed
+        })}
         onDoneClick={onDoneClick}
       />
     );

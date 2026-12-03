@@ -92,7 +92,12 @@ const mockIsEndpointOverrideActive = jest.fn(() => Promise.resolve(mockShowDevEn
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   isEndpointOverrideActive: () => mockIsEndpointOverrideActive(),
   getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => 'http://unused.test',
   subscribeEffectiveEndpoints: () => () => undefined
+}));
+
+jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
+  useGuardianSignatureSchemeStatus: () => ({ status: undefined, loading: false, failed: false })
 }));
 
 jest.mock('lib/store', () => ({

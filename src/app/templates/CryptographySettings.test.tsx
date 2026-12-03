@@ -1,0 +1,136 @@
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import type { WalletAccount } from 'lib/shared/types';
+import { WalletType } from 'screens/onboarding/types';
+
+import CryptographySettings from './CryptographySettings';
+import { WalletPostQuantumBadge } from './WalletPostQuantumBadge';
+
+const ecdsaStatus = {
+  scheme: 'ecdsa',
+  pending: false,
+  eligibility: { canSwitch: true },
+  feeMaximum: '0.0123 MIDEN',
+  reviewToken: 'review-token'
+};
+const falconStatus = { scheme: 'falcon', pending: false, eligibility: { canSwitch: false } };
+const guardianAccount: WalletAccount = {
+  publicKey: 'account-ecdsa',
+  name: 'Wallet',
+  type: WalletType.Guardian,
+  hdIndex: 0,
+  isPublic: false
+};
+const mockState = { currentAccount: guardianAccount };
+const mockGetStatus = jest.fn();
+const mockSwitch = jest.fn();
+const mockNavigate = jest.fn();
+const mockStartProcessor = jest.fn();
+const mockAlert = jest.fn();
+
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('lib/miden/front/client', () => ({
+  getGuardianSignatureSchemeStatus: (account: string) => mockGetStatus(account),
+  switchGuardianSignatureScheme: (account: string, token: string) => mockSwitch(account, token)
+}));
+jest.mock('lib/miden/activity', () => ({ requestSWTransactionProcessing: () => mockStartProcessor() }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => 'https://testnet.example.test',
+  subscribeEffectiveEndpoints: () => () => undefined
+}));
+jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+jest.mock('lib/platform', () => ({ isExtension: () => true, isMobile: () => false }));
+jest.mock('lib/store', () => ({
+  useWalletStore: Object.assign((selector: (state: typeof mockState) => unknown) => selector(mockState), {
+    getState: () => mockState
+  })
+}));
+jest.mock('lib/ui/dialog', () => ({ useAlert: () => mockAlert }));
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  mockState.currentAccount = guardianAccount;
+  mockGetStatus.mockResolvedValue(ecdsaStatus);
+  mockSwitch.mockResolvedValue('pending/tx');
+});
+
+async function openPicker() {
+  const open = screen.getByTestId('signature-scheme-open');
+  await waitFor(() => expect(open).toBeEnabled());
+  fireEvent.click(open);
+}
+
+it('offers an illustrated choice and forwards the reviewed fee token through the rotation', async () => {
+  render(<CryptographySettings />);
+  await openPicker();
+
+  expect(screen.getByRole('heading', { name: 'signatureSchemeSwitch' })).toHaveFocus();
+  expect(screen.getByRole('radio', { name: 'ECDSA' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'SPHINCS+ signatureSchemeComingSoon' })).toBeDisabled();
+  expect(screen.getByTestId('signature-scheme-review-button')).toBeDisabled();
+  fireEvent.click(screen.getByRole('radio', { name: 'Falcon' }));
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+
+  expect(screen.getByRole('heading', { name: 'signatureSchemeReviewTitle' })).toHaveFocus();
+  expect(screen.getByTestId('signature-scheme-fee-maximum')).toHaveTextContent('0.0123 MIDEN');
+  expect(screen.getByText('account-ecdsa')).toBeVisible();
+  expect(screen.getByText('signatureSchemeGuardianAcknowledgement')).toBeVisible();
+  const confirm = screen.getByTestId('signature-scheme-confirm');
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/pending%2Ftx'));
+  expect(mockSwitch).toHaveBeenCalledTimes(1);
+  expect(mockSwitch).toHaveBeenCalledWith('account-ecdsa', 'review-token');
+  expect(mockStartProcessor).toHaveBeenCalledTimes(1);
+});
+
+it('fails closed if eligibility arrives without a review token', async () => {
+  mockGetStatus.mockResolvedValue({ ...ecdsaStatus, reviewToken: undefined });
+  render(<CryptographySettings />);
+  await screen.findByText('signatureSchemeUnavailable');
+  expect(screen.getByTestId('signature-scheme-open')).toBeDisabled();
+  expect(mockSwitch).not.toHaveBeenCalled();
+});
+
+it('resumes the recorded rotation without starting another switch', async () => {
+  mockGetStatus.mockResolvedValue({ ...ecdsaStatus, pending: true, pendingTransactionId: 'original' });
+  render(<CryptographySettings />);
+  await screen.findByText('signatureSchemePending');
+  fireEvent.click(screen.getByTestId('signature-scheme-open'));
+  expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/original');
+  expect(mockSwitch).not.toHaveBeenCalled();
+});
+
+it('drops the reviewed change when another account becomes active', async () => {
+  const { rerender } = render(<CryptographySettings />);
+  await openPicker();
+  fireEvent.click(screen.getByRole('radio', { name: 'Falcon' }));
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+
+  mockState.currentAccount = { ...guardianAccount, publicKey: 'other-account' };
+  mockGetStatus.mockResolvedValue(falconStatus);
+  rerender(<CryptographySettings />);
+  expect(screen.queryByTestId('signature-scheme-confirm')).not.toBeInTheDocument();
+  await openPicker();
+  expect(screen.getByRole('radio', { name: 'Falcon' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'ECDSA' })).toBeDisabled();
+  expect(mockGetStatus).toHaveBeenLastCalledWith('other-account');
+});
+
+it('shows the PQ star on the confirmed Falcon account only, with the Guardian explanation', async () => {
+  const pending = { ...falconStatus, pending: true };
+  mockGetStatus.mockResolvedValueOnce(pending).mockResolvedValueOnce(falconStatus);
+  const { rerender } = render(<WalletPostQuantumBadge account={guardianAccount} />);
+  await waitFor(() => expect(mockGetStatus).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('wallet-pq-badge')).not.toBeInTheDocument();
+
+  rerender(<WalletPostQuantumBadge account={{ ...guardianAccount, publicKey: 'confirmed-account' }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'walletPostQuantumTitle' }));
+  expect(mockAlert).toHaveBeenCalledWith(expect.objectContaining({ children: 'walletPostQuantumDescription' }));
+  rerender(<WalletPostQuantumBadge account={{ ...guardianAccount, type: WalletType.OffChain }} />);
+  expect(screen.queryByTestId('wallet-pq-badge')).not.toBeInTheDocument();
+});
