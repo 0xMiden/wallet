@@ -177,6 +177,7 @@ test('Guardian 0.19.1 promotes an ECDSA-to-Falcon rotation with zero signer over
     await test.step('recover the new Falcon state on a fresh SDK before any re-registration', async () => {
       recoveryClient = await MidenClient.create(clientOptions);
       await recoveryClient.syncChain();
+      expect(await recoveryClient.accounts.get(id)).toBeFalsy();
       const recovery = new MultisigClient(recoveryClient, guardianOptions);
       await expect
         .poll(
