@@ -402,7 +402,6 @@ async function requestSessionChain(
         }
       ]
     });
-    addingChain = false;
     await NativeReown.request({
       topic: state.topic,
       chainId: requestChainId,

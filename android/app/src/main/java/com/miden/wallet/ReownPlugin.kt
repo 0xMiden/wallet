@@ -706,14 +706,14 @@ class ReownPlugin : Plugin(), AppKit.ModalDelegate, CoreClient.CoreDelegate {
     private fun paramsToJsonString(method: String, params: Any): String {
         val json = when (params) {
             is JSONArray, is JSONObject -> params.toString()
-            is String -> return params
+            is String -> params
             else -> return JSONArray().put(params).toString()
         }
         if (method != "wallet_addEthereumChain") return json
 
         // Consume escaped backslashes as pairs so literal backslashes survive normalization.
         return JSON_SLASH_OR_BACKSLASH_ESCAPE.replace(json) { escape ->
-            if (escape.value == "\\/") "/" else escape.value
+            if (escape.value == "\\/") "/" else ""
         }
     }
 
