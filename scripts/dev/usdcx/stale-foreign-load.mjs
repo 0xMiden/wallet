@@ -18,13 +18,14 @@
 // expected result. Nothing here touches the wallet's own stores: the store is ~/.miden/stores/<STORE>/. Each run
 // uses a new store and deletes it at the end, unless STORE names one to keep.
 import { Endpoint, MidenClient, RpcClient, StorageMode } from '@miden-sdk/miden-sdk';
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const RPC = process.env.RPC ?? 'https://rpc.testnet.miden.io';
 const OWN_STORE = process.env.STORE === undefined;
-const STORE = process.env.STORE ?? `stale-foreign-load-${Date.now()}`;
+const STORE = process.env.STORE ?? `stale-foreign-load-${Date.now()}-${randomUUID()}`;
 // A wait at or below this many blocks is inside the node's history, so the stale call must pass.
 const NODE_HISTORY_BLOCKS = 45;
 const FOREIGN_LOAD_EVENT = 'miden::protocol::account::before_foreign_load';
