@@ -16,6 +16,22 @@ const procedureThresholds = [
   { procedure: 'update_procedure_threshold', threshold: 2 }
 ];
 
+test('standard ECDSA and Falcon accounts have different addresses with the same creation seed', async () => {
+  const client = await sdk.MidenClient.createMock();
+  try {
+    const seed = new Uint8Array(32).fill(27);
+    const ecdsa = await client.accounts.create({ storage: 'private', seed, auth: 'ecdsa' });
+    const falcon = await client.accounts.create({ storage: 'private', seed, auth: 'falcon' });
+    assert.notEqual(ecdsa.id().toString(), falcon.id().toString());
+    assert.notEqual(
+      ecdsa.getPublicKeyCommitments()[0].toHex(),
+      falcon.getPublicKeyCommitments()[0].toHex()
+    );
+  } finally {
+    await client.terminate();
+  }
+});
+
 test('a private Bread-style account adopts Falcon approvers at the same ID with an ECDSA Guardian', async () => {
   const client = await sdk.MidenClient.createMock();
   try {
