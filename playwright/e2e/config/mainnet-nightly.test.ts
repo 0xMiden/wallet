@@ -41,6 +41,9 @@ describe('mainnet nightly workflow', () => {
     expect(text).toContain('cancel-in-progress: false');
   });
 
+  /** Every job of the workflow, in file order. */
+  const JOBS = ['mainnet-nightly', 'mainnet-agglayer', 'mainnet-deposit-address'];
+
   /** The lines of one job, from its id to the next job's. */
   const jobText = (id: string): string => {
     const lines = text.split('\n');
@@ -95,6 +98,58 @@ describe('mainnet nightly workflow', () => {
     expect(body).toContain('cat test-results/mainnet-usdcx-payouts.md >> "$GITHUB_STEP_SUMMARY"');
   });
 
+  it('runs the deposit-address job only behind the relay variable, after the AggLayer job and the recovery barrier', () => {
+    const job = jobText('mainnet-deposit-address');
+    expect(job).toContain('    needs: [mainnet-nightly, mainnet-agglayer]');
+    const gate = job.split('\n').find(line => line.startsWith('    if: ')) ?? '';
+    expect(gate).toContain("!cancelled() && vars.E2E_MAINNET_RELAY_BASE_URL != ''");
+    expect(gate).toContain('!inputs.swaps_only && !inputs.loops_only');
+    expect(gate).toContain("needs.mainnet-nightly.outputs.recovery_only != 'true'");
+    expect(gate).toContain(
+      "(needs.mainnet-nightly.outputs.legacy_cleared == 'true' || (inputs.deposit_address_only && needs.mainnet-nightly.outputs.deposit_address_cleared == 'true'))"
+    );
+    expect(job).toContain("    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 195 || 150 }}");
+    expect(job).toContain('E2E_MAINNET_RELAY_BASE_URL: ${{ vars.E2E_MAINNET_RELAY_BASE_URL }}');
+    expect(job).toContain('E2E_MAINNET_RELAY_EXECUTOR: ${{ vars.E2E_MAINNET_RELAY_EXECUTOR }}');
+    expect(job).toContain(
+      "MAINNET_DEPOSIT_ADDRESS_LOSS_BUDGET_USD_MICROS: ${{ github.event_name == 'schedule' && '1500000' || inputs.deposit_address_loss_budget_usd_micros }}"
+    );
+    expect(job).toContain(
+      'bash scripts/wallet-e2e/run.sh deposit-address-loop xvfb-run -a yarn playwright test mainnet-deposit-address-loop.spec.ts --config playwright.mainnet.config.ts --retries=0'
+    );
+    // The key guard, the original-run guard and the allowance check come before anything else.
+    const guard = job.indexOf('E2E_MAINNET_EVM_KEY is empty');
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeLessThan(job.indexOf('uses: actions/checkout@'));
+    expect(job.slice(0, guard)).toContain('[ "$GITHUB_RUN_ATTEMPT" = 1 ]');
+    // Each funding transfer is released only by its own uploaded record; the other routes and the end are the
+    // alternatives of a leg that did not run.
+    for (const route of ['usdcx', 'epoch', 'agglayer']) {
+      expect(job).toContain(`gate: test-results/mainnet-deposit-address-state/roundtrip.json.fund-${route}\n`);
+      expect(job).toContain(`artifact-name: mainnet-deposit-address-fund-${route}-\${{ github.run_id }}`);
+    }
+    expect(job).toMatch(/- name: Retain the deposit-address checkpoint\n {8}if: always\(\) && hashFiles\(/);
+    expect(job).toContain('name: mainnet-deposit-address-final-${{ github.run_id }}');
+    expect(job.indexOf('- name: Stop the deposit-address loop')).toBeLessThan(
+      job.indexOf('- name: Retain the deposit-address checkpoint')
+    );
+    expect(job).toContain('deposit-address-night.md >> "$GITHUB_STEP_SUMMARY"');
+    // The other jobs never run the deposit-address spec.
+    expect(jobText('mainnet-nightly')).not.toContain('mainnet-deposit-address-loop.spec.ts');
+    expect(jobText('mainnet-agglayer')).not.toContain('mainnet-deposit-address-loop.spec.ts');
+  });
+
+  it('lets deposit_address_only clear the deposit-address job and no fresh loop of the main job', () => {
+    expect(text).toMatch(/ {6}deposit_address_only:\n {8}description: .*\n {8}type: boolean\n {8}default: false\n/);
+    expect(text).toMatch(/ {6}deposit_address_loss_budget_usd_micros:\n(?: {8}.*\n)*? {8}default: '1500000'\n/);
+    const main = jobText('mainnet-nightly');
+    expect(main).toContain(
+      '      deposit_address_cleared: ${{ steps.recovery-barrier.outputs.deposit_address_cleared }}'
+    );
+    expect(main).toContain('recovery_cleared=${!recovered && !depositOnly}\\ndeposit_address_cleared=${!recovered}');
+    expect(main).toContain('deposit_address_only needs E2E_MAINNET_RELAY_BASE_URL and no other selection or approval.');
+  });
+
   it('fails the AggLayer job when the Ethereum key is empty', () => {
     const agglayer = jobText('mainnet-agglayer');
     const guard = agglayer.indexOf('E2E_MAINNET_EVM_KEY is empty');
@@ -108,8 +163,8 @@ describe('mainnet nightly workflow', () => {
 
   it('keeps the run one verdict: a failure in either job fails the run', () => {
     // Only the four dedicated reporting steps are best effort. Job-level and all existing step failures retain their verdict.
-    for (const job of ['mainnet-nightly', 'mainnet-agglayer']) {
-      const [jobSettings, ...steps] = jobText(job).split(/^      - name: /m);
+    for (const job of JOBS) {
+      const [jobSettings, ...steps] = jobText(job).split(/^ {6}- name: /m);
       expect(jobSettings).not.toContain('continue-on-error');
       expect(steps.filter(step => step.includes('continue-on-error')).map(step => step.split('\n')[0])).toEqual([
         'Initialize Wallet E2E report',
@@ -125,7 +180,7 @@ describe('mainnet nightly workflow', () => {
 
   it('forwards every pre-build step outcome to the report without changing step gating', () => {
     const parsed = YAML.parse(text) as { jobs: Record<string, { steps: Record<string, unknown>[] }> };
-    for (const job of ['mainnet-nightly', 'mainnet-agglayer']) {
+    for (const job of JOBS) {
       const steps = parsed.jobs[job]?.steps ?? [];
       const init = steps.findIndex(step => step.id === 'wallet-report-init');
       const build = steps.findIndex(step => step.id === 'wallet-build');
