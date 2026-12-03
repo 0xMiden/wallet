@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import {
   captureMainnetNearIntentsQuote,
+  openMainnetNearIntentsDeposit,
   readMainnetNearIntentsDeposit,
   selectMainnetNearIntentsDeposit
 } from '../playwright/e2e/helpers/mainnet-one-click-ui';
@@ -61,6 +62,23 @@ function depositPage(options: { refundField?: boolean } = {}) {
   };
   return { page, actions, fills };
 }
+
+describe('Deposit page open', () => {
+  it('opens the Deposit page on the side panel page, where it is not the Command bridge', async () => {
+    const visited: string[] = [];
+    const page = jest.createMockFromModule<Page>('@playwright/test');
+    page.goto = async url => {
+      visited.push(url);
+      return null;
+    };
+    const wallet = Object.assign(jest.createMockFromModule<GuardianAwareWalletPage>('@playwright/test'), {
+      page,
+      extensionId: 'extension-id'
+    });
+    await openMainnetNearIntentsDeposit(wallet);
+    expect(visited).toEqual(['chrome-extension://extension-id/sidepanel.html#/bridge/deposit']);
+  });
+});
 
 describe('Deposit page NEAR Intents selection', () => {
   it('picks the pair in the token sheet before typing the amount and exact refund address', async () => {
