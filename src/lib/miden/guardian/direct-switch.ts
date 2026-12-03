@@ -21,7 +21,7 @@ import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { u8ToB64 } from 'lib/shared/helpers';
-import type { WalletAccount } from 'lib/shared/types';
+import type { AuthScheme, WalletAccount } from 'lib/shared/types';
 
 import {
   assertGuardianKeyCommitment,
@@ -40,7 +40,8 @@ import {
   isNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
-import { WalletSigner, type SignWordFunction } from './signer';
+import { isQualifiedFalconGuardian } from './signature-switch';
+import { WalletSigner, walletSignerScheme, type SignWordFunction } from './signer';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import type { GuardianAccountProvider } from '../front/guardian-manager';
@@ -343,35 +344,21 @@ const hexToBytes = (hex: string): Uint8Array => {
   return bytes;
 };
 
-// The multisig client's auth-scheme prefix byte for ECDSA signatures
-// (`ECDSA_AUTH_SCHEME_ID` in its utils/signature.ts) — `Signature.deserialize`
-// dispatches on it.
-const ECDSA_AUTH_SCHEME_ID = 1;
+// Vault.signWord returns the signature bytes without the SDK's serialization tag.
+const SIGNATURE_TAG: Record<AuthScheme, number> = { ecdsa: 1, falcon: 2 };
 
-/**
- * Build one ECDSA signature advice-map entry. Local copy of the unexported
- * `buildSignatureAdviceEntry` from @openzeppelin/miden-multisig-client
- * `utils/signature.ts` (0.17 line):
- *   key    = Poseidon2(signerCommitment ‖ txCommitment)
- *   values = Signature.toPreparedSignature(txCommitment)
- * `toPreparedSignature` is the SDK binding for the Rust
- * `Signature::to_encoded_signature` — for ECDSA it emits
- * `QX[8] ‖ QY[8] ‖ SIG_R[8] ‖ SIG_S[8]`, recovering the public key from the
- * message, so the vault's signature hex must carry its recovery byte (it does:
- * the proposal flow feeds the identical `signWord` output through this same
- * SDK path).
- */
-const ecdsaSignatureAdviceEntry = (
+const signatureAdviceEntry = (
   signerCommitmentHex: string,
   txCommitmentHex: string,
-  signatureHex: string
+  signatureHex: string,
+  scheme: AuthScheme
 ): { key: Word; values: Felt[] } => {
   const signerCommitment = Word.fromHex(ensureHexPrefix(signerCommitmentHex));
   const txCommitment = Word.fromHex(ensureHexPrefix(txCommitmentHex));
   const key = Poseidon2.hashElements(new FeltArray([...signerCommitment.toFelts(), ...txCommitment.toFelts()]));
   const sigBytes = hexToBytes(signatureHex);
   const withPrefix = new Uint8Array(sigBytes.length + 1);
-  withPrefix[0] = ECDSA_AUTH_SCHEME_ID;
+  withPrefix[0] = SIGNATURE_TAG[scheme];
   withPrefix.set(sigBytes, 1);
   const signature = Signature.deserialize(withPrefix);
   return { key, values: signature.toPreparedSignature(txCommitment) };
@@ -379,13 +366,16 @@ const ecdsaSignatureAdviceEntry = (
 
 /**
  * The commitment of one of this device's keys, or undefined when the key does
- * not derive. A key that does not derive says nothing about the pairing, so the
- * caller falls back to the slot convention instead of refusing. A trap or a kill
- * is not "does not derive": it leaves as itself.
+ * not derive for an older ECDSA account. The caller can still use the legacy slot convention for that pair.
  */
-const deriveDeviceCommitment = (publicKeyHex: string, role: 'hot' | 'cold'): Promise<string | undefined> =>
-  commitmentFromPublicKeyHex(publicKeyHex).catch(deriveError => {
+const deriveDeviceCommitment = (
+  publicKeyHex: string,
+  role: 'hot' | 'cold',
+  scheme: AuthScheme
+): Promise<string | undefined> =>
+  commitmentFromPublicKeyHex(publicKeyHex, scheme).catch(deriveError => {
     rethrowTrapOrKill(deriveError);
+    if (scheme === 'falcon') throw deriveError;
     console.warn(
       `Could not derive a commitment from this device's ${role} key; continuing on the account's own signer read:`,
       deriveError
@@ -498,6 +488,15 @@ export const createDirectSwitchGuardianRequest = async (
     }
   }
 
+  const hotScheme = walletSignerScheme(hotPublicKey);
+  const coldScheme = walletSignerScheme(coldPublicKey);
+  if (
+    (hotScheme === 'falcon' || coldScheme === 'falcon') &&
+    !isQualifiedFalconGuardian(newGuardianEndpoint, newGuardianPubkey)
+  ) {
+    throw new Error('The new Guardian must support Falcon Wallet keys to recover this account');
+  }
+
   // This device's own hot and cold commitments, derived from the keys it holds.
   // The request files each signature under the on-chain signer that its key
   // commits to, found by MEMBERSHIP: the set can hold more than one hot key, and
@@ -505,10 +504,9 @@ export const createDirectSwitchGuardianRequest = async (
   //
   // Only a DERIVED disagreement refuses: a helper that cannot parse this device's
   // own key says nothing about whether the pairing is right, and this is the
-  // last exit from a dead operator. A key that does not derive falls back to the
-  // creation slot convention (`getSignerDetailsFromAccount`), as before.
-  const deviceHotCommitment = await deriveDeviceCommitment(hotPublicKey, 'hot');
-  const deviceColdCommitment = await deriveDeviceCommitment(coldPublicKey, 'cold');
+  // last exit from a dead operator. Legacy ECDSA keys keep the creation slot fallback.
+  const deviceHotCommitment = await deriveDeviceCommitment(hotPublicKey, 'hot', hotScheme);
+  const deviceColdCommitment = await deriveDeviceCommitment(coldPublicKey, 'cold', coldScheme);
 
   // Build the unsigned request and execute it for its summary in ONE lock
   // scope (same rule as createReplaceHotKeyProposal): the WASM client is
@@ -618,8 +616,8 @@ export const createDirectSwitchGuardianRequest = async (
     const webClient = (await getMidenClient()).client;
     assertWasmHoldCurrent(hold, 'direct-request: after the rebuild client build');
     const signatureAdviceMap = new AdviceMap();
-    const hotEntry = ecdsaSignatureAdviceEntry(built.hotCommitment, built.txCommitmentHex, hotSignature);
-    const coldEntry = ecdsaSignatureAdviceEntry(built.coldCommitment, built.txCommitmentHex, coldSignature);
+    const hotEntry = signatureAdviceEntry(built.hotCommitment, built.txCommitmentHex, hotSignature, hotScheme);
+    const coldEntry = signatureAdviceEntry(built.coldCommitment, built.txCommitmentHex, coldSignature, coldScheme);
     signatureAdviceMap.insert(hotEntry.key, new FeltArray(hotEntry.values));
     signatureAdviceMap.insert(coldEntry.key, new FeltArray(coldEntry.values));
     // The rebuild must reproduce the SAME auth args or the summary will not match
@@ -996,8 +994,8 @@ export const finalizeDirectGuardianSwitch = async (
   }
   const hotPublicKey = walletAccount.hotPublicKey;
 
-  const { accountIdHex, stateBase64, stateCommitment, firstState, signers, guardianCommitment } =
-    await asPreflight(() =>
+  const { accountIdHex, stateBase64, stateCommitment, firstState, signers, guardianCommitment } = await asPreflight(
+    () =>
       withWasmClientLock(async hold => {
         await midenClientProxy.syncState();
         // Same parking-await rule as `readDirectSwitchCommitState`, and this is
@@ -1044,7 +1042,7 @@ export const finalizeDirectGuardianSwitch = async (
           guardianCommitment: getGuardianCommitmentFromAccount(account)
         };
       }, lockOptions)
-    );
+  );
 
   // And THIS DEVICE has to be in the policy it is installing.
   //
@@ -1073,8 +1071,9 @@ export const finalizeDirectGuardianSwitch = async (
       'Refusing to register on the new guardian: this device holds only the recovery key, not an everyday key'
     );
   }
-  const deviceHotCommitment = await asPreflight(() => commitmentFromPublicKeyHex(hotPublicKey));
-  if (!signers.some(signer => sameCommitment(signer.commitment, deviceHotCommitment))) {
+  const hotScheme = walletSignerScheme(hotPublicKey);
+  const deviceHotCommitment = await asPreflight(() => commitmentFromPublicKeyHex(hotPublicKey, hotScheme));
+  if (!signers.some(signer => signer.scheme === hotScheme && sameCommitment(signer.commitment, deviceHotCommitment))) {
     throw new GuardianRegistrationPreflightError(
       "Refusing to register on the new guardian with an allowlist that omits this device's hot signer commitment"
     );
@@ -1146,7 +1145,12 @@ export const finalizeDirectGuardianSwitch = async (
   registerGuardianOrigin(newGuardianEndpoint);
   const guardian = new GuardianHttpClient(newGuardianEndpoint);
   guardian.setSigner(
-    new WalletSigner(ensureHexPrefix(hotPublicKey), ensureHexPrefix(deviceHotCommitment), guardianProvider.signWord)
+    new WalletSigner(
+      ensureHexPrefix(hotPublicKey),
+      ensureHexPrefix(deviceHotCommitment),
+      guardianProvider.signWord,
+      hotScheme
+    )
   );
 
   // THE BOUNDARY. Everything above is preflight - local reads, the allowlist and

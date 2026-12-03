@@ -32,7 +32,7 @@ describe('readGuardianAuthFacts', () => {
       false
     );
     expect(facts).toEqual({ guardianSignerInSet: 'yes', guardianSigningKey: 'hot', hotKeyRotationPending: 'no' });
-    expect(mockCommitment).toHaveBeenCalledWith(`0x${HOT_KEY}`);
+    expect(mockCommitment).toHaveBeenCalledWith(`0x${HOT_KEY}`, 'ecdsa');
   });
 
   it('recognizes a Falcon recovery key in the current signer set', async () => {
