@@ -29,7 +29,7 @@ import {
   getSignerCommitmentsFromAccount,
   getSignerDetailsFromAccount
 } from './account';
-import { configureGuardianAccount, ecdsaCosigners } from './configure';
+import { configureGuardianAccount, guardianCosigners } from './configure';
 import { isGuardianAccountAlreadyRegistered, withTimeout } from './discover';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
 import { checkEndpointCommitment, type EndpointCommitmentCheck } from './operator-map';
@@ -996,7 +996,7 @@ export const finalizeDirectGuardianSwitch = async (
   }
   const hotPublicKey = walletAccount.hotPublicKey;
 
-  const { accountIdHex, stateBase64, stateCommitment, firstState, signerCommitments, guardianCommitment } =
+  const { accountIdHex, stateBase64, stateCommitment, firstState, signers, guardianCommitment } =
     await asPreflight(() =>
       withWasmClientLock(async hold => {
         await midenClientProxy.syncState();
@@ -1029,17 +1029,16 @@ export const finalizeDirectGuardianSwitch = async (
         // A partial read of a 2-of-3 account (the hot key alone, cold's slot
         // unreadable) would install an allowlist without the COLD key, the key every
         // recovery path signs with, on the path whose premise is that the previous
-        // operator is gone. `ecdsaCosigners` refuses a read shorter than the count
-        // storage declares, and any signer or guardian not read as ECDSA, the only
-        // policy `/configure` sends; `asPreflight` makes that refusal a refunded one.
-        const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
+        // operator is gone. `guardianCosigners` refuses a read shorter than the count
+        // storage declares or an unsupported scheme; `asPreflight` makes that refusal a refunded one.
+        const signers = guardianCosigners(AccountInspector.fromAccount(account));
         return {
           accountIdHex: account.id().toString(),
           stateBase64: u8ToB64(account.serialize()),
           // The commitment of these bytes, which the node has to hold before a 0.19 Guardian stores them.
           stateCommitment: account.to_commitment().toHex(),
           firstState: account.nonce().asInt() === 0n,
-          signerCommitments,
+          signers,
           // Read from the SAME account as the bytes below, because the check it
           // feeds is about those bytes.
           guardianCommitment: getGuardianCommitmentFromAccount(account)
@@ -1075,7 +1074,7 @@ export const finalizeDirectGuardianSwitch = async (
     );
   }
   const deviceHotCommitment = await asPreflight(() => commitmentFromPublicKeyHex(hotPublicKey));
-  if (!signerCommitments.some(commitment => sameCommitment(commitment, deviceHotCommitment))) {
+  if (!signers.some(signer => sameCommitment(signer.commitment, deviceHotCommitment))) {
     throw new GuardianRegistrationPreflightError(
       "Refusing to register on the new guardian with an allowlist that omits this device's hot signer commitment"
     );
@@ -1172,7 +1171,7 @@ export const finalizeDirectGuardianSwitch = async (
       // never reaches the thrown error (`configureGuardianAccount`): past the commit
       // it is persisted on the row and rendered as wallet copy.
       await withTimeout(
-        configureGuardianAccount(guardian, { accountIdHex, stateBase64, signerCommitments }),
+        configureGuardianAccount(guardian, { accountIdHex, stateBase64, signers }),
         DIRECT_REGISTER_TIMEOUT_MS,
         `New guardian ${newGuardianEndpoint} registration`
       );

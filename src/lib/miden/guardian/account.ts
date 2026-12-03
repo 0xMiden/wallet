@@ -522,7 +522,7 @@ export async function createGuardianAccount(
     const registration: GuardianRegistration = {
       accountIdHex: multisig.account.id().toString(),
       stateBase64: u8ToB64(multisig.account.serialize()),
-      signerCommitments
+      signers: signerCommitments.map(commitment => ({ commitment, scheme: 'ecdsa' }))
     };
 
     assertLive('before the sync');

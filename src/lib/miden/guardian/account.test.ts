@@ -941,7 +941,10 @@ describe('createGuardianAccount', () => {
       registration: {
         accountIdHex: 'guardian-acc-id',
         stateBase64: u8ToB64(ACCOUNT_STATE),
-        signerCommitments: [HOT_COMMITMENT, '0xcommit-s1-2-3-4']
+        signers: [
+          { commitment: HOT_COMMITMENT, scheme: 'ecdsa' },
+          { commitment: '0xcommit-s1-2-3-4', scheme: 'ecdsa' }
+        ]
       },
       rateLimitBudgetLeftMs: createKey.rateLimitBudgetLeftMs
     });

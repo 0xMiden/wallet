@@ -1467,19 +1467,8 @@ describe('finalizeDirectGuardianSwitch', () => {
     expect(onBeforeRegister).toHaveBeenCalledTimes(1);
   });
 
-  // `/configure` always sends a `MidenEcdsa` policy, so a signer or guardian read under another scheme is no policy to
-  // install. Refused as preflight, so the caller refunds it.
   it.each([
-    [
-      'a non-ECDSA signer',
-      {
-        ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']),
-        signers: [
-          { commitment: '0xhotcommitment', scheme: 'ecdsa' },
-          { commitment: '0xcoldcommitment', scheme: 'falcon' }
-        ]
-      }
-    ],
+    ['a Falcon Guardian scheme', { ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']), guardianScheme: 'falcon' }],
     ['an unread guardian scheme', { ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']), guardianScheme: null }]
   ])('refuses a direct switch whose read has %s before any /configure', async (_label, read) => {
     mockedMultisigClient.AccountInspector.fromAccount.mockReturnValue(read);

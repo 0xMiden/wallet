@@ -38,7 +38,7 @@ import {
 } from './account';
 import { readGuardianAuthFacts, withGuardianAuthFacts, type GuardianAuthFacts } from './auth-facts';
 import { ClaimStartedElsewhereError, claimNoteKeys, isClaimStartedElsewhere, notesClaimedIn } from './claims-elsewhere';
-import { configureGuardianAccount, ecdsaCosigners, type GuardianRegistration } from './configure';
+import { configureGuardianAccount, guardianCosigners, type GuardianRegistration } from './configure';
 import { deviceSignersAfterRevocation } from './device-signers';
 import { waitForStateOnChain } from './direct-switch';
 import {
@@ -1904,10 +1904,10 @@ export class MultisigService {
         // RefCell, so the read await needs its own re-check.
         assertWasmHoldCurrent(hold, 'finalize-switch: after the account read');
         // The allowlist the new operator installs comes from the same post-switch account as the
-        // state, never the cached config, and a short or non-ECDSA read refuses before any POST.
-        const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
+        // state, never the cached config, and an incomplete read refuses before any POST.
+        const signers = guardianCosigners(AccountInspector.fromAccount(account));
         return {
-          registration: { accountIdHex: this.accountId, stateBase64: u8ToB64(account.serialize()), signerCommitments },
+          registration: { accountIdHex: this.accountId, stateBase64: u8ToB64(account.serialize()), signers },
           // The commitment of those bytes, which the node has to hold before a 0.19 Guardian stores them.
           stateCommitment: account.to_commitment().toHex()
         };
@@ -2066,7 +2066,7 @@ export class MultisigService {
     lockOptions?: WasmClientLockOptions,
     stopAtStateNotOnChain = false
   ): Promise<void> {
-    const { stateBase64, signerCommitments } = await withWasmClientLock(async hold => {
+    const { stateBase64, signers } = await withWasmClientLock(async hold => {
       await midenClientProxy.syncState();
       // Reachable from the BACKGROUND runSync stage-2 last resort - exactly the
       // unattended loop whose failure mode is a sync parked on a dead node, i.e.
@@ -2100,10 +2100,10 @@ export class MultisigService {
       // stored blob and can still be the PRE-rotation [old-hot, cold]. Without this, a
       // re-register after a hot-key rotation could re-push the old hot key and re-arm
       // the permanent 401 this method exists to prevent. The inspector skips what it
-      // cannot read, so a short or non-ECDSA read refuses here, before any POST: the
+      // cannot read, so an incomplete read refuses here, before any POST: the
       // cached set is no fallback, since the server refuses a set that is not the chain's.
-      const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
-      return { stateBase64: u8ToB64(account.serialize()), signerCommitments };
+      const signers = guardianCosigners(AccountInspector.fromAccount(account));
+      return { stateBase64: u8ToB64(account.serialize()), signers };
       // Bounded and labelled BY THE CALLER, because both callers are on the ~3s
       // guardian cadence: `runSync`'s stage-2 last resort and the cold
       // re-register self-heal. This was the one hold left in the file on the
@@ -2112,13 +2112,14 @@ export class MultisigService {
       // flows had parked. The sibling holds here already make this argument for
       // themselves (`guardian-adopt`, `guardian-sync`).
     }, lockOptions);
+    const signerCommitments = signers.map(signer => signer.commitment);
     this.multisig.signerCommitments = signerCommitments;
     // The POST is now unavoidable from the caller's point of view: past this line a
     // `/configure` may land even if the retry loop then throws or is torn down.
     onBeforeRegister?.(signerCommitments);
     await this.registerOnGuardianWithRetry(
       this.registrationGuardian,
-      { accountIdHex: this.accountId, stateBase64, signerCommitments },
+      { accountIdHex: this.accountId, stateBase64, signers },
       stopAtStateNotOnChain
     );
   }
