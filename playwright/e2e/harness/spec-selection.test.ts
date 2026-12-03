@@ -1438,6 +1438,41 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
 
+it('schedules linked PRs and unlinked heads missing readiness', () => {
+  const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
+  const linked = { number: 2, body: 'Web SDK PR: #698', statusCheckRollup: ready('SUCCESS') };
+  const openPrs = [
+    { number: 1, body: 'Ordinary PR', statusCheckRollup: [] },
+    linked,
+    { number: 3, body: 'Link removed', statusCheckRollup: ready('PENDING') },
+    { number: 4, body: 'Ordinary PR', statusCheckRollup: ready('SUCCESS') }
+  ];
+  const gh = `gh() {
+    local prs='${JSON.stringify(openPrs)}'
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --search) prs='[${JSON.stringify(linked)}]' ;;
+        --jq) jq -c "$2" <<< "$prs"; return ;;
+      esac
+      shift
+    done
+    return 1
+  }`;
+
+  const dir = mkdtempSync(join(tmpdir(), 'web-sdk-readiness-'));
+  const output = join(dir, 'output');
+  try {
+    const script = runBlockAfter(LINKED, 'scheduled-fanout:');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', `${gh}\n${script}`], {
+      env: { ...process.env, GITHUB_REPOSITORY: 'fixture/wallet', GITHUB_OUTPUT: output }
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe('prs=[1,2,3]\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /**
  * A case text: the real LINKED text, read when its case runs, with `from`, which must occur in
  * it exactly once, replaced by `to`.
