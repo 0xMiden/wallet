@@ -438,6 +438,35 @@ describe('TransactionSuccess', () => {
     }
   });
 
+  it('shows a terminal USDCx payout failure without changing the successful burn receipt', async () => {
+    const transaction = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: {
+          noteId: 'burn-note',
+          destinationDomain: 0,
+          phase: 'confirmed',
+          withdrawal: { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' }
+        }
+      }
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxPayoutFailed');
+      expect(container.textContent).not.toContain('usdcxCircleWithdrawalNotice');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it('renders a Fast route row for an epoch bridged send', async () => {
     mockNativeAssetId = 'faucet-native';
     const { container, root } = await renderInto(
