@@ -5,6 +5,7 @@
  */
 
 import type { IRegisterNameExtraInputs, ITransaction } from 'lib/miden/db/types';
+import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import { getMidenNameConfig } from './config';
@@ -14,11 +15,13 @@ import {
   MidenNamePriceChangedError,
   MidenNameRegistrationExpiredError,
   MidenNameRegistrationInputError,
+  MidenNameRegistryMismatchError,
   MidenNameScriptNotAllowedError,
   MidenNameTakenError,
   MidenNameUnsupportedNetworkError
 } from './errors';
 import { fetchMidenNameQuote, getChainTip, type MidenNameQuote } from './reads';
+import { getMidenNameScope } from './scope';
 import { loadRegisterDomainScript } from './script';
 
 /**
@@ -87,8 +90,20 @@ export async function assertMidenNameRegistrationLive(tx: ITransaction): Promise
   if (!config || config.network !== inputs.network) {
     throw new MidenNameUnsupportedNetworkError(getEffectiveNetworkName());
   }
+  if (
+    !tx.secondaryAccountId ||
+    !tx.faucetId ||
+    !sameWalletAccountId(tx.secondaryAccountId, config.registryAccountIdHex) ||
+    !sameWalletAccountId(tx.faucetId, config.paymentFaucetIdHex)
+  ) {
+    throw new MidenNameRegistryMismatchError('the request uses a different registry or payment faucet');
+  }
+  const scope = getMidenNameScope();
   await assertRegistrationPreconditions(inputs.label, inputs.priceBaseUnits);
   const tip = await getChainTip();
+  if (getMidenNameScope() !== scope) {
+    throw new MidenNameRegistryMismatchError('the deployment changed during the preflight check');
+  }
   if (tip >= inputs.reclaimHeight - MIDEN_NAME_RECLAIM_SAFETY_BLOCKS) {
     throw new MidenNameRegistrationExpiredError(tip, inputs.reclaimHeight);
   }

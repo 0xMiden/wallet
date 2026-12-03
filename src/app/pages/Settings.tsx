@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useSyncExternalStore, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -37,6 +37,7 @@ import { SubPageHeaderProvider, SubPageLayout } from 'components/ui/SubPageLayou
 import { getCurrentLocale } from 'lib/i18n/core';
 import { isExcludedFromWalletFile } from 'lib/miden/backup-file';
 import { isMidenNameSupported } from 'lib/miden/name/config';
+import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
@@ -423,6 +424,7 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
   const isGuardianAccount = currentAccountType === WalletType.Guardian;
   const hasActivatedHotKey = Boolean(currentAccountHotPublicKey);
   const walletNeedsFileBackup = useWalletStore(s => s.accounts.some(a => !isExcludedFromWalletFile(a)));
+  const midenNameSupported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
   const midenNameOffer = useMidenNameClaimOffer();
 
   // Whether the account HAS this page at all. A non-Guardian account has no
@@ -433,11 +435,11 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       if (tab.standardOnly && isGuardianAccount) return false;
       if (tab.requiresFileBackup && !walletNeedsFileBackup) return false;
       if (tab.requiresActivatedHotKey && !hasActivatedHotKey) return false;
-      if (tab.requiresMidenName && !isMidenNameSupported()) return false;
+      if (tab.requiresMidenName && !midenNameSupported) return false;
       if (tab.requiresPlatformUnlock && !showPasskeySettings) return false;
       return true;
     },
-    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings]
+    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings, midenNameSupported]
   );
 
   // Whether the MENU offers it. The seed gate is only about the row: see allTabs.

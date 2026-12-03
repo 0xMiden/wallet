@@ -1,3 +1,4 @@
+import type { MidenNameDeployment } from 'lib/miden/name/deployment';
 import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
@@ -205,6 +206,7 @@ export interface BridgeProviders {
 export interface BridgeConfig {
   network: string;
   version: number;
+  midenName?: MidenNameDeployment;
   'bridge-providers': BridgeProviders;
   supportedEvmChains: Record<string, SupportedEvmChainConfig>;
   features: {
@@ -1010,6 +1012,16 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const midenName = read(body, 'midenName', value => {
+    const input = record(value);
+    if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
+    return {
+      enabled: requiredBoolean(input.enabled),
+      registryAccountIdHex: midenAccountId(input.registryAccountIdHex),
+      paymentFaucetIdHex: midenAccountId(input.paymentFaucetIdHex),
+      registryCreationBlock: input.registryCreationBlock
+    };
+  });
   const updates = readUpdates(body.updates);
   return {
     network,
@@ -1046,6 +1058,7 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates })
   };

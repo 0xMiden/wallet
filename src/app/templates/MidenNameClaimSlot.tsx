@@ -1,4 +1,4 @@
-import React, { FC } from 'react';
+import React, { useSyncExternalStore, FC } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +9,7 @@ import { useLocalStorage } from 'lib/miden/front/local-storage';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { MIDEN_NAME_SUFFIX } from 'lib/miden/name/encoding';
 import { ownedLabelOf, phaseOf, uiStateOf, useMidenNameRegistrations } from 'lib/miden/name/registrations';
+import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -25,7 +26,7 @@ export interface MidenNameClaimOffer {
 
 /** Whether Settings should offer the current account a name, and whether its slot was closed. */
 export function useMidenNameClaimOffer(): MidenNameClaimOffer {
-  const supported = isMidenNameSupported();
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
   const publicKey = useWalletStore(s => s.currentAccount?.publicKey);
   const { rows, loaded } = useMidenNameRegistrations(supported ? publicKey : undefined);
   const [dismissed, setDismissed] = useLocalStorage(DISMISSED_KEY, false);

@@ -1,4 +1,6 @@
 import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
+import { getMidenNameDeployment, subscribeMidenNameDeployments } from 'lib/miden/name/deployment';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { _resetGuardianRegistryForTest, getNetworkGuardians } from 'lib/miden-chain/guardian-registry';
 import { FOREGROUND_STALE_MS, MAX_BACKOFF_MS } from 'lib/versioned-document';
 
@@ -1395,6 +1397,37 @@ describe('the poll schedule', () => {
     await initBridgeConfig();
     await flush();
     expect(mockFeatureAvailability).toHaveBeenCalledWith('earnDeposit', getBridgeConfigSnapshot(), mockOverrides);
+  });
+});
+
+describe('the Miden Name deployment', () => {
+  it('loads a cached deployment, keeps it after a failed fetch, and follows the next version', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    const listener = jest.fn();
+    const unsubscribe = subscribeMidenNameDeployments(listener);
+    try {
+      await initBridgeConfig();
+      expect(getMidenNameDeployment('testnet')).toEqual(first.midenName);
+      expect(getMidenNameDeployment('mainnet')).toBeUndefined();
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      failFetch();
+      await _refreshBridgeConfigForTest();
+      expect(getMidenNameDeployment('testnet')).toEqual(first.midenName);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      const second = { ...config(4), midenName: { ...first.midenName, enabled: false } };
+      mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+      mockStorage.set(DERIVED, derivedFor(second, NOW));
+      fireChange(CACHE);
+      await flush();
+      expect(getMidenNameDeployment('testnet')?.enabled).toBe(false);
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 

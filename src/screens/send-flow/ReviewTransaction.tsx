@@ -57,6 +57,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import {
   isSpendingLimitPriceUnavailable,
@@ -64,11 +65,7 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
@@ -219,14 +216,12 @@ export function nearIntentsSendFailureId(
  * to `to`. A name that is dropped is logged.
  */
 function useVerifiedMidenName(nameParam: string, to: string): string | undefined {
-  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
-  const rpcUrl = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveRpcUrl);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope);
   const [verified, setVerified] = useState<{
     nameParam: string;
     to: string;
     name: string;
-    network: string;
-    rpcUrl: string;
+    scope: string;
   }>();
 
   useEffect(() => {
@@ -243,7 +238,7 @@ function useVerifiedMidenName(nameParam: string, to: string): string | undefined
         const address = await resolveMidenName(label, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (address !== null && address === to) {
-          setVerified({ nameParam, to, name: formatMidenName(label), network, rpcUrl });
+          setVerified({ nameParam, to, name: formatMidenName(label), scope });
           return;
         }
         console.warn('Review: dropped the recipient name because it does not resolve to the recipient address');
@@ -254,12 +249,9 @@ function useVerifiedMidenName(nameParam: string, to: string): string | undefined
     };
     verify();
     return () => controller.abort();
-  }, [nameParam, to, network, rpcUrl]);
+  }, [nameParam, to, scope]);
 
-  return verified?.nameParam === nameParam &&
-    verified.to === to &&
-    verified.network === network &&
-    verified.rpcUrl === rpcUrl
+  return verified?.nameParam === nameParam && verified.to === to && verified.scope === scope
     ? verified.name
     : undefined;
 }

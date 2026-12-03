@@ -41,6 +41,7 @@ import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 
 import { isMidenNameSupported } from './config';
+import { isMidenNameAbortedError, MidenNameAbortedError } from './errors';
 import {
   type RegistrationNoteState,
   fetchMidenNameIssued,
@@ -52,10 +53,12 @@ import {
   bindMidenNameClaimRegistration,
   claimForNote,
   isLiveRegistrationRow,
+  isRegistrationForDeployment,
   phaseOf,
   registerNameInputsOf
 } from './registrations';
 import { fetchDomainRecordAccount } from './resolver';
+import { getMidenNameScope } from './scope';
 
 const LOG_PREFIX = '[miden-name]';
 const MAX_CLAIM_ATTEMPTS = 3;
@@ -68,6 +71,7 @@ export interface MidenNameTrackerDeps {
 /** State that the rows of one pass share. */
 interface PassContext {
   deps: MidenNameTrackerDeps;
+  assertCurrent: () => void;
   /** The chain tip. Read one time per pass, only when a row needs it. */
   chainTip: () => Promise<number>;
 }
@@ -111,16 +115,24 @@ function completedClaimRecoveryCandidate(row: ITransaction, network: string): st
 export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps): Promise<void> {
   if (!isMidenNameSupported()) return;
   const network = getEffectiveNetworkName();
+  const scope = getMidenNameScope();
   const rows = await Repo.transactions
     .where('type')
     .equals('register-name')
-    .filter(row => needsTracking(row, network) || completedClaimRecoveryCandidate(row, network) !== undefined)
+    .filter(
+      row =>
+        isRegistrationForDeployment(row, network) &&
+        (needsTracking(row, network) || completedClaimRecoveryCandidate(row, network) !== undefined)
+    )
     .toArray();
   if (rows.length === 0) return;
 
   let tip: Promise<number> | undefined;
   const context: PassContext = {
     deps,
+    assertCurrent: () => {
+      if (getMidenNameScope() !== scope) throw new MidenNameAbortedError();
+    },
     chainTip: () => {
       if (!tip) {
         tip = getChainTip();
@@ -134,6 +146,7 @@ export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps
   };
 
   for (const row of rows) {
+    if (getMidenNameScope() !== scope) return;
     try {
       if (needsTracking(row, network)) {
         await reconcileRow(row, context);
@@ -146,6 +159,7 @@ export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps
         }
       }
     } catch (error) {
+      if (isMidenNameAbortedError(error)) return;
       console.warn(`${LOG_PREFIX} tracker step failed`, { txId: row.id, error });
     }
   }
@@ -168,8 +182,10 @@ async function sealDiscarded(
   rowId: string,
   expectPhase: MidenNamePhase,
   label: string,
+  context: PassContext,
   lastError?: string
 ): Promise<void> {
+  context.assertCurrent();
   const taken = await fetchMidenNameIssued(label);
   await sealFailed(rowId, expectPhase, taken ? 'taken' : 'discarded', lastError);
 }
@@ -182,8 +198,10 @@ async function sealExpiredIfPastReclaim(
   lastError?: string,
   checkTaken = true
 ): Promise<void> {
+  context.assertCurrent();
   const tip = await context.chainTip();
   if (tip <= inputs.reclaimHeight) return;
+  context.assertCurrent();
   const taken = checkTaken ? await fetchMidenNameIssued(inputs.label) : false;
   await sealFailed(rowId, expectPhase, taken ? 'taken' : 'expired', lastError);
 }
@@ -193,7 +211,12 @@ async function hasSiblingClaimOrOwner(row: ITransaction, inputs: IRegisterNameEx
     .where('type')
     .equals('register-name')
     .filter(other => {
-      if (other.id === row.id || !isLiveRegistrationRow(other, inputs.network)) return false;
+      if (
+        other.id === row.id ||
+        !isLiveRegistrationRow(other, inputs.network) ||
+        !isRegistrationForDeployment(other, inputs.network)
+      )
+        return false;
       const otherInputs = registerNameInputsOf(other);
       if (!otherInputs || otherInputs.label !== inputs.label) return false;
       const phase = phaseOf(other);
@@ -257,10 +280,11 @@ async function reconcileFailedRow(
       return;
     }
     case 'discarded':
-      await sealDiscarded(row.id, inputs.phase, inputs.label, state.lastError ?? row.error);
+      await sealDiscarded(row.id, inputs.phase, inputs.label, context, state.lastError ?? row.error);
       return;
     case 'unknown':
       // The builder may not have seen the note of a submit that crossed yet: wait until it can no longer be consumed.
+      context.assertCurrent();
       if ((await context.chainTip()) > inputs.reclaimHeight) {
         await sealFailed(row.id, inputs.phase, 'tx-failed', row.error);
       }
@@ -277,9 +301,11 @@ async function checkRegisterNote(
 ): Promise<void> {
   const expectPhase = inputs.phase;
   const state = prefetchedState ?? (await fetchRegistrationNoteState(inputs.registrationNoteId));
+  context.assertCurrent();
   switch (state.status) {
     case 'consumed': {
       if (await fetchMidenNameIssued(inputs.label)) {
+        context.assertCurrent();
         const owner = await fetchDomainRecordAccount(inputs.label);
         if (
           (owner !== null && !compareAccountIds(owner, row.accountId)) ||
@@ -295,7 +321,7 @@ async function checkRegisterNote(
       return;
     }
     case 'discarded':
-      await sealDiscarded(row.id, expectPhase, inputs.label, state.lastError);
+      await sealDiscarded(row.id, expectPhase, inputs.label, context, state.lastError);
       return;
     case 'unknown':
       return;
@@ -408,6 +434,7 @@ async function tryClaimNote(
   context: PassContext
 ): Promise<ClaimAttemptOutcome> {
   const state = deliveryNoteState(row.id, await consumeRowsForNote(row.accountId, noteId), noteId);
+  context.assertCurrent();
   switch (state.kind) {
     case 'ours':
       // A claim was queued, but the phase write did not occur (for example the realm closed).
@@ -451,6 +478,7 @@ async function claimDeliveryNote(
   }
 
   const fromBlock = inputs.deliveryScanFrom ?? inputs.builtAtBlock;
+  context.assertCurrent();
   const scan = await findRegistryDeliveryNoteIds({ accountId: row.accountId, fromBlock, label: inputs.label });
 
   let canAdvance = true;

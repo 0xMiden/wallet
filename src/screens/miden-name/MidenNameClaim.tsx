@@ -3,7 +3,7 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
@@ -15,14 +15,18 @@ import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { Spinner } from 'components/ui/Spinner';
 import { TextField } from 'components/ui/TextField';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { IConsumedAssetTotal } from 'lib/miden/db/types';
 import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
-import { MIDEN_NAME_PAYMENT_METADATA } from 'lib/miden/name/config';
+import { getMidenNameConfig, MIDEN_NAME_PAYMENT_METADATA } from 'lib/miden/name/config';
 import { formatMidenName, type MidenLabelError, MIDEN_NAME_SUFFIX } from 'lib/miden/name/encoding';
+import { MidenNameRegistryMismatchError } from 'lib/miden/name/errors';
 import { assertRegistrationPreconditions } from 'lib/miden/name/guard';
 import { buildRegisterNameRequest, registerNameRowAccounts, type RegisterNameRequest } from 'lib/miden/name/note';
+import { getMidenNameScope } from 'lib/miden/name/scope';
 import {
   isSpendingLimitPriceUnavailable,
   type SpendingLimitAuthorization,
@@ -31,7 +35,6 @@ import {
 import { initiateRegisterNameTransaction } from 'lib/miden/transaction/initiate';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
-import { formatAmount } from 'lib/shared/format';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
@@ -55,7 +58,7 @@ type ChallengeState = Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' 
 const PRICE_TIER_CAP = 5;
 
 function formatMiden(amount: bigint): string {
-  return `${formatAmount(amount, MIDEN_NAME_PAYMENT_METADATA.decimals)} ${MIDEN_NAME_PAYMENT_METADATA.symbol}`;
+  return `${formatAmountDisplay(amount, { decimals: MIDEN_NAME_PAYMENT_METADATA.decimals, formatting: 'exact' })} ${MIDEN_NAME_PAYMENT_METADATA.symbol}`;
 }
 
 function invalidKeyOf(reason: MidenLabelError): string {
@@ -98,24 +101,36 @@ export const MidenNameClaim: FC = () => {
   const assessSpendingLimit = useWalletStore(state => state.assessSpendingLimit);
   const readSpendingLimit = useWalletStore(state => state.readSpendingLimit);
 
-  const nativeFaucetId = useMidenFaucetId();
+  const nativeFaucetId = useNativeFeeFaucetId();
+  const paymentFaucetId = getMidenNameConfig()?.paymentFaucetIdHex;
   const allTokensBaseMetadata = useAllTokensBaseMetadata();
   const { data: balances, isLoading: balancesLoading } = useAllBalances(account.publicKey, allTokensBaseMetadata);
   const baseFee = useVerificationBaseFee();
   const txFeeLabel = useNetworkFeeEstimate();
 
-  const nativeBalance = useMemo(() => {
-    const native = balances?.find(balance => balance.tokenId === nativeFaucetId);
+  const paymentBalance = useMemo(() => {
+    const payment = balances?.find(balance => compareAccountIds(balance.tokenId, paymentFaucetId ?? ''));
     // The placeholder zero row before the first read is not a known balance.
-    if (!native || (balancesLoading && native.balance === 0)) return undefined;
-    return BigInt(Math.round(native.balance * 10 ** MIDEN_NAME_PAYMENT_METADATA.decimals));
-  }, [balances, balancesLoading, nativeFaucetId]);
+    if (!payment || (balancesLoading && payment.balance === 0)) return undefined;
+    if (payment.balanceBaseUnits !== undefined) return BigInt(payment.balanceBaseUnits);
+    return BigInt(Math.round(payment.balance * 10 ** MIDEN_NAME_PAYMENT_METADATA.decimals));
+  }, [balances, balancesLoading, paymentFaucetId]);
 
   const feeReserve = baseFee !== null && baseFee > 0 ? BigInt(Math.round(baseFee * FEE_RESERVE_MULTIPLE)) : 0n;
   const quoteForLabel = quote && quote.label === label ? quote : undefined;
   const shownQuote = quoteState.status === 'available' || quoteState.status === 'checking' ? quote : undefined;
-  const total = shownQuote ? shownQuote.priceBaseUnits + shownQuote.networkFeeBaseUnits + feeReserve : undefined;
-  const insufficient = total !== undefined && nativeBalance !== undefined && nativeBalance < total;
+  const sameFeeAsset = compareAccountIds(paymentFaucetId ?? '', nativeFaucetId ?? '');
+  const total =
+    shownQuote && sameFeeAsset ? shownQuote.priceBaseUnits + shownQuote.networkFeeBaseUnits + feeReserve : undefined;
+  const paymentRequired = total ?? shownQuote?.priceBaseUnits;
+  const insufficient =
+    paymentRequired !== undefined && paymentBalance !== undefined && paymentBalance < paymentRequired;
+  const feeAsset = balances?.find(balance => compareAccountIds(balance.tokenId, nativeFaucetId ?? ''));
+  const sponsorshipFee = shownQuote?.networkFeeBaseUnits;
+  const sponsorshipFeeLabel =
+    sponsorshipFee !== undefined && feeAsset?.metadata.decimals !== undefined && feeAsset.metadata.symbol
+      ? `${formatAmountDisplay(sponsorshipFee, { decimals: feeAsset.metadata.decimals, rounding: 'up' })} ${feeAsset.metadata.symbol}`
+      : undefined;
   const canClaim = quoteState.status === 'available' && quoteForLabel !== undefined && !insufficient;
 
   // Close the challenge when the account changes while it is open. The backend
@@ -197,7 +212,11 @@ export const MidenNameClaim: FC = () => {
     setSubmitError(undefined);
     pendingRef.current = null;
     try {
+      const scope = getMidenNameScope();
       const fresh = await assertRegistrationPreconditions(label, quoteForLabel.priceBaseUnits);
+      if (getMidenNameScope() !== scope) {
+        throw new MidenNameRegistryMismatchError('the deployment changed after the quote');
+      }
       const request = await buildRegisterNameRequest({
         senderAccountId: account.publicKey,
         label,
@@ -266,9 +285,9 @@ export const MidenNameClaim: FC = () => {
         onBack={goBack}
         footer={
           <div className="flex w-full flex-col gap-2">
-            {insufficient && total !== undefined && (
+            {insufficient && paymentRequired !== undefined && (
               <p className="text-center text-caption text-negative-ink" data-testid="miden-name-insufficient">
-                {t('midenNameInsufficientBalance', { amount: formatMiden(total) })}
+                {t('notEnoughCurrencyFunds', { currency: MIDEN_NAME_PAYMENT_METADATA.symbol })}
               </p>
             )}
             <ErrorLine
@@ -311,7 +330,7 @@ export const MidenNameClaim: FC = () => {
 
           <AvailabilityLine state={quoteState} />
 
-          {shownQuote && total !== undefined && (
+          {shownQuote && (
             <DetailCard surface="outline" className="*:*:first:font-semibold">
               <DetailRow
                 label={t('midenNamePrice', {
@@ -322,17 +341,21 @@ export const MidenNameClaim: FC = () => {
               >
                 {formatMiden(shownQuote.priceBaseUnits)}
               </DetailRow>
-              <DetailRow label={t('midenNameNetworkFee')} data-testid="miden-name-network-fee">
-                {formatMiden(shownQuote.networkFeeBaseUnits)}
-              </DetailRow>
+              {(sameFeeAsset || sponsorshipFeeLabel) && (
+                <DetailRow label={t('midenNameNetworkFee')} data-testid="miden-name-network-fee">
+                  {sameFeeAsset ? formatMiden(shownQuote.networkFeeBaseUnits) : sponsorshipFeeLabel}
+                </DetailRow>
+              )}
               {txFeeLabel && (
                 <DetailRow label={t('midenNameTxFee')} data-testid="miden-name-tx-fee">
                   {txFeeLabel}
                 </DetailRow>
               )}
-              <DetailRow label={t('midenNameTotal')} data-testid="miden-name-total">
-                {formatMiden(total)}
-              </DetailRow>
+              {total !== undefined && (
+                <DetailRow label={t('midenNameTotal')} data-testid="miden-name-total">
+                  {formatMiden(total)}
+                </DetailRow>
+              )}
               <DetailRow
                 label={t('midenNameGoesTo')}
                 sub={truncateAddress(account.publicKey, false, 10, 6)}
@@ -340,9 +363,9 @@ export const MidenNameClaim: FC = () => {
               >
                 {account.name}
               </DetailRow>
-              {nativeBalance !== undefined && nativeBalance >= total && (
+              {total !== undefined && paymentBalance !== undefined && paymentBalance >= total && (
                 <DetailRow label={t('midenNameBalanceAfter')} data-testid="miden-name-balance-after">
-                  {formatMiden(nativeBalance - total)}
+                  {formatMiden(paymentBalance - total)}
                 </DetailRow>
               )}
             </DetailCard>
