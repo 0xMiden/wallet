@@ -318,3 +318,69 @@ test('the production relay deployment requires a main-branch preflight before en
   assert.ok(!/\bsecrets\s*[.[]/.test(provenance), 'provenance must not read credentials');
   assert.ok(/^    environment: evm-relay-production$/m.test(deploy), 'deployment must keep its environment');
 });
+
+const mainBranch = { name: 'main', type: 'branch' };
+const mainOnly = { total_count: 1, branch_policies: [mainBranch] };
+const customBranchPolicy = { protected_branches: false, custom_branch_policies: true };
+const productionEnvironment = {
+  name: 'evm-relay-production',
+  protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'Team', reviewer: { id: 1 } }] }],
+  deployment_branch_policy: customBranchPolicy
+};
+
+test('the relay environment check accepts required reviewers and a single main branch policy', async () => {
+  const { assertRelayEnvironment } = await import('./check-environment.mjs');
+  assert.doesNotThrow(() => assertRelayEnvironment(productionEnvironment, mainOnly));
+});
+
+for (const [description, environment] of [
+  ['a missing environment', null],
+  ['a different environment name', { ...productionEnvironment, name: 'other' }],
+  ['no protection rules', { ...productionEnvironment, protection_rules: [] }],
+  [
+    'an empty reviewer list',
+    { ...productionEnvironment, protection_rules: [{ type: 'required_reviewers', reviewers: [] }] }
+  ],
+  ['a wait timer alone', { ...productionEnvironment, protection_rules: [{ type: 'wait_timer', wait_timer: 5 }] }],
+  ['no deployment branch policy', { ...productionEnvironment, deployment_branch_policy: null }]
+]) {
+  test(`the relay environment check refuses ${description}`, async () => {
+    const { assertRelayEnvironment } = await import('./check-environment.mjs');
+    assert.throws(() => assertRelayEnvironment(environment, mainOnly), {
+      message: 'The evm-relay-production environment is not protected for main.'
+    });
+  });
+}
+
+for (const [description, deploymentBranchPolicy] of [
+  ['protected branches mode', { protected_branches: true, custom_branch_policies: false }],
+  ['both branch policy flags enabled', { ...customBranchPolicy, protected_branches: true }],
+  ['neither branch policy flag enabled', { ...customBranchPolicy, custom_branch_policies: false }],
+  ['a non-boolean branch policy flag', { ...customBranchPolicy, protected_branches: 'false' }]
+]) {
+  test(`the relay environment check refuses ${description}`, async () => {
+    const { assertRelayEnvironment } = await import('./check-environment.mjs');
+    assert.throws(
+      () =>
+        assertRelayEnvironment({ ...productionEnvironment, deployment_branch_policy: deploymentBranchPolicy }, mainOnly),
+      { message: 'The evm-relay-production environment is not protected for main.' }
+    );
+  });
+}
+
+for (const [description, policies] of [
+  ['an additional branch', { total_count: 2, branch_policies: [mainBranch, { name: 'other', type: 'branch' }] }],
+  ['a partial list of branch policies', { ...mainOnly, total_count: 2 }],
+  ['a non-numeric policy count', { ...mainOnly, total_count: '1' }],
+  ['a branch other than main', { ...mainOnly, branch_policies: [{ name: 'other', type: 'branch' }] }],
+  ['a main tag', { ...mainOnly, branch_policies: [{ name: 'main', type: 'tag' }] }],
+  ['a non-string policy type', { ...mainOnly, branch_policies: [{ name: 'main', type: 1 }] }],
+  ['a policy with no type', { ...mainOnly, branch_policies: [{ name: 'main' }] }]
+]) {
+  test(`the relay environment check refuses ${description}`, async () => {
+    const { assertRelayEnvironment } = await import('./check-environment.mjs');
+    assert.throws(() => assertRelayEnvironment(productionEnvironment, policies), {
+      message: 'The evm-relay-production environment is not protected for main.'
+    });
+  });
+}

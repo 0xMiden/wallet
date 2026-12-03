@@ -319,9 +319,11 @@ Two more codes report a broken deployment, not a bad request: `service_unavailab
 
 ## Deployment
 
-Every deploy is `.github/workflows/deploy-evm-relay.yml`, started by hand from the Actions tab. The workflow has only a `workflow_dispatch` trigger. Run it with a published release tag (`deployment_source: published-release` and `release_tag`), or with `deployment_source: main` from `main`. A published release or a merge into `main` deploys nothing. The job runs in the GitHub environment `evm-relay-production`, and one deploy runs at a time.
+Start `.github/workflows/deploy-evm-relay.yml` by hand from the Actions tab on `refs/heads/main` of `0xMiden/wallet`. Both source options require that workflow ref. Choose `deployment_source: published-release` with a published `release_tag` to deploy the tag, or `deployment_source: main` to deploy the dispatched main commit. A published release or a merge into `main` deploys nothing.
 
-The job does these steps in this order:
+The `provenance` job checks the public settings for `evm-relay-production` before the workflow enters that environment. The repository owner must first create the environment with at least one required reviewer and a custom deployment policy whose only entry is the branch `main`. A dispatch stops at this check if the environment or its required rules are missing. After the check passes, GitHub applies the environment's approval and branch rules to the deploy job. One deploy runs at a time.
+
+The deploy job does these steps in this order:
 
 1. It checks out the chosen source and installs the dependencies.
 2. It type-checks the Worker.
@@ -332,7 +334,7 @@ The job does these steps in this order:
 
 ### Secrets and variables
 
-The workflow reads these from the repository's Actions secrets and variables, or from the GitHub environment `evm-relay-production` when an admin creates one with required reviewers. The workflow names that environment, so GitHub creates it without rules on the first run.
+The deploy job reads these from the repository's Actions secrets and variables after entering the protected `evm-relay-production` environment.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -379,7 +381,7 @@ The probe sends no relay and writes no data. Run it by hand with `EVM_RELAY_URL`
 1. Choose the Cloudflare account. The rate limit bindings need no resource: their `namespace_id` (189405 and 189406) is an integer that no other rate limit binding of the account may use. If the account uses those ids already, choose two free ids in `wrangler.jsonc`.
 2. Create a new relayer key for this service only. Do not reuse a key of another service.
 3. Set the secrets and the variables in the table. `EVM_RELAY_RPC_URLS` names the chains to serve. `EVM_RELAY_CONFIG` needs the one Calibur pin; a `sponsor` setup with no target list needs nothing else (see the example under Served chains).
-4. Run the workflow. The step log prints the relayer address and the served chains.
+4. Create and protect the `evm-relay-production` environment as described above, then dispatch the workflow from `main`. The step log prints the relayer address and the served chains.
 5. Fund the relayer address on each chain of `EVM_RELAY_RPC_URLS` with a small amount of the native coin. The relayer pays the gas of every relay in both gas modes. `/healthz` does not check the balance, so a deploy passes with no funds. After the deploy, `GET /v1/account?chainId=<id>&address=<any address>` also gives the address as `executor`.
 6. Set the `relay` section of the `0xMiden/wallet-config` document. The wallet reads the service URL, the executor address and the Calibur pin from that section. The executor there must be the address of the deployed key: the wallet signs batches that only that executor can run. The Calibur pin there must be the `calibur` of `EVM_RELAY_CONFIG`.
 
