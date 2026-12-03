@@ -41,6 +41,7 @@ describe('StatusBadge', () => {
     ['cancelled', 'cancelled', 'neutral'],
     ['unconfirmed', 'notConfirmed', 'pending'],
     ['reclaimed', 'reclaimed', 'neutral'],
+    ['awaitingDeposit', 'oneClickStatusPendingDeposit', 'pending'],
     ['expired', 'statusExpired', 'neutral'],
     ['claimed', 'accepted', 'positive'],
     ['redeeming', 'earnWithdrawStatusRedeeming', 'pending'],
@@ -70,7 +71,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(41);
+    expect(STATUSES).toHaveLength(42);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {

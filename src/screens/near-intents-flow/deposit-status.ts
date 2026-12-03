@@ -1,4 +1,5 @@
 import type { IOneClickTrackingData, ITransaction } from 'lib/miden/db/types';
+import { isNearIntentsDepositWaitingPhase, nearIntentsDepositDeadlineMs } from 'lib/one-click/expiry';
 
 /** What the deposit page tells the user about one tracking row. */
 export type NearIntentsDepositStatus =
@@ -22,27 +23,24 @@ export function nearIntentsTrackingOf(row: ITransaction | undefined): IOneClickT
 }
 
 /**
- * The last time at which a deposit can arrive: the funding deadline that the wallet checked when
- * it saved the row, else the deadline of the quote, else the deadline of the request. NaN when no
- * deadline is a valid date.
+ * The last time at which a deposit can arrive. NaN when no deadline is a valid date. Activity reads the same
+ * function (`nearIntentsDepositDeadlineMs`), so the page and Activity agree on the deadline.
  */
 export function depositDeadlineMs(tracking: IOneClickTrackingData): number {
-  const deadline = tracking.fundingDeadline ?? tracking.quote.quote.deadline ?? tracking.request.deadline;
-  return Date.parse(deadline);
+  return nearIntentsDepositDeadlineMs(tracking);
 }
 
 /**
  * Maps the tracking phase to the status on the page. A row that still waits for its deposit after
  * the deadline is expired: 1Click refunds a late deposit, so the page must stop showing the address.
+ * The waiting phases are the ones that Activity shows as expired after the deadline.
  */
 export function nearIntentsDepositStatus(
   phase: IOneClickTrackingData['phase'],
   deadlinePassed: boolean
 ): NearIntentsDepositStatus {
+  if (isNearIntentsDepositWaitingPhase(phase)) return deadlinePassed ? 'expired' : 'waiting';
   switch (phase) {
-    case 'depositing':
-    case 'pending-deposit':
-      return deadlinePassed ? 'expired' : 'waiting';
     case 'incomplete-deposit':
       return 'incomplete';
     case 'known-deposit-tx':

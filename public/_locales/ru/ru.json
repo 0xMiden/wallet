@@ -2025,6 +2025,7 @@
   "oneClickStatusDelivered": "Получено в кошельке",
   "oneClickDeliveryArriving": "Поступление в кошелек Miden",
   "oneClickDepositAmount": "Сумма депозита",
+  "oneClickDepositProgress": "$deposited$ из $total$ $symbol$ депонировано",
   "oneClickOutputAmount": "Приведенный результат",
   "oneClickFailureReason": "Причина возврата или сбоя",
   "oneClickNetworkMiden": "Miden",
