@@ -1,6 +1,10 @@
 name: Guardian Lifecycle E2E (Chrome)
 on:
   workflow_dispatch:
+    inputs:
+      snapshot:
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -8,18 +12,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.snapshot }}
+      - name: Read the exact release report selection
+        id: selection
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ inputs.snapshot }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          {
+            echo 'paths<<GLOBS'
+            awk '/name: guardian-lifecycle-e2e-report/{upload=1; next} upload && /path: \|/{paths=1;next} paths && /retention-days:/{exit} paths{sub(/^[[:space:]]+/,"");print}' .github/workflows/pr-e2e-guardian-lifecycle.yml
+            echo 'GLOBS'
+          } >> "$GITHUB_OUTPUT"
+          rg -qF '!test-results/guardian-signature-scheme-*/error-context.md' "$GITHUB_OUTPUT"
       - name: Install pinned Playwright
         working-directory: ${{ runner.temp }}
         run: |
           npm install --no-save @playwright/test@1.61.0
           npx playwright install chromium
-      - name: Check report privacy after an expected test failure
-        working-directory: ${{ runner.temp }}
+      - name: Create a synthetic failing case
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p fixture/tests
-          cd fixture
+          mkdir -p "$RUNNER_TEMP/fixture/tests"
+          cd "$RUNNER_TEMP/fixture"
           cat > playwright.config.ts <<'EOF'
           import { defineConfig } from '@playwright/test';
           export default defineConfig({
@@ -46,7 +66,14 @@ jobs:
           grep -qF 'Expected synthetic UI interruption' fixture.log
           snapshot=$(find test-results -path '*/guardian-signature-scheme-*/error-context.md' -print)
           test -f "$snapshot"
-          if grep -qF 'synthetic-ui-field-marker-not-a-credential' "$snapshot"; then
-            echo 'The synthetic field was captured despite disabled screenshots, traces and video.'
-            exit 1
-          fi
+          grep -qF 'synthetic-ui-field-marker-not-a-credential' "$snapshot"
+          mkdir -p test-results/other-spec
+          printf 'ordinary debug report\n' > test-results/other-spec/error-context.md
+          cp -R test-results "$GITHUB_WORKSPACE/test-results"
+      - name: Upload synthetic fixture through the real path selection
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: falcon-synthetic-report-privacy
+          path: ${{ steps.selection.outputs.paths }}
+          if-no-files-found: error
+          retention-days: 1
