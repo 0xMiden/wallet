@@ -29,7 +29,7 @@ export function needsUsdcxDestinationCheck(burn: IUsdcxBurn): boolean {
     !burn.destinationBalanceConfirmed &&
     !isUsdcxPayoutFailed(burn) &&
     (burn.withdrawal?.status === 'finalized'
-      ? !!burn.withdrawal.id && !burn.payout?.transactionHash
+      ? !!burn.withdrawal.id && !(burn.withdrawal.hasFinalizedHash && burn.payout?.transactionHash)
       : !burn.payout?.transactionHash || !!burn.withdrawal?.id)
   );
 }
@@ -146,8 +146,12 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
           ? { transactionHash }
           : (previous.payout ?? {});
       receiptChanged = previous.payout !== payout;
-      if (!receiptChanged && (status === 'confirmed' || saved.status === 'finalized')) return;
-      return { ...previous, withdrawal: status === 'finalized' ? { ...saved, status } : saved, payout };
+      const withdrawal =
+        status === 'finalized' && (saved.status !== 'finalized' || transactionHash)
+          ? { ...saved, status, hasFinalizedHash: !!transactionHash }
+          : saved;
+      if (!receiptChanged && withdrawal === saved) return;
+      return { ...previous, withdrawal, payout };
     })
   );
   if (receiptChanged) signalTransactionCompleted();

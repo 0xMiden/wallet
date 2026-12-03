@@ -579,7 +579,7 @@ export interface IUsdcxBurn {
   sourceNetwork?: string;
   /** The latest withdrawal attempt. Backups keep terminal failure without the mapping. */
   withdrawal?:
-    | { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed' }
+    | { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed'; hasFinalizedHash?: boolean }
     | { status: 'failed'; id?: never; revision?: never };
   /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;

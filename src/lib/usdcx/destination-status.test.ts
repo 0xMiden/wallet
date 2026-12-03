@@ -87,10 +87,8 @@ it.each(['confirmed', 'finalized'])('records Circle status %s and its hash using
   expect(burnOf()).toMatchObject({ payout: { transactionHash: HASH }, withdrawal: { id: ATTEMPT, revision: 257 } });
   expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
 
-  if (status === 'finalized') {
-    await pollUsdcxDestination(stored);
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-  }
+  if (status === 'finalized') await pollUsdcxDestination(stored);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
 });
 
 it('polls the saved Circle attempt after showing a confirmed payout hash until finalization', async () => {
@@ -161,9 +159,7 @@ it('replaces the provisional hash once a finalized response supplies the canonic
 });
 
 it('signals backup on the first Circle failure before a payout exists', async () => {
-  mockFetch
-    .mockResolvedValueOnce(reply(mapping()))
-    .mockResolvedValueOnce(reply({ ...finalized(), status: 'failed' }));
+  mockFetch.mockResolvedValueOnce(reply(mapping())).mockResolvedValueOnce(reply({ ...finalized(), status: 'failed' }));
 
   await pollUsdcxDestination(stored);
   expect(burnOf()?.withdrawal?.status).toBe('failed');
