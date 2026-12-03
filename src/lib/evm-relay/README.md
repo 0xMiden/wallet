@@ -166,9 +166,8 @@ How a caller reviews a fee:
    The checked quote carries `tokenValue`: the decimals and the price that the check used. A refusal of the relay goes to the caller as it
    is: `fee_not_needed` (the relay is in `sponsor` mode), `fee_token_not_accepted`, `simulation_failed` (the calls
    revert), `price_unavailable`.
-2. Show: the review shows `quote.fee` of `quote.token`. The caller can apply its own review limit here. A caller whose
-   typed amount pays the fee too uses `amountAfterRelayFee(amount, quote.fee)`: the part of the amount that is left for
-   the bridge calls, or null when none of the deposit remains. The final batch must fit the signed quote's gas allowance.
+2. Show: the review shows `quote.fee` of `quote.token`. The caller can apply its own review limit here. The final batch
+   must fit the signed quote's gas allowance.
 3. Submit: `submit(calls, { fee: relayQuoteFee(quote) })`. The signed fee call is exactly
    `buildFeeCall({ token: fee.token, recipient: <configured feeRecipient>, amount: fee.amount })`, as the LAST call.
    Before any signature the submitter requires `options.fee` (`no-reviewed-fee`), and refuses a token that is not in
@@ -305,7 +304,6 @@ is no partial result. Unknown fields are ignored (also the `fees` table of an ol
 - `RelayApiError`: an error body. `code` (the contract's codes, `service_unavailable`, `internal_error`, or
   `unknown_error` for a code this build does not know), `status`, `message`, `retryAfter` (seconds, from the body,
   else from a delta-seconds `Retry-After` header, at most one hour) and `id` (the open relay, on `busy`).
-- `RelayFeeTooLowError` is a fee refusal with a new fee when the relay supplies `required` and `token`.
 - `RelayUnavailableError`: `reason` is `not_configured`, `network`, `timeout` or `bad_response`.
 - `RelayMismatchError`: a guard refused the answer, or the backend signed something that the submitter did not ask
   for.

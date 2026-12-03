@@ -2,7 +2,6 @@ import {
   RELAY_ERROR_CODES,
   RelayApiError,
   RelayExpiredError,
-  RelayFeeTooLowError,
   RelayMismatchError,
   RelayNotSubmittedError,
   RelayProviderRpcError,
@@ -15,7 +14,7 @@ import {
   relaySubmitFailure,
   type RelayErrorCode
 } from './errors';
-import { JOB_ID, TX_HASH, USDC } from './testing';
+import { JOB_ID, TX_HASH } from './testing';
 import type { RelayJobRef } from './types';
 
 const JOB: RelayJobRef = { chainId: 8453, id: JOB_ID, deadline: 1_800_000_000 };
@@ -64,7 +63,6 @@ describe('relayErrorAction', () => {
     ['a fee above the fee limit', new RelayRefusedError('fee-not-accepted'), 'stop'],
     ['a quote that is no longer valid', new RelayRefusedError('quote-expired'), 'review-again'],
     ['a fee token with no fresh price', new RelayRefusedError('fee-price-unavailable'), 'review-again'],
-    ['a higher required fee', new RelayFeeTooLowError(400, 'text', 1500n, USDC), 'review-again'],
     ['a provider error', new RelayProviderRpcError(4200, 'text'), 'stop'],
     ['a plain error', new Error('text'), 'stop'],
     ['a value that is not an error', 'text', 'stop']
@@ -112,10 +110,6 @@ describe('relaySubmitFailure', () => {
   ])('classifies %s as %s', (_name, error, failure) => {
     expect(relaySubmitFailure(error)).toBe(failure);
   });
-
-  it('classifies a RelayFeeTooLowError as refused', () => {
-    expect(relaySubmitFailure(new RelayFeeTooLowError(400, 'text', 1n, USDC))).toBe('refused');
-  });
 });
 
 describe('the error codes', () => {
@@ -131,14 +125,6 @@ describe('the typed errors', () => {
     expect(new RelayRefusedError('target-not-allowed')).toMatchObject({
       name: 'RelayRefusedError',
       reason: 'target-not-allowed'
-    });
-    expect(new RelayFeeTooLowError(400, 'low', 1500n, USDC)).toMatchObject({
-      name: 'RelayFeeTooLowError',
-      code: 'fee_too_low',
-      status: 400,
-      message: 'low',
-      required: 1500n,
-      token: USDC
     });
     expect(new RelayRevertedError(JOB_ID, TX_HASH)).toMatchObject({
       name: 'RelayRevertedError',

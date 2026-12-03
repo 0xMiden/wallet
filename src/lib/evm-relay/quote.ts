@@ -144,13 +144,3 @@ export function relayQuoteFee(quote: RelayCheckedQuote): RelayReviewedFee {
   const { token, fee, tokenValue, gas, sequence, validUntil, signature } = quote;
   return { token, amount: fee, tokenValue, quote: { gas, sequence, validUntil, signature } };
 }
-
-/**
- * The part of a typed send amount of the fee token that is left for the bridge calls after the quoted fee:
- * `amount - fee`. Null when the fee is not below the amount (nothing is left to send). Both are base units of the fee
- * token. A negative fee is a `TypeError`.
- */
-export function amountAfterRelayFee(amount: bigint, fee: bigint): bigint | null {
-  if (fee < 0n) throw new TypeError('relay: the fee is not valid');
-  return fee < amount ? amount - fee : null;
-}

@@ -12,7 +12,6 @@ import type { RelayAccountQuery, RelayJobQuery } from './client';
 import {
   RelayApiError,
   RelayExpiredError,
-  RelayFeeTooLowError,
   RelayMismatchError,
   RelayNotSubmittedError,
   RelayRefusedError,
@@ -503,14 +502,13 @@ describe('deduct mode', () => {
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('passes on fee_too_low with the required fee, signs no higher fee and posts nothing more', async () => {
+  it('passes on fee_too_low without reading the job', async () => {
     const h = harness();
     h.accounts = [deductAccount()];
-    const low = new RelayFeeTooLowError(400, 'low', 1500n, USDC);
+    const low = new RelayApiError('fee_too_low', 400, 'low');
     h.posts = [low];
     const error = await failure(h.submitter.submit([CALL], { fee: USDC_FEE }));
     expect(error).toBe(low);
-    expect(error).toMatchObject({ required: 1500n, token: USDC });
     expect(relayErrorAction(error)).toBe('review-again');
     expect(h.signRequests).toHaveLength(1);
     expect(h.submissions).toHaveLength(1);
