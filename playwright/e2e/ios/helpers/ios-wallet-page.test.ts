@@ -54,9 +54,15 @@ describe('IosWalletPage.screenshot', () => {
 });
 
 describe('IosWalletPage notification permission', () => {
-  it('confirms a granted native permission when the prompt result log is missing', async () => {
-    const checkPermissions = jest.fn(async () => ({ display: 'granted' }));
+  const missingResult = (display: string, taps: number) => {
+    const checkPermissions = jest.fn(async () => ({ display }));
     const window = { Capacitor: { Plugins: { LocalNotifications: { checkPermissions } } } };
+    const settlement = {
+      answered: false,
+      reason: 'not-answered',
+      detail: 'the app asked, but no answer came',
+      taps
+    } as const;
     const page = new IosWalletPage({
       cdp: {
         eval: async (body: string) => vm.runInNewContext(`(function () { ${body} })()`, { window })
@@ -64,16 +70,32 @@ describe('IosWalletPage notification permission', () => {
       sim: {} as SimulatorControl,
       udid: 'udid',
       bundleId: 'bundle',
-      settleNotificationPrompt: async () => ({
-        answered: false,
-        reason: 'not-answered',
-        detail: 'the app asked, but no answer came after 1 tap(s) on Allow',
-        taps: 1
-      })
+      settleNotificationPrompt: async () => settlement
     });
+    return { page, checkPermissions, settlement };
+  };
 
+  it('confirms a granted native permission when the prompt result log is missing', async () => {
+    const { page, checkPermissions } = missingResult('granted', 1);
     await expect(page.settleNotificationPrompt()).resolves.toEqual({ answered: true });
     expect(checkPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['prompt', 'denied'])('keeps an unanswered alert failed when native permission is %s', async display => {
+    const { page, settlement } = missingResult(display, 1);
+    await expect(page.settleNotificationPrompt()).resolves.toEqual(settlement);
+  });
+
+  it('does not check native permission when Allow was never tapped', async () => {
+    const { page, checkPermissions, settlement } = missingResult('granted', 0);
+    await expect(page.settleNotificationPrompt()).resolves.toEqual(settlement);
+    expect(checkPermissions).not.toHaveBeenCalled();
+  });
+
+  it('preserves the unanswered alert when the native permission read fails', async () => {
+    const { page, checkPermissions, settlement } = missingResult('granted', 1);
+    checkPermissions.mockRejectedValueOnce(new Error('native permission read failed'));
+    await expect(page.settleNotificationPrompt()).resolves.toEqual(settlement);
   });
 });
 
