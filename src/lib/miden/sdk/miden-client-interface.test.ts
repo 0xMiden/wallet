@@ -4398,6 +4398,23 @@ describe('MidenClientInterface', () => {
       expect(noteFile.free).toHaveBeenCalledTimes(1);
     });
 
+    it('classifies an ordinary recovery journal write failure as wallet storage unavailable', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new Error('synthetic recovery journal write failed');
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      const result = importBytes(Uint8Array.of(1, 2));
+      await expect(result).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+      await expect(result).rejects.toMatchObject({ cause: journalError });
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
     it('retains canonical NoteFile bytes before handing the file to the SDK', async () => {
       const noteFile = detailsFile();
       const { importBytes, importMock } = await setup({
