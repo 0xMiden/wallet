@@ -127,7 +127,6 @@ describe('secure-hot-key facade', () => {
     mockIsMobile.mockReturnValue(true);
     const unavailable = Object.assign(new Error('Secure hardware unavailable'), { code: 'HARDWARE_UNAVAILABLE' });
     mockNativeGenerateHotKey.mockRejectedValueOnce(unavailable);
-    mockJsGenerateHotKey.mockResolvedValueOnce({ ciphertext: 'unprotected' });
 
     const error = await Reflect.apply(secureHotKey.generateHotKey, undefined, ['falcon']).catch(
       (failure: unknown) => failure
