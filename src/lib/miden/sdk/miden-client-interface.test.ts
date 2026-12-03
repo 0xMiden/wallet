@@ -3310,6 +3310,48 @@ describe('MidenClientInterface', () => {
       expect(empty.adopt).not.toHaveBeenCalled();
     });
 
+    const trackRecoveryChildBuffers = () => {
+      const buffers: Uint8Array[] = [];
+      return {
+        derive: (hdIndex: number) => {
+          const buffer = new Uint8Array(32).fill(hdIndex + 1);
+          buffers.push(buffer);
+          return buffer;
+        },
+        cleared: () => buffers.map(buffer => buffer.every(byte => byte === 0))
+      };
+    };
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers after a match and misses', async () => {
+      const { client, lookupCalls } = await setupRecovery(undefined, { finds: false, falconFinds: true });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example', derive);
+
+      try {
+        expect(prepared.accountIds).toEqual(['recovered-a']);
+        expect(prepared.entries).toEqual([expect.objectContaining({ hdIndex: 0, guardianWalletAuthScheme: 'falcon' })]);
+        expect(lookupCalls.count).toBeGreaterThan(prepared.entries.length);
+        expect(cleared()).toEqual(Array(lookupCalls.count).fill(true));
+      } finally {
+        prepared.dispose();
+      }
+    });
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers when a later Guardian lookup throws', async () => {
+      const lookupError = new Error('Guardian lookup failed');
+      let attempts = 0;
+      const { client, chainRead, lookupCalls } = await setupRecovery(() => {
+        attempts++;
+        if (attempts === 3) throw lookupError;
+      });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+
+      await expect(client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example')).rejects.toBe(lookupError);
+      expect(lookupCalls.count).toBe(3);
+      expect(chainRead).not.toHaveBeenCalled();
+      expect(cleared()).toEqual([true, true, true]);
+    });
+
     it.each([
       ['WasmClientPoisonedError (even when isDisposed is false)', 'poison', 0],
       ['WebAssembly.RuntimeError', 'trap', 0],
