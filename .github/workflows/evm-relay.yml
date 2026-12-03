@@ -13,6 +13,9 @@ on:
     paths:
       - 'services/evm-relay/**'
       - 'src/lib/evm-relay/batch/**'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/actions/yarn-install/**'
       - 'scripts/feature-eligibility-deploy-source.mjs'
       - '.github/workflows/evm-relay.yml'
       - '.github/workflows/deploy-evm-relay.yml'
