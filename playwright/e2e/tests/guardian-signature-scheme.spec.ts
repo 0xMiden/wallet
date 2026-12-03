@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { expect, test } from '../fixtures/two-wallets';
+import { expect, test, type GuardianAwareWalletPage } from '../fixtures/two-wallets';
 import { readRealmMarkers } from '../harness/prove-telemetry-probe';
 import { suspendScreenCapture } from '../harness/screen-capture';
 import { toBaseUnits, waitForVaultBalance } from '../helpers/balance-truth';
@@ -82,7 +82,7 @@ async function readRecoveryPhrase(popup: Page) {
   return mnemonic;
 }
 
-async function proveSpend(wallet: ChromeWalletPageApi, recipientAddress: string, delegate: boolean) {
+async function proveSpend(wallet: GuardianAwareWalletPage, recipientAddress: string, delegate: boolean) {
   await wallet.setDelegateProofEnabled(delegate);
   await wallet.prepareSendReview({ recipientAddress, amount: '200', tokenSymbol: TOKEN, isPrivate: false });
   const startedAt = await wallet.page.evaluate(() => Date.now());
