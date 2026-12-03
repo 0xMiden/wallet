@@ -2,6 +2,7 @@
 
 ## 1.18.4 (TBD)
 
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
 - [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
 - [FIX][ios] Restore payout confirmation for USDCx withdrawals.
