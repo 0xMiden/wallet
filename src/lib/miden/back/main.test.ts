@@ -41,7 +41,13 @@ jest.mock('lib/miden/back/defaults', () => ({
 
 jest.mock('lib/miden/back/store', () => ({
   store: {
+    getState: mockGetWalletState,
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
+  },
+  withUnlocked: (run: (state: { vault: TestVault }) => unknown) => {
+    const state = mockGetWalletState();
+    if (!state.vault) throw new Error('Wallet is locked');
+    return run({ vault: state.vault });
   },
   toFront: jest.fn()
 }));
@@ -148,8 +154,17 @@ jest.mock('../sdk/miden-client', () => ({
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
+  getEffectiveRpcUrl: () => mockRecoveryRpc,
+  getEndpointState: () => ({ override: null, feeFaucetId: undefined }),
+  whenEndpointOverridesLoaded: async () => undefined,
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
   isNoteTransportConfigured: () => true
+}));
+
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  getWasmOrThrow: async () => ({}),
+  NoteFile: { deserialize: () => ({ noteType: () => 'NoteDetails', noteId: () => undefined, free: () => {} }) }
 }));
 
 jest.mock('lib/remote-config/runtime', () => ({
@@ -242,15 +257,24 @@ import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { WalletMessageType } from 'lib/shared/types';
+import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
+import type { OffscreenCallRequest, OffscreenCallResponse } from './offscreen-codec';
+import type { StorageJournal } from './storage-journal';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
 import { ICON_BY_TYPE, ITransaction, ITransactionStatus, TRANSACTION_STAGES } from '../db/types';
 import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from '../transaction/note-delivery-sweep';
 import { MidenMessageType, NoteTypeEnum } from '../types';
 
 let dispatch: (req: any, port?: any) => Promise<any>;
+type TestVault = { storageJournal: Pick<StorageJournal, 'retain'> };
+const mockRecoveryRpc = 'https://node.invalid';
+let mockVault: TestVault | null = null;
+
+function mockGetWalletState() {
+  return { vault: mockVault, inited: true, status: mockVault ? WalletStatus.Ready : WalletStatus.Locked };
+}
 
 /** connectivity-state mirrors to storage fire-and-forget; yield so the write lands. */
 const flushStorage = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -1958,6 +1982,78 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     const resp = sendResponse.mock.calls[0][0];
     expect(resp.ok).toBe(false);
     expect(resp.sign_id).toBe('sign-y');
+  });
+});
+
+describe('offscreen recovery note retention', () => {
+  function makeVault() {
+    const writes: string[][] = [];
+    const retain: StorageJournal['retain'] = async (change, assertCurrent) => {
+      assertCurrent();
+      const data = await change({ accounts: [], notes: [], transfers: {}, limits: [] });
+      assertCurrent();
+      writes.push(data.notes);
+    };
+    return { storageJournal: { retain }, writes };
+  }
+
+  it.each([
+    { name: 'retains a body-bearing note in the initiating vault', replaceVault: false },
+    { name: 'refuses retention after the initiating vault is replaced at the same RPC', replaceVault: true }
+  ])('$name', async ({ replaceVault }) => {
+    const vaultA = makeVault();
+    const vaultB = makeVault();
+    mockVault = vaultA;
+    const offscreen = Object.getOwnPropertyDescriptor(chrome, 'offscreen');
+    const sendMessage = Object.getOwnPropertyDescriptor(chrome.runtime, 'sendMessage');
+    const noteBytes = Uint8Array.of(1, 2, 3);
+    const noteB64 = 'AQID';
+    const resultB64 = 'bm90ZS1pZA==';
+    let finishCall: (response: OffscreenCallResponse) => void = () => {};
+    const send = jest.fn(
+      (_message: OffscreenCallRequest) =>
+        new Promise<OffscreenCallResponse>(resolve => {
+          finishCall = resolve;
+        })
+    );
+    Object.defineProperty(chrome, 'offscreen', {
+      configurable: true,
+      value: { hasDocument: async () => true, createDocument: jest.fn() }
+    });
+    Object.defineProperty(chrome.runtime, 'sendMessage', { configurable: true, value: send });
+    const pending: Promise<string | null> = proxyMock.midenClientProxy.call('importNoteBytes', [noteBytes]);
+
+    try {
+      await flushStorage();
+      expect(send).toHaveBeenCalledTimes(1);
+      const [{ op_id: opId }] = send.mock.calls[0]!;
+      expect(opId).toEqual(expect.any(String));
+      if (replaceVault) mockVault = vaultB;
+
+      const reply = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          { target: 'sw', type: 'OFFSCREEN_RETAIN_RECOVERY_NOTES', op_id: opId, scope: mockRecoveryRpc, notes: [noteB64] },
+          ownSender,
+          reply
+        )
+      ).toBe(true);
+      await flushStorage();
+
+      expect({ reply: reply.mock.calls, writesA: vaultA.writes, writesB: vaultB.writes }).toEqual({
+        reply: [[!replaceVault]],
+        writesA: replaceVault ? [] : [[noteB64]],
+        writesB: []
+      });
+    } finally {
+      finishCall({ ok: true, op_id: send.mock.calls[0]?.[0].op_id ?? '', resultB64, durationMs: 0 });
+      mockVault = null;
+      if (offscreen) Object.defineProperty(chrome, 'offscreen', offscreen);
+      else Reflect.deleteProperty(chrome, 'offscreen');
+      if (sendMessage) Object.defineProperty(chrome.runtime, 'sendMessage', sendMessage);
+      else Reflect.deleteProperty(chrome.runtime, 'sendMessage');
+      await pending;
+    }
   });
 });
 
