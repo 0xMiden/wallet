@@ -340,7 +340,7 @@ The workflow reads these from the repository's Actions secrets and variables, or
 | `CLOUDFLARE_ACCOUNT_ID` | secret | That account's id |
 | `EVM_RELAY_RELAYER_PRIVATE_KEY` | secret | The key of the relayer account, `0x` and 64 hex characters. It becomes the Worker secret `RELAYER_PRIVATE_KEY` |
 | `EVM_RELAY_RPC_URLS` | secret | One JSON object of decimal chain id to the `https:` JSON-RPC URL of that chain, for example `{"8453":"https://base.example/v2/<key>"}`. Each entry becomes the Worker secret `RPC_URL_<chainId>`. Its chains are the chains that the Worker serves |
-| `EVM_RELAY_ALLOWED_ORIGINS` | variable | JSON array of exact wallet origins, no wildcard: each store extension origin `chrome-extension://<id>`, iOS `capacitor://localhost`, Android `http://localhost`, desktop `http://tauri.localhost` and `tauri://localhost`. It becomes `ALLOWED_ORIGINS` |
+| `EVM_RELAY_ALLOWED_ORIGINS` | variable | JSON array of exact wallet origins, no wildcard: Chrome `chrome-extension://<id>`, Firefox `moz-extension://<uuid>`, iOS `capacitor://localhost`, Android `http://localhost`, desktop `http://tauri.localhost` and `tauri://localhost`, and HTTPS origins. It becomes `ALLOWED_ORIGINS` |
 | `EVM_RELAY_GAS_MODE` | variable | `sponsor` or `deduct`. It becomes `GAS_MODE` |
 | `EVM_RELAY_CONFIG` | variable | The `RELAY_CONFIG` JSON (shape above): the Calibur pin, and in `deduct` mode the fee recipient and the fees of each chain. It becomes `RELAY_CONFIG` |
 | `EVM_RELAY_URL` | variable | The base URL of the deployed Worker, `https:` and no trailing slash, for example `https://miden-evm-relay.<subdomain>.workers.dev` |
@@ -354,7 +354,7 @@ The workflow sets `DEPLOYMENT_REVISION` to the deployed commit. The RPC URLs are
 - every setting in the table is set;
 - `EVM_RELAY_GAS_MODE` is `sponsor` or `deduct`;
 - `EVM_RELAY_RELAYER_PRIVATE_KEY` is `0x` and 64 hex characters, and a valid secp256k1 key;
-- `EVM_RELAY_ALLOWED_ORIGINS` is a nonempty JSON array of strings with no wildcard;
+- `EVM_RELAY_ALLOWED_ORIGINS` is a nonempty JSON array of exact wallet origins;
 - `EVM_RELAY_URL` is `https:` with no credentials, query, fragment or trailing slash;
 - `EVM_RELAY_RPC_URLS` is a JSON object that names at least one chain, each key a decimal chain id and each value an `https:` URL;
 - `EVM_RELAY_CONFIG` is a JSON object, and the Worker's own `parseConfig` (`src/config.ts`) accepts it with the gas mode, the origins and the `RPC_URL_<chainId>` keys of `EVM_RELAY_RPC_URLS`. esbuild bundles that parse in memory, so the deploy refuses a config that the live Worker would refuse, for example a `deduct` config without fees for a chain of `EVM_RELAY_RPC_URLS`;

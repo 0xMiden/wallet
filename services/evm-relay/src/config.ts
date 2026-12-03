@@ -4,6 +4,7 @@
 // All chains use one Calibur pin and one fee recipient, at the top of RELAY_CONFIG. The Worker serves each chain that
 // has an `RPC_URL_<chainId>` secret, and no other chain. The optional `chains` object holds only the values that are
 // different on each chain: the fees (token addresses) and the allowed targets (contract addresses).
+import { isExactWalletOrigin } from '../origin.mjs';
 import { notConfigured } from './errors';
 import { isRecord } from './http';
 import { ParseError, address, amount, fail, shape, type Hex } from './parse';
@@ -188,7 +189,7 @@ export function parseOrigins(allowedOrigins: string | undefined): Set<string> {
   if (!Array.isArray(values)) throw new ConfigError('ALLOWED_ORIGINS must be a JSON array.');
   const origins = new Set<string>();
   values.forEach((value: unknown) => {
-    if (typeof value !== 'string' || !value || value.includes('*')) {
+    if (typeof value !== 'string' || !isExactWalletOrigin(value)) {
       throw new ConfigError('ALLOWED_ORIGINS must hold exact origins.');
     }
     origins.add(value);

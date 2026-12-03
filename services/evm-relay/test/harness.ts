@@ -11,7 +11,7 @@ import { RelaySender, type SenderDirectory } from '../src/sender';
 import type { RelaySenderObject } from '../src/sender-object';
 import type { Env } from '../src/types';
 
-export const ORIGIN = 'chrome-extension://wallet-test';
+export const ORIGIN = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
 export const BASE_URL = 'https://evm-relay.test';
 export const RELAY_ID = `0x${'ab'.repeat(32)}`;
 /** A valid relayer key of the tests. Its address is TEST_EXECUTOR. */
