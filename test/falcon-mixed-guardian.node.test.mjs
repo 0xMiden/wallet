@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as sdk from '@miden-sdk/miden-sdk';
 import {
   AccountInspector,
+  buildUpdateGuardianTransactionRequest,
   buildUpdateSignersTransactionRequest,
   createMultisigAccount,
   executeForSummaryAtTip
@@ -72,17 +73,32 @@ test('a private Bread-style account adopts Falcon approvers at the same ID with 
       await client.sync();
     }
 
-    async function readPolicy(expected) {
+    async function readPolicy(expected, expectedGuardian = guardianCommitment) {
       const current = await client.accounts.get(accountId);
       assert.equal(current.id().toString(), accountId);
       const policy = AccountInspector.fromAccount(current);
       assert.deepEqual(policy.signers, expected);
       assert.equal(policy.threshold, 1);
       assert.equal(policy.guardianScheme, 'ecdsa');
-      assert.equal(policy.guardianCommitment, guardianCommitment);
+      assert.equal(policy.guardianCommitment, expectedGuardian);
       for (const { procedure, threshold } of procedureThresholds) {
         assert.equal(policy.procedureThresholds.get(procedure), threshold);
       }
+    }
+
+    const recipient = await client.accounts.create({ storage: 'public' });
+    async function prepareSend() {
+      const note = sdk.Note.createP2IDNote(
+        sdk.AccountId.fromHex(accountId),
+        recipient.id(),
+        new sdk.NoteAssets([new sdk.FungibleAsset(faucet.id(), 1000n)]),
+        sdk.NoteType.Public,
+        new sdk.NoteAttachment()
+      );
+      const request = (await client.feeAwareTransactionRequestBuilder(accountId))
+        .withOwnOutputNotes(new sdk.NoteArray([note]))
+        .build();
+      return { request, noteId: note.id().toString() };
     }
 
     const update = async signers =>
@@ -101,6 +117,9 @@ test('a private Bread-style account adopts Falcon approvers at the same ID with 
     await commit(await update(withEcdsaRecovery), [oldCold, guardian]);
     await readPolicy(withEcdsaRecovery);
 
+    const ecdsaSend = await prepareSend();
+    await commit(ecdsaSend.request, [oldCold, guardian]);
+
     const walletKeysFalcon = [
       { commitment: commitment(hot), scheme: 'falcon' },
       { commitment: commitment(cold), scheme: 'falcon' }
@@ -117,21 +136,34 @@ test('a private Bread-style account adopts Falcon approvers at the same ID with 
       client.transactions.executeRequest(accountId, await authorize(await update(walletKeysFalcon), [oldCold, guardian])),
       /unauthorized|signature|approver/i
     );
-    const recipient = await client.accounts.create({ storage: 'public' });
-    const note = sdk.Note.createP2IDNote(
-      sdk.AccountId.fromHex(accountId),
-      recipient.id(),
-      new sdk.NoteAssets([new sdk.FungibleAsset(faucet.id(), 1000n)]),
-      sdk.NoteType.Public,
-      new sdk.NoteAttachment()
+    const falconSend = await prepareSend();
+    await assert.rejects(
+      client.transactions.executeRequest(accountId, await authorize(falconSend.request, [guardian])),
+      /unauthorized|signature|approver/i
     );
-    const send = (await client.feeAwareTransactionRequestBuilder(accountId))
-      .withOwnOutputNotes(new sdk.NoteArray([note]))
-      .build();
-    await commit(send, [hot, guardian]);
+    await assert.rejects(
+      client.transactions.executeRequest(accountId, await authorize(falconSend.request, [hot])),
+      /unauthorized|signature|approver|acknowledg/i
+    );
+    await commit(falconSend.request, [hot, guardian]);
     const delivered = await client.notes.listAvailable({ account: recipient.id() });
-    assert.deepEqual(delivered.map(note => note.toNote().id().toString()), [note.id().toString()]);
+    assert.deepEqual(
+      delivered.map(entry => entry.toNote().id().toString()).sort(),
+      [ecdsaSend.noteId, falconSend.noteId].sort()
+    );
     await readPolicy(walletKeysFalcon);
+
+    const successor = commitment(sdk.AuthSecretKey.ecdsaWithRNG());
+    const recovery = (await buildUpdateGuardianTransactionRequest(client, successor, {
+      accountId,
+      signatureScheme: 'ecdsa'
+    })).request;
+    await assert.rejects(
+      client.transactions.executeRequest(accountId, await authorize(recovery, [cold])),
+      /unauthorized|signature|approver/i
+    );
+    await commit(recovery, [hot, cold]);
+    await readPolicy(walletKeysFalcon, successor);
   } finally {
     await client.terminate();
   }

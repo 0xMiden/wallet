@@ -15,4 +15,4 @@ jobs:
       - name: Verify resolved versions and execute same-address Falcon rotation
         run: |
           node -e 'const d = require("./package.json").dependencies; require("node:assert/strict").deepEqual([d["@miden-sdk/miden-sdk"], d["@openzeppelin/guardian-client"], d["@openzeppelin/miden-multisig-client"]], ["0.19.0", "0.20.0", "0.20.0"])'
-          node --test --test-concurrency=2 test/falcon-mixed-guardian.node.test.mjs
+          node --test --test-concurrency=2 test/falcon-mixed-guardian.node.test.mjs test/falcon-guardian-policy.node.test.mjs
