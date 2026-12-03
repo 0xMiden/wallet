@@ -20,18 +20,21 @@ describe('nearIntentsDepositDeadlineMs', () => {
     expect(nearIntentsDepositDeadlineMs(paymentTracking({ fundingDeadline: EARLIER }))).toBe(Date.parse(EARLIER));
   });
 
-  it('reads the quote deadline, then the request deadline, for a row with no funding deadline', () => {
+  it.each<[string, number]>([
+    [EARLIER, Date.parse(EARLIER)],
+    [LATER, DEADLINE]
+  ])('uses the earlier cutoff for a legacy row with provider deadline %s', (providerDeadline, cutoff) => {
     const tracking = paymentTracking({ fundingDeadline: undefined });
-    const withQuote = {
-      ...tracking,
-      quote: { ...tracking.quote, quote: { ...tracking.quote.quote, deadline: LATER } }
-    };
-    expect(nearIntentsDepositDeadlineMs(withQuote)).toBe(Date.parse(LATER));
-    const noQuote = {
-      ...tracking,
-      quote: { ...tracking.quote, quote: { ...tracking.quote.quote, deadline: undefined } }
-    };
-    expect(nearIntentsDepositDeadlineMs(noQuote)).toBe(DEADLINE);
+    tracking.quote.quote.deadline = providerDeadline;
+    expect(nearIntentsDepositDeadlineMs(tracking)).toBe(cutoff);
+    expect(isNearIntentsDepositShownExpired(tracking, cutoff - 1)).toBe(false);
+    expect(isNearIntentsDepositShownExpired(tracking, cutoff)).toBe(true);
+  });
+
+  it('uses the request deadline for a legacy row with no quote deadline', () => {
+    const tracking = paymentTracking({ fundingDeadline: undefined });
+    tracking.quote.quote.deadline = undefined;
+    expect(nearIntentsDepositDeadlineMs(tracking)).toBe(DEADLINE);
   });
 
   it('is NaN for a deadline that is not a date, which is never past', () => {

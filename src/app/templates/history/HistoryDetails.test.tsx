@@ -1210,11 +1210,12 @@ describe('HistoryDetails', () => {
     let now: jest.SpyInstance<number, []> | undefined;
     afterEach(() => now?.mockRestore());
 
-    const setDeposit = (phase: IOneClickPhase, depositedAmount?: string) =>
+    const setDeposit = (phase: IOneClickPhase, depositedAmount?: string, originTransactionHash?: string) =>
       setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase, undefined, false, {
         extraInputs: { outputAmount: '245', outputSymbol: 'MUSDC' },
         oneClick: {
           depositMemo: 'memo-1',
+          originTransactionHash,
           providerStatus: phase === 'incomplete-deposit' ? 'INCOMPLETE_DEPOSIT' : 'PENDING_DEPOSIT',
           statusResponse:
             depositedAmount === undefined
@@ -1242,6 +1243,8 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('oneClickStatusPendingDeposit');
       expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
+      expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+      expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
       expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
       expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
       expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
@@ -1260,8 +1263,19 @@ describe('HistoryDetails', () => {
       expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
       expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
       expect(screen.queryByText('245')).not.toBeInTheDocument();
+      expect(['oneClickAmount', 'oneClickMinimumOutput'].filter(label => rowByLabel(label))).toEqual([]);
       expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    });
+
+    it('keeps a legacy pending deposit with a known origin transaction open at the deadline', async () => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE);
+      setDeposit('pending-deposit', undefined, `0x${'a'.repeat(64)}`);
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.getByTestId('history-status-pill')).not.toHaveTextContent('statusExpired');
+      expect(rowByLabel('oneClickProviderStatus')).not.toHaveTextContent('statusExpired');
+      expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
     });
 
     it('shows the deposited part of an incomplete deposit as a progress bar under the hero', async () => {

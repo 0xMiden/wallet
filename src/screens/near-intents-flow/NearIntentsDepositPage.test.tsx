@@ -189,6 +189,25 @@ describe('NearIntentsDepositPage', () => {
     expect(screen.getByTestId('near-intents-deposit-status')).toHaveTextContent('nearIntentsStatusExpired');
   });
 
+  it('keeps a legacy pending deposit with a known origin transaction open at the deadline', () => {
+    jest.setSystemTime(Date.parse(DEADLINE));
+    mockRowState = {
+      loaded: true,
+      row: rowWith(
+        tracking({
+          phase: 'pending-deposit',
+          providerStatus: 'PENDING_DEPOSIT',
+          fundingDeadline: undefined,
+          originTransactionHash: `0x${'a'.repeat(64)}`
+        })
+      )
+    };
+    renderPage();
+
+    expect(screen.getByTestId('near-intents-deposit-status')).not.toHaveTextContent('nearIntentsStatusExpired');
+    expect(screen.queryByTestId('near-intents-expired-notice')).not.toBeInTheDocument();
+  });
+
   it('shows the expired notice for a row the tracker marked expired', () => {
     mockRowState = { loaded: true, row: rowWith(tracking({ phase: 'expired' })) };
     renderPage();
