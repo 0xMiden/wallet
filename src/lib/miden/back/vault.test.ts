@@ -2147,6 +2147,60 @@ describe('Vault.releaseFailedSignatureSwitch', () => {
   );
 });
 
+it('releases the generated Falcon wrapper when staging cannot save its ciphertext', async () => {
+  const account: WalletAccount = {
+    publicKey: 'guardian-staging',
+    name: 'Guardian',
+    isPublic: false,
+    type: WalletType.Guardian,
+    hdIndex: 0,
+    authScheme: 'ecdsa'
+  };
+  const vault = await seedVault('pw', { accounts: [account] });
+  const transaction = new SwitchSignatureSchemeTransaction(account.publicKey, {
+    guardianEndpoint: 'https://guardian.example',
+    guardianCommitment: '22'.repeat(32),
+    initialCommitment: '33'.repeat(32),
+    oldSignerCommitments: ['44'.repeat(32), '55'.repeat(32)],
+    maxFee: '1'
+  });
+  const hot = { publicKeyHex: 'a1'.repeat(897), commitmentHex: '66'.repeat(32), ciphertext: 'fixture:opaque' };
+  const native = jest.requireMock<{ generateHotKey: jest.Mock; signHotDigest: jest.Mock }>('lib/secure-hot-key');
+  const sdk = jest.requireMock<{
+    AuthSecretKey: { rpoFalconWithRNG: jest.Mock };
+    PublicKey: { deserialize: jest.Mock };
+    Signature: { deserialize: jest.Mock };
+  }>('@miden-sdk/miden-sdk/lazy');
+  native.generateHotKey.mockResolvedValueOnce(hot);
+  native.signHotDigest.mockResolvedValueOnce('aabb');
+  const publicKey = (commitmentHex: string) => ({
+    serialize: () => Buffer.from('02' + 'b2'.repeat(897), 'hex'),
+    toCommitment: () => ({ toHex: () => commitmentHex, free: jest.fn() }),
+    verify: () => true,
+    free: jest.fn()
+  });
+  sdk.AuthSecretKey.rpoFalconWithRNG.mockImplementationOnce(() => ({
+    publicKey: () => publicKey('77'.repeat(32)),
+    sign: () => ({ free: jest.fn() }),
+    free: jest.fn()
+  }));
+  sdk.PublicKey.deserialize.mockImplementationOnce(() => publicKey(hot.commitmentHex));
+  sdk.Signature.deserialize.mockImplementationOnce(() => ({ free: jest.fn() }));
+  const persist = jest.spyOn(vault, 'persistNewHotKey').mockRejectedValueOnce(new Error('Temporary key write failure'));
+  const log = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await Repo.transactions.add(transaction);
+  try {
+    await expect(vault.prepareRecoveryTransaction(transaction.id)).rejects.toThrow('Temporary key write failure');
+    expect(persist).toHaveBeenCalledWith(hot.publicKeyHex, hot.ciphertext);
+    expect(await isStored(keys.accAuthSecretKey(hot.publicKeyHex))).toBe(false);
+    expect(mockDeleteHotKey).toHaveBeenCalledWith(hot.ciphertext);
+  } finally {
+    persist.mockRestore();
+    log.mockRestore();
+    await Repo.transactions.delete(transaction.id);
+  }
+});
+
 describe('Vault.swapHotKey', () => {
   const seedGuardianAccount = async (extraKeys: [string, string][] = []) => {
     const vault = await seedVault('pw');
