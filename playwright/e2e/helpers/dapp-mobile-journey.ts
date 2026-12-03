@@ -151,8 +151,9 @@ export interface MobileJourney {
   readonly addressB: string;
   readonly held: { readonly w4: HeldNote; readonly r7: HeldNote };
   readonly produced: ProducedNote;
-  /** Whether `window.midenWallet` was there when dApp one booted (S1's late injection). */
+  /** Whether dApp one's parser saw `window.midenWallet` on startup. */
   readonly providerAtBoot: boolean;
+  readonly providerBeforeLoad: boolean;
   /** Values one cell leaves for a later one, by name. */
   readonly memo: Map<string, string>;
   /** Every expected or observed journey output, including setup's produced and held notes. */
@@ -384,7 +385,7 @@ async function openMobileDapp(
   device: DeviceKey,
   label: DappLabel,
   init: DappInit
-): Promise<{ dapp: MobileDapp; providerAtBoot: boolean; setupDeadline: Deadline }> {
+): Promise<{ dapp: MobileDapp; providerAtBoot: boolean; providerBeforeLoad: boolean; setupDeadline: Deadline }> {
   const url = server.urlFor(device, label);
   const origin = new URL(url).origin;
   const key = `${device}/${label}`;
@@ -397,11 +398,23 @@ async function openMobileDapp(
   if (boot.data.isSecureContext !== true || boot.data.origin !== origin) {
     throw new HarnessFault(`${url} booted as ${JSON.stringify(boot.data)}, not as a secure context at ${origin}`);
   }
+  const { pageStartedAt, providerAtBoot } = boot.data;
+  if (typeof pageStartedAt !== 'number' || typeof providerAtBoot !== 'boolean') {
+    throw new HarnessFault(`${origin} on device ${device} did not report its parser-start provider observation`);
+  }
   const provider = await server
-    .waitForEvent(`${key} provider`, event => event.key === key && event.kind === 'provider', PAGE_READY_MS)
+    .waitForEvent(
+      `${key} provider`,
+      event => event.key === key && event.kind === 'provider' && event.data.pageStartedAt === pageStartedAt,
+      PAGE_READY_MS
+    )
     .catch(() => {
       throw new Error(`${origin} on device ${device}: window.midenWallet never appeared within ${PAGE_READY_MS} ms`);
     });
+  const { beforeLoad: providerBeforeLoad } = provider.data;
+  if (typeof providerBeforeLoad !== 'boolean') {
+    throw new HarnessFault(`${origin} on device ${device} did not report its provider load ordering`);
+  }
   await server
     .waitForEvent(`${key} ready`, event => event.key === key && event.kind === 'ready', PAGE_READY_MS)
     .catch(() => {
@@ -410,7 +423,7 @@ async function openMobileDapp(
   const dapp: MobileDapp = { label: key, origin, wallet, channel: commandChannel(server, device, label) };
   const setupDeadline = deadlineIn(INIT_MS, `dApp ${key} setup`);
   await callOn(dapp.channel, 'init', init, setupDeadline);
-  return { dapp, providerAtBoot: provider.data.atBoot === true, setupDeadline };
+  return { dapp, providerAtBoot, providerBeforeLoad, setupDeadline };
 }
 
 /**
@@ -559,7 +572,7 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       storeName: `test-dapp-PL-${surface}-${axis.label}-${label}-${testInfo.testId}`,
       accountNotFound: pinned.accountNotFound
     });
-    let opened: { dapp: MobileDapp; providerAtBoot: boolean } | undefined;
+    let opened: Awaited<ReturnType<typeof openMobileDapp>> | undefined;
     let dappB: MobileDapp | undefined;
     await steps.step('open_dapps', async () => {
       let forwarded: string;
@@ -632,6 +645,7 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       held,
       produced,
       providerAtBoot: opened.providerAtBoot,
+      providerBeforeLoad: opened.providerBeforeLoad,
       memo: new Map(),
       outputNoteIds: new Set([produced.noteId, held.w4.noteId, held.r7.noteId].map(normalizeHex)),
       senders: () => [...accounts.values(), addressB, cliFaucetId, tokenFaucetId, publicFaucetId],
