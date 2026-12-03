@@ -280,6 +280,20 @@ describe('mobile cell assertions', () => {
     return { run, record, ctx, softFail, send, j };
   }
 
+  it('rejects S1 when the provider appeared before load after an empty parser observation', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' }, {
+      outcome: { ok: true, value: { readyState: 'Installed', isAvailable: true } }
+    });
+    Object.assign(f.j, { providerBeforeLoad: true });
+    await expect(f.run()).rejects.toThrow('window.midenWallet present before page load');
+  });
+
+  it('rejects S1 when the provider was genuinely present at parser start', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
+    Object.assign(f.j, { providerAtBoot: true });
+    await expect(f.run()).rejects.toThrow('window.midenWallet present when the page booted');
+  });
+
   it.each([
     { label: 'two blocks', afterHeight: 12, trailingReadFailed: false, passes: true },
     { label: 'three blocks', afterHeight: 13, trailingReadFailed: false, passes: false },
