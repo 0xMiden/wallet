@@ -21,56 +21,71 @@ jest.mock('@playwright/test', () => ({
 const route = {
   chainId: 'arb',
   originAssetId: 'nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near',
+  outputAssetId: 'nep141:miden-output.omft.near',
+  outputSymbol: 'USDCX',
   amount: '1.5',
   refundAddress: '0x1111111111111111111111111111111111111111'
 };
 
-function receivePage() {
+const tokenRow = `deposit-token-near:arb:${route.originAssetId}:${route.outputAssetId}`;
+
+/** A page whose controls record clicks, fills and key presses, as `scope:test-id` (`page` or `form`). */
+function depositPage(options: { refundField?: boolean } = {}) {
   const actions: string[] = [];
   const fills: Record<string, string> = {};
   const page = jest.createMockFromModule<Page>('@playwright/test');
-  page.getByTestId = id => {
+  const controls = (scope: string) => (id: string | RegExp) => {
+    if (typeof id !== 'string') throw new Error('Unexpected selector');
+    const name = `${scope}:${id}`;
     const control = jest.createMockFromModule<Locator>('@playwright/test');
     control.click = async () => {
-      if (typeof id !== 'string') throw new Error('Unexpected selector');
-      actions.push(id);
+      actions.push(name);
     };
     control.fill = async value => {
-      if (typeof id !== 'string') throw new Error('Unexpected selector');
-      fills[id] = value;
+      fills[name] = value;
+    };
+    control.press = async key => {
+      actions.push(`${name}:${key}`);
+    };
+    control.waitFor = async () => {
+      if (id === 'near-deposit-refund' && options.refundField === false) throw new Error('Timeout');
     };
     return control;
+  };
+  page.getByTestId = controls('page');
+  page.locator = selector => {
+    if (selector !== '[data-page-layer="/bridge/deposit"]') throw new Error('Unexpected layer');
+    const layer = jest.createMockFromModule<Locator>('@playwright/test');
+    layer.getByTestId = controls('form');
+    return layer;
   };
   return { page, actions, fills };
 }
 
-describe('Receive deposit-address selection', () => {
-  it('opens the tab, then picks the chain and token before typing the amount and exact refund address', async () => {
-    const ui = receivePage();
+describe('Deposit page NEAR Intents selection', () => {
+  it('picks the pair in the token sheet before typing the amount and exact refund address', async () => {
+    const ui = depositPage();
     await selectMainnetNearIntentsDeposit(ui.page, route);
-    expect(ui.actions).toEqual([
-      'receive-tab-near-intents',
-      'near-intents-send-token-pill',
-      'near-intents-network-filter',
-      'near-intents-network-arb',
-      `near-intents-token-${route.originAssetId}`
-    ]);
+    expect(ui.actions).toEqual(['form:deposit-token-selector', `page:${tokenRow}`]);
     expect(ui.fills).toEqual({
-      'near-intents-amount': '1.5',
-      'near-intents-refund-address': route.refundAddress
+      'page:deposit-token-search': 'USDCX',
+      'form:deposit-amount-input': '1.5',
+      'form:near-deposit-refund': route.refundAddress
     });
   });
 
-  it('picks the Miden output only when the route names one', async () => {
-    const ui = receivePage();
-    await selectMainnetNearIntentsDeposit(ui.page, { ...route, outputAssetId: 'miden-output' });
-    expect(ui.actions.slice(-2)).toEqual(['near-intents-receive-token-pill', 'near-intents-output-miden-output']);
+  it('refuses a route whose refund address the form does not take, before any quote', async () => {
+    const ui = depositPage({ refundField: false });
+    await expect(selectMainnetNearIntentsDeposit(ui.page, route)).rejects.toThrow(/own refund address on arb/);
+    expect(ui.fills).not.toHaveProperty('form:near-deposit-refund');
+    expect(ui.actions).not.toContain('form:deposit-amount-review');
   });
 
   it('never requests the deposit address while selecting', async () => {
-    const ui = receivePage();
+    const ui = depositPage();
     await selectMainnetNearIntentsDeposit(ui.page, route);
-    expect(ui.actions).not.toContain('near-intents-get-deposit-address');
+    expect(ui.actions).not.toContain('form:deposit-amount-review');
+    expect(ui.actions).not.toContain('form:deposit-review-slide-knob:Enter');
   });
 });
 
@@ -93,13 +108,22 @@ function quoteWallet(response: Promise<Response>) {
     actions.push('listener');
     return response;
   });
-  page.getByTestId = id => {
+  const controls = (id: string | RegExp) => {
     const control = jest.createMockFromModule<Locator>('@playwright/test');
     control.fill = jest.fn().mockResolvedValue(undefined);
     control.click = async () => {
       if (typeof id === 'string') actions.push(id);
     };
+    control.press = async key => {
+      if (typeof id === 'string') actions.push(`${id}:${key}`);
+    };
     return control;
+  };
+  page.getByTestId = controls;
+  page.locator = () => {
+    const layer = jest.createMockFromModule<Locator>('@playwright/test');
+    layer.getByTestId = controls;
+    return layer;
   };
   wallet.page = page;
   return { wallet, page, actions };
@@ -131,13 +155,19 @@ function predicateOf(page: Page): (response: Response) => boolean {
 }
 
 describe('wet quote capture', () => {
-  it('registers the listener, then clicks the deposit button only after the preview enabled it', async () => {
+  it('registers the listener, then reviews and slides only after the preview enabled each control', async () => {
     const response = new Promise<Response>(() => {});
     const { wallet, page, actions } = quoteWallet(response);
     void captureMainnetNearIntentsQuote(wallet, route, expected, true);
     await new Promise(resolve => setImmediate(resolve));
     expect(page.waitForResponse).toHaveBeenCalledTimes(1);
-    expect(actions).toEqual(['listener', 'enabled', 'near-intents-get-deposit-address']);
+    expect(actions).toEqual([
+      'listener',
+      'enabled',
+      'deposit-amount-review',
+      'enabled',
+      'deposit-review-slide-knob:Enter'
+    ]);
   });
 
   it('accepts only the exact wet request', async () => {
@@ -175,14 +205,15 @@ describe('wet quote capture', () => {
 });
 
 describe('deposit page read', () => {
+  /** `attributes` are the attributes of the page box (`near-intents-deposit-page`). */
   function depositPage(texts: Record<string, string | null>, attributes: Record<string, string | null>, memos = 0) {
     const page = jest.createMockFromModule<Page>('@playwright/test');
-    page.url = () => 'chrome-extension://id/fullpage.html#/receive/near-intents/row-1';
+    page.url = () => 'chrome-extension://id/sidepanel.html#/receive/near-intents/row-1';
     page.getByTestId = id => {
       const control = jest.createMockFromModule<Locator>('@playwright/test');
       control.textContent = async () => (typeof id === 'string' ? (texts[id] ?? null) : null);
-      control.getAttribute = async () => (typeof id === 'string' ? (attributes[id] ?? null) : null);
-      control.count = async () => (id === 'near-intents-deposit-memo' ? memos : 1);
+      control.getAttribute = async name => (id === 'near-intents-deposit-page' ? (attributes[name] ?? null) : null);
+      control.count = async () => (id === 'deposit-address-memo' ? memos : 1);
       return control;
     };
     return page;
@@ -190,13 +221,13 @@ describe('deposit page read', () => {
 
   it('reads the row id, address, amount and phase as text only', async () => {
     const page = depositPage(
-      { 'near-intents-deposit-address-full': ' 0xdeposit ', 'near-intents-deposit-amount': '1.5 USDC' },
-      { 'near-intents-deposit-status': 'pending-deposit' }
+      { 'deposit-address-lines': ' 0xdeposit ', 'deposit-address-amount': '1.5' },
+      { 'data-deposit-address': '0xdeposit', 'data-phase': 'pending-deposit' }
     );
     await expect(readMainnetNearIntentsDeposit(page)).resolves.toEqual({
       rowId: 'row-1',
       address: '0xdeposit',
-      amountText: '1.5 USDC',
+      amountText: '1.5',
       phase: 'pending-deposit',
       hasMemo: false
     });
@@ -204,11 +235,19 @@ describe('deposit page read', () => {
 
   it('reports a memo and refuses an incomplete page', async () => {
     const page = depositPage(
-      { 'near-intents-deposit-address-full': '0xdeposit', 'near-intents-deposit-amount': '1 USDC' },
-      { 'near-intents-deposit-status': 'processing' },
+      { 'deposit-address-lines': '0xdeposit', 'deposit-address-amount': '1' },
+      { 'data-deposit-address': '0xdeposit', 'data-phase': 'processing' },
       1
     );
     await expect(readMainnetNearIntentsDeposit(page)).resolves.toMatchObject({ hasMemo: true });
     await expect(readMainnetNearIntentsDeposit(depositPage({}, {}))).rejects.toThrow(/incomplete/);
+  });
+
+  it('refuses a page whose address on screen is not the full address of the row', async () => {
+    const page = depositPage(
+      { 'deposit-address-lines': '0xdeposit', 'deposit-address-amount': '1' },
+      { 'data-deposit-address': '0xother', 'data-phase': 'pending-deposit' }
+    );
+    await expect(readMainnetNearIntentsDeposit(page)).rejects.toThrow(/another address/);
   });
 });
