@@ -29,6 +29,7 @@ describe('StatusBadge', () => {
     ['burnConfirmed', 'usdcxBurnConfirmed', 'positive'],
     ['burnDiscarded', 'usdcxBurnDiscarded', 'negative'],
     ['payoutDelayed', 'usdcxPayoutDelayed', 'pending'],
+    ['payoutFailed', 'usdcxPayoutFailed', 'negative'],
     ['stoppedBeforeSource', 'bridgeStoppedBeforeSending', 'neutral'],
     ['depositLocked', 'epochDepositLocked', 'negative'],
     ['depositWithdrawn', 'epochDepositWithdrawn', 'neutral'],

@@ -10,7 +10,7 @@ import { formatUnits, type Address, type Chain, type Hex } from 'viem';
 import { getUsdcxExecutorSource, getUsdcxXReserveSource, minimumUsdcxPayout, USDCX_DESTINATIONS } from './usdcx-config';
 import { evmChainSlug } from '../../../src/lib/remote-config/chains';
 import type { UsdcxExecutorSource } from '../../../src/lib/usdcx/constant';
-import { USDCX_DECIMALS, USDCX_MIN_BURN } from '../../../src/lib/usdcx/protocol';
+import { USDCX_DECIMALS } from '../../../src/lib/usdcx/protocol';
 import { ARC_TESTNET, getChain } from '../../../src/lib/walletconnect/config';
 export { USDCX_DESTINATIONS, USDCX_REMOTE_DOMAIN } from './usdcx-config';
 
@@ -24,8 +24,8 @@ export {
 
 export { CLAIM_COST_FEE_MULTIPLE, FEE_RESERVE_MULTIPLE, isWorthClaiming } from '../../../src/lib/miden/fees/spendable';
 
-/** The live UI burn follows the wallet's minimum floor. */
-export const BURN_UNITS = USDCX_MIN_BURN;
+/** The live test burns 5 USDCx to cover the payout fee on every destination. */
+export const BURN_UNITS = 5_000_000n;
 /**
  * The deposit back: 0.001 USDC. The wallet claims a mint unattended only above base fee x 30 (210 at testnet's 7), and
  * a Guardian claim costs 133, so this is about 5x the one and 7.5x the other.

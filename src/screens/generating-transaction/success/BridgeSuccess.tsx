@@ -6,7 +6,7 @@ import { TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
-import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
@@ -44,6 +44,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
   const destinationAddress = bridgedInputs.destinationAddress ?? transaction?.secondaryAccountId;
   const recipient = destinationAddress ? truncateAddress(destinationAddress, false, 8, 8) : undefined;
   const isUsdcx = bridgedInputs.provider === 'usdcx';
+  const payoutFailed = isUsdcxPayoutFailed(bridgedInputs.usdcxBurn);
   const burnPhase = bridgedInputs.usdcxBurn?.phase;
   const burnTitle = (() => {
     switch (burnPhase) {
@@ -91,7 +92,11 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
           that names the transaction, and the badge's default names a plain send. */}
       <SuccessSummaryPill lhs={amountText} rhs={recipient} fillForArrow={TRANSACTION_COLORS.bridge} />
       <ReceiptRows rows={rows} surface="outline" className="mt-6" />
-      {isUsdcx && <p className="mt-4 text-caption text-muted">{t('usdcxWithdrawalNotice')}</p>}
+      {isUsdcx && (
+        <p className="mt-4 text-caption text-muted">
+          {t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')}
+        </p>
+      )}
     </TransactionSuccessLayout>
   );
 };

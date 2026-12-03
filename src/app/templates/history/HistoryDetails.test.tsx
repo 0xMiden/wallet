@@ -5032,8 +5032,8 @@ describe('HistoryDetails', () => {
       );
     });
 
-    it('passes the recorded payout transaction to the USDCx withdrawal details without searching', async () => {
-      const payout = { transactionHash: `0x${'b'.repeat(64)}`, blockNumber: '120', value: '2436500' } as const;
+    it('shows Circle confirmation and the payout hash without searching the destination chain', async () => {
+      const transactionHash: `0x${string}` = `0x${'b'.repeat(64)}`;
       setMockRow({
         ...bridgedSendTx,
         amount: 5_000_000n,
@@ -5046,7 +5046,7 @@ describe('HistoryDetails', () => {
             destinationDomain: 26,
             phase: 'confirmed',
             destinationBalanceBefore: { balance: '0', blockNumber: '100' },
-            payout
+            payout: { transactionHash }
           }
         }
       });
@@ -5054,7 +5054,7 @@ describe('HistoryDetails', () => {
       await flush();
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('confirmed');
       expect(mockBridgeClaimSection).toHaveBeenLastCalledWith(
-        expect.objectContaining({ destinationTxHash: payout.transactionHash, sentAmount: 5_000_000n })
+        expect.objectContaining({ destinationTxHash: transactionHash, sentAmount: 5_000_000n })
       );
       expect(findUsdcxDestinationTransaction).not.toHaveBeenCalled();
     });
@@ -5068,10 +5068,9 @@ describe('HistoryDetails', () => {
           destinationAddress: '0x1111111111111111111111111111111111111111',
           destinationNetwork: 5042002,
           usdcxBurn: {
-            noteId: 'note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' },
             confirmedAt
           }
         }

@@ -21,6 +21,7 @@ export type Status =
   | 'burnDiscarded'
   // A confirmed burn Circle has not paid out after 2 hours
   | 'payoutDelayed'
+  | 'payoutFailed'
   | 'stoppedBeforeSource'
   // An Epoch deposit in The Compact that has no allocation, and the same deposit after it went back to its sender
   | 'depositLocked'
@@ -95,6 +96,7 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   burnConfirmed: { labelKey: 'usdcxBurnConfirmed', tone: 'positive' },
   burnDiscarded: { labelKey: 'usdcxBurnDiscarded', tone: 'negative' },
   payoutDelayed: { labelKey: 'usdcxPayoutDelayed', tone: 'pending' },
+  payoutFailed: { labelKey: 'usdcxPayoutFailed', tone: 'negative' },
   stoppedBeforeSource: { labelKey: 'bridgeStoppedBeforeSending', tone: 'neutral' },
   depositLocked: { labelKey: 'epochDepositLocked', tone: 'negative' },
   depositWithdrawn: { labelKey: 'epochDepositWithdrawn', tone: 'neutral' },

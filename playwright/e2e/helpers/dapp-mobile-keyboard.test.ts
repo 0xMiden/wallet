@@ -12,10 +12,14 @@ const visible: NativeKeyboardLayout = {
   webViewFrame: { x: 0, y: 0, width: 390, height: 844 }
 };
 const hidden: NativeKeyboardLayout = { ...visible, keyboardVisible: false, keyboardTop: null };
-const pageAnswer = (inputValue: string): CommandResult =>
+const pageAnswer = (
+  inputValue: string,
+  activeField: string | null = 'Keyboard input',
+  visibility = 'visible'
+): CommandResult =>
   ({
     status: 'ok',
-    value: { form: { activeField: 'Keyboard input', inputValue } },
+    value: { visibility, form: { activeField, inputValue } },
     enqueuedAt: 1,
     deliveredAt: 2,
     receivedAt: 3
@@ -47,6 +51,67 @@ describe('native dApp keyboard journey', () => {
     expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
     expect(context.page.send).toHaveBeenCalledWith('A', 'one', '__state', {}, expect.any(Number));
     expect(context.device.dismissKeyboard).toHaveBeenCalledWith('A');
+  });
+
+  it('reactivates the iOS input when the first native tap leaves it unfocused', async () => {
+    const layouts = [visible, visible, visible, hidden];
+    const context = setup([]);
+    context.device.keyboardLayout.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length === 2 ? (layouts.shift() ?? hidden) : hidden
+    );
+    context.page.send.mockResolvedValueOnce(pageAnswer('', null));
+
+    await expect(runNativeKeyboardJourney({ surface: 'ios', ...context })).resolves.toBeUndefined();
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.tapAccessibilityLabel).toHaveBeenNthCalledWith(2, 'A', 'Keyboard input');
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
+  });
+
+  it.each<[string | null, string]>([
+    ['Keyboard input', 'visible'],
+    [null, 'hidden']
+  ])('does not tap again for iOS page state with focus %s and visibility %s', async (activeField, visibility) => {
+    const context = setup([]);
+    context.page.send.mockResolvedValue(pageAnswer('', activeField, visibility));
+
+    await expect(runNativeKeyboardJourney({ surface: 'ios', ...context })).rejects.toThrow(/did not become visible/);
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(1);
+    expect(context.device.keyboardLayout).toHaveBeenCalledTimes(12);
+    expect(context.device.typeText).not.toHaveBeenCalled();
+  });
+
+  it('fails after one reactivation attempt while the iOS keyboard remains hidden', async () => {
+    const context = setup([]);
+    context.page.send.mockResolvedValue(pageAnswer('', null));
+
+    await expect(runNativeKeyboardJourney({ surface: 'ios', ...context })).rejects.toThrow(/did not become visible/);
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.keyboardLayout).toHaveBeenCalledTimes(12);
+    expect(context.device.typeText).not.toHaveBeenCalled();
+  });
+
+  it('continues the original wait when the iOS focus snapshot times out', async () => {
+    const context = setup([hidden, hidden, visible, visible, visible, hidden]);
+    context.page.send.mockResolvedValueOnce({ status: 'timeout', enqueuedAt: 1, deliveredAt: null });
+
+    await runNativeKeyboardJourney({ surface: 'ios', ...context });
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(1);
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
+  });
+
+  it('does not tap again when only the last read exposes the iOS input', async () => {
+    const missingField = { ...hidden, fieldFrame: null };
+    const context = setup([...Array.from({ length: 11 }, () => missingField), hidden]);
+
+    await expect(runNativeKeyboardJourney({ surface: 'ios', ...context })).rejects.toThrow(/did not become visible/);
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(1);
+    expect(context.page.send).not.toHaveBeenCalled();
   });
 
   it('waits out the presentation cover that hides the field while the keyboard resizes the WebView', async () => {

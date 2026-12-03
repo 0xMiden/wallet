@@ -395,9 +395,9 @@
     "message": "僅限銷毀",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "「銷毀已確認」意指 USDCx 已在 Miden 上被銷毀。「已確認」表示目標地址的 USDC 餘額有所增加。用於銷毀 USDCx 的交易note以及目標地址均屬公開資訊。已發布的交易note無法被撤回。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "「Burn confirmed」表示 USDCx 已在 Miden 上被銷毀。「Confirmed」表示 Circle 已將該筆提領報告為已確認。用於銷毀 USDCx 的交易note 及其目的地地址均為公開資訊。已發布的交易note 無法被撤回。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "此測試 faucet 將在 Miden 上銷毀 USDCx，且無指定支付目的地。銷毀記錄 note 及目的地地址均為公開資訊。已發布的銷毀記錄 notes 無法被追回。",
@@ -460,6 +460,14 @@
     "message": "請輸入正數的 USDCx 金額，小數點後最多六位。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "無法驗證 USDCx faucet 的最低門檻。請重試。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "無法確認此次提領將收到多少 USDC。請重試。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "請至少轉出 $amount$ USDCx。",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -493,9 +501,13 @@
     "message": "支付延遲",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle 尚未支付這筆提領款項。系統會自動重新嘗試處理；若手續費超過服務限額，可能會導致延遲。",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "支付失敗",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "錢包仍在檢查 USDC 的支付狀況。",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "已收到",

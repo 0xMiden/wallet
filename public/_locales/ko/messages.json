@@ -395,9 +395,9 @@
     "message": "소각 전용",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "'소각 확인(Burn confirmed)'은 Miden에서 USDCx가 소각되었음을 의미합니다. '확인(Confirmed)'은 수신처의 USDC 잔액이 증가했음을 의미합니다. USDCx를 소각하는 note와 수신처 주소는 공개됩니다. 공개된 note는 되찾을 수 없습니다.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "'Burn confirmed'는 Miden에서 USDCx가 소각되었음을 의미합니다. 'Confirmed'는 Circle이 해당 인출을 확인된 것으로 보고했음을 의미합니다. USDCx를 소각하는 note와 수신 주소는 공개됩니다. 공개된 note는 되찾을 수 없습니다.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "이 테스트 faucet는 Miden에서 수취처 없이 USDCx를 소각합니다. 소각 내역 note 및 수취 주소는 공개되어 있습니다. 게시된 소각 내역 notes은 되찾을 수 없습니다.",
@@ -460,6 +460,14 @@
     "message": "소수점 이하 최대 6자리까지의 양수 USDCx 금액을 입력하십시오.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCx faucet의 최소 금액을 확인할 수 없습니다. 다시 시도해 주세요.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "이번 인출로 얼마나 많은 USDC를 수령하게 될지 확인할 수 없습니다. 다시 시도해 주세요.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "최소 $amount$ USDCx를 전송하십시오.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -493,9 +501,13 @@
     "message": "지급 지연",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle은 아직 이 출금을 처리하지 않았습니다. 자동으로 재시도되며, 서비스 한도를 초과하는 수수료가 부과될 경우 지연될 수 있습니다.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "지급 실패",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "지갑은 여전히 USDC 지급 여부를 확인 중입니다.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "수신됨",

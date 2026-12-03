@@ -60,6 +60,18 @@ describe('readTransactionRowsInPage', () => {
       })
   );
 
+  it('preserves whether a transaction came from another device', async () => {
+    await seed([
+      { id: 'local', type: 'consume', status: TxStatus.Completed },
+      { id: 'restored', type: 'consume', status: TxStatus.Completed, restoredFromBackup: true }
+    ]);
+
+    const rows = (await readTransactionRowsInPage(query)) ?? [];
+
+    expect(rows).toMatchObject([{ id: 'local' }, { id: 'restored', restoredFromBackup: true }]);
+    expect(rows[0]).not.toHaveProperty('restoredFromBackup', true);
+  });
+
   it('carries extraInputs JSON-safe: bigints as decimal strings and bytes as base64, at any depth', async () => {
     await seed([
       {
