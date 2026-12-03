@@ -124,7 +124,7 @@ describe('parseConfig', () => {
       for (const [token, symbol] of tokens) {
         expect(token).toMatch(/^0x[0-9a-f]{40}$/);
         expect(token).not.toBe(`0x${'0'.repeat(40)}`);
-        expect(symbol).toMatch(/^(usd|[A-Z0-9]{5,20})$/);
+        expect(symbol).toMatch(/^(usd|[A-Z0-9]{1,16}(USDT|USDC))$/);
       }
     }
     expect(DEFAULT_FEE_TOKENS.get(8453)?.get(BASE_USDC)).toBe('usd');
@@ -156,7 +156,7 @@ describe('parseConfig', () => {
     expect(DEFAULT_NATIVE_PRICES.size).toBeGreaterThan(0);
     for (const [chainId, symbol] of DEFAULT_NATIVE_PRICES) {
       expect(Number.isSafeInteger(chainId) && chainId > 0).toBe(true);
-      expect(symbol).toMatch(/^(usd|[A-Z0-9]{5,20})$/);
+      expect(symbol).toMatch(/^(usd|[A-Z0-9]{1,16}(USDT|USDC))$/);
     }
     expect(DEFAULT_NATIVE_PRICES.get(8453)).toBe('ETHUSDT');
     expect(DEFAULT_NATIVE_PRICES.get(137)).toBe('POLUSDT');
