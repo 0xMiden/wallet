@@ -348,7 +348,7 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
     const src = configSource('.github/workflows/pr-e2e-local.yml');
     expect(src).not.toMatch(/fast blocks/);
     expect(matrixJobIds(LOCAL, src)).toEqual([]);
-    expect(src).toMatch(/'local-e2e \(chrome\)'/);
+    expect(jobsOf(LOCAL, src).find(job => job.jobId === 'chrome-local')?.rawName).toBe('local-e2e (chrome)');
     expect(src).toMatch(/runs-on: warp-ubuntu-latest-x64-8x/);
     expect(src).not.toMatch(/MIDEN_NODE_BLOCK_INTERVAL:/);
   });
@@ -593,7 +593,7 @@ const TERNARY_NAME = /^\$\{\{\s*\(([\s\S]+?)\)\s*&&\s*'([^']*)'\s*\|\|\s*'([^']*
  */
 const REMEDY = {
   jobName:
-    'a job would report a required E2E check name outside the designated FULL-ternary form, so rename the job or use the FULL ternary on its designated job',
+    'a job would report a required E2E check name outside its designated form, so rename the job or restrict its pull request bases as required',
   designatedStrategy:
     'the designated job carries a strategy the checker reads as a matrix, whose combination suffix would change its reported name, so remove the matrix, or write `strategy:` as block lines with no `matrix:` key',
   plainShape:
@@ -617,9 +617,24 @@ const REMEDY = {
 
 type NameViolation = { file: string; jobId: string; name: string; text: string };
 
-/** The FULL_NAME_JOBS entry for `job`'s file and job id when its name is exactly that entry's FULL ternary, whatever its strategy. */
-const designatedEntryOf = (file: string, job: ParsedJob): (typeof FULL_NAME_JOBS)[number] | undefined => {
+const hasProtectedLocalTriggers = (source: string): boolean => {
+  const events = YAML.parse(source)?.on;
+  const branches = events?.pull_request?.branches;
+  return (
+    Array.isArray(branches) &&
+    branches.length === 2 &&
+    branches.includes('main') &&
+    branches.includes('next') &&
+    Object.keys(events).every(event => ['pull_request', 'workflow_call', 'workflow_dispatch'].includes(event))
+  );
+};
+
+/** The designated job and name, before checking its matrix strategy. */
+const designatedEntryOf = (file: string, job: ParsedJob, source = ''): (typeof FULL_NAME_JOBS)[number] | undefined => {
   const designated = FULL_NAME_JOBS.find(entry => entry.file === file && entry.jobId === job.jobId);
+  if (file === LOCAL && designated && job.rawName === designated.name && hasProtectedLocalTriggers(source)) {
+    return designated;
+  }
   const ternary = TERNARY_NAME.exec(job.rawName ?? '');
   const matches =
     designated !== undefined &&
@@ -630,9 +645,8 @@ const designatedEntryOf = (file: string, job: ParsedJob): (typeof FULL_NAME_JOBS
   return matches ? designated : undefined;
 };
 
-/** Whether `job` is its workflow's designated job, named exactly the FULL ternary of its own required name, with no matrix. */
-const isDesignatedFullName = (file: string, job: ParsedJob): boolean =>
-  job.matrix === null && designatedEntryOf(file, job) !== undefined;
+const isDesignatedFullName = (file: string, job: ParsedJob, source?: string): boolean =>
+  job.matrix === null && designatedEntryOf(file, job, source) !== undefined;
 
 /**
  * Every required name one job could report other than as its designated FULL name. A
@@ -642,10 +656,10 @@ const isDesignatedFullName = (file: string, job: ParsedJob): boolean =>
  * combination suffix off a name that references the matrix, which an expression may or may
  * not do.
  */
-const jobViolations = (file: string, job: ParsedJob, required: string[]): NameViolation[] => {
-  if (isDesignatedFullName(file, job)) return [];
-  const designated = designatedEntryOf(file, job);
+const jobViolations = (file: string, job: ParsedJob, required: string[], source: string): NameViolation[] => {
+  const designated = designatedEntryOf(file, job, source);
   if (designated) {
+    if (job.matrix === null) return [];
     return [{ file, jobId: job.jobId, name: designated.name, text: `${REMEDY.designatedStrategy}: jobs.${job.jobId}` }];
   }
   const combos = job.matrix?.combos?.map(escapeRegExp).join('|') ?? '.*';
@@ -686,7 +700,7 @@ const jobIf = (file: string, jobId: string, text = configSource(file)): string |
 
 /** Every C-06 violation in one workflow file's text, taking (file, text) so the real tree and synthetic cases share this one code path. */
 const workflowViolations = (file: string, text: string): NameViolation[] =>
-  jobsOf(file, text).flatMap(job => jobViolations(file, job, REQUIRED_NAMES));
+  jobsOf(file, text).flatMap(job => jobViolations(file, job, REQUIRED_NAMES, text));
 
 /** This file, which names every required name and API pattern in order to test the rules below. */
 const THIS_FILE = relative(repoRoot, __filename);
@@ -940,11 +954,31 @@ const apiWriterViolations = (file: string, text: string): Violation[] => {
 };
 
 describe('a stacked pull request reports its E2E checks under names no branch requires', () => {
-  it.each(FULL_NAME_JOBS)('the designated $jobId job in $file computes its required name from FULL', entry => {
-    const job = jobsOf(entry.file, configSource(entry.file)).find(({ jobId }) => jobId === entry.jobId);
-    expect(job).toBeDefined();
-    expect(isDesignatedFullName(entry.file, job!)).toBe(true);
+  it('only creates the literal Local E2E check on protected PR bases', () => {
+    const src = configSource(LOCAL);
+    expect(YAML.parse(src).on.pull_request).toEqual({ branches: ['main', 'next'] });
+    expect(jobIf(LOCAL, 'chrome-local', src)).toBe("github.event_name != 'pull_request'");
   });
+
+  it.each(['    branches: [main, next, "**"]', '    branches: ["**"]'])(
+    'rejects the literal Local E2E name with %s',
+    branches => {
+      const src = configSource(LOCAL).replace('    branches: [main, next]', branches);
+      expect(workflowViolations(LOCAL, src)).toEqual([
+        { file: LOCAL, jobId: 'chrome-local', name: 'local-e2e (chrome)', text: `${REMEDY.jobName}: jobs.chrome-local` }
+      ]);
+    }
+  );
+
+  it.each(FULL_NAME_JOBS)(
+    'the designated $jobId job in $file reports its required name only on protected bases',
+    entry => {
+      const src = configSource(entry.file);
+      const job = jobsOf(entry.file, src).find(({ jobId }) => jobId === entry.jobId);
+      expect(job).toBeDefined();
+      expect(isDesignatedFullName(entry.file, job!, src)).toBe(true);
+    }
+  );
 
   it('every required name has a designated job', () => {
     expect(FULL_NAME_JOBS.map(({ name }) => name)).toEqual(REQUIRED_NAMES);
@@ -2079,7 +2113,7 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
 
   it('the E2E workflows trigger on exactly their intended events, so no label re-runs a gate', () => {
     expect(onBlock('.github/workflows/pr-e2e-local.yml')).toBe(
-      '  pull_request:\n  workflow_dispatch: {}\n  workflow_call: {}'
+      '  pull_request:\n    branches: [main, next]\n  workflow_dispatch: {}\n  workflow_call: {}'
     );
     expect(onBlock('.github/workflows/pr-e2e-guardian-lifecycle.yml')).toBe(
       [

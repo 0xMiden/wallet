@@ -190,6 +190,10 @@ jobs:
         timeout-minutes: 1
         run: node --test scripts/home-swipe-score.test.mjs scripts/home-swipe-onboarding.test.mjs scripts/ui-smoothness-artifact.test.mjs .github/scripts/render-ui-smoothness-comment.test.mjs
 
+      - name: Check Release E2E gate orchestrator
+        timeout-minutes: 1
+        run: node --test scripts/ci/release-e2e-gate.test.mjs
+
       # comment=false (default): translations is the designated
       # comment-poster - see its `Inject` step for rationale. Other
       # jobs just need the package.json mutation, not the comment.
@@ -493,18 +497,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Pull requests only, as before this file ran on main and by dispatch: CodeQL reads its head-ref checkout
-  # under a dispatch as cache poisoning in the default branch's context.
+  # Runs on pull requests, dispatches, and nightly-e2e calls; native-toolbar.yml separates
+  # PR head checkouts from non-PR checkouts so CodeQL sees no untrusted ref on dispatch/schedule.
   native-toolbar:
     needs: translations
-    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/native-toolbar.yml
     secrets: inherit
 
   # Required-check name `Test`. Lint/unit and mock Playwright used to run in this
   # one job (~42m sequential). They now run in parallel; this gate keeps the
   # required name and fails if any job failed or was skipped, except mock-e2e,
-  # which a pull request skips, and native-toolbar, which runs only there.
+  # which a pull request skips.
   ci:
     name: Test
     needs: [unit, mock-e2e, native-toolbar]
@@ -514,12 +517,12 @@ jobs:
       - run: |
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
-          mock_expected=success toolbar_expected=skipped
-          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped toolbar_expected=success; fi
+          mock_expected=success
+          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped; fi
           if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
             echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
-          if [ "${{ needs.native-toolbar.result }}" != "$toolbar_expected" ]; then
-            echo "native-toolbar ${{ needs.native-toolbar.result }}, expected $toolbar_expected"; exit 1; fi
+          if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
+            echo "native-toolbar ${{ needs.native-toolbar.result }}, expected success"; exit 1; fi
           echo "unit, mock-e2e and native-toolbar ok"
 
   # Run the unit suite under coverage in independent processes and merge their maps.

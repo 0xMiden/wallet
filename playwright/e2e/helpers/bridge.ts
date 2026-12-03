@@ -8,7 +8,6 @@ import { SEPOLIA_NETWORK, selectSendNetwork, type FieldNetwork } from './contact
 import { captureEpochTraffic, fastFeeExpectation, waitForFastQuote } from './epoch-quote';
 import { readTransactionRowsWithBytes, type JsonValue, type TransactionRowSnapshot } from './history';
 import type { MidenCli } from './miden-cli';
-import { OPEN_SHEET } from './send-flow-scripts';
 import { swOf } from './swap';
 import {
   ARC_PAYOUT,
@@ -800,8 +799,8 @@ function payoutRowValue(scope: Page | Locator, testId: string): Locator {
   return scope.getByTestId(testId).locator(':scope > div > div:first-child');
 }
 
-function readNetworkChips(page: Page): Promise<NetworkChipState[]> {
-  return page.locator(`${OPEN_SHEET} [data-testid^="send-network-"]`).evaluateAll(elements =>
+function readNetworkChips(dialog: Locator): Promise<NetworkChipState[]> {
+  return dialog.locator('[data-testid^="send-network-"]').evaluateAll(elements =>
     elements
       .map(element => ({
         testId: element.getAttribute('data-testid') ?? '',
@@ -811,19 +810,17 @@ function readNetworkChips(page: Page): Promise<NetworkChipState[]> {
   );
 }
 
-/** Checks the Circle destinations before the explicit choice and closes the sheet unchanged. */
+/** Checks the Circle destinations before the explicit choice and dismisses the picker. */
 export async function expectArcPreselected(page: Page, timeoutMs: number): Promise<void> {
   await page.getByTestId('send-network-picker').click({ timeout: timeoutMs });
+  const dialog = page.getByRole('dialog', { name: enText('selectNetwork'), exact: true });
   await expect
-    .poll(async () => usdcxChipsProblem(await readNetworkChips(page)) ?? 'ok', {
+    .poll(async () => usdcxChipsProblem(await readNetworkChips(dialog)) ?? 'ok', {
       timeout: timeoutMs,
       message: 'checks the required Circle destinations and that no row is pressed before choosing a network'
     })
     .toBe('ok');
-  await page
-    .locator(OPEN_SHEET)
-    .getByRole('button', { name: enText('close'), exact: true })
-    .click({ timeout: timeoutMs });
+  await page.keyboard.press('Escape');
   await page.getByTestId(ARC_CHIP).waitFor({ state: 'hidden', timeout: timeoutMs });
 }
 
@@ -896,7 +893,7 @@ export interface BridgeOutUsdcxResult {
 /**
  * Burn the native USDCx to an address on `opts.payoutChain` (default Arc Testnet) through the real Send UI (spec
  * section 5 step 6), ending on the generating-transaction screen. Checks on the way: the required USDCx
- * destinations in the network sheet with no initial selection, the closed field naming the destination picked, the
+ * destinations in the network picker with no initial selection, the closed field naming the destination picked, the
  * route subtitle and fee row naming the native symbol, the payout fee row and the burn notice on route and review, and
  * the review's network.
  */
