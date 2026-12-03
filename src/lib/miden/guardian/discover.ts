@@ -56,7 +56,7 @@
  * instead. A node that cannot be read leaves the verdict unknown and the
  * ranking as it was, so an offline probe is no worse than before.
  */
-import { Account, AccountId, AuthSecretKey, Endpoint, RpcClient } from '@miden-sdk/miden-sdk/lazy';
+import { Account, AccountId, Endpoint, RpcClient, type AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
 import type { LookupResponse, Signer, StateObject } from '@openzeppelin/guardian-client';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 import { EcdsaSigner, FalconSigner } from '@openzeppelin/miden-multisig-client';
@@ -67,6 +67,7 @@ import {
   probeGuardianOrigin,
   registerGuardianProbeRequestBudget
 } from 'lib/miden/guardian/native-http';
+import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from 'lib/miden/sdk/derive-seed';
 import { normalizeHex } from 'lib/miden/sdk/submit-evidence';
 import { ensureSdkWasmReady, getGuardianOptionsForNetwork, MIDEN_NETWORK_ENDPOINTS } from 'lib/miden-chain/constants';
 import type { MIDEN_NETWORK_NAME, ResolvedGuardianOption } from 'lib/miden-chain/constants';
@@ -135,7 +136,6 @@ export interface GuardianDiscoveryOptions {
   maxHdIndex?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
-  deriveFalconColdSeed?: (hdIndex: number) => Uint8Array;
 }
 
 /**
@@ -828,20 +828,17 @@ function resolveTargets(options: GuardianDiscoveryOptions): ProbeTarget[] {
  * picker). Individual operator failures are collected in `failures`.
  *
  * @param deriveColdSeed - Sync closure returning the HD-derived cold seed for an
- *   index; use `makeColdSeedDeriver` from `lib/miden/sdk/derive-seed` so the
+ *   index and scheme; use `makeColdSeedDeriver` so the
  *   PBKDF2 cost is paid once.
  */
 export async function discoverGuardianForSeed(
-  deriveColdSeed: (hdIndex: number) => Uint8Array,
+  deriveColdSeed: DeriveGuardianColdSeed,
   options: GuardianDiscoveryOptions = {}
 ): Promise<GuardianDiscoveryResult> {
-  const keys: ProbeKey[] = [
-    { scheme: 'ecdsa', makeKey: hdIndex => AuthSecretKey.ecdsaWithRNG(deriveColdSeed(hdIndex)) }
-  ];
-  const { deriveFalconColdSeed } = options;
-  if (deriveFalconColdSeed) {
-    keys.push({ scheme: 'falcon', makeKey: hdIndex => AuthSecretKey.rpoFalconWithRNG(deriveFalconColdSeed(hdIndex)) });
-  }
+  const keys: ProbeKey[] = (['ecdsa', 'falcon'] as const).map(scheme => ({
+    scheme,
+    makeKey: hdIndex => deriveGuardianColdKey(deriveColdSeed, hdIndex, scheme)
+  }));
   return discoverGuardianForKeys(keys, options);
 }
 

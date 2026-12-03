@@ -8,6 +8,8 @@
  * without the vault module graph; `vault.ts` imports it too.
  */
 import { deriveMidenAccountSeed, midenDerivationPath, mnemonicToSeed } from '@miden/hd-key';
+import { AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
+
 import type { AuthScheme, KeyDerivation } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -99,4 +101,20 @@ export function makeColdSeedDeriver(
 ): (hdIndex: number, authScheme?: AuthScheme) => Uint8Array {
   const deriveSeed = makeSeedDeriver(mnemonic);
   return (hdIndex, authScheme = 'ecdsa') => deriveSeed({ keyDerivation: 'v1', walletType, authScheme, hdIndex });
+}
+
+/** Returns a fresh, caller-owned seed buffer for this Guardian signer. */
+export type DeriveGuardianColdSeed = (hdIndex: number, authScheme: AuthScheme) => Uint8Array;
+
+export function deriveGuardianColdKey(
+  deriveColdSeed: DeriveGuardianColdSeed,
+  hdIndex: number,
+  authScheme: AuthScheme
+): AuthSecretKey {
+  const seed = deriveColdSeed(hdIndex, authScheme);
+  try {
+    return authScheme === 'falcon' ? AuthSecretKey.rpoFalconWithRNG(seed) : AuthSecretKey.ecdsaWithRNG(seed);
+  } finally {
+    seed.fill(0);
+  }
 }

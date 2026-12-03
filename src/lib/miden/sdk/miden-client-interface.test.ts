@@ -2787,22 +2787,28 @@ describe('MidenClientInterface', () => {
         ...jest.requireActual('../../../../__mocks__/wasmMock.js'),
         AuthSecretKey: {
           // The commitment follows the seed, so every HD index derives its own.
-          ecdsaWithRNG: jest.fn((seed: Uint8Array) => ({
-            publicKey: () => ({
-              serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
-              toCommitment: () => ({ toHex: () => `0xC0${String(seed[0]).padStart(2, '0')}`, free: jest.fn() }),
-              free: jest.fn()
-            }),
-            serialize: () => new Uint8Array([0xcc])
-          })),
-          rpoFalconWithRNG: jest.fn((seed: Uint8Array) => ({
-            publicKey: () => ({
-              serialize: () => new Uint8Array([1, 0x11, 0x22]),
-              toCommitment: () => ({ toHex: () => `0xF0${String(seed[0]).padStart(2, '0')}`, free: jest.fn() }),
-              free: jest.fn()
-            }),
-            serialize: () => new Uint8Array([0x33])
-          }))
+          ecdsaWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xC0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0xcc])
+            };
+          }),
+          rpoFalconWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xF0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([1, 0x11, 0x22]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0x33])
+            };
+          })
         },
         Account: { deserialize: jest.fn((bytes: Uint8Array) => accountFor(bytes)) }
       }));
@@ -3325,7 +3331,7 @@ describe('MidenClientInterface', () => {
     it('prepareGuardianRecoveryBySeed clears derived child buffers after a match and misses', async () => {
       const { client, lookupCalls } = await setupRecovery(undefined, { finds: false, falconFinds: true });
       const { derive, cleared } = trackRecoveryChildBuffers();
-      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example', derive);
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
 
       try {
         expect(prepared.accountIds).toEqual(['recovered-a']);

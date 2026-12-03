@@ -1082,9 +1082,9 @@ export class Vault {
           console.log('[Vault.spawn] Step 7a: pre-commit scanning Guardian accounts...');
           const deriveColdSeed = makeColdSeedDeriver(resolvedMnemonic, WalletType.Guardian);
           preparedSeedRecovery = await (async () =>
-            (await liveClient()).prepareGuardianRecoveryBySeed(deriveColdSeed, resolvedGuardianEndpoint, hdIndex =>
-              deriveColdSeed(hdIndex, 'falcon')
-            ))().catch(mapGuardianRecoveryError);
+            (await liveClient()).prepareGuardianRecoveryBySeed(deriveColdSeed, resolvedGuardianEndpoint))().catch(
+            mapGuardianRecoveryError
+          );
 
           await options?.checkAccountsAdmitted?.(preparedSeedRecovery.accountIds);
         } else if (walletType === WalletType.Guardian) {

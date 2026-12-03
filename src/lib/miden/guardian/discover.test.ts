@@ -75,6 +75,7 @@ interface FakeOperator {
   authGates?: Promise<void>[];
   authDelaysMs?: Partial<Record<'lookup' | 'initial-state' | 'delta' | 'settling-state', number[]>>;
   authWaits?: Array<'lookup' | 'initial-state' | 'delta' | 'settling-state'>;
+  authSignals?: AbortSignal[];
   authResumedAt?: number[];
   delayMs?: number;
   /** Internal: how many times getState has been called on this operator. */
@@ -115,6 +116,8 @@ async function mockWaitForSignerAuth(
   if (operator.authHoldPath !== path) return;
   operator.authWaits ??= [];
   operator.authWaits.push(path);
+  operator.authSignals ??= [];
+  operator.authSignals.push(mockGuardianProbeRequestBudgets.at(-1)!.signal);
   const gate = operator.authGates?.shift();
   if (gate) await gate;
   const delayMs = operator.authDelaysMs?.[path]?.shift();
@@ -226,6 +229,11 @@ jest.mock('@openzeppelin/guardian-client', () => ({
     async lookupAccountByKeyCommitment(commitmentHex: string) {
       const operator = mockBackend.get(this.url);
       if (!operator) return { accounts: [] };
+      if (commitmentHex.startsWith('falcon-commitment-')) {
+        const hdIndex = Number(commitmentHex.replace('falcon-commitment-', ''));
+        const ids = operator.falconAccountsByIndex?.[hdIndex] ?? [];
+        return { accounts: ids.map(accountId => ({ accountId })) };
+      }
       operator.lookupCalls = (operator.lookupCalls ?? 0) + 1;
       await mockWaitForSignerAuth(operator, 'lookup');
       if (operator.transportHoldPath === 'lookup') await this.fetch('/lookup');
@@ -234,11 +242,6 @@ jest.mock('@openzeppelin/guardian-client', () => ({
         throw new Error('transient lookup failure');
       }
       if (operator.delayMs) await new Promise(resolve => setTimeout(resolve, operator.delayMs));
-      if (commitmentHex.startsWith('falcon-commitment-')) {
-        const hdIndex = Number(commitmentHex.replace('falcon-commitment-', ''));
-        const ids = operator.falconAccountsByIndex?.[hdIndex] ?? [];
-        return { accounts: ids.map(accountId => ({ accountId })) };
-      }
       const hdIndex = Number(commitmentHex.replace('commitment-', ''));
       const ids = operator.accountsByIndex
         ? (operator.accountsByIndex[hdIndex] ?? [])
@@ -536,11 +539,11 @@ describe('discoverGuardianForSeed', () => {
 
   it('probes only HD index 0 by default and honours maxHdIndex', async () => {
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ] });
-    expect(mockSeedsRequested).toEqual([0]);
+    expect(mockSeedsRequested).toEqual([0, 0]);
 
     mockSeedsRequested.length = 0;
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ], maxHdIndex: 3 });
-    expect(mockSeedsRequested).toEqual([0, 1, 2]);
+    expect(mockSeedsRequested).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
   it('keeps a lone lookup match even when the follow-up getState fails, with an unknown nonce', async () => {
@@ -639,11 +642,9 @@ describe('discoverGuardianForSeed', () => {
     expect(mockDeserialize).toHaveBeenCalledTimes(2);
     expect(mockBackend.get(LAMBDA)?.deltaCalls).toEqual([{ accountId: 'acct-1', nonce: 5 }]);
     expect(mockBackend.get(LAMBDA)?.stateCalls).toBe(2);
-    expect(mockSecretKeys).toHaveLength(2);
-    expect(mockSecretKeys[1]).not.toBe(mockSecretKeys[0]);
-    expect((mockSecretKeys[1] as { free: jest.Mock }).free).toHaveBeenCalledTimes(1);
-    expect(mockSigners).toHaveLength(2);
-    expect(mockSigners[1]).not.toBe(mockSigners[0]);
+    expect(new Set(mockSecretKeys).size).toBe(3);
+    expect((mockSecretKeys.at(-1) as { free: jest.Mock }).free).toHaveBeenCalledTimes(1);
+    expect(new Set(mockSigners).size).toBe(3);
     expect(result.best).toMatchObject({ endpoint: LAMBDA, nonce: 5n, holdsCurrentState: true });
   });
 
@@ -925,17 +926,16 @@ describe('discoverGuardianForSeed', () => {
 
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ, GATEWAY], maxHdIndex: 3 });
 
-    // 2 endpoints x 3 HD indices = 6 independent AuthSecretKey/EcdsaSigner pairs.
-    expect(mockSecretKeys).toHaveLength(6);
-    expect(new Set(mockSecretKeys).size).toBe(6);
-    expect(mockSigners).toHaveLength(6);
-    expect(new Set(mockSigners).size).toBe(6);
+    expect(mockSecretKeys).toHaveLength(12);
+    expect(new Set(mockSecretKeys).size).toBe(12);
+    expect(mockSigners).toHaveLength(12);
+    expect(new Set(mockSigners).size).toBe(12);
   });
 
   it('frees every cold secret key it derives', async () => {
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ], maxHdIndex: 3 });
 
-    expect(mockSecretKeys).toHaveLength(3);
+    expect(mockSecretKeys).toHaveLength(6);
     for (const key of mockSecretKeys) {
       expect(jest.mocked(Reflect.get(key, 'free'))).toHaveBeenCalled();
     }
@@ -1227,7 +1227,6 @@ describe('discoverGuardianForSeed', () => {
     async path => {
       const endpoint = `https://retry-auth-${path}.example.com`;
       const accountId = `retry-auth-${path}-acct`;
-      const requestIndex = path === 'lookup' ? 0 : 1;
       const firstAttemptModule = loadDiscoverModule();
       const firstOperator: FakeOperator = {
         accounts: [accountId],
@@ -1246,9 +1245,7 @@ describe('discoverGuardianForSeed', () => {
       });
       const returnedAt = Date.now();
       const bothAuthCallsResumed = await waitForCondition(() => firstOperator.authResumedAt?.length === 2, 500);
-      const failedAttemptSignals = mockGuardianProbeRequestBudgets
-        .slice(requestIndex, requestIndex + 2)
-        .map(budget => budget.signal);
+      const failedAttemptSignals = firstOperator.authSignals!;
 
       expect(bothAuthCallsResumed).toBe(true);
       expect(returnedAt - firstStartedAt).toBeLessThan(firstOperator.authResumedAt![1]! - firstStartedAt);
@@ -1279,9 +1276,7 @@ describe('discoverGuardianForSeed', () => {
         () => successOperator.authResumedAt?.length === 2,
         500
       );
-      const successfulAttemptSignals = mockGuardianProbeRequestBudgets
-        .slice(requestIndex, requestIndex + 2)
-        .map(budget => budget.signal);
+      const successfulAttemptSignals = successOperator.authSignals!;
       const successfulFetches = mockGuardianFetch.mock.calls.filter(([url]) => url === successEndpoint);
 
       expect(bothSuccessAuthCallsResumed).toBe(true);
@@ -1325,7 +1320,7 @@ describe('discoverGuardianForSeed', () => {
       expect(secondAuthStarted).toBe(true);
       authGates[1]!.resolve();
       const result = await discovery;
-      const settlingSignals = mockGuardianProbeRequestBudgets.slice(3, 5).map(budget => budget.signal);
+      const settlingSignals = operator.authSignals!;
       const settlingFetches = mockGuardianFetch.mock.calls.filter(
         ([url, path]) => url === endpoint && path === '/state'
       );

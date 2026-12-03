@@ -3,7 +3,7 @@ import {
   AccountFile,
   type AccountId,
   Address,
-  AuthSecretKey,
+  type AuthSecretKey,
   Endpoint,
   type ConsumableNoteRecord,
   exportStore,
@@ -78,6 +78,7 @@ import { applyAfterSubmit, requestOrderOf, type RequestOrder } from './apply-aft
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
 import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
+import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
 import { buildGcSaleRequest } from './gc-sale-request';
 import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
 import { NoGuardianAccountsFoundError } from './guardian-recovery-errors';
@@ -1201,25 +1202,19 @@ export class MidenClientInterface {
    * with ZERO local MidenClientDB or keystore writes.
    */
   async prepareGuardianRecoveryBySeed(
-    deriveColdSeed: (hdIndex: number) => Uint8Array,
-    guardianEndpoint: string,
-    deriveFalconColdSeed?: (hdIndex: number) => Uint8Array
+    deriveColdSeed: DeriveGuardianColdSeed,
+    guardianEndpoint: string
   ): Promise<PreparedGuardianSeedRecovery> {
     type Match = {
       hdIndex: number;
       authScheme: AuthScheme;
       sk: AuthSecretKey;
-      coldSeed: Uint8Array;
       coldCommitment: string;
       coldPublicKey: string;
       coldSecretKeyHex: string;
       states: PreparedServedGuardianState[];
     };
     const found: Match[] = [];
-    const coldKeys: { authScheme: AuthScheme; deriveSeed: (hdIndex: number) => Uint8Array }[] = [
-      { authScheme: 'ecdsa', deriveSeed: deriveColdSeed }
-    ];
-    if (deriveFalconColdSeed) coldKeys.push({ authScheme: 'falcon', deriveSeed: deriveFalconColdSeed });
     const liveKeys = new Set<AuthSecretKey>();
     const releaseKey = (key: AuthSecretKey) => {
       if (!liveKeys.delete(key)) return;
@@ -1252,13 +1247,9 @@ export class MidenClientInterface {
         async () => {
           for (let hdIndex = 0; hdIndex < MAX_RECOVERY_HD_INDEX; hdIndex++) {
             let matched = false;
-            for (const { authScheme, deriveSeed } of coldKeys) {
+            for (const authScheme of ['ecdsa', 'falcon'] as const) {
               refuseIfReplaced();
-              const coldSeed = deriveSeed(hdIndex);
-              const coldSk =
-                authScheme === 'falcon'
-                  ? AuthSecretKey.rpoFalconWithRNG(coldSeed)
-                  : AuthSecretKey.ecdsaWithRNG(coldSeed);
+              const coldSk = deriveGuardianColdKey(deriveColdSeed, hdIndex, authScheme);
               liveKeys.add(coldSk);
               const coldPublicKeyHandle = coldSk.publicKey();
               const coldPublicKey = Buffer.from(coldPublicKeyHandle.serialize().slice(1)).toString('hex');
@@ -1284,7 +1275,6 @@ export class MidenClientInterface {
                 hdIndex,
                 authScheme,
                 sk: coldSk,
-                coldSeed,
                 coldCommitment,
                 coldPublicKey,
                 coldSecretKeyHex,
@@ -1308,7 +1298,12 @@ export class MidenClientInterface {
               const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
               // A never-deployed account has nothing on the chain to match yet, so it must be the one this phrase builds.
               if (verdict === 'undeployed') {
-                await assertUndeployedStateFromSeed(state, match.coldSeed, match.coldCommitment, match.authScheme);
+                const coldSeed = deriveColdSeed(match.hdIndex, match.authScheme);
+                try {
+                  await assertUndeployedStateFromSeed(state, coldSeed, match.coldCommitment, match.authScheme);
+                } finally {
+                  coldSeed.fill(0);
+                }
               }
               judged.push({ ...match, state, verdict: verdict === 'undeployed' ? 'verified' : verdict });
             }

@@ -130,8 +130,7 @@ export function useGuardianProbe(network?: MIDEN_NETWORK_NAME): GuardianProbeCon
         const deriveColdSeed = makeColdSeedDeriver(toMnemonic(words));
         return discoverGuardianForSeed(deriveColdSeed, {
           signal,
-          network: probeNetwork,
-          deriveFalconColdSeed: hdIndex => deriveColdSeed(hdIndex, 'falcon')
+          network: probeNetwork
         });
       }),
     [run]
