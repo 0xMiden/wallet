@@ -278,6 +278,7 @@ jobs:
         run: yarn test:e2e:android:run --retries=1
 
       - name: Require Android Falcon signature switch and recovery
+        id: falcon_signature
         if: inputs.release_falcon_signature
         env:
           E2E_FALCON_PLATFORM: android
@@ -296,8 +297,9 @@ jobs:
       # had crashed, been killed, or simply never been driven. Read the WHOLE
       # buffer for the filtered pass, check liveness explicitly, and always print
       # a raw tail so the step can never come back empty again.
+      # The Falcon case handles a recovery phrase, so its emulator logs stay private.
       - name: Collect emulator logs on failure
-        if: failure()
+        if: ${{ failure() && (!steps.falcon_signature.outcome || steps.falcon_signature.outcome == 'skipped') }}
         timeout-minutes: 10
         run: |
           timeout 15s adb devices || true
