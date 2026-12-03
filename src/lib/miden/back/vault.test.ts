@@ -12,6 +12,7 @@ import {
   ITransactionStatus,
   ITransactionType,
   ReplaceHotKeyTransaction,
+  SwitchSignatureSchemeTransaction,
   Transaction
 } from 'lib/miden/db/types';
 import * as Passworder from 'lib/miden/passworder';
@@ -37,6 +38,7 @@ const memoryStore: Record<string, any> = {};
 // The keys of each storage write, so a test can count the saves one call makes.
 const mockStorageSets: string[][] = [];
 let retainedStorageKey: string | undefined;
+let mockRejectStorageRemovalKey: string | undefined;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: jest.fn(() => ({
     get: async (keys: string[]) => {
@@ -49,6 +51,10 @@ jest.mock('lib/platform/storage-adapter', () => ({
       Object.assign(memoryStore, items);
     },
     remove: async (keys: string[]) => {
+      if (mockRejectStorageRemovalKey && keys.includes(mockRejectStorageRemovalKey)) {
+        mockRejectStorageRemovalKey = undefined;
+        throw new Error('Temporary storage deletion failure');
+      }
       for (const k of keys) {
         if (k !== retainedStorageKey) delete memoryStore[k];
       }
@@ -138,11 +144,14 @@ jest.mock('lib/miden/repo', () => ({
 // surface; `importAccountFromPrivateKey` calls these directly on the
 // `MidenClientInterface.client` field.
 const mockAccountsInsert = jest.fn(async (_options: any) => {});
-const mockKeystoreRemove = jest.fn(async () => {});
+type KeystoreCommitment = { toHex(): string };
+const mockKeystoreRemove = jest.fn(async (_commitment: KeystoreCommitment) => {});
 const mockKeystoreGet = jest.fn(async () => {
   throw new Error('failed to get key from keystore: storage error: Failed to get secret key from IndexedDB');
 });
-const mockKeystoreGetAccountId = jest.fn<Promise<{ free: () => void } | null>, []>(async () => null);
+const mockKeystoreGetAccountId = jest.fn(
+  async (_commitment: KeystoreCommitment): Promise<{ free(): void } | null> => null
+);
 const mockKeystoreInsert = jest.fn(async (_id: any, _secretKey: any) => {});
 const mockGetMidenClient = jest.fn(async (_options?: any) => ({
   createMidenWallet: (...args: unknown[]) => mockCreateMidenWallet(...(args as [any, Uint8Array])),
@@ -529,6 +538,7 @@ function clearMemoryStore() {
 
 beforeEach(() => {
   retainedStorageKey = undefined;
+  mockRejectStorageRemovalKey = undefined;
   clearMemoryStore();
   jest.clearAllMocks();
   (isDesktop as jest.Mock).mockReturnValue(false);
@@ -1911,6 +1921,149 @@ describe('Vault rotated-out hot key', () => {
     expect(account?.hotPublicKey).toBe('hot-pub-hex');
     expect(await isStored(keys.accAuthSecretKey('hot-pub-hex'))).toBe(true);
   });
+});
+
+describe('Vault.finalizeSignatureSwitch custody retry', () => {
+  it.each(['old hot', 'old cold'])(
+    'removes verified old keys after %s storage deletion fails once',
+    async failingKey => {
+      const oldHotPublicKey = '02' + '11'.repeat(32);
+      const oldColdPublicKey = '03' + '22'.repeat(32);
+      const newHotPublicKey = 'a1'.repeat(897);
+      const newColdPublicKey = 'b2'.repeat(897);
+      const oldHotCommitment = '11'.repeat(32);
+      const oldColdCommitment = '22'.repeat(32);
+      const newColdCommitment = '33'.repeat(32);
+      const account: WalletAccount = {
+        publicKey: 'guardian-custody-retry',
+        name: 'Guardian',
+        isPublic: false,
+        type: WalletType.Guardian,
+        hdIndex: 0,
+        authScheme: 'ecdsa',
+        hotPublicKey: oldHotPublicKey,
+        coldPublicKey: oldColdPublicKey
+      };
+      const vault = await seedVault('pw', { accounts: [account] });
+      const vaultKey = (vault as any).vaultKey as CryptoKey;
+      const oldHotSecret = keys.accAuthSecretKey(oldHotPublicKey);
+      const oldHotPublic = keys.accAuthPubKey(oldHotPublicKey);
+      const oldColdSecret = keys.accColdSecretKey(oldColdPublicKey);
+      const oldColdSdkPublic = keys.accAuthPubKey(oldColdCommitment);
+      const oldColdSdkSecret = keys.accAuthSecretKey(oldColdCommitment);
+      const unrelatedHot = keys.accAuthSecretKey('02' + '77'.repeat(32));
+      const unrelatedCommitment = '88'.repeat(32);
+      await vault.persistNewHotKey(oldHotPublicKey, 'OLD_HOT_CIPHERTEXT');
+      await vault.persistNewHotKey(newHotPublicKey, 'NEW_HOT_CIPHERTEXT');
+      await encryptAndSaveMany(
+        [
+          [oldColdSecret, 'OLD_COLD_SECRET'],
+          [oldColdSdkPublic, oldColdCommitment],
+          [oldColdSdkSecret, 'OLD_SDK_COLD_SECRET'],
+          [unrelatedHot, 'OTHER_HOT_CIPHERTEXT']
+        ],
+        vaultKey
+      );
+
+      const transaction = new SwitchSignatureSchemeTransaction(account.publicKey, {
+        guardianEndpoint: 'https://guardian.example',
+        guardianCommitment: '44'.repeat(32),
+        initialCommitment: '55'.repeat(32),
+        oldSignerCommitments: [oldHotCommitment, oldColdCommitment],
+        maxFee: '1',
+        newHotCommitment: '66'.repeat(32),
+        newColdCommitment,
+        newHotPublicKey,
+        newColdPublicKey
+      });
+      transaction.status = ITransactionStatus.Unconfirmed;
+      await Repo.transactions.add(transaction);
+
+      const { PublicKey, AuthSecretKey, Word } = jest.requireMock<{
+        PublicKey: { deserialize: jest.Mock };
+        AuthSecretKey: { rpoFalconWithRNG: jest.Mock };
+        Word: { fromHex: jest.Mock };
+      }>('@miden-sdk/miden-sdk/lazy');
+      const previousDeserialize = PublicKey.deserialize.getMockImplementation()!;
+      const previousWord = Word.fromHex.getMockImplementation()!;
+      const sdkKeys = new Set([oldColdCommitment, unrelatedCommitment]);
+      const sdkCommitment = (word: KeystoreCommitment) => word.toHex().replace(/^0x/, '');
+      mockKeystoreRemove.mockImplementation(async word => {
+        sdkKeys.delete(sdkCommitment(word));
+      });
+      mockKeystoreGetAccountId.mockImplementation(async word =>
+        sdkKeys.has(sdkCommitment(word)) ? { free: jest.fn() } : null
+      );
+      const word = (hex: string) => fakeInputs([...Buffer.from(hex.replace(/^0x/, ''), 'hex')]);
+      Word.fromHex.mockImplementation(word);
+      const oldCommitments = new Map([
+        ['01' + oldHotPublicKey, oldHotCommitment],
+        ['01' + oldColdPublicKey, oldColdCommitment]
+      ]);
+      PublicKey.deserialize.mockImplementation((bytes: Uint8Array) => {
+        const commitment = oldCommitments.get(Buffer.from(bytes).toString('hex'));
+        if (!commitment) throw new Error('Unknown test Wallet signer');
+        return { toCommitment: () => word(commitment), free: jest.fn() };
+      });
+      AuthSecretKey.rpoFalconWithRNG.mockImplementationOnce(() => ({
+        publicKey: () => ({
+          serialize: () => Buffer.from('02' + newColdPublicKey, 'hex'),
+          toCommitment: () => ({ toHex: () => newColdCommitment, free: jest.fn() }),
+          verify: () => true,
+          free: jest.fn()
+        }),
+        sign: () => ({ free: jest.fn() }),
+        serialize: () => new Uint8Array([2, 3, 4]),
+        free: jest.fn()
+      }));
+      const rejectedKey = failingKey === 'old hot' ? oldHotSecret : oldColdSecret;
+      const digest = await crypto.subtle.digest('SHA-256', Buffer.from(rejectedKey, 'utf-8'));
+      mockRejectStorageRemovalKey = Buffer.from(digest).toString('hex');
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(vault.finalizeSignatureSwitch((await Repo.transactions.get(transaction.id))!)).rejects.toThrow();
+        expect(mockRejectStorageRemovalKey).toBeUndefined();
+        expect(PublicKey.deserialize).toHaveBeenCalledWith(Uint8Array.from(Buffer.from('01' + oldHotPublicKey, 'hex')));
+        expect(PublicKey.deserialize).toHaveBeenCalledWith(
+          Uint8Array.from(Buffer.from('01' + oldColdPublicKey, 'hex'))
+        );
+
+        const restarted = await Vault.setup('pw');
+        const falconPointers = {
+          hotPublicKey: newHotPublicKey,
+          coldPublicKey: newColdPublicKey,
+          guardianWalletAuthScheme: 'falcon'
+        };
+        expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
+        expect(await isStored(rejectedKey)).toBe(true);
+        const pending = (await Repo.transactions.get(transaction.id))!;
+        expect(pending.status).toBe(ITransactionStatus.Unconfirmed);
+        await restarted.finalizeSignatureSwitch(pending);
+
+        expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
+        expect(await restarted.getAuthSecretKey(newHotPublicKey)).toBe('NEW_HOT_CIPHERTEXT');
+        expect(await isStored(keys.accAuthPubKey(newHotPublicKey))).toBe(true);
+        expect(await fetchAndDecryptOne(keys.accColdSecretKey(newColdPublicKey), vaultKey)).toBe('020304');
+        expect(await isStored(unrelatedHot)).toBe(true);
+        expect(await isStored(rejectedKey)).toBe(false);
+        const oldStorageKeys = [oldHotPublic, oldHotSecret, oldColdSecret, oldColdSdkPublic, oldColdSdkSecret];
+        expect(await Promise.all(oldStorageKeys.map(isStored))).toEqual([false, false, false, false, false]);
+        expect([...sdkKeys]).toEqual([unrelatedCommitment]);
+        expect(new Set(mockKeystoreRemove.mock.calls.map(([commitment]) => sdkCommitment(commitment)))).toEqual(
+          new Set([oldColdCommitment])
+        );
+        expect(mockDeleteHotKey).toHaveBeenCalledWith('OLD_HOT_CIPHERTEXT');
+        expect(mockDeleteHotKey).not.toHaveBeenCalledWith('NEW_HOT_CIPHERTEXT');
+      } finally {
+        PublicKey.deserialize.mockImplementation(previousDeserialize);
+        Word.fromHex.mockImplementation(previousWord);
+        mockKeystoreRemove.mockImplementation(async () => {});
+        mockKeystoreGetAccountId.mockResolvedValue(null);
+        log.mockRestore();
+        await Repo.transactions.delete(transaction.id);
+      }
+    }
+  );
 });
 
 describe('Vault.swapHotKey', () => {
