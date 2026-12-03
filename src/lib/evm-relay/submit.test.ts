@@ -19,9 +19,11 @@ import {
   RelayStillPendingError,
   RelayUnavailableError,
   RelayUnknownOutcomeError,
-  relayErrorAction
+  relayErrorAction,
+  type RelayErrorCode
 } from './errors';
 import type { RelayReviewedFee } from './guards';
+import { parseRelayError } from './parse';
 import {
   MAX_RELAY_BATCH_CALLS,
   RELAY_DEADLINE_SECONDS,
@@ -502,14 +504,21 @@ describe('deduct mode', () => {
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('passes on fee_too_low without reading the job', async () => {
+  // A refusal of the fee or its quote is definite: the relay stored nothing, so the submitter reads no job.
+  it.each<[RelayErrorCode, ReturnType<typeof relayErrorAction>]>([
+    ['fee_too_low', 'review-again'],
+    ['invalid_fee_quote', 'review-again'],
+    ['fee_not_needed', 'review-again'],
+    ['fee_token_not_accepted', 'stop']
+  ])('passes on %s without reading the job', async (code, action) => {
     const h = harness();
     h.accounts = [deductAccount()];
-    const low = new RelayApiError('fee_too_low', 400, 'low');
-    h.posts = [low];
+    // Parsed from the wire body, so a code that the client does not know (unknown_error) would fail this case.
+    const refusal = parseRelayError(400, { error: code, message: 'refused' }, null);
+    h.posts = [refusal];
     const error = await failure(h.submitter.submit([CALL], { fee: USDC_FEE }));
-    expect(error).toBe(low);
-    expect(relayErrorAction(error)).toBe('review-again');
+    expect(error).toBe(refusal);
+    expect(relayErrorAction(error)).toBe(action);
     expect(h.signRequests).toHaveLength(1);
     expect(h.submissions).toHaveLength(1);
     expect(h.jobQueries).toHaveLength(0);

@@ -563,6 +563,7 @@ describe('error bodies', () => {
     ['unsupported_chain', 400],
     ['target_not_allowed', 400],
     ['fee_too_low', 400],
+    ['invalid_fee_quote', 400],
     ['fee_token_not_accepted', 400],
     ['fee_not_needed', 400],
     ['price_unavailable', 503],

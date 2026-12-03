@@ -77,6 +77,7 @@ describe('relaySubmitFailure', () => {
     ['unsupported_chain', 400, 'refused'],
     ['target_not_allowed', 400, 'refused'],
     ['fee_too_low', 400, 'refused'],
+    ['invalid_fee_quote', 400, 'refused'],
     ['fee_token_not_accepted', 400, 'refused'],
     ['fee_not_needed', 400, 'refused'],
     ['bad_signature', 400, 'refused'],
