@@ -28,7 +28,9 @@ test('devnet discovers and values its USDCX fee asset without an override', asyn
 }, info) => {
   test.setTimeout(300_000);
 
-  await walletA.page.context().route('https://api.binance.com/api/v3/**', route => route.fulfill({ json: [] }));
+  // The discovered fee asset keeps its fixed USD value even when neither exchange can supply a quote.
+  await walletA.page.context().route('https://data-api.binance.vision/api/v3/**', route => route.abort());
+  await walletA.page.context().route('https://api.kraken.com/0/public/**', route => route.abort());
   await walletA.page.reload();
   expect((await walletA.dumpChromeStorage()).fee_faucet_id).toBeUndefined();
 
