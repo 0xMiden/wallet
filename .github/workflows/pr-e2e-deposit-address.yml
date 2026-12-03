@@ -1,0 +1,189 @@
+name: Deposit address E2E (Chrome)
+on:
+  pull_request:
+  workflow_dispatch: {}
+concurrency:
+  group: deposit-address-e2e-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  # The linked-PR injections list a dispatched branch's open pull request and read its description.
+  pull-requests: read
+jobs:
+  # Heavy job runs on workflow_dispatch (Release E2E's nightly on main), not on pull_request.
+  # The workflow still triggers on PRs so deposit-address-e2e-gate can report green when the
+  # suite is skipped.
+  deposit-address-e2e:
+    name: deposit-address-e2e (chrome)
+    if: github.event_name != 'pull_request'
+    runs-on: warp-ubuntu-latest-arm64-2x
+    # The same budget as earn-e2e: a dispatch may first build a linked web-sdk PR from source
+    # (still unfinished at 33 min on this runner, pr-e2e-bridge-guardian.yml), and a `Client PR:`
+    # or `Protocol PR:` marker on that PR also rebuilds the CLI and the node cold (14 and 71 min here).
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 270 || 120 }}
+    env:
+      E2E_NETWORK: localhost
+      MIDEN_NTX_AUTH: e2e-ntx-secret
+      # Baked into the app bundle at BUILD time (vite defines). The deposit-address specs start
+      # the matching hermetic doubles at RUN time on these exact ports
+      # (playwright/e2e/fixtures/hermetic-deposit-address.ts):
+      #   - the config document on :8550, with the relay and deposit-mode sections;
+      #   - a local Anvil (prague, for EIP-7702) on :8545, the EVM RPC of the wallet and the relay;
+      #   - the evm-relay Worker under `wrangler dev` on :8788, which the wallet uses in place of
+      #     the document's `relay.baseUrl` (src/lib/evm-relay/base-url.ts);
+      #   - the fake Epoch allocator on :8548.
+      MIDEN_REMOTE_CONFIG_URL: http://127.0.0.1:8550
+      E2E_EVM_RPC_URL: http://127.0.0.1:8545
+      MIDEN_EVM_RELAY_URL: http://127.0.0.1:8788
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      # Pinned exact (NOT @stable): a newer stable can reject the pinned older CLI crate.
+      # Bump this deliberately (and the cache key below).
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+      # Foundry provides `anvil`. Its `stable` release supports the prague hardfork, which the
+      # relay's EIP-7702 (type 4) transactions need. AnvilInstance resolves the binary from PATH.
+      - name: Install Foundry (anvil)
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+      # The cargo cache is SHARED by every E2E workflow and warmed on main
+      # (.github/workflows/warm-e2e-cargo-cache.yml). Keyed on the rustc pin and the pinned
+      # miden-client-cli rev, as in pr-e2e-earn.yml.
+      - name: Compute shared cargo cache key
+        id: cargo_cache_key
+        run: |
+          rev=$(node -p "require('./package.json').midenClientCliGit.rev")
+          url=$(node -p "require('./package.json').midenClientCliGit.url")
+          ver=$(node -p "require('./package.json').midenClientCliVersion ?? ''")
+          pins=$(printf '%s|%s|%s' "$url" "$rev" "$ver" | sha256sum | cut -c1-16)
+          if [ "${{ runner.arch }}" = X64 ]; then
+            namespace=miden-e2e-cargo-v2
+          else
+            namespace=miden-e2e-cargo-v3-${{ runner.arch }}
+          fi
+          echo "key=$namespace-rust1.98.1-cli-$pins" >> "$GITHUB_OUTPUT"
+      - name: Cache cargo (cli)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+          key: ${{ steps.cargo_cache_key.outputs.key }}
+      # The suite drives a real extension build, so it needs the same unreleased dependencies the
+      # compile surfaces do. Both are no-ops when the PR body carries no marker.
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      # Plain `yarn install`: the injections rewrite package.json to `file:` deps, which the
+      # committed lockfile cannot match, so `--frozen-lockfile` would fail by construction.
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Pre-install miden-client-cli (off the per-test clock)
+        uses: ./.github/actions/install-miden-client-cli
+      # The relay helper (playwright/e2e/helpers/local-evm-relay.ts) starts the Worker with the
+      # Wrangler that services/evm-relay pins, and waits at most 180 s for it. Fill the npm cache
+      # here, off the per-test clock.
+      - name: Pre-fetch Wrangler for the local relay
+        run: npx --yes wrangler@4.151.3 --version
+      - name: Start local 0.16 node (validator + sequencer + ntx-builder + prover)
+        uses: ./.github/actions/run-local-node
+        with:
+          verification-base-fee: '10000'
+      - name: Wait for node RPC
+        working-directory: playwright/e2e/local-stack
+        run: |
+          probe() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null; }
+          for _ in $(seq 1 90); do
+            probe 57291 && probe 50052 && echo "node(57291)+prover(50052) ready" && exit 0
+            sleep 2
+          done
+          echo "node RPC (57291) / prover (50052) not ready in time" >&2
+          docker compose --env-file versions.env -f docker-compose.local.yml logs --no-color | tail -120
+          exit 1
+      - name: Bring up guardian
+        working-directory: playwright/e2e/local-stack
+        run: |
+          for attempt in 1 2 3; do
+            docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian up -d guardian && exit 0
+            echo "guardian bring-up attempt $attempt failed; retrying in 10s" >&2
+            sleep 10
+          done
+          exit 1
+      - name: Start note-transport
+        # The CLI-minted Epoch delivery note reaches the wallet through the note-transport relay.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: playwright/e2e/local-stack/run-note-transport.sh
+      - name: Start wallet eligibility fixture
+        uses: ./.github/actions/start-eligibility-fixture
+
+      - name: Build extension (localnet, local relay)
+        run: yarn test:e2e:deposit-address:build
+      - name: Install xvfb
+        # The azure apt mirror intermittently blackholes: prefer the canonical mirror, bound and
+        # retry fetches, cap the step.
+        timeout-minutes: 6
+        run: |
+          sudo sed -i 's|http://azure.archive.ubuntu.com|http://archive.ubuntu.com|g' \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get install -y xvfb
+      - name: Install Playwright browser
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Wait for guardian
+        working-directory: playwright/e2e/local-stack
+        run: |
+          for _ in $(seq 1 120); do
+            curl -s -o /dev/null -m 2 "http://127.0.0.1:3000/" && echo "guardian(3000) ready" && exit 0
+            sleep 2
+          done
+          echo "guardian HTTP (3000) not ready in time" >&2
+          docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian logs --no-color | tail -150
+          exit 1
+      - name: Run deposit-address specs
+        # No retries: a retry sends its relay requests again inside the local Worker's rate
+        # limits (about 60 reads and 10 relay POSTs per 60 s for all local traffic).
+        run: xvfb-run -a yarn test:e2e:deposit-address:run
+      - name: Report flaky (retried-then-passed) specs
+        if: always()
+        run: node scripts/report-flaky-e2e.mjs test-results/results.json
+      - name: Dump local node logs on failure
+        if: failure()
+        uses: ./.github/actions/dump-local-node-logs
+
+      - name: Dump stack logs on failure
+        if: failure()
+        working-directory: playwright/e2e/local-stack
+        run: docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian logs --no-color | tail -400
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Keep the screenshot filmstrip on dispatched runs; on PRs, upload only when the run failed.
+        if: ${{ github.event_name == 'workflow_dispatch' || failure() }}
+        with:
+          name: deposit-address-e2e-report
+          path: test-results/
+          retention-days: 7
+      - name: Tear down
+        if: always()
+        working-directory: playwright/e2e/local-stack
+        run: docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian down -v || true
+
+  # On PRs the heavy job is skipped and this still reports success. On a dispatch it requires
+  # deposit-address-e2e to have succeeded.
+  deposit-address-e2e-gate:
+    name: deposit-address-e2e-gate
+    needs: [deposit-address-e2e]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-slim
+    steps:
+      - run: |
+          RESULT="${{ needs.deposit-address-e2e.result }}"
+          EVENT="${{ github.event_name }}"
+          if [ "$EVENT" = pull_request ]; then
+            [ "$RESULT" = skipped ] || { echo "deposit-address-e2e $RESULT on PR, expected skipped"; exit 1; }
+            echo "deposit-address-e2e skipped on PR"
+          else
+            [ "$RESULT" = success ] || { echo "deposit-address-e2e $RESULT"; exit 1; }
+            echo "deposit-address-e2e ok"
+          fi
