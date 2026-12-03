@@ -6199,7 +6199,9 @@ export const generateTransactionsLoop = async (
   const now = Math.floor(Date.now() / 1000);
   const examined: QueueAdmissionMember[] = [];
   const nextTransaction = queuedTransactions.find(tx => {
-    const ready = isQueuedRowReady(tx, now);
+    const ready =
+      isQueuedRowReady(tx, now) &&
+      (tx.type !== 'switch-signature-scheme' || guardianProvider.finalizeSignatureSwitch !== undefined);
     examined.push(tx);
     const observation = ready ? 'selected' : 'row_ineligible';
     recordQueueAdmission(tx, observation);

@@ -80,6 +80,9 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       return { type: WalletMessageType.RemoveSeedPhraseResponse };
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
+      if (req.action.type === 'switch-signature-scheme') {
+        startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      }
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
     case WalletMessageType.GuardianSignatureSchemeStatusRequest:
       return {
