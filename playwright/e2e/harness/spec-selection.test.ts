@@ -941,6 +941,12 @@ const apiWriterViolations = (file: string, text: string): Violation[] => {
 };
 
 describe('a stacked pull request reports its E2E checks under names no branch requires', () => {
+  it('only creates the literal Local E2E check on protected PR bases', () => {
+    const src = configSource(LOCAL);
+    expect(YAML.parse(src).on.pull_request).toEqual({ branches: ['main', 'next'] });
+    expect(jobIf(LOCAL, 'chrome-local', src)).toBe("github.event_name != 'pull_request'");
+  });
+
   it.each(FULL_NAME_JOBS)('the designated $jobId job in $file computes its required name from FULL', entry => {
     const job = jobsOf(entry.file, configSource(entry.file)).find(({ jobId }) => jobId === entry.jobId);
     expect(job).toBeDefined();
