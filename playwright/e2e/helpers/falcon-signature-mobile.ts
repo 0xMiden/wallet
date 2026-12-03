@@ -66,6 +66,20 @@ async function enterPasscode(wallet: MobileFalconWallet): Promise<void> {
   }
 }
 
+async function setPasscode(wallet: MobileFalconWallet): Promise<void> {
+  await enterPasscode(wallet);
+  await expect
+    .poll(
+      () =>
+        wallet.evalJs(
+          'return document.querySelector(\'[data-testid="onboarding-setup-passcode"] h1\')?.textContent.trim();'
+        ),
+      { timeout: READY_TIMEOUT_MS }
+    )
+    .toBe('Confirm your passcode');
+  await enterPasscode(wallet);
+}
+
 async function acknowledgeNetworkNotice(wallet: MobileFalconWallet, next: string): Promise<void> {
   const notice = byId('onboarding-network-notice-acknowledge');
   await see(wallet, notice + ', ' + next);
@@ -81,8 +95,7 @@ async function createWallet(wallet: MobileFalconWallet, guardianEndpoint: string
   if (await isVisible(wallet, chooseProtection)) await tapButtonLabel(wallet, 'Set up your passcode');
   await see(wallet, setupPasscode);
   await expect(isVisible(wallet, byId('signature-scheme-picker'))).resolves.toBe(false);
-  await enterPasscode(wallet);
-  await enterPasscode(wallet);
+  await setPasscode(wallet);
   await tap(wallet, byId('guardian-intro-continue'));
   await tap(wallet, byId('meet-guardian-choose-different'));
   await tap(wallet, '[data-guardian-endpoint=' + JSON.stringify(guardianEndpoint) + ']');
@@ -173,10 +186,7 @@ async function restoreWallet(wallet: MobileFalconWallet, words: readonly string[
   const protection = byId('onboarding-setup-passcode');
   const recovery = byId('import-recovery-method');
   await see(wallet, protection + ', ' + recovery);
-  if (await isVisible(wallet, protection)) {
-    await enterPasscode(wallet);
-    await enterPasscode(wallet);
-  }
+  if (await isVisible(wallet, protection)) await setPasscode(wallet);
   await see(wallet, byId('guardian-detected'));
   await tap(wallet, byId('recovery-method-continue'));
   const role = byId('device-role-main');
