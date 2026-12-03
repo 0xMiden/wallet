@@ -36,7 +36,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  provenance:
+    if: github.repository == '0xMiden/wallet' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Verify production environment protection
+        shell: bash
+        run: |
+          read_public_setting() {
+            local status
+            if ! status=$(curl --disable --silent --max-time 30 \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              --user-agent 'evm-relay-deployment-preflight' \
+              --output "$2" --write-out '%{http_code}' "$1") || [[ "$status" != 200 ]]; then
+              echo 'The evm-relay-production environment is not protected for main.' >&2
+              exit 1
+            fi
+          }
+
+          environment_url='https://api.github.com/repos/0xMiden/wallet/environments/evm-relay-production'
+          environment_json="$RUNNER_TEMP/evm-relay-environment.json"
+          policies_json="$RUNNER_TEMP/evm-relay-branch-policies.json"
+          read_public_setting "$environment_url" "$environment_json"
+          read_public_setting "$environment_url/deployment-branch-policies?per_page=100" "$policies_json"
+          node services/evm-relay/check-environment.mjs "$environment_json" "$policies_json"
+
   deploy:
+    needs: provenance
+    if: github.repository == '0xMiden/wallet' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: evm-relay-production
