@@ -206,7 +206,12 @@ import {
 import { bridgeProviderOf } from './retry';
 import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
-import { attemptMayHaveCrossed, canAwaitVerdict, isUnresolvedEntry } from './verdict-rules';
+import {
+  attemptMayHaveCrossed,
+  canAwaitVerdict,
+  isFailedSignatureSwitchBeforeSubmit,
+  isUnresolvedEntry
+} from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
@@ -2125,6 +2130,31 @@ function ownedBridgeStageStamp(
   };
 }
 
+async function cancelGeneratedTransaction(
+  transaction: Transaction,
+  error: unknown,
+  attemptId: string | undefined,
+  provider: GuardianAccountProvider
+) {
+  await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
+  if (
+    transaction.type !== 'switch-signature-scheme' ||
+    !provider.finalizeSignatureSwitch ||
+    !provider.releaseFailedSignatureSwitch ||
+    isKilledPipeline(error) ||
+    carriesIndefiniteSubmitOutcome(error)
+  ) {
+    return;
+  }
+  try {
+    if (isFailedSignatureSwitchBeforeSubmit(await Repo.transactions.get(transaction.id))) {
+      await provider.releaseFailedSignatureSwitch(transaction.id);
+    }
+  } catch {
+    logger.warning('Could not release the unused signature switch key');
+  }
+}
+
 export const generateTransaction = async (
   transaction: Transaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
@@ -2619,7 +2649,7 @@ const generateTransactionWithProvider = async (
         await recordPositionEvents(transaction.id, { anchor: false });
         return;
       }
-      await cancelTransactionAfterPipelineStopped(transaction, error, transaction.attemptId);
+      await cancelGeneratedTransaction(transaction, error, transaction.attemptId, guardianProvider);
     }
     return;
   }
@@ -6368,7 +6398,7 @@ export const generateTransactionsLoop = async (
     // Cancel the transaction if it hasn't already been cancelled
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
-      await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);
+      await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
     } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.

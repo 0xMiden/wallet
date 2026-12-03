@@ -69,6 +69,7 @@ let serviceClearGeneration = 0;
 export interface GuardianAccountProvider {
   prepareRecoveryTransaction?: (transactionId: string) => Promise<RecoveryPreparation>;
   finalizeSignatureSwitch?: (transaction: ITransaction) => Promise<void>;
+  releaseFailedSignatureSwitch?: (transactionId: string) => Promise<void>;
   releaseRecoveryAuthorization?: (transactionId: string) => Promise<void>;
   getAccounts: () => Promise<WalletAccount[]>;
   getPublicKeyForCommitment: (commitment: string) => Promise<string>;
