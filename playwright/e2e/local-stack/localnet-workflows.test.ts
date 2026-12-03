@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -62,38 +62,46 @@ function runNodeCacheKey(protocolSuffix: string, rustVersion: string, arch = 'X6
 
   const compiler =
     'rustc() { if [ "$TEST_RUST_VERSION" = missing ]; then return 127; fi; printf "rustc %s (fixture)\\n" "$TEST_RUST_VERSION"; }';
-  return spawnSync('bash', ['-euo', 'pipefail', '-c', `${compiler}\n${script}`], {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ARCH: arch,
-      REV: 'client-rev',
-      FEE: '10000',
-      PROTOCOL_SUFFIX: protocolSuffix,
-      TEST_RUST_VERSION: rustVersion,
-      GITHUB_OUTPUT: '/dev/stdout',
-      RUNNER_TEMP: tmpdir()
-    }
-  });
+  const directory = mkdtempSync(resolve(tmpdir(), 'node-cache-key-'));
+  const outputFile = resolve(directory, 'output');
+  try {
+    writeFileSync(outputFile, '');
+    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', `${compiler}\n${script}`], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ARCH: arch,
+        REV: 'client-rev',
+        FEE: '10000',
+        PROTOCOL_SUFFIX: protocolSuffix,
+        TEST_RUST_VERSION: rustVersion,
+        GITHUB_OUTPUT: outputFile,
+        RUNNER_TEMP: directory
+      }
+    });
+    return { ...result, output: readFileSync(outputFile, 'utf8') };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 describe('local node cache keys', () => {
   it('a linked protocol suffix names the installed rustc', () => {
     const result = runNodeCacheKey('-proto1234', '1.100.1', 'ARM64');
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('key=local-node-install-ARM64-client-rev-fee10000-proto1234-rust1.100.1\n');
+    expect(result.output).toBe('key=local-node-install-ARM64-client-rev-fee10000-proto1234-rust1.100.1\n');
   });
 
   it('keeps the existing stock key without invoking rustc', () => {
     const result = runNodeCacheKey('', 'missing');
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('key=local-node-install-client-rev-fee10000-rust1.98.0\n');
+    expect(result.output).toBe('key=local-node-install-client-rev-fee10000-rust1.98.0\n');
   });
 
   it.each(['missing', 'malformed'])('rejects %s rustc for linked node keys', version => {
     const result = runNodeCacheKey('-proto1234', version);
     expect(result.error).toBeUndefined();
     expect(result.status).not.toBe(0);
-    expect(result.stdout).not.toContain('key=');
+    expect(result.output).not.toContain('key=');
   });
 });
