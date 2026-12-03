@@ -18,6 +18,7 @@ const INITIAL_BALANCE = toBaseUnits('1000', DECIMALS);
 const SEND_AMOUNT = toBaseUnits('200', DECIMALS);
 const BALANCE_AFTER_SEND = INITIAL_BALANCE - SEND_AMOUNT;
 const BADGE = 'wallet-pq-badge';
+const OFFSCREEN_PROVE_PREFIX = '[prove-timing] [offscreen-prover] ';
 
 // The real create and recovery screens handle disposable credentials in memory.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
@@ -93,8 +94,8 @@ async function proveSpend(wallet: GuardianAwareWalletPage, recipientAddress: str
     .poll(
       async () => {
         pipeline = (await readRealmMarkers(wallet.page, 'offscreen'))
-          .filter(marker => marker.ts >= startedAt && marker.line.startsWith('guardianPipeline '))
-          .map(marker => marker.line);
+          .filter(({ ts, line }) => ts >= startedAt && line.startsWith(`${OFFSCREEN_PROVE_PREFIX}guardianPipeline `))
+          .map(({ line }) => line.slice(OFFSCREEN_PROVE_PREFIX.length));
         return pipeline.includes('guardianPipeline submit returned; applying');
       },
       { timeout: 180_000, message: 'The Falcon spend never completed an offscreen proof and submit' }
@@ -149,8 +150,10 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       await expect(popup.getByTestId('signature-scheme-review-button')).toBeDisabled();
       await popup.getByText('Falcon', { exact: true }).click();
       await expect(popup.getByRole('radio', { name: 'Falcon', exact: true })).toBeChecked();
+      const reviewButton = popup.getByRole('button', { name: 'Review switch', exact: true });
+      await expect(reviewButton).toBeEnabled();
       await popup.screenshot({ path: testInfo.outputPath('falcon-picker.png'), scale: 'css' });
-      await popup.getByRole('button', { name: 'Review switch', exact: true }).click();
+      await reviewButton.click();
       const review = popup.getByTestId('signature-scheme-review');
       await expect(review).toContainText(address);
       await expect(review).toContainText('Guardian acknowledgement');
