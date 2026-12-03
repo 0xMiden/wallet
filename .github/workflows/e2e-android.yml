@@ -101,8 +101,8 @@ jobs:
           cat > run-keyinfo-probe.sh <<'BASH'
           set -euo pipefail
           adb install "$RUNNER_TEMP/keyinfo-probe.apk"
-          adb shell am instrument -w com.miden.keyinfoprobe/.Probe | tr -d "\r" | tee "$RUNNER_TEMP/keyinfo-probe.txt"
-          grep -Eq "^RSA_KEYINFO_SECURITY_LEVEL=[0-9]+$" "$RUNNER_TEMP/keyinfo-probe.txt"
+          adb shell am instrument -w -r com.miden.keyinfoprobe/.Probe | tr -d "\r" | tee "$RUNNER_TEMP/keyinfo-probe.txt"
+          grep -Fxq "RSA_KEYINFO_SECURITY_LEVEL=0" "$RUNNER_TEMP/keyinfo-probe.txt"
           grep -Fxq "INSTRUMENTATION_CODE: -1" "$RUNNER_TEMP/keyinfo-probe.txt"
           BASH
       - name: Read the release AVD's KeyInfo security level
