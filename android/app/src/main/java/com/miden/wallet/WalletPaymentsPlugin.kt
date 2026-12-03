@@ -34,7 +34,7 @@ class WalletPaymentsPlugin : Plugin() {
         val wallet = call.getString("wallet")
         val packageName = packages[wallet]
         val text = call.getString("url")
-        val deadline = call.getDouble("deadline")
+        val deadline = (call.data.opt("deadline") as? Number)?.toDouble()
         if (packageName == null || text == null || deadline == null || !deadline.isFinite() ||
             deadline <= System.currentTimeMillis()) {
             call.resolve(JSObject().put("opened", false))
