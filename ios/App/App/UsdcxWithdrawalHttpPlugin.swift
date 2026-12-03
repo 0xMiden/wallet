@@ -5,7 +5,7 @@ import Capacitor
 public final class UsdcxWithdrawalHttpPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "UsdcxWithdrawalHttpPlugin"
     public let jsName = "UsdcxWithdrawalHttp"
-    public let pluginMethods = [CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise)]
 
     private static let maxBytes = 256 * 1024
     private static let timeout: TimeInterval = 10
