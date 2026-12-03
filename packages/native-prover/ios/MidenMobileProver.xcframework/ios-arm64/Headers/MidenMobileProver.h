@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,12 @@ int32_t miden_prove_transaction(
     size_t output_buf_cap,
     size_t* output_written
 );
+
+// Raw Falcon-512 private key (1281 bytes), public key (897 bytes), message (32
+// bytes) and signature (1524 bytes), in the Miden SDK serialization.
+bool miden_falcon_generate(uint8_t* output);
+bool miden_falcon_public_key(const uint8_t* secret, uint8_t* output);
+bool miden_falcon_sign(const uint8_t* secret, const uint8_t* message, uint8_t* output);
 
 #ifdef __cplusplus
 }
