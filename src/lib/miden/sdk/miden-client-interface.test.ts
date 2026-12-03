@@ -3390,6 +3390,42 @@ describe('MidenClientInterface', () => {
       expect(adoptedSpy).toHaveBeenCalledWith(preparedForAdopt.states, preparedForAdopt.secretKey);
     });
 
+    it('adopts a pasted Falcon key only for its current verified Guardian account', async () => {
+      const { client, adopt, insert, chainStates } = await setupRecovery(undefined, {
+        finds: false,
+        falconFinds: true
+      });
+      const hotPublicKey = 'd1'.repeat(897);
+      const rawSecret = 'a7'.repeat(1281);
+      const secretKey = {
+        publicKey: () => ({
+          serialize: () => Uint8Array.from([2, ...Buffer.from(hotPublicKey, 'hex')]),
+          toCommitment: () => ({ toHex: () => '0xF001', free: jest.fn() }),
+          free: jest.fn()
+        }),
+        free: jest.fn()
+      };
+      jest.doMock('../guardian/hot-key-import', () => ({
+        ...jest.requireActual('../guardian/hot-key-import'),
+        deserializeHotSecretKey: jest.fn(() => secretKey)
+      }));
+      const prepare = () => client.prepareGuardianRecoveryByHotKey(rawSecret, 'https://guardian.example');
+      const prepared = await prepare();
+      expect(prepared.accountIds).toEqual(['recovered-a']);
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+      await expect(client.adoptPreparedGuardianHotKeyRecovery(prepared)).resolves.toEqual([
+        { accountId: 'recovered-a', hotPublicKey, guardianWalletAuthScheme: 'falcon' }
+      ]);
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+
+      chainStates.mockResolvedValueOnce(new Map([['recovered-a', { kind: 'deployed', commitment: 'different' }]]));
+      await expect(prepare()).rejects.toThrow();
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+    });
+
     it('checkNodeReachable checks blockCommitment(0) via createNodeReads and throws when node is unreachable', async () => {
       const blockCommitment = jest.fn<Promise<string | undefined>, [number]>(async () => '0xgenesis');
       jest.doMock('../transaction/reconcile-reads', () => ({
