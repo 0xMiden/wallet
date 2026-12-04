@@ -29,7 +29,6 @@ import {
 import { registryOf } from './dapp-known-bugs';
 import { mobileOffchainAxis } from './dapp-mobile-axis';
 import { androidDevice, iosDevice, type MobileDevice, type NativeKeyboardControls } from './dapp-mobile-device';
-import { runNativeKeyboardJourney } from './dapp-mobile-keyboard';
 import {
   AUTO_DECLINE_MS,
   coverageOf,
@@ -44,6 +43,7 @@ import {
   type MobileSession,
   type MobileSlot
 } from './dapp-mobile-journey';
+import { runNativeKeyboardJourney } from './dapp-mobile-keyboard';
 import { answerSheet, denyOpenSheet } from './dapp-mobile-sheet';
 import {
   accountAddressAfterCreate,
@@ -134,9 +134,16 @@ describe('pending note provenance reads', () => {
       Capacitor: { Plugins: { Preferences: { get } } }
     };
     const listed = { ids: ['0xf00d'], loading: false };
+    const activityPane = {
+      querySelectorAll: (selector: string) =>
+        selector === '[data-testid="pending-activity-row"]' ? listed.ids.map(id => ({ getAttribute: () => id })) : [],
+      querySelector: (selector: string) =>
+        selector === '[role="progressbar"]:not([aria-valuenow])' && listed.loading ? {} : null
+    };
     const document = {
-      querySelectorAll: () => listed.ids.map(id => ({ getAttribute: () => id })),
-      querySelector: (selector: string) => (selector === '[role="progressbar"]' && listed.loading ? {} : null)
+      querySelectorAll: activityPane.querySelectorAll,
+      querySelector: (selector: string) =>
+        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
     };
     const unused = async (): Promise<never> => {
       throw new Error('unused pending-list action');
@@ -638,11 +645,12 @@ describe('mobile journey hooks and setup', () => {
       { id: 'other', type: 'consume', noteId: '0xCD', status: TxStatus.Failed }
     ]);
 
-    const result = expect(prepare()).rejects.toThrow(
-      /^Funding wallet holds no TST after the claim, expected 100000000000; expected faucet row: missing symbol; expected note claim statuses: 2$/
-    );
-    await jest.advanceTimersByTimeAsync(123_000);
-    await result;
+    await Promise.all([
+      expect(prepare()).rejects.toThrow(
+        /^Funding wallet holds no TST after the claim, expected 100000000000; expected faucet row: missing symbol; expected note claim statuses: 2$/
+      ),
+      jest.advanceTimersByTimeAsync(123_000)
+    ]);
   });
 
   it.each<{ wanted: MobileSession; returned: string }>([

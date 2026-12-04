@@ -109,7 +109,7 @@ async function flushFakeTimersUntilSettled<T>(promise: Promise<T>, stepMs = 500,
 describe('AndroidWalletPage.claimAllNotes', () => {
   afterEach(() => jest.useRealTimers());
 
-  it.each(['setAssetsMetadata', 'setState'])('writes metadata through %s before the first Accept All attempt', async path => {
+  it.each(['setAssetsMetadata', 'setState'])('writes metadata with %s before claiming', async path => {
     const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
     const faucet = 'mtst1faucet';
     type MetadataByFaucet = Record<string, typeof existing>;
@@ -136,7 +136,7 @@ describe('AndroidWalletPage.claimAllNotes', () => {
         claimed = true;
       })
     };
-    const document = {
+    const activityPane = {
       querySelector: (selector: string) =>
         selector === '[data-testid="pending-row-accept-all"]' &&
         !claimed &&
@@ -144,6 +144,10 @@ describe('AndroidWalletPage.claimAllNotes', () => {
           ? acceptAll
           : null,
       querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
     };
     let metadataAtFirstAttempt: MetadataByFaucet | undefined;
     const clickScript = buildClickAcceptAllScript();
@@ -155,7 +159,10 @@ describe('AndroidWalletPage.claimAllNotes', () => {
 
     jest.useFakeTimers();
     const outcome = await flushFakeTimersUntilSettled(
-      page.claimAllNotes(180_000, ['0xdeadbeef']).then(() => 'claimed', (error: unknown) => error)
+      page.claimAllNotes(180_000, ['0xdeadbeef']).then(
+        () => 'claimed',
+        (error: unknown) => error
+      )
     );
 
     expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xdeadbeef');

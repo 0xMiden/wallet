@@ -204,8 +204,14 @@ import {
   landedExecuteDeliveryValues
 } from './reconcile-unconfirmed';
 import { bridgeProviderOf } from './retry';
+import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
-import { attemptMayHaveCrossed, canAwaitVerdict, isUnresolvedEntry } from './verdict-rules';
+import {
+  attemptMayHaveCrossed,
+  canAwaitVerdict,
+  isFailedSignatureSwitchBeforeSubmit,
+  isUnresolvedEntry
+} from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
@@ -387,6 +393,7 @@ const OFFSCREEN_ROUTABLE_GUARDIAN_TYPES: ReadonlySet<ITransactionType> = new Set
   'execute',
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold',
   'bridged-send',
   'earn-deposit',
@@ -1442,10 +1449,9 @@ const recordLandedFacts = async (txId: string, error: unknown, attemptId: string
 /**
  * Run a landed row's post-submit tail under `retiringLandedTraps`, and reject with `LandedTailError` for whatever leaves
  * it: the leaf resolved, so the catches record the row as landed instead of failing it, and Retry cannot submit it again
- * (PR #2183). A structural row's tail is left as it is once it holds its id. It settles on the node's verdict itself (a
- * discard fails it, a rotation with no verdict never completes, nothing finalizes after an eviction), and its row offers
- * no Retry. Its id read comes before any verdict, so that read's failure leaves the tail as `LandedTailError`
- * (`readTailTransactionId`).
+ * (PR #2183). Signature switches also use this classification so their finalization can resume on the existing row.
+ * Other structural rows settle on the node's verdict themselves once they hold their id. An id read failure leaves
+ * those tails as `LandedTailError` (`readTailTransactionId`).
  *
  * Each tail first reads, under the generation the wrapper recorded, what its completion reads off the result: the
  * outgoing guardian's delta push, the commit wait and a Guardian row's sync can replace the client, and the completion
@@ -1460,20 +1466,16 @@ const runLandedTail = async (
   result: TransactionResult,
   run: () => Promise<void>
 ): Promise<void> => {
-  if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
-    await retiringLandedTraps(transaction.id, result, () => {
-      readLandedResultFields(result, transaction.id);
-      return run();
-    });
-    return;
-  }
+  const structural = STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type);
   let read: LandedCompletion | undefined;
   try {
     await retiringLandedTraps(transaction.id, result, () => {
-      read = readLandedCompletion(transaction, result);
+      if (structural) readLandedResultFields(result, transaction.id);
+      else read = readLandedCompletion(transaction, result);
       return run();
     });
   } catch (error) {
+    if (structural && transaction.type !== 'switch-signature-scheme') throw error;
     const kept = keptLandingFacts(read);
     throw new LandedTailError(error, {
       transactionId:
@@ -1481,7 +1483,7 @@ const runLandedTail = async (
       ...(transaction.type === 'swap' ? (kept.order ?? landedSwapOrder(transaction.id, result)) : {})
     });
   } finally {
-    forgetLandedCompletion(result);
+    if (!structural) forgetLandedCompletion(result);
   }
 };
 
@@ -2000,6 +2002,10 @@ const settleLandedStructuralRow = async (
   guardianProvider: GuardianAccountProvider,
   error: unknown
 ): Promise<void> => {
+  if (transaction.type === 'switch-signature-scheme') {
+    await parkSignatureSwitch(transaction, landedFactsOf(error).transactionId);
+    return;
+  }
   try {
     await reconcileStructuralApplyFailure(transaction, guardianProvider, landedFactsOf(error));
   } catch (reconcileError) {
@@ -2124,6 +2130,31 @@ function ownedBridgeStageStamp(
   };
 }
 
+async function cancelGeneratedTransaction(
+  transaction: Transaction,
+  error: unknown,
+  attemptId: string | undefined,
+  provider: GuardianAccountProvider
+) {
+  await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
+  if (
+    transaction.type !== 'switch-signature-scheme' ||
+    !provider.finalizeSignatureSwitch ||
+    !provider.releaseFailedSignatureSwitch ||
+    isKilledPipeline(error) ||
+    carriesIndefiniteSubmitOutcome(error)
+  ) {
+    return;
+  }
+  try {
+    if (isFailedSignatureSwitchBeforeSubmit(await Repo.transactions.get(transaction.id))) {
+      await provider.releaseFailedSignatureSwitch(transaction.id);
+    }
+  } catch {
+    logger.warning('Could not release the unused signature switch key');
+  }
+}
+
 export const generateTransaction = async (
   transaction: Transaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
@@ -2135,6 +2166,11 @@ export const generateTransaction = async (
   if (guardianProvider.prepareRecoveryTransaction) {
     const preparation = await guardianProvider.prepareRecoveryTransaction(transaction.id);
     if (!preparation.ready) return;
+    if (transaction.type === 'switch-signature-scheme') {
+      const staged = await Repo.transactions.get(transaction.id);
+      if (!staged || staged.status !== ITransactionStatus.Queued) return;
+      (transaction as ITransaction).extraInputs = staged.extraInputs;
+    }
     const { coldPublicKey } = preparation;
     if (coldPublicKey) {
       // A hot-key-only import stores no cold public key. The seed prompt derived
@@ -2613,7 +2649,7 @@ const generateTransactionWithProvider = async (
         await recordPositionEvents(transaction.id, { anchor: false });
         return;
       }
-      await cancelTransactionAfterPipelineStopped(transaction, error, transaction.attemptId);
+      await cancelGeneratedTransaction(transaction, error, transaction.attemptId, guardianProvider);
     }
     return;
   }
@@ -4237,11 +4273,19 @@ const generateGuardianTransactionOnFreshState = async (
  * proposal exists.
  */
 const resolveRotationHotKey = async (
-  rTx: ReplaceHotKeyTransaction
+  rTx: ReplaceHotKeyTransaction,
+  scheme: 'ecdsa' | 'falcon'
 ): Promise<{ commitmentHex: string; mintedKey?: GeneratedHotKey }> => {
   const persisted = rTx.extraInputs?.newHotPublicKey;
-  if (persisted) return { commitmentHex: await commitmentFromPublicKeyHex(persisted) };
-  const mintedKey = await generateHotKey();
+  if (persisted) {
+    return {
+      commitmentHex:
+        scheme === 'falcon'
+          ? await commitmentFromPublicKeyHex(persisted, scheme)
+          : await commitmentFromPublicKeyHex(persisted)
+    };
+  }
+  const mintedKey = scheme === 'falcon' ? await generateHotKey(scheme) : await generateHotKey();
   return { commitmentHex: mintedKey.commitmentHex, mintedKey };
 };
 
@@ -4941,6 +4985,18 @@ const generateGuardianTransaction = async (
       }
       break;
     }
+    case 'switch-signature-scheme': {
+      const terms = transaction.extraInputs;
+      if (!terms?.newHotCommitment || !terms?.newColdCommitment) throw new Error('Falcon keys are unavailable');
+      service = await buildColdServiceForAccount(transaction.accountId, guardianProvider, { forProposal: true });
+      await releaseUnabandonedCandidate(transaction, service);
+      const sdkAccount = await withWasmClientLock(async () => midenClientProxy.getAccount(transaction.accountId));
+      if (!sdkAccount) throw new Error('The account is unavailable');
+      proposalResult = await withGuardianConflictRetry(() =>
+        service.createReplaceHotKeyProposal(sdkAccount, terms.newHotCommitment, terms)
+      );
+      break;
+    }
     case 'replace-hot-key': {
       const walletAccount = (await withProposalStep('service_select', () => guardianProvider.getAccounts())).find(a =>
         sameWalletAccountId(a.publicKey, transaction.accountId)
@@ -5002,7 +5058,10 @@ const generateGuardianTransaction = async (
         );
         break;
       }
-      const { commitmentHex, mintedKey } = await resolveRotationHotKey(rTx);
+      const { commitmentHex, mintedKey } = await resolveRotationHotKey(
+        rTx,
+        walletAccount.guardianWalletAuthScheme ?? 'ecdsa'
+      );
       // The mode selects the target signer set. A row without a mode is from before
       // the field existed, and it is a replace.
       try {
@@ -5800,7 +5859,7 @@ const generateGuardianTransaction = async (
     // refusal after the crossing is kept too, since no classifier tells it from a lost response; a resolved submit is
     // the landed path's.
     const keptForVerdict =
-      canAwaitVerdict(transaction) &&
+      (canAwaitVerdict(transaction) || transaction.type === 'switch-signature-scheme') &&
       !isApplyAfterSubmitError(error) &&
       !gateShut &&
       !inlineSubmitNotReached &&
@@ -5816,6 +5875,10 @@ const generateGuardianTransaction = async (
       if (transaction.attemptId !== undefined) {
         const source = isKilledPipeline(error) ? 'kill' : isIndefiniteSubmitOutcomeError(error) ? 'error-text' : 'end';
         await recordKeptCandidate(transaction.id, attemptContextOf(transaction, proposalResult.nonce), source);
+      }
+      if (transaction.type === 'switch-signature-scheme') {
+        await parkSignatureSwitch(transaction);
+        return;
       }
     }
     if (isPoisonedPipeline(error) && !inlineSubmitNotReached && !gateShut && !isKilledBeforeSubmit(error)) {
@@ -5847,7 +5910,9 @@ const generateGuardianTransaction = async (
     // when the node discards the write.
     if (
       submitResolved &&
-      (transaction.type === 'replace-hot-key' || transaction.type === 'update-procedure-threshold')
+      (transaction.type === 'replace-hot-key' ||
+        transaction.type === 'switch-signature-scheme' ||
+        transaction.type === 'update-procedure-threshold')
     ) {
       transaction.extraInputs = {
         ...transaction.extraInputs,
@@ -5979,11 +6044,7 @@ const generateGuardianTransaction = async (
     // For update-procedure-threshold, we wait so the post-completion guardian
     // re-registration serializes the COMMITTED post-threshold state - otherwise it
     // could push a pre-threshold blob and leave the guardian diverged again.
-    if (
-      transaction.type === 'switch-guardian' ||
-      transaction.type === 'replace-hot-key' ||
-      transaction.type === 'update-procedure-threshold'
-    ) {
+    if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'confirming');
       // The tx id, re-derived from the (possibly offscreen-round-tripped) result
       // rather than a separate handle: the offscreen pipeline returns only the
@@ -6015,11 +6076,7 @@ const generateGuardianTransaction = async (
     // The landed row's bookkeeping, before its completion writes it Completed: the on-chain submit succeeded, so a sync
     // failure here must NOT propagate (it would fail a landed transaction). The next sync tick reconciles. The tail
     // read what the completion reads before this sync, which can replace the client.
-    if (
-      transaction.type !== 'replace-hot-key' &&
-      transaction.type !== 'update-procedure-threshold' &&
-      transaction.type !== 'switch-guardian'
-    ) {
+    if (!STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       let synced = false;
       try {
@@ -6048,6 +6105,9 @@ const generateGuardianTransaction = async (
         break;
       case 'replace-hot-key':
         await completeReplaceHotKeyTransaction(transaction as ReplaceHotKeyTransaction, result, guardianProvider);
+        break;
+      case 'switch-signature-scheme':
+        await completeSignatureSwitch(transaction, guardianProvider, readTailTransactionId(transaction, result));
         break;
       case 'update-procedure-threshold':
         await completeUpdateProcedureThresholdTransaction(
@@ -6164,7 +6224,9 @@ export const generateTransactionsLoop = async (
   const now = Math.floor(Date.now() / 1000);
   const examined: QueueAdmissionMember[] = [];
   const nextTransaction = queuedTransactions.find(tx => {
-    const ready = isQueuedRowReady(tx, now);
+    const ready =
+      isQueuedRowReady(tx, now) &&
+      (tx.type !== 'switch-signature-scheme' || guardianProvider.finalizeSignatureSwitch !== undefined);
     examined.push(tx);
     const observation = ready ? 'selected' : 'row_ineligible';
     recordQueueAdmission(tx, observation);
@@ -6336,7 +6398,7 @@ export const generateTransactionsLoop = async (
     // Cancel the transaction if it hasn't already been cancelled
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
-      await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);
+      await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
     } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.

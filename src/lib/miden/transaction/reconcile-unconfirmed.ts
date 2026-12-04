@@ -606,6 +606,38 @@ async function writeVerdicts(rowId: string, judgement: RowJudgement): Promise<vo
   });
 }
 
+export async function settleUncommittedSignatureSwitch(rowId: string): Promise<boolean> {
+  const turn = await inVerdictTurn(
+    rowId,
+    async () => {
+      const row = await Repo.transactions.get(rowId);
+      const nowSec = nowSeconds();
+      if (
+        row?.type !== 'switch-signature-scheme' ||
+        row.restoredFromBackup ||
+        row.status !== ITransactionStatus.Unconfirmed ||
+        !row.submitEvidence?.some(entry => isCheckable(entry, nowSec))
+      ) {
+        return false;
+      }
+      const node = await createNodeReads();
+      const judgement = await judgeSubmitEvidence(row, {
+        node,
+        accountRows: await accountRowsOf(row),
+        nowSec,
+        cadenceMs: observedCadenceMs()
+      });
+      // A landed switch can complete only after the Guardian and new keys are verified.
+      if (!judgement.allDead) return false;
+      const submitted = judgement.judgedEntries.filter(entry => entry.preSubmitEnd !== true);
+      if (!(await networkStillMatches(node, submitted))) return false;
+      return writeNeverCommitted(row.id, judgement, nowSec);
+    },
+    { ifAvailable: true }
+  );
+  return turn.ran && turn.value;
+}
+
 /**
  * Judge one row and write its verdict. The caller holds the row's verdict lock. `baseline` is the row's evidence key
  * as this call judged and wrote it, which Retry's requeue write compares against instead of re-reading.

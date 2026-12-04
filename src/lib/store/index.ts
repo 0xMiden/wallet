@@ -1618,6 +1618,8 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           {
             threshold: number;
             signerCommitments: string[];
+            signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+            guardianScheme?: 'ecdsa' | 'falcon' | null;
             procedureThresholds: Record<string, number>;
             guardianCommitment?: string;
           }
@@ -1679,6 +1681,11 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           return {
             threshold: config.threshold,
             signerCommitments: config.signerCommitments,
+            signerSchemes: config.signerCommitments.map((commitment, index) => {
+              const signer = config.signers?.[index];
+              return signer?.commitment === commitment ? signer.scheme : null;
+            }),
+            guardianScheme: config.guardianScheme,
             procedureThresholds: Object.fromEntries(config.procedureThresholds),
             // Active guardian-operator commitment — a SEPARATE storage slot
             // (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) from `signerCommitments` above.

@@ -2716,7 +2716,13 @@ describe('MidenClientInterface', () => {
     const SERVED_GUARDIAN = 'be'.repeat(32);
     const setupRecovery = async (
       onLookup?: (client: MidenClientInterfaceType) => void,
-      { finds = true, network = 'testnet', endpoint = 'https://guardian.example', realChainReads = false } = {}
+      {
+        finds = true,
+        falconFinds = false,
+        network = 'testnet',
+        endpoint = 'https://guardian.example',
+        realChainReads = false
+      } = {}
     ) => {
       const held = { count: 0, labels: [] as string[], revoked: false };
       const lookupCalls = { count: 0 };
@@ -2781,14 +2787,28 @@ describe('MidenClientInterface', () => {
         ...jest.requireActual('../../../../__mocks__/wasmMock.js'),
         AuthSecretKey: {
           // The commitment follows the seed, so every HD index derives its own.
-          ecdsaWithRNG: jest.fn((seed: Uint8Array) => ({
-            publicKey: () => ({
-              serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
-              toCommitment: () => ({ toHex: () => `0xC0${String(seed[0]).padStart(2, '0')}`, free: jest.fn() }),
-              free: jest.fn()
-            }),
-            serialize: () => new Uint8Array([0xcc])
-          }))
+          ecdsaWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xC0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0xcc])
+            };
+          }),
+          rpoFalconWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xF0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([1, 0x11, 0x22]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0x33])
+            };
+          })
         },
         Account: { deserialize: jest.fn((bytes: Uint8Array) => accountFor(bytes)) }
       }));
@@ -2814,19 +2834,42 @@ describe('MidenClientInterface', () => {
       });
       jest.doMock('@openzeppelin/miden-multisig-client', () => ({
         MultisigClient: class {
-          recoverByKey = jest.fn(async () => {
+          recoverByKey = jest.fn(async (signer: { scheme: string; commitment?: string }) => {
             lookupCalls.count++;
             if (iface) onLookup?.(iface);
+            if (signer.scheme === 'falcon') {
+              return falconFinds && signer.commitment === '0xF001' ? [matchAt(1)] : [];
+            }
             return finds ? (scripted[lookups++] ?? []).map(matchAt) : [];
           });
         },
         EcdsaSigner: class {},
+        FalconSigner: class {
+          readonly scheme = 'falcon';
+          readonly commitment: string;
+          constructor(key: { publicKey(): { toCommitment(): { toHex(): string } } }) {
+            this.commitment = key.publicKey().toCommitment().toHex();
+          }
+        },
         AccountInspector: {
           getSignerPublicKeyCommitments: jest.fn((acc: { id: () => { toString: () => string } }) => {
             events.push('verify');
             return [SERVED_HOT, coldSlotOf(acc)];
           }),
-          getGuardianPublicKeyCommitment: jest.fn(() => SERVED_GUARDIAN)
+          getGuardianPublicKeyCommitment: jest.fn(() => SERVED_GUARDIAN),
+          fromAccount: jest.fn(() => ({
+            numSigners: 2,
+            threshold: 1,
+            signerCommitments: [SERVED_HOT, '0xf001'],
+            signers: [
+              { commitment: SERVED_HOT, scheme: 'falcon' },
+              { commitment: '0xf001', scheme: 'falcon' }
+            ],
+            guardianCommitment: SERVED_GUARDIAN,
+            guardianScheme: 'ecdsa',
+            procedureThresholds: new Map(),
+            vaultBalances: []
+          }))
         }
       }));
       jest.doMock('../guardian/account', () => ({
@@ -2889,6 +2932,33 @@ describe('MidenClientInterface', () => {
         nodeReads
       };
     };
+
+    it('adopts a confirmed rotated Guardian account with the recovered Falcon cold key', async () => {
+      const { adopt, client, insert } = await setupRecovery(undefined, { finds: false, falconFinds: true });
+      const derive = jest.fn((hdIndex: number, scheme?: 'ecdsa' | 'falcon') => {
+        const seed = new Uint8Array(32).fill(hdIndex + 1);
+        if (scheme === 'falcon') seed[1] = 9;
+        return seed;
+      });
+
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
+      expect(derive).toHaveBeenCalledWith(0, 'ecdsa');
+      expect(derive).toHaveBeenCalledWith(0, 'falcon');
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+
+      await expect(client.adoptPreparedGuardianSeedRecovery(prepared)).resolves.toEqual([
+        {
+          accountId: 'recovered-a',
+          hdIndex: 0,
+          coldPublicKey: '1122',
+          coldSecretKeyHex: '33',
+          guardianWalletAuthScheme: 'falcon'
+        }
+      ]);
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+    });
 
     it('prepareGuardianRecoveryBySeed + adoptPreparedGuardianSeedRecovery adopts each match under the WASM lock and inserts its cold key', async () => {
       const { held, insert, adopt, fakeMidenClient, recover, probes } = await setupRecovery();
@@ -3246,6 +3316,48 @@ describe('MidenClientInterface', () => {
       expect(empty.adopt).not.toHaveBeenCalled();
     });
 
+    const trackRecoveryChildBuffers = () => {
+      const buffers: Uint8Array[] = [];
+      return {
+        derive: (hdIndex: number) => {
+          const buffer = new Uint8Array(32).fill(hdIndex + 1);
+          buffers.push(buffer);
+          return buffer;
+        },
+        cleared: () => buffers.map(buffer => buffer.every(byte => byte === 0))
+      };
+    };
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers after a match and misses', async () => {
+      const { client, lookupCalls } = await setupRecovery(undefined, { finds: false, falconFinds: true });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
+
+      try {
+        expect(prepared.accountIds).toEqual(['recovered-a']);
+        expect(prepared.entries).toEqual([expect.objectContaining({ hdIndex: 0, guardianWalletAuthScheme: 'falcon' })]);
+        expect(lookupCalls.count).toBeGreaterThan(prepared.entries.length);
+        expect(cleared()).toEqual(Array(lookupCalls.count).fill(true));
+      } finally {
+        prepared.dispose();
+      }
+    });
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers when a later Guardian lookup throws', async () => {
+      const lookupError = new Error('Guardian lookup failed');
+      let attempts = 0;
+      const { client, chainRead, lookupCalls } = await setupRecovery(() => {
+        attempts++;
+        if (attempts === 3) throw lookupError;
+      });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+
+      await expect(client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example')).rejects.toBe(lookupError);
+      expect(lookupCalls.count).toBe(3);
+      expect(chainRead).not.toHaveBeenCalled();
+      expect(cleared()).toEqual([true, true, true]);
+    });
+
     it.each([
       ['WasmClientPoisonedError (even when isDisposed is false)', 'poison', 0],
       ['WebAssembly.RuntimeError', 'trap', 0],
@@ -3330,6 +3442,42 @@ describe('MidenClientInterface', () => {
       const adopted = await hotClient.adoptPreparedGuardianHotKeyRecovery(preparedForAdopt);
       expect(adopted).toEqual([{ accountId: 'hot-acc-1', hotPublicKey: '1122' }]);
       expect(adoptedSpy).toHaveBeenCalledWith(preparedForAdopt.states, preparedForAdopt.secretKey);
+    });
+
+    it('adopts a pasted Falcon key only for its current verified Guardian account', async () => {
+      const { client, adopt, insert, chainStates } = await setupRecovery(undefined, {
+        finds: false,
+        falconFinds: true
+      });
+      const hotPublicKey = 'd1'.repeat(897);
+      const rawSecret = 'a7'.repeat(1281);
+      const secretKey = {
+        publicKey: () => ({
+          serialize: () => Uint8Array.from([2, ...Buffer.from(hotPublicKey, 'hex')]),
+          toCommitment: () => ({ toHex: () => '0xF001', free: jest.fn() }),
+          free: jest.fn()
+        }),
+        free: jest.fn()
+      };
+      jest.doMock('../guardian/hot-key-import', () => ({
+        ...jest.requireActual('../guardian/hot-key-import'),
+        deserializeHotSecretKey: jest.fn(() => secretKey)
+      }));
+      const prepare = () => client.prepareGuardianRecoveryByHotKey(rawSecret, 'https://guardian.example');
+      const prepared = await prepare();
+      expect(prepared.accountIds).toEqual(['recovered-a']);
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+      await expect(client.adoptPreparedGuardianHotKeyRecovery(prepared)).resolves.toEqual([
+        { accountId: 'recovered-a', hotPublicKey, guardianWalletAuthScheme: 'falcon' }
+      ]);
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+
+      chainStates.mockResolvedValueOnce(new Map([['recovered-a', { kind: 'deployed', commitment: 'different' }]]));
+      await expect(prepare()).rejects.toThrow();
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
     });
 
     it('checkNodeReachable checks blockCommitment(0) via createNodeReads and throws when node is unreachable', async () => {

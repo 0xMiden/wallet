@@ -62,6 +62,7 @@ const ALLOWED_OUTFLOW: Partial<Record<ITransactionType, (transaction: ITransacti
   swap: approvedTransfer,
   'earn-deposit': approvedPrebuiltTransfer,
   'register-name': approvedPrebuiltTransfer,
+  'switch-signature-scheme': () => ({ outflow: [], nfts: [], outputNoteIds: [] }),
   'bridged-send': transaction =>
     transaction.extraInputs?.provider === 'near-intents'
       ? approvedTransfer(transaction)
@@ -106,6 +107,19 @@ export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetVi
   const allowedOutflow = ALLOWED_OUTFLOW[transaction.type];
   if (allowedOutflow === undefined) return undefined;
   const allowance = allowedOutflow(transaction);
+  if (transaction.type === 'switch-signature-scheme') {
+    const maxFee = transaction.extraInputs?.maxFee;
+    if (
+      !view.fee ||
+      typeof maxFee !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(maxFee) ||
+      view.fee.amount < 0n ||
+      view.fee.amount > BigInt(maxFee)
+    ) {
+      return 'the network fee exceeds its reviewed maximum or could not be measured';
+    }
+    if (view.inputNotesConsumed !== 0) return 'the signature change consumes an unapproved note';
+  }
   try {
     const approval = sponsorshipApprovalOf(transaction);
     if (approval && view.fee) {

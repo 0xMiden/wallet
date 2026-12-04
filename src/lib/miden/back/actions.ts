@@ -1449,6 +1449,22 @@ export function provideRecoverySeed(transactionId: string, mnemonic: string, act
   return withUnlocked(({ vault }) => vault.provideRecoverySeed(transactionId, mnemonic, action));
 }
 
+export function getGuardianSignatureSchemeStatus(accountPublicKey: string) {
+  return withUnlocked(async ({ vault }) => {
+    const { readSignatureSwitchStatus } = await import('../transaction/signature-switch');
+    const account = (await vault.fetchAccounts()).find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
+    return readSignatureSwitchStatus(account);
+  });
+}
+
+export function switchGuardianSignatureScheme(accountPublicKey: string, reviewToken: string) {
+  return withUnlocked(async ({ vault }) => {
+    const { queueSignatureSwitch } = await import('../transaction/signature-switch');
+    const account = (await vault.fetchAccounts()).find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
+    return queueSignatureSwitch(account, reviewToken);
+  });
+}
+
 export function prepareRecoveryTransaction(transactionId: string) {
   return withUnlocked(({ vault }) => vault.prepareRecoveryTransaction(transactionId));
 }

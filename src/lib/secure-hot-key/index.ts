@@ -2,18 +2,19 @@
  * Platform-abstraction facade for the Guardian "hot" signing key.
  *
  * Hot keys live outside the WASM keystore. On mobile, they are wrapped under
- * a per-account hardware-backed key (iOS Secure Enclave via ECIES, Android
- * Keystore/StrongBox via RSA-OAEP) and unwrapped only inside a native plugin
- * during a biometric prompt. On extension and desktop, the JS fallback
- * serializes an `AuthSecretKey.ecdsaWithRNG(...)` blob and relies on the
+ * a per-account hardware-backed key (iOS Secure Enclave or Android
+ * Keystore/StrongBox) and unwrapped inside a native plugin. The native
+ * plugin requires device authentication to reveal a key. On extension and desktop, the JS fallback
+ * serializes an `AuthSecretKey` blob and relies on the
  * surrounding vault envelope for at-rest protection.
  *
  * Mobile devices whose secure hardware is genuinely unusable (the native
  * plugins reject with code HARDWARE_UNAVAILABLE) fall back to the JS
  * implementation at generate time so onboarding still succeeds — the key is
  * then only as protected as the vault envelope, same trade-off as extension.
+ * Falcon issuance requires native wrapping on mobile.
  * Per-key operations route by blob format, not platform: native ciphertexts
- * are "<b64-tag>:<b64-payload>" (always contain ':'), JS-fallback ones are
+ * always contain ':' (Falcon starts with "falcon:"), JS-fallback ones are
  * plain hex (never do), so a mobile account minted via the fallback keeps
  * signing with it while hardware-backed accounts stay native.
  *
@@ -22,6 +23,7 @@
  */
 
 import { isMobile } from 'lib/platform';
+import type { AuthScheme } from 'lib/shared/types';
 
 import * as jsFallback from './jsFallback';
 import * as nativePlugin from './nativePlugin';
@@ -144,17 +146,25 @@ function implFor(ciphertext: string) {
   return ciphertext.includes(':') ? nativePlugin : jsFallback;
 }
 
-export async function generateHotKey() {
-  if (!isMobile()) return jsFallback.generateHotKey();
+export async function generateHotKey(scheme: AuthScheme = 'ecdsa') {
+  if (!isMobile()) return jsFallback.generateHotKey(scheme);
   return withHardwareFailureReport(async () => {
     try {
-      return await nativePlugin.generateHotKey();
+      return await nativePlugin.generateHotKey(scheme);
     } catch (error) {
-      if (!isHardwareUnavailable(error)) throw error;
+      if (scheme === 'falcon' || !isHardwareUnavailable(error)) throw error;
       console.warn('[secure-hot-key] secure hardware unavailable, generating JS-fallback hot key:', error);
       return jsFallback.generateHotKey();
     }
   });
+}
+
+export async function importHotKey(secretKeyHex: string, scheme: 'falcon') {
+  if (!/^[0-9a-f]{2562}$/i.test(secretKeyHex)) {
+    throw new Error('Invalid raw Falcon hot key');
+  }
+  if (!isMobile()) return jsFallback.importHotKey(secretKeyHex, scheme);
+  return withHardwareFailureReport(() => nativePlugin.importHotKey(secretKeyHex, scheme));
 }
 
 export async function signHotDigest(ciphertext: string, wordHex: string): Promise<string> {
@@ -166,7 +176,7 @@ export async function deleteHotKey(ciphertext: string): Promise<void> {
 }
 
 /**
- * Unwrap the hot ciphertext and return the raw 32-byte secp256k1 secret hex.
+ * Unwrap the hot ciphertext and return the raw secret hex for its scheme.
  * On native-wrapped keys this runs the SE/StrongBox unwrap path (same as
  * `signHotDigest`, minus the actual signing step). On JS-fallback keys it
  * decodes the serialized `AuthSecretKey` and strips the 1-byte scheme prefix

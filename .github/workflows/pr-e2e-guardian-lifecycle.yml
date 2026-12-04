@@ -106,6 +106,7 @@ jobs:
     timeout-minutes: 120
     env:
       E2E_NETWORK: localhost
+      E2E_HEADLESS: '1'
       MIDEN_NTX_AUTH: e2e-ntx-secret
       # Guardian A. Guardian B has no env override -- its localnet-only,
       # MIDEN_E2E_TEST-gated URL (http://localhost:3001) is hardcoded in
@@ -277,12 +278,19 @@ jobs:
             docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color | tail -150
             exit 1
           fi
+      - name: Test the required-case report check
+        run: node --test scripts/ci/require-playwright-case.test.mjs
       - name: Run guardian lifecycle specs
         # No --retries override: retries:0 (playwright.e2e.config.ts, inherited
         # by playwright.guardian.config.ts) is deliberate for this suite -- a
         # flake here is a bug to fix, not to paper over (design doc §11).
         # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
         run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
+      - name: Require the Falcon key switch and recovery case
+        run: >-
+          node scripts/ci/require-playwright-case.mjs test-results/results.json
+          guardian-signature-scheme.spec.ts
+          'switches both Wallet keys to Falcon and spends after recovery' ''
       - name: Capture OS memory / OOM diagnostics on failure
         if: failure()
         # The guardian recovery specs kill the wallet page mid device-key-
@@ -313,7 +321,10 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' || failure() }}
         with:
           name: guardian-lifecycle-e2e-report
-          path: test-results/
+          # Playwright can snapshot populated recovery fields even with screenshots off.
+          path: |
+            test-results/
+            !test-results/guardian-signature-scheme-*/error-context.md
           retention-days: 7
       - name: Tear down
         if: always()
