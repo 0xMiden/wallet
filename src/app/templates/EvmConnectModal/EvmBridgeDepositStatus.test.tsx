@@ -353,6 +353,30 @@ describe('EvmBridgeDepositStatus', () => {
     expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
   });
 
+  it('shows the known locked deposit when the wallet reply also expired', () => {
+    const inputs = makeInputs({
+      phase: 'failed',
+      error: legacyError,
+      errorId: 'bridgeWalletReplyUnconfirmed',
+      epochLockedDeposit: {
+        sponsorAddress: '0x1111111111111111111111111111111111111111',
+        chainId: 1,
+        lockId: '1',
+        tokenAddress: '0x2222222222222222222222222222222222222222',
+        amount: '1000000',
+        taskTypeString: 'bridge',
+        intentData: {},
+        lockedAt: 1
+      }
+    });
+    mockRowState = { row: makeRow(inputs), loaded: true };
+    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+    expect(screen.getByText('epochDepositLocked')).toBeInTheDocument();
+    expect(screen.queryByText('Check your wallet activity to see what happened.')).not.toBeInTheDocument();
+    expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
+  });
+
   it('falls back to the generic transaction error for an unstamped failure', () => {
     mockRowState = { row: makeRow(makeInputs({ phase: 'failed' })), loaded: true };
     render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);

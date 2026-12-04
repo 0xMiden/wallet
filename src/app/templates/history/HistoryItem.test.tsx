@@ -158,6 +158,28 @@ describe('HistoryItem', () => {
     expect(screen.getByText('t:sent')).toBeInTheDocument();
   });
 
+  it('shows an unconfirmed Epoch Receive quote without a positive credit', () => {
+    mockCompact = true;
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          txType: 'bridged-receive',
+          transactionIcon: 'RECEIVE',
+          bridgeInProvider: 'epoch',
+          bridgeInPhase: 'failed',
+          bridgeInWalletReplyUnconfirmed: true,
+          isUnconfirmed: true,
+          amount: '5',
+          token: 'USDC'
+        })}
+      />
+    );
+
+    expect(screen.getByText('t:notConfirmed')).toBeInTheDocument();
+    expect(screen.queryByText('+5')).not.toBeInTheDocument();
+    expect(screen.getByText('5')).not.toHaveClass('text-positive-tint-ink');
+  });
+
   it('shows a bridge row output under its label', () => {
     jest.mocked(bridgeRowDisplay).mockReturnValue({
       inSymbol: 'USDC',

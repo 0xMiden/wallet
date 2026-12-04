@@ -2136,7 +2136,18 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     expect(screen.getByTestId('form-error')).toHaveTextContent('The wallet rejected the deposit.');
   });
 
-  it('shows localized guidance when the Fast route did not receive a wallet reply', async () => {
+  it.each([
+    {
+      name: 'shows localized guidance when the Fast route did not receive a wallet reply',
+      strandedDeposit: undefined,
+      expectedKey: 'bridgeWalletReplyUnconfirmed'
+    },
+    {
+      name: 'shows the proved Compact lock when the Fast route did not receive a wallet reply',
+      strandedDeposit: { lockId: '1', amount: '1000000', tokenAddress: '0x2222222222222222222222222222222222222222' },
+      expectedKey: 'epochDepositLocked'
+    }
+  ])('$name', async ({ strandedDeposit, expectedKey }) => {
     let rerenderScreen = (): void => undefined;
     Object.assign(epochState, { quoteEVMToMiden: quoteMovingTheStore(() => rerenderScreen()) });
     const { rerender } = renderScreen();
@@ -2156,13 +2167,14 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
         taskTypeString: 'bridge',
         intentData: {},
         error,
+        strandedDeposit,
         nativeFailure: { nativeOrigin: 'request_expired', requestAge: 'over_300s', published: 'confirmed' }
       }
     });
     rerenderScreen();
     await settle();
 
-    expect(screen.getByTestId('form-error')).toHaveTextContent(/^bridgeWalletReplyUnconfirmed$/);
+    expect(screen.getByTestId('form-error')).toHaveTextContent(new RegExp('^' + expectedKey + '$'));
   });
 
   it('shows the USDC balance as loading, not as an error, while the config loads', async () => {
