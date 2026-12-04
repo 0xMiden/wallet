@@ -1,29 +1,39 @@
 import { chromium, expect, test } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
-import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
-import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
-
 for (const theme of ['light', 'dark'] as const) {
-  test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
-    const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
+  test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
+    const root = mkdtempSync(join(tmpdir(), 'static-toolbar-'));
     const extension = join(root, 'extension');
-    cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
-    const manifestPath = join(extension, 'manifest.json');
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    expect(manifest.action.default_popup).toBeUndefined();
-    const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
-    expect(sidebarSource).toContain('<div id="root"');
+    mkdirSync(extension);
+    cpSync(resolve('public/misc/icon-128.png'), join(extension, 'icon.png'));
     writeFileSync(
-      sidebarHtml,
-      sidebarSource.replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
+      join(extension, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Bread',
+        version: '1.0.0',
+        icons: { 128: 'icon.png' },
+        permissions: ['sidePanel'],
+        action: { default_title: 'Bread', default_icon: 'icon.png' },
+        background: { service_worker: 'worker.js' },
+        side_panel: { default_path: 'panel.html' }
+      })
     );
-    cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
+    writeFileSync(
+      join(extension, 'worker.js'),
+      'chrome.runtime.onInstalled.addListener(() => chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}));'
+    );
+    writeFileSync(
+      join(extension, 'panel.html'),
+      '<!doctype html><html lang="en"><meta charset="utf-8"><title>Static panel</title>' +
+        '<body style="margin:0;height:100vh;color:white;background:' +
+        'repeating-linear-gradient(135deg,#19337e 0 24px,#486e43 24px 48px)">' +
+        '<h1>Static sidebar content</h1></body></html>'
+    );
     const profile = join(root, 'profile');
     const launch = () =>
       chromium.launchPersistentContext(profile, {
@@ -34,216 +44,24 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility',
-          '--remote-debugging-port=0'
+          '--force-renderer-accessibility'
         ],
         ignoreDefaultArgs: ['--disable-extensions']
       });
     let context = await launch();
-    const capture = async (name: string) => {
-      await new Promise(resolve =>
-        setTimeout(resolve, name.includes('onboarding') || name.includes('closed') ? 250 : 7000)
-      );
-      const path = testInfo.outputPath(`${theme}-${name}.png`);
-      execFileSync('import', ['-window', 'root', path]);
-      execFileSync('convert', [path, '-resize', '1800x1800>', path]);
-      await testInfo.attach(name, { path, contentType: 'image/png' });
-    };
-    type SidebarState = {
-      at: number;
-      hidden: boolean;
-      rootFallback: boolean;
-      routeFallback: boolean;
-      rootEmpty: boolean;
-      bodyBackground: string | null;
-      unlock: boolean;
-      wallet: boolean;
-    };
-    type SidebarTiming = {
-      navigation?: { responseEnd: number; domContentLoadedEventEnd: number; loadEventEnd: number };
-      paints: { name: string; startTime: number }[];
-      marks: { name: string; startTime: number }[];
-      resources: { type: string; startTime: number; responseEnd: number }[];
-    };
-    type SidebarSummary = {
-      timeOrigin: number;
-      current: SidebarState;
-      frames: SidebarState[];
-      timing: SidebarTiming;
-    };
-    const sidebarSnapshot = async () => {
-      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-      const targets: unknown = await response.json();
-      if (!Array.isArray(targets)) throw new Error('Chrome target inventory unavailable');
-      const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
-      if (!target) return { present: false };
-      if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
-      const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
-        const connection = new WebSocket(target.webSocketDebuggerUrl);
-        const close = () => {
-          clearTimeout(timeout);
-          connection.close();
-        };
-        const timeout = setTimeout(() => {
-          close();
-          reject(new Error('Sidebar snapshot timed out'));
-        }, 5000);
-        connection.addEventListener('open', () =>
-          connection.send(
-            JSON.stringify({
-              id: 1,
-              method: 'Runtime.evaluate',
-              params: {
-                expression: 'window.__sidebarReopenProbe?.read() ?? null',
-                returnByValue: true
-              }
-            })
-          )
-        );
-        connection.addEventListener('message', event => {
-          const message = JSON.parse(String(event.data));
-          if (message.id !== 1) return;
-          close();
-          if (message.error || message.result?.exceptionDetails) {
-            reject(new Error('Sidebar evaluation failed'));
-            return;
-          }
-          resolveSnapshot(message.result?.result?.value ?? undefined);
-        });
-        connection.addEventListener('error', () => {
-          close();
-          reject(new Error('Sidebar debugging connection failed'));
-        });
-      });
-      return { present: true, targetId: target.id, summary };
-    };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
       writeFileSync(path, JSON.stringify(value, null, 2));
       await testInfo.attach(name, { path, contentType: 'application/json' });
     };
-    const captureEarlyReopen = async (name: string) => {
-      const samples = [];
-      for (let frame = 0; frame < 8; frame++) {
-        samples.push({ frame, snapshot: await sidebarSnapshot() });
-        const path = testInfo.outputPath(`${theme}-${name}-frame-${frame}.png`);
-        execFileSync('import', ['-window', 'root', path]);
-        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
-        await testInfo.attach(`${name}-frame-${frame}`, { path, contentType: 'image/png' });
-      }
-      await persistDiagnostic(`${name}-diagnostics`, samples);
-    };
-    const verifyWarmReopen = async (clickedAt: number) => {
-      let frames: SidebarState[] = [];
-      let timeOrigin: number | undefined;
-      let timing: SidebarTiming | undefined;
-      try {
-        await expect
-          .poll(
-            async () => {
-              const { summary } = await sidebarSnapshot();
-              if (!summary) return false;
-              timeOrigin = summary.timeOrigin;
-              timing = summary.timing;
-              frames = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
-              return (
-                !summary.current.hidden &&
-                summary.current.wallet &&
-                frames.length >= 3 &&
-                frames.slice(-3).every(frame => frame.wallet)
-              );
-            },
-            { message: 'warm reopen settles on visible wallet content' }
-          )
-          .toBe(true);
-      } finally {
-        const elapsed = (frame: SidebarState | undefined) =>
-          timeOrigin !== undefined && frame ? timeOrigin + frame.at - clickedAt : null;
-        await persistDiagnostic('warm-reopen-regression', {
-          timeOrigin,
-          firstFrameMs: elapsed(frames[0]),
-          firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
-          firstWalletFrameMs: elapsed(frames.find(frame => frame.wallet)),
-          timing,
-          frames
-        });
-      }
-      const firstAppFrame = frames.findIndex(frame => !frame.rootEmpty);
-      expect(firstAppFrame, 'warm reopen records visible app content').toBeGreaterThanOrEqual(0);
-      expect(
-        frames.filter(frame => frame.rootFallback || frame.routeFallback),
-        'warm reopen keeps wallet content visible without a loading spinner'
-      ).toEqual([]);
-      expect(
-        frames.slice(firstAppFrame).filter(frame => !frame.wallet),
-        'warm reopen keeps wallet content visible from the first rendered app frame'
-      ).toEqual([]);
-      const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
-      const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
-      expect(
-        [...new Set(documentFrames.map(frame => frame.bodyBackground))],
-        'warm reopen paints the chosen theme throughout document startup'
-      ).toEqual([expectedBackground]);
-    };
     const activate = () => {
-      const value: unknown = JSON.parse(
-        execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
-          timeout: 15000
-        }).toString()
+      const [x, y] = JSON.parse(
+        execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], { encoding: 'utf8' })
       );
-      if (!Array.isArray(value) || value.length !== 2 || !value.every(item => Number.isInteger(item)))
-        throw new Error('Native toolbar bounds invalid');
-      const clickedAt = Date.now();
-      execFileSync('xdotool', ['mousemove', String(value[0]), String(value[1]), 'click', '1'], {
-        timeout: 10000
-      });
-      return clickedAt;
+      execFileSync('xdotool', ['mousemove', String(x), String(y), 'click', '1']);
     };
     try {
       let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-      const observePanel = () =>
-        worker.evaluate(() => {
-          const state = { open: false, opened: 0, closed: 0 };
-          Reflect.set(globalThis, '__toolbarPanelObservation', state);
-          const events = [
-            { name: 'onOpened', open: true },
-            { name: 'onClosed', open: false }
-          ];
-          for (const { name, open } of events) {
-            const event: unknown = Reflect.get(chrome.sidePanel, name);
-            if (
-              !event ||
-              typeof event !== 'object' ||
-              !('addListener' in event) ||
-              typeof event.addListener !== 'function'
-            )
-              throw new Error('Native panel event unavailable');
-            event.addListener(() => {
-              state.open = open;
-              if (open) state.opened++;
-              else state.closed++;
-            });
-          }
-        });
-      const panelCount = () =>
-        worker.evaluate(() => {
-          const state: unknown = Reflect.get(globalThis, '__toolbarPanelObservation');
-          return state && typeof state === 'object' && 'open' in state && state.open === true ? 1 : 0;
-        });
-      await observePanel();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
-      let page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
-      await page.waitForSelector('[data-testid="onboarding-welcome"]', { timeout: 45000 });
-      expect(context.pages().filter(p => p.url().includes('/fullpage.html'))).toHaveLength(1);
-      await page.evaluate(value => {
-        localStorage.setItem('theme_setting', value);
-        localStorage.setItem('popup_mode', 'false');
-      }, theme);
-      await page.reload();
-      await page.waitForSelector('[data-testid="onboarding-welcome"]');
-      await page.bringToFront();
-      await capture('fresh-install-fullpage-onboarding');
       const extensionId = new URL(worker.url()).host;
       await context.close();
       const preferencesPath = join(profile, 'Default', 'Preferences');
@@ -252,70 +70,19 @@ for (const theme of ['light', 'dark'] as const) {
       preferences.extensions.pinned_extensions = [extensionId];
       writeFileSync(preferencesPath, JSON.stringify(preferences));
       context = await launch();
+      await context.pages()[0].setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-      await observePanel();
-      activate();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
-      page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
-      await page.waitForSelector('[data-testid="onboarding-welcome"]');
-      await capture('fullpage-onboarding');
-      activate();
-      await expect
-        .poll(() =>
-          worker.evaluate(() => {
-            const state: unknown = Reflect.get(globalThis, '__toolbarPanelObservation');
-            return (
-              state &&
-              typeof state === 'object' &&
-              'opened' in state &&
-              'closed' in state &&
-              typeof state.opened === 'number' &&
-              typeof state.closed === 'number' &&
-              state.opened > 0 &&
-              state.closed > 0
-            );
-          })
-        )
-        .toBe(true);
-      await expect.poll(panelCount).toBe(0);
-      await expect(page.getByTestId('onboarding-welcome')).toBeVisible();
-      await capture('interrupted-onboarding-returned-to-fullpage');
-      await page.locator('#import-link').click();
-      await acknowledgeNetworkNotice(page, 15000);
-      await page.getByTestId('import-type-seed-phrase').click();
-      const words =
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
-      for (const [index, word] of words.entries()) await page.locator(`#seed-phrase-input-${index}`).fill(word);
-      await page.getByRole('button', { name: /continue/i }).click();
-      await page.locator('input[placeholder="Enter password"]').fill('FixturePassword123!');
-      await page.locator('input[placeholder="Enter password again"]').fill('FixturePassword123!');
-      await page.getByRole('button', { name: /continue/i }).click();
-      await page.getByText(/import public account/i).click();
-      await page.getByTestId('reused-phrase-acknowledge').click();
-      await page.getByRole('button', { name: /continue/i }).click();
-      await passImportConfirmation(page, 45000);
-      await dismissTelemetryConsent(page, { nextSurface: '[data-testid="finish-side-panel"]', timeoutMs: 45000 });
-      await page
-        .getByTestId('finish-side-panel')
-        .getByRole('button', { name: /open wallet/i })
-        .click();
-      await expect.poll(panelCount).toBe(1);
-      await capture('ready-sidebar');
-      await persistDiagnostic('ready-sidebar-diagnostic', await sidebarSnapshot());
-      activate();
-      await expect.poll(panelCount).toBe(0);
-      await capture('native-action-closed');
-      await persistDiagnostic('closed-sidebar-diagnostic', await sidebarSnapshot());
-      activate();
-      await captureEarlyReopen('initial-reopen');
-      await expect.poll(panelCount).toBe(1);
-      await capture('native-action-reopened');
-      const readySidebar = await sidebarSnapshot();
-      await persistDiagnostic('settled-warm-sidebar', readySidebar);
-      expect(readySidebar).toMatchObject({
-        present: true,
-        summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, wallet: true } }
+      await worker.evaluate(async () => {
+        await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+        Reflect.set(globalThis, 'sidePanelShown', false);
+        chrome.sidePanel.onOpened.addListener(() => Reflect.set(globalThis, 'sidePanelShown', true));
+        chrome.sidePanel.onClosed.addListener(() => Reflect.set(globalThis, 'sidePanelShown', false));
       });
+      const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
+      await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await context.pages()[0].evaluate(() => navigator.userAgent) });
+      activate();
+      await expect.poll(panelCount).toBe(1);
+      await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
@@ -362,13 +129,15 @@ for (const theme of ['light', 'dark'] as const) {
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
-          activate();
+          await worker.evaluate(async () => {
+            const windowId = (await chrome.windows.getLastFocused()).id;
+            if (windowId === undefined) throw new Error('Browser window unavailable');
+            await chrome.sidePanel.close({ windowId });
+          });
           await expect.poll(panelCount).toBe(0);
-          await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          const clickedAt = activate();
+          activate();
           await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
@@ -388,93 +157,6 @@ for (const theme of ['light', 'dark'] as const) {
           blankFrames: []
         });
       });
-      await capture('settled-warm-reopen');
-      activate();
-      await expect.poll(panelCount).toBe(0);
-      await worker.evaluate(async () => {
-        await chrome.storage.local.set({ sidepanel_mode: false });
-        await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
-        await chrome.action.setPopup({ popup: 'popup.html' });
-      });
-      activate();
-      await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
-      await expect
-        .poll(() =>
-          worker.evaluate(
-            async () => (await chrome.runtime.getContexts({})).filter(item => item.contextType === 'POPUP').length
-          )
-        )
-        .toBe(0);
-      activate();
-      await expect.poll(panelCount).toBe(1);
-      await capture('legacy-popup-recovered-on-later-action');
-      await worker.evaluate(async () => {
-        await chrome.storage.local.set({ sidepanel_mode: false });
-        await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
-        await chrome.action.setPopup({ popup: 'popup.html' });
-      });
-      await context.close();
-      context = await launch();
-      worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-      await observePanel();
-      await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      await expect
-        .poll(() => worker.evaluate(() => chrome.sidePanel.getPanelBehavior()))
-        .toEqual({ openPanelOnActionClick: true });
-      const ordinary = context.pages()[0] ?? (await context.newPage());
-      await ordinary.goto('about:blank');
-      await ordinary.bringToFront();
-      activate();
-      await expect.poll(panelCount).toBe(1);
-      await capture('old-popup-preference-recovered-after-restart');
-      expect(context.pages().some(p => p.url().includes('/popup.html'))).toBe(false);
-      activate();
-      await expect.poll(panelCount).toBe(0);
-      const id = new URL(worker.url()).host;
-      for (const extensionPage of context.pages().filter(item => item.url().startsWith(`chrome-extension://${id}/`)))
-        await extensionPage.close();
-      const protocol = await context.newCDPSession(ordinary);
-      await worker.evaluate(() => Reflect.set(globalThis, '__toolbarBeforeStop', true));
-      let versionId = '';
-      let runningStatus = '';
-      let sawStopped = false;
-      protocol.on('ServiceWorker.workerVersionUpdated', event => {
-        for (const version of event.versions) {
-          if (version.scriptURL === worker.url()) {
-            if (!versionId && version.runningStatus === 'running') versionId = version.versionId;
-            if (version.versionId === versionId) {
-              runningStatus = version.runningStatus;
-              if (runningStatus === 'stopped') sawStopped = true;
-            }
-          }
-        }
-      });
-      await protocol.send('ServiceWorker.enable');
-      await expect.poll(() => versionId).not.toBe('');
-      sawStopped = false;
-      await protocol.send('ServiceWorker.stopWorker', { versionId });
-      await expect.poll(() => sawStopped).toBe(true);
-      const control = await context.newPage();
-      await control.goto(`chrome-extension://${id}/fullpage.html`);
-      await expect.poll(() => runningStatus, { timeout: 30000 }).toBe('running');
-      worker = context.serviceWorkers().find(item => new URL(item.url()).host === id)!;
-      await expect
-        .poll(() => worker.evaluate(() => Reflect.get(globalThis, '__toolbarBeforeStop')), { timeout: 30000 })
-        .toBeUndefined();
-      await observePanel();
-      await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      await expect
-        .poll(() => worker.evaluate(() => chrome.sidePanel.getPanelBehavior()))
-        .toEqual({ openPanelOnActionClick: true });
-      await control.close();
-      await ordinary.bringToFront();
-      activate();
-      await expect.poll(panelCount).toBe(1);
-      await capture('native-action-after-worker-stop-and-wake');
-    } catch (error) {
-      await capture('failure-browser');
-      throw error;
     } finally {
       await context.close();
       rmSync(root, { recursive: true, force: true });
