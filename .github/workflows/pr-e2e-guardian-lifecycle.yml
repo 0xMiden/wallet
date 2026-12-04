@@ -285,12 +285,17 @@ jobs:
         # by playwright.guardian.config.ts) is deliberate for this suite -- a
         # flake here is a bug to fix, not to paper over (design doc §11).
         # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
-        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
+        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts guardian-signature-scheme.spec.ts
       - name: Require the Falcon key switch and recovery case
         run: >-
           node scripts/ci/require-playwright-case.mjs test-results/results.json
           guardian-signature-scheme.spec.ts
           'switches both Wallet keys to Falcon and spends after recovery' ''
+      - name: Require the ECDSA round trip and recovery case
+        run: >-
+          node scripts/ci/require-playwright-case.mjs test-results/results.json
+          guardian-signature-scheme.spec.ts
+          'returns both Wallet keys to ECDSA and spends after phrase recovery' ''
       - name: Capture OS memory / OOM diagnostics on failure
         if: failure()
         # The guardian recovery specs kill the wallet page mid device-key-
