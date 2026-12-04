@@ -100,7 +100,18 @@ it('gives both available schemes the same card layout and uses theme ink for ECD
 
   expect(ecdsa).toHaveClass('text-ink', 'min-h-44', 'items-start', 'rounded-3xl', 'px-4', 'py-5');
   expect(falcon).toHaveClass('min-h-44', 'items-start', 'rounded-3xl', 'px-4', 'py-5');
-  expect(ecdsa?.querySelector('img')?.className).toBe(falcon?.querySelector('img')?.className);
+  const artworkLayout = [
+    'absolute',
+    '-right-2',
+    '-bottom-1.5',
+    'h-[101%]',
+    'w-[57%]',
+    'object-contain',
+    'object-right-bottom',
+    'min-[390px]:w-[62%]'
+  ];
+  expect(ecdsa?.querySelector('img')).toHaveClass(...artworkLayout);
+  expect(falcon?.querySelector('img')).toHaveClass(...artworkLayout);
   expect(card('SPHINCS+ signatureSchemeComingSoon')).toHaveClass('min-h-16', 'bg-fill', 'text-muted');
 });
 
