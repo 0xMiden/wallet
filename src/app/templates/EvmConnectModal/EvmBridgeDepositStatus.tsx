@@ -149,6 +149,9 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
   }
   const failureIsFresh = newSubmissionTxId === txId || firstLoadedRow.current.failed === false;
   const walletReplyUnconfirmed = inputs?.phase === 'failed' && inputs.errorId === 'bridgeWalletReplyUnconfirmed';
+  const depositLocked =
+    walletReplyUnconfirmed &&
+    epochLockedDepositState(inputs.epochLockedDeposit, inputs.phase, row?.restoredFromBackup === true) === 'locked';
   const failureId = walletReplyUnconfirmed
     ? 'bridgeWalletReplyUnconfirmed'
     : !inputs?.error
@@ -157,7 +160,7 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
         ? inputs.errorId
         : 'raw_bridge_deposit_failed';
   useUserVisibleError(
-    matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh ? failureId : null,
+    matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh && !depositLocked ? failureId : null,
     'status_screen'
   );
 
@@ -183,9 +186,6 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
   });
   const sourceLabel = `${sourceAmount} ${sourceSymbol}`;
   const failed = inputs.phase === 'failed';
-  const depositLocked =
-    walletReplyUnconfirmed &&
-    epochLockedDepositState(inputs.epochLockedDeposit, inputs.phase, row.restoredFromBackup === true) === 'locked';
   const submitted = inputs.phase === 'delivering' || inputs.phase === 'ready' || inputs.phase === 'received';
   const dismissalBlocked = inputs.provider === 'usdcx' && submissionPending && !failed;
   // A failure has its own message, and a submitted deposit has left this screen, so the wait only

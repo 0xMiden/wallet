@@ -2418,12 +2418,12 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   }, [amount, token, usdcxAssetId, usdcxAvailable, usdcxQuotedFeeUnits, usdcxSource]);
   const usdcxQuotePending = canQuoteUsdcx && currentUsdcxQuote?.fee === undefined;
   const usdcxQuoteUnavailable = usdcxQuoteExpired || currentUsdcxQuote?.fee === 'unavailable';
-  const displayedError: DepositError | null =
+  const displayedError: { text: string; id: UserErrorId | null } | null =
     route === 'epoch' && epochFlow === 'evm-to-miden'
       ? epochWalletReply !== undefined
         ? {
             text: t(epochWalletReply === 'locked' ? 'epochDepositLocked' : 'bridgeWalletReplyUnconfirmed'),
-            id: 'bridgeWalletReplyUnconfirmed'
+            id: epochWalletReply === 'locked' ? null : 'bridgeWalletReplyUnconfirmed'
           }
         : epochError == null
           ? null
