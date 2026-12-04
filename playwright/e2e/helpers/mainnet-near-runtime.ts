@@ -57,7 +57,11 @@ import { hashOneClickQuote } from '../../../src/lib/one-click/signature';
 import { assertOneClickFundingDeadline } from '../../../src/lib/one-click/deadline';
 import type { NearIntentsConfig, OneClickStatusResponse } from '../../../src/lib/one-click/types';
 import { armMainnetSendAuthorization, releaseMainnetSendAuthorization } from './mainnet-send-authorization';
-import { captureMainnetNearIntentsQuote, readMainnetNearIntentsDeposit } from './mainnet-one-click-ui';
+import {
+  captureMainnetNearIntentsQuote,
+  openMainnetNearIntentsDeposit,
+  readMainnetNearIntentsDeposit
+} from './mainnet-one-click-ui';
 import {
   assertNeverStartedBuilding,
   plantQueueBlocker,
@@ -1075,14 +1079,16 @@ export async function runMainnetNearReverse(
   let returnStage = 'review';
   let senderRejected = false;
   try {
-    await wallet.navigateTo('/receive');
-    // The wallet requests the wet quote when its deposit-address button is clicked, so the quote window and the
-    // deposit address start there; nothing is sent from the wallet itself.
+    await openMainnetNearIntentsDeposit(wallet);
+    // The wallet requests the wet quote when its review slide asks for the deposit address, so the quote window and
+    // the deposit address start there; nothing is sent from the wallet itself.
     const quote = await captureMainnetNearIntentsQuote(
       wallet,
       {
         chainId: evm.blockchain,
         originAssetId: evm.assetId,
+        outputAssetId: native.assetId,
+        outputSymbol: native.symbol,
         amount: fromBaseUnits(amount, 6),
         refundAddress: state.evm.account
       },
@@ -1100,7 +1106,7 @@ export async function runMainnetNearReverse(
       deposit.address.toLowerCase() !== quote.quote.depositAddress?.toLowerCase() ||
       !deposit.rowId
     )
-      throw new Error('The Receive deposit page differs from the original native NEAR return quote');
+      throw new Error('The NEAR Intents deposit page differs from the original native NEAR return quote');
     const requestDeadline = quote.quoteRequest.deadline;
     if (
       !requestDeadline ||
@@ -1232,7 +1238,7 @@ export async function runMainnetNearReverse(
       });
     }
     // The page's own status is evidence only: the transfer is already broadcast, so a slow row never fails the leg.
-    await expect(wallet.page.getByTestId('near-intents-deposit-status'))
+    await expect(wallet.page.getByTestId('near-intents-deposit-page'))
       .toHaveAttribute('data-phase', /^(pending-deposit|known-deposit-tx|processing|arriving|delivered)$/, {
         timeout: 180_000
       })
