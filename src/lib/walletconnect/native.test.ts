@@ -1419,6 +1419,35 @@ describe('buildNativeReownProvider', () => {
     await expect(provider.request({ method: 'personal_sign', params: ['0xdata'] })).resolves.toBe('0xsigned');
   });
 
+  it('reports scoped native expiry from the send boundary without replacing the rejection', async () => {
+    jest.mocked(isAndroid).mockReturnValue(true);
+    rawNativeReown.getState.mockResolvedValue(sessionState([SEPOLIA]));
+    const snapshot: ReownNativeFailure = {
+      nativeOrigin: 'request_expired',
+      requestAge: 'over_300s',
+      published: 'confirmed',
+      backgrounded: 'yes'
+    };
+    const original = Object.assign(new Error('Synthetic request expired'), {
+      code: `REOWN_NATIVE_REQUEST_FAILURE:${JSON.stringify(snapshot)}`
+    });
+    rawNativeSend.mockRejectedValueOnce(original);
+    const onNativeSendFailure = jest.fn();
+    const options = {
+      chainId: SEPOLIA,
+      address: '0xowner',
+      rpcUrl: 'https://rpc.fixture.invalid',
+      onNativeSendFailure
+    };
+    const observed = buildNativeReownProvider(options);
+
+    await expect(observed.request({ method: 'eth_sendTransaction', params: [{ to: '0xto' }] })).rejects.toBe(original);
+
+    expect(rawNativeSend).toHaveBeenCalledTimes(1);
+    expect(onNativeSendFailure).toHaveBeenCalledTimes(1);
+    expect(onNativeSendFailure).toHaveBeenCalledWith(snapshot);
+  });
+
   it.each(['preparation', 'fee', 'RPC', 'transaction field'])(
     'omitsMetadataOutsideActualAndroidPluginFailures: provider %s',
     async stage => {

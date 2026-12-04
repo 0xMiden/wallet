@@ -1310,6 +1310,10 @@
     "message": "Los términos del puente han cambiado. Comprueba la actividad antes de continuar.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "La cartera conectada no devolvió ningún resultado. Comprueba la actividad de tu cartera antes de volver a intentarlo.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Detenido antes de enviar",
     "englishSource": "Stopped before sending"

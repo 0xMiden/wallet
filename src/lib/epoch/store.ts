@@ -17,6 +17,7 @@ import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
   type CrossChainQuote,
@@ -340,10 +341,16 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         );
       }
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
+      let nativeSendFailure: ReownNativeFailure | undefined;
+      // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
+      const onNativeSendFailure = (failure: ReownNativeFailure) => {
+        nativeSendFailure = failure;
+      };
       const sdk = await getEpochSdk({
         chainId: sourceChainId,
         allocatorUrl,
-        account: reviewedAddress as `0x${string}`
+        account: reviewedAddress as `0x${string}`,
+        ...(connection.isNative ? { onNativeSendFailure } : {})
       });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
       const assertOwnedCurrent = async () => {
@@ -399,9 +406,16 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         if (!saved) throw new Error('Bridge source attempt changed');
         if (!intent.error && !evmTxHash && !nonce) throw new Error('Bridge source outcome is uncertain');
       }
-      if (!tagged) console.log('[epoch] EVM→Miden intent', intent);
-      if (intent.error) {
-        if (!tagged || request === latestRequest) set({ status: 'failed', intent, error: intent.error });
+      const solveError = intent.error;
+      const nativeFailure = solveError ? nativeSendFailure : undefined;
+      const unconfirmed = nativeFailure?.nativeOrigin === 'request_expired';
+      if (!tagged && !unconfirmed) console.log('[epoch] EVM→Miden intent', intent);
+      if (solveError) {
+        const errorId = 'bridgeWalletReplyUnconfirmed';
+        if (!tagged || request === latestRequest) {
+          const error = unconfirmed ? errorId : solveError;
+          set({ status: 'failed', intent: unconfirmed ? { ...intent, error, nativeFailure } : intent, error });
+        }
         if (bridgeReceiveTxId && !tagged) {
           const stranded = intent.strandedDeposit;
           const params = quote.params;
@@ -418,14 +432,19 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             intentData: intent.intentData,
             lockedAt: Math.floor(Date.now() / 1000)
           };
-          // The Epoch SDK's own text, viem's flattened answer, so its report reads it as the cause.
+          // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
+          let diagnosticCause: string | Error = solveError;
+          if (unconfirmed && nativeFailure) {
+            const marked = new Error(solveError);
+            if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
+          }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
-            error: intent.error,
+            ...(unconfirmed ? { errorId } : { error: solveError }),
             ...(epochLockedDeposit ? { epochLockedDeposit, epochAllocatorUrl: allocatorUrl } : {}),
             failure: {
               step: 'epoch_solve',
               requestClient: connection.isNative ? 'native_reown' : 'wagmi',
-              cause: intent.error
+              cause: diagnosticCause
             }
           });
         }

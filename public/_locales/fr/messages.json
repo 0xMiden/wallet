@@ -1311,6 +1311,10 @@
     "message": "Les termes du pont ont changé. Vérifiez l’activité avant de continuer.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Le portefeuille connecté n’a renvoyé aucun résultat. Vérifiez l’activité de votre portefeuille avant de réessayer.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Interrompu avant l’envoi",
     "englishSource": "Stopped before sending"

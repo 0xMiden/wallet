@@ -3,6 +3,7 @@
 ## 1.19.1 (TBD)
 
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
 
 ## 1.19.0 (TBD)
 

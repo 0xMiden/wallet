@@ -1311,6 +1311,10 @@
     "message": "Die Bridge-Begriffe haben sich geändert. Überprüfen Sie die Aktivität, bevor Sie fortfahren.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Die verbundene Wallet hat kein Ergebnis zurückgegeben. Prüfen Sie die Aktivitäten in Ihrer Wallet, bevor Sie es erneut versuchen.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Vor dem Senden gestoppt",
     "englishSource": "Stopped before sending"

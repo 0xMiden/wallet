@@ -179,6 +179,7 @@ jest.mock('./transactionUtils', () => ({
   // The real naming, so a label assertion runs the rule the list renders with.
   labelHistoryEntry: jest.requireActual('./transactionUtils').labelHistoryEntry,
   historySecondaryAddressOf: jest.requireActual('./transactionUtils').historySecondaryAddressOf,
+  isUnconfirmedEpochReceive: jest.requireActual('./transactionUtils').isUnconfirmedEpochReceive,
   loadedActivityOneClickTracking: jest.requireActual('./transactionUtils').loadedActivityOneClickTracking,
   resolveConsumeExtraAmounts: (...args: unknown[]) => mockResolveConsumeExtraAmounts(...args)
 }));

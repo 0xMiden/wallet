@@ -2,6 +2,7 @@ import type { CompactResponse } from '@epoch-protocol/epoch-intents-sdk';
 
 import type { QuoteValidity } from 'lib/bridge/core/quote';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 export interface EpochReviewedQuote {
   validity: QuoteValidity;
@@ -102,6 +103,7 @@ export interface IntentResult {
     };
   };
   error?: string;
+  nativeFailure?: ReownNativeFailure;
   /** The intent nonce used for status tracking (userAddress:intentNonce in SIO) */
   intentNonce?: string;
   /** Chain id the compact deposit landed on (= source EVM chain). */
