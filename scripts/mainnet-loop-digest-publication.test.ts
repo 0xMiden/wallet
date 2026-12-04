@@ -91,6 +91,7 @@ it('only makes the complete readiness digest visible to the upload step', async 
   controller.abort();
   await expect(waiting).rejects.toThrow('Mainnet authorization wait aborted');
   expect([...new Set(observed)]).toEqual([digest]);
+  expect(fs.statSync(`${gate}.ready`).mode & 0o077).toBe(0);
 });
 
 it('only makes the complete release digest visible to the waiting wallet', () => {
@@ -100,6 +101,7 @@ it('only makes the complete release digest visible to the waiting wallet', () =>
   const observed = visibleDigests(gate, () => releaseMainnetLoopUpload(upload));
 
   expect([...new Set(observed)]).toEqual([digest]);
+  expect(fs.statSync(gate).mode & 0o077).toBe(0);
 });
 
 it('keeps an existing release immutable even when the new upload is valid', () => {
@@ -107,9 +109,11 @@ it('keeps an existing release immutable even when the new upload is valid', () =
   const existing = `${'0'.repeat(64)}\n`;
   writeFile(`${gate}.ready`, digest);
   writeFile(gate, existing);
+  const files = fs.readdirSync(directory).sort();
 
   expect(() => releaseMainnetLoopUpload(upload)).toThrow();
   expect(fs.readFileSync(gate, 'utf8')).toBe(existing);
+  expect(fs.readdirSync(directory).sort()).toEqual(files);
 });
 
 it('refuses to release when an existing readiness digest is malformed', () => {

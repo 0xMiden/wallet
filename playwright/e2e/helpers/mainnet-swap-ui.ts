@@ -28,7 +28,8 @@ type QuoteRefusalCode =
 class QuoteRefusal extends Error {
   constructor(
     message: string,
-    readonly code: QuoteRefusalCode
+    readonly code: QuoteRefusalCode,
+    readonly endpoint: QuoteEndpoint = 'inicio_swap_eta'
   ) {
     super(message);
   }
@@ -36,11 +37,7 @@ class QuoteRefusal extends Error {
 
 export function swapQuoteRefusal(error: unknown) {
   if (!(error instanceof QuoteRefusal)) return undefined;
-  const endpoint: QuoteEndpoint =
-    error.code === 'quote_price_stale' || error.code === 'quote_price_clock_skew'
-      ? 'inicio_pair_price'
-      : 'inicio_swap_eta';
-  return { errorCode: error.code, endpoint };
+  return { errorCode: error.code, endpoint: error.endpoint };
 }
 
 export function recordTerminalRouteRefusal(
@@ -54,7 +51,7 @@ export function recordTerminalRouteRefusal(
     observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
   }
   return attempted > 0 && refusals.length + excludedByRouteLimits === attempted &&
-    refusals.every(refusal => refusal.endpoint === 'inicio_swap_eta');
+    refusals.every(refusal => refusal.errorCode !== 'quote_price_stale' && refusal.errorCode !== 'quote_price_clock_skew');
 }
 
 export function quotedSwapMinimum(
@@ -90,7 +87,7 @@ export function quotedSwapMinimum(
   if (ageMs > PRICE_MAX_AGE_MS || ageMs < -PRICE_MAX_CLOCK_SKEW_MS) {
     const message = 'Stale, mismatched or invalid mainnet swap price';
     if (body.asOf > 0 && Number.isSafeInteger(ageMs)) {
-      throw new QuoteRefusal(message, ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew');
+      throw new QuoteRefusal(message, ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew', 'inicio_pair_price');
     }
     throw new Error(message);
   }
@@ -243,25 +240,39 @@ export function swapDisplayAmount(amount: bigint, decimals: number): string {
   return `${amount / scale}${fraction ? `.${fraction}` : ''}`;
 }
 
-export async function swapJson(url: URL | string, onResponse?: (status: number) => void): Promise<unknown> {
+export async function swapJson(
+  url: URL | string,
+  onResponse?: (status: number) => void,
+  endpoint?: QuoteEndpoint
+): Promise<unknown> {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(QUOTE_REQUEST_TIMEOUT_MS),
     headers: { Accept: 'application/json' }
   });
   onResponse?.(response.status);
-  if (!response.ok) throw new Error(`Live swap read failed: HTTP ${response.status}`);
+  if (!response.ok) {
+    if (endpoint === 'inicio_pair_price' && response.status === 503) {
+      const body: unknown = await response.json().catch(() => undefined);
+      if (record(body) && body.error === 'no_market' && typeof body.message === 'string' && body.message.trim()) {
+        throw new QuoteRefusal('No solver market for this pair', 'quote_unavailable', endpoint);
+      }
+    }
+    throw new Error(`Live swap read failed: HTTP ${response.status}`);
+  }
   return response.json();
 }
 
 async function readSolverQuote(url: URL, endpoint: QuoteEndpoint, observe?: ObserveNightly): Promise<unknown> {
-  if (!observe) return swapJson(url);
+  if (!observe) return swapJson(url, undefined, endpoint);
   const timing = nightlyDuration();
   let httpStatus: number | undefined;
   const details = { key: 'quote_request', origin: 'provider', endpoint, timeoutMs: QUOTE_REQUEST_TIMEOUT_MS } as const;
   try {
-    const body = await swapJson(url, status => {
-      httpStatus = status;
-    });
+    const body = await swapJson(
+      url,
+      status => { httpStatus = status; },
+      endpoint
+    );
     observe(undefined, { ...details, status: 'passed', httpStatus, ...timing() });
     return body;
   } catch (error) {

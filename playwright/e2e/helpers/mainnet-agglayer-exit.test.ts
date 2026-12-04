@@ -717,6 +717,18 @@ describe('AggLayer nightly deposit', () => {
     expect(mockWriteContract).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a revert unresolved when its block exceeds the finalized ancestry search limit', async () => {
+    returnedRevert();
+    mockGetBlock.mockResolvedValue({ ...finalizedBlock, number: blockNumber + 129n });
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(mockGetBlock.mock.calls).toEqual([[{ blockTag: 'finalized' }]]);
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for finality within the proof deadline without another deposit write', async () => {
     jest.useFakeTimers();
     try {
@@ -776,6 +788,17 @@ describe('AggLayer nightly deposit', () => {
             : requestedHash === parentBlock.hash
               ? parentBlock
               : { ...canonicalBlock, hash: CLAIM }
+        )
+    ],
+    [
+      'a discontinuous finalized block height',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+          blockTag === 'finalized'
+            ? finalizedBlock
+            : requestedHash === parentBlock.hash
+              ? { ...parentBlock, number: blockNumber }
+              : canonicalBlock
         )
     ],
     ['an Ethereum chain mismatch', () => mockGetChainId.mockResolvedValue(8453)],

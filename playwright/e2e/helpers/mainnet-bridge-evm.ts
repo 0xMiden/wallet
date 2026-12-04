@@ -3,6 +3,7 @@ import {
   createWalletClient,
   encodeFunctionData,
   http,
+  isHash,
   isHex,
   type Address,
   type Chain,
@@ -21,6 +22,7 @@ import { XRESERVE_ABI } from '../../../src/lib/usdcx/protocol';
 import { midenAccountHexToXReserveRecipient } from '../../../src/lib/usdcx/recipient';
 
 const ZERO = '0x0000000000000000000000000000000000000000' as Address;
+const MAX_FINALIZED_REVERT_PROOF_DEPTH = 128n;
 
 type SmtProof = readonly [
   Hex,
@@ -212,21 +214,38 @@ async function readVerifiedAgglayerRevertFee(args: {
   const { chain, rpcUrl, deadlineAtMs, hash, mined } = args;
   const available = deadlineAtMs === undefined ? 10_000 : deadlineAtMs - Date.now();
   if (chain.id !== 1 || !Number.isSafeInteger(available) || available <= 0) return;
+  if (typeof mined.blockNumber !== 'bigint' || mined.blockNumber < 0n || !isHash(mined.blockHash)) return;
   const signal = AbortSignal.timeout(available);
   const client = createPublicClient({ chain, transport: http(rpcUrl, { retryCount: 0, fetchOptions: { signal } }) });
   const sameHex = (a?: Hex | null, b?: Hex | null) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
 
   while (!signal.aborted) {
     const finalized = await client.getBlock({ blockTag: 'finalized' }).catch(() => undefined);
-    if (finalized?.number != null && finalized.number >= mined.blockNumber) {
+    if (typeof finalized?.number === 'bigint' && finalized.number >= mined.blockNumber) {
+      if (
+        !finalized.hash ||
+        !isHash(finalized.hash) ||
+        finalized.number - mined.blockNumber > MAX_FINALIZED_REVERT_PROOF_DEPTH
+      )
+        return;
+
+      // Reads by height can come from a different RPC backend than the finalized head.
+      let block = finalized;
+      for (let height = finalized.number; height > mined.blockNumber; height -= 1n) {
+        if (signal.aborted || !isHash(block.parentHash)) return;
+        const parent = await client.getBlock({ blockHash: block.parentHash });
+        if (parent.number !== height - 1n || !sameHex(parent.hash, block.parentHash)) return;
+        block = parent;
+      }
+      if (signal.aborted || !sameHex(block.hash, mined.blockHash)) return;
+
       const evidence = await Promise.all([
         client.getChainId(),
         client.getTransaction({ hash }),
-        client.getTransactionReceipt({ hash }),
-        client.getBlock({ blockNumber: mined.blockNumber })
+        client.getTransactionReceipt({ hash })
       ]).catch(() => undefined);
       if (evidence && !signal.aborted) {
-        const [chainId, tx, receipt, block] = evidence;
+        const [chainId, tx, receipt] = evidence;
         if (
           chainId !== chain.id ||
           tx.chainId !== chain.id ||
@@ -235,11 +254,8 @@ async function readVerifiedAgglayerRevertFee(args: {
           receipt.status !== 'reverted' ||
           !sameHex(tx.blockHash, mined.blockHash) ||
           !sameHex(receipt.blockHash, mined.blockHash) ||
-          !sameHex(block.hash, mined.blockHash) ||
-          (finalized.number === mined.blockNumber && !sameHex(finalized.hash, mined.blockHash)) ||
           tx.blockNumber !== mined.blockNumber ||
           receipt.blockNumber !== mined.blockNumber ||
-          block.number !== mined.blockNumber ||
           tx.transactionIndex !== receipt.transactionIndex ||
           receipt.transactionIndex !== mined.transactionIndex ||
           !sameHex(block.transactions[receipt.transactionIndex], hash)

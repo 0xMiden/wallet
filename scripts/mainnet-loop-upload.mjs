@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { publishMainnetLoopDigest } from './mainnet-loop-digest.mjs';
 
 function boundedFile(path) {
   const stat = lstatSync(path);
@@ -54,7 +55,7 @@ export function releaseMainnetLoopUpload(input) {
     if (digest(boundedFile(path)) !== ready)
       throw new Error('Mainnet uploaded, snapshot or live authorization bytes differ');
   }
-  writeFileSync(input.gate, ready, { flag: 'wx', mode: 0o600 });
+  publishMainnetLoopDigest(input.gate, ready);
 }
 
 if (basename(process.argv[1] ?? '') === 'mainnet-loop-upload.mjs') {

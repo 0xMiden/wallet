@@ -79,9 +79,9 @@ function observe(invocationId: string, status: 'passed' | 'failed', operations: 
 
 async function replayAnnotations(
   invocationId: string,
-  status: 'passed' | 'failed' | 'timedOut' | 'interrupted',
+  status: TestResult['status'],
   annotations: TestResult['annotations'],
-  runStatus: string = status
+  runStatus: string = status === 'skipped' ? 'passed' : status
 ) {
   const invocation = INVOCATIONS.get(invocationId);
   if (!invocation) throw new Error('Unknown fixture invocation');
@@ -92,8 +92,8 @@ async function replayAnnotations(
     title: TITLES.get(invocation.suite)?.[0],
     location: { file: invocation.spec },
     parent: { project: () => ({ name: '' }) },
-    expectedStatus: 'passed',
-    outcome: () => (status === 'passed' ? 'expected' : 'unexpected')
+    expectedStatus: status === 'skipped' ? 'skipped' : 'passed',
+    outcome: () => (status === 'skipped' ? 'skipped' : status === 'passed' ? 'expected' : 'unexpected')
   } as unknown as TestCase;
   const result = {
     retry: 0,
