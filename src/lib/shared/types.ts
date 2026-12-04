@@ -443,7 +443,7 @@ export interface GetStateResponse extends WalletMessageBase {
 export type GuardianRecoveryAction =
   | { type: 'switch-guardian'; accountId: string; newGuardianEndpoint: string }
   | { type: 'replace-hot-key'; accountId: string; revokedSignerCommitment?: string }
-  | ({ type: 'switch-signature-scheme'; accountId: string } & GuardianSignatureSwitchTerms)
+  | ({ type: 'switch-signature-scheme'; accountId: string; targetScheme: AuthScheme } & GuardianSignatureSwitchTerms)
   | { type: 'update-procedure-threshold'; accountId: string; procedure: string; threshold: number };
 
 export interface GuardianSignatureSwitchTerms {
@@ -451,6 +451,7 @@ export interface GuardianSignatureSwitchTerms {
   initialCommitment: string;
   guardianCommitment: string;
   oldSignerCommitments: [string, string];
+  targetScheme?: AuthScheme;
   maxFee: string;
   newHotCommitment?: string;
   newColdCommitment?: string;
@@ -467,11 +468,11 @@ export interface GuardianSignatureSchemeStatus {
       | 'guardian-unqualified'
       | 'account-not-ready'
       | 'multiple-devices'
-      | 'insufficient-fee'
-      | 'already-falcon';
+      | 'insufficient-fee';
   };
   feeMaximum?: string;
   reviewToken?: string;
+  quoteFailed?: boolean;
 }
 
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';

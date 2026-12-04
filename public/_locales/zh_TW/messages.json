@@ -4394,9 +4394,17 @@
     "message": "切換至 Falcon",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "切換至 ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "批准密鑰輪替，將您的錢包密鑰切換至後量子簽名模式。",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "批准密鑰輪替，將錢包的兩組密鑰均切換為 ECDSA 格式。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "日常密鑰",
@@ -4433,6 +4441,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "您的錢包金鑰現已採用 Falcon。",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "您的錢包金鑰現已採用 ECDSA 演算法。",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "返回首頁",

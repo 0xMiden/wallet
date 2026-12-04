@@ -125,6 +125,7 @@ it('binds the Falcon quote to the account, canonical state, native fee and adver
     guardianCommitment: ACK,
     initialCommitment: CHAIN_STATE,
     oldSignerCommitments: [HOT, COLD],
+    targetScheme: 'falcon',
     maxFee: '300000'
   });
   expect(status).toMatchObject({
@@ -139,6 +140,54 @@ it('binds the Falcon quote to the account, canonical state, native fee and adver
   await expect(quoteGuardianSignatureSwitch(ACCOUNT)).resolves.toMatchObject({
     status: { eligibility: { canSwitch: false, reason: 'insufficient-fee' } }
   });
+});
+
+it('quotes a return to ECDSA on the same verified account and binds that target to the review', async () => {
+  mockInspector.mockReturnValue(
+    policy([
+      { commitment: HOT, scheme: 'falcon' },
+      { commitment: COLD, scheme: 'falcon' }
+    ])
+  );
+  const { status, terms } = await quoteGuardianSignatureSwitch({ ...ACCOUNT, authScheme: 'falcon' });
+
+  expect(status).toMatchObject({ scheme: 'falcon', eligibility: { canSwitch: true }, feeMaximum: '0.3 MIDEN' });
+  expect(terms).toMatchObject({
+    targetScheme: 'ecdsa',
+    guardianEndpoint: ENDPOINT,
+    guardianCommitment: ACK,
+    initialCommitment: CHAIN_STATE,
+    oldSignerCommitments: [HOT, COLD],
+    maxFee: '300000'
+  });
+  expect(mockGetPubkey).toHaveBeenCalledWith(ENDPOINT, 'ecdsa');
+  expect(JSON.parse(status.reviewToken!)).toEqual(['testnet', ACCOUNT_ID, FEE_ASSET, terms]);
+});
+
+it('keeps the confirmed Falcon status when its reverse quote cannot reach the Guardian', async () => {
+  mockInspector.mockReturnValue(
+    policy([
+      { commitment: HOT, scheme: 'falcon' },
+      { commitment: COLD, scheme: 'falcon' }
+    ])
+  );
+  mockGetPubkey.mockRejectedValueOnce(new Error('Guardian offline'));
+
+  await expect(quoteGuardianSignatureSwitch(ACCOUNT)).resolves.toEqual({
+    status: { scheme: 'falcon', pending: false, eligibility: { canSwitch: false }, quoteFailed: true }
+  });
+
+  const { status, terms } = await quoteGuardianSignatureSwitch(ACCOUNT);
+  expect(mockGetPubkey).toHaveBeenCalledTimes(2);
+  expect(status.eligibility.canSwitch).toBe(true);
+  expect(status).not.toHaveProperty('quoteFailed');
+  expect(terms?.targetScheme).toBe('ecdsa');
+});
+
+it('rejects an ECDSA live quote that fails', async () => {
+  mockGetPubkey.mockRejectedValue(new Error('Guardian offline'));
+
+  await expect(quoteGuardianSignatureSwitch(ACCOUNT)).rejects.toThrow('Guardian offline');
 });
 
 it('matches the capability by network, endpoint and commitment and checks the live ECDSA ACK', async () => {
@@ -200,7 +249,7 @@ it('refuses mixed Wallet schemes and an extra everyday signer and reports a full
   await expect(
     quoteGuardianSignatureSwitch({ ...ACCOUNT, hdIndex: -1, coldPublicKey: undefined })
   ).resolves.toMatchObject({
-    status: { scheme: 'falcon', eligibility: { canSwitch: false, reason: 'already-falcon' } }
+    status: { scheme: 'falcon', eligibility: { canSwitch: false, reason: 'unsupported-account' } }
   });
   expect(mockGetPubkey).not.toHaveBeenCalled();
 });

@@ -106,6 +106,7 @@ export async function completeSignatureSwitch(
   ) {
     throw new Error('Replacement Wallet keys are unavailable');
   }
+  const { targetScheme } = action;
   const newCommitments = [action.newHotCommitment, action.newColdCommitment];
   const chainCommitment = await readChainAccountCommitment(transaction.accountId, 8_000);
   if (!chainCommitment) throw new Error('Could not confirm the signature change on chain');
@@ -116,7 +117,7 @@ export async function completeSignatureSwitch(
       sameCommitment(state.guardianCommitment, action.guardianCommitment) &&
       state.signers.length === newCommitments.length &&
       state.signers.every(
-        (signer, index) => signer.scheme === 'falcon' && sameCommitment(signer.commitment, newCommitments[index]!)
+        (signer, index) => signer.scheme === targetScheme && sameCommitment(signer.commitment, newCommitments[index]!)
       )
     );
   };
@@ -124,7 +125,7 @@ export async function completeSignatureSwitch(
   const snapshot = await withWasmClientLock(async hold => {
     const accountIdHex = readWasmHandle(accountRefToSdk(transaction.accountId), id => id.toString());
     for (const [index, key] of [newHotPublicKey, newColdPublicKey].entries()) {
-      const commitment = await commitmentFromPublicKeyHex(key, 'falcon');
+      const commitment = await commitmentFromPublicKeyHex(key, targetScheme);
       assertWasmHoldCurrent(hold, 'signature switch: verify the replacement commitments');
       if (!sameCommitment(commitment, newCommitments[index]!)) throw new Error('Replacement key mismatch');
     }
@@ -137,7 +138,8 @@ export async function completeSignatureSwitch(
   await withGuardianProbe(action.guardianEndpoint, async () => {
     const guardian = new GuardianHttpClient(action.guardianEndpoint);
     guardian.setSigner(new WalletSigner(newHotPublicKey, newCommitments[0]!, provider.signWord));
-    const readState = () => withTimeout(guardian.getState(snapshot.accountIdHex), 8_000, 'Guardian Falcon state read');
+    const readState = () =>
+      withTimeout(guardian.getState(snapshot.accountIdHex), 8_000, 'Guardian signature switch state read');
     let state;
     try {
       state = await readState();
@@ -157,7 +159,7 @@ export async function completeSignatureSwitch(
           signers: snapshot.signers
         }),
         8_000,
-        'Guardian Falcon registration repair'
+        'Guardian signature switch registration repair'
       );
       state = await readState();
     }

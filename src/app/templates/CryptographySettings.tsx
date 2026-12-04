@@ -150,18 +150,20 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   const name = useId();
   const [choosing, setChoosing] = useState(false);
   const [choice, choose] = useState<Scheme | null>(null);
-  const [review, setReview] = useState<{ token: string; fee: string }>();
+  const [review, setReview] = useState<{ token: string; fee: string; scheme: Scheme }>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
   const submittingRef = useRef(false);
   const selection = choice ?? status?.scheme;
+  const target = status?.scheme === 'ecdsa' ? 'falcon' : status?.scheme === 'falcon' ? 'ecdsa' : null;
   const canSwitch =
-    status?.scheme === 'ecdsa' &&
+    status &&
+    target !== null &&
     !status.pending &&
     status.eligibility.canSwitch &&
     !!status.reviewToken &&
     status.feeMaximum !== undefined;
-  const reviewCurrent = !!review && canSwitch && status?.reviewToken === review.token;
+  const reviewCurrent = !!review && canSwitch && target === review.scheme && status?.reviewToken === review.token;
 
   function cancel() {
     setChoosing(false);
@@ -185,9 +187,8 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   }, [choosing, review, error, reviewCurrent]);
 
   function reviewSwitch() {
-    if (choice !== 'falcon' || !canSwitch || status?.reviewToken === undefined || status.feeMaximum === undefined)
-      return;
-    setReview({ token: status.reviewToken, fee: status.feeMaximum });
+    if (!target || choice !== target || !canSwitch || !status?.reviewToken || status.feeMaximum === undefined) return;
+    setReview({ token: status.reviewToken, fee: status.feeMaximum, scheme: target });
   }
 
   async function confirmSwitch() {
@@ -211,7 +212,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   if (review) {
     return (
       <SubPageLayout
-        title={t('signatureSchemeReviewTitle')}
+        title={t(review.scheme === 'ecdsa' ? 'signatureSchemeReviewEcdsaTitle' : 'signatureSchemeReviewTitle')}
         key="review"
         focusTitleOnMount
         onBack={closeReview}
@@ -228,10 +229,12 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </Button>
         }
       >
-        <p className="text-body text-muted">{t('signatureSchemeReviewDescription')}</p>
+        <p className="text-body text-muted">
+          {t(review.scheme === 'ecdsa' ? 'signatureSchemeReviewEcdsaDescription' : 'signatureSchemeReviewDescription')}
+        </p>
         <DetailCard face="heading" surface="outline">
-          <DetailRow label={t('signatureSchemeEverydayKey')}>{schemeLabel.falcon}</DetailRow>
-          <DetailRow label={t('signatureSchemeRecoveryKey')}>{schemeLabel.falcon}</DetailRow>
+          <DetailRow label={t('signatureSchemeEverydayKey')}>{schemeLabel[review.scheme]}</DetailRow>
+          <DetailRow label={t('signatureSchemeRecoveryKey')}>{schemeLabel[review.scheme]}</DetailRow>
           <DetailRow label={t('signatureSchemeGuardianAcknowledgement')}>{schemeLabel.ecdsa}</DetailRow>
           <DetailRow label={t('address')} stacked>
             <span className="break-all select-text">{account?.publicKey}</span>
@@ -264,7 +267,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             <Button
               type="button"
               onClick={reviewSwitch}
-              disabled={choice !== 'falcon' || !canSwitch}
+              disabled={choice !== target || !canSwitch}
               data-testid="signature-scheme-review-button"
             >
               {t('signatureSchemeReview')}
@@ -348,7 +351,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             {t('signatureSchemeChecking')}
           </p>
         )}
-        {failed && (
+        {(failed || status?.quoteFailed) && (
           <Button
             type="button"
             size="sm"
@@ -359,7 +362,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             {t('tryAgain')}
           </Button>
         )}
-        {!loading && !failed && !status?.pending && !canSwitch && confirmed !== 'falcon' && (
+        {!loading && !failed && !status?.quoteFailed && !status?.pending && !canSwitch && (
           <p className="text-body-sm text-muted">{t(unavailable)}</p>
         )}
       </SubPageSection>
