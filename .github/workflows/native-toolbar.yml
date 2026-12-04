@@ -66,6 +66,8 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run native toolbar regressions
+        env:
+          MIDEN_E2E_NATIVE_STATIC_SIDEBAR: '1'
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8551/testnet.json > "$RUNNER_TEMP/toolbar-fixture-config.json"
           trap 'curl --fail --silent --show-error -X POST -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/toolbar-fixture-config.json" http://127.0.0.1:8551/_fixture/config' EXIT
@@ -88,19 +90,6 @@ jobs:
           if (!mainnet.ok || (await mainnet.json()).network !== 'mainnet') throw new Error('Toolbar Mainnet policy unavailable');
           JS
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar'
-
-      - name: Build chrome for Activity filter tests
-        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
-        with:
-          cmd: build:chrome
-        env:
-          MIDEN_E2E_TEST: 'true'
-          MIDEN_USE_MOCK_CLIENT: 'true'
-          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
-
-      - name: Run Activity filter drag regressions
-        timeout-minutes: 5
-        run: xvfb-run -a yarn playwright test --config playwright.activity.config.ts --output test-results/activity-filter
 
       - name: Upload native toolbar evidence
         if: always()

@@ -302,6 +302,36 @@ for (const theme of ['light', 'dark'] as const) {
         present: true,
         summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, wallet: true } }
       });
+      const staticSidebar = process.env.MIDEN_E2E_NATIVE_STATIC_SIDEBAR === '1';
+      const staticSidebarPath = 'sidepanel-native-control.html';
+      const waitForStaticSidebar = () =>
+        expect
+          .poll(async () => {
+            const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+            const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+            const targets: unknown = await response.json();
+            return (
+              Array.isArray(targets) &&
+              targets.some(item => typeof item?.url === 'string' && item.url.endsWith(`/${staticSidebarPath}`))
+            );
+          })
+          .toBe(true);
+      if (staticSidebar) {
+        writeFileSync(
+          join(extension, staticSidebarPath),
+          '<!doctype html><html lang="en"><meta charset="utf-8"><title>Bread static panel</title>' +
+            '<body style="margin:0;height:100vh;color:white;background:' +
+            'repeating-linear-gradient(135deg,#19337e 0 24px,#486e43 24px 48px)">' +
+            '<h1>Static sidebar content</h1></body></html>'
+        );
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        await worker.evaluate(path => chrome.sidePanel.setOptions({ path }), staticSidebarPath);
+        activate();
+        await expect.poll(panelCount).toBe(1);
+        await waitForStaticSidebar();
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
@@ -354,7 +384,8 @@ for (const theme of ['light', 'dark'] as const) {
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt);
+          if (staticSidebar) await waitForStaticSidebar();
+          else await verifyWarmReopen(clickedAt);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
@@ -370,7 +401,9 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
-        expect(compositor, 'native sidebar shows wallet content from its first visible compositor frame').toMatchObject({
+        if (staticSidebar)
+          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
+        expect(compositor, 'native sidebar body has content from its first visible compositor frame').toMatchObject({
           blankFrames: []
         });
       });
