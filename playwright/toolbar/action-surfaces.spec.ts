@@ -1,5 +1,5 @@
 import { chromium, expect, test } from '@playwright/test';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -54,10 +54,19 @@ for (const theme of ['light', 'dark'] as const) {
       writeFileSync(path, JSON.stringify(value, null, 2));
       await testInfo.attach(name, { path, contentType: 'application/json' });
     };
-    const activate = () => {
-      const [x, y] = JSON.parse(
-        execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], { encoding: 'utf8' })
-      );
+    const activate = async () => {
+      let coordinates: [number, number] | undefined;
+      await expect.poll(() => {
+        const result = spawnSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
+          encoding: 'utf8',
+          timeout: 6000
+        });
+        if (result.status !== 0) return false;
+        coordinates = JSON.parse(result.stdout);
+        return true;
+      }, { message: 'native toolbar button is visible to accessibility' }).toBe(true);
+      if (!coordinates) throw new Error('Native toolbar coordinates unavailable');
+      const [x, y] = coordinates;
       execFileSync('xdotool', ['mousemove', String(x), String(y), 'click', '1']);
     };
     try {
@@ -80,7 +89,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
       await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await context.pages()[0].evaluate(() => navigator.userAgent) });
-      activate();
+      await activate();
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
@@ -136,7 +145,7 @@ for (const theme of ['light', 'dark'] as const) {
           });
           await expect.poll(panelCount).toBe(0);
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
+          await activate();
           await expect.poll(panelCount).toBe(1);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
@@ -153,7 +162,7 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
-        expect(compositor, 'native sidebar shows wallet content from its first visible compositor frame').toMatchObject({
+        expect(compositor, 'native sidebar shows static content from its first visible compositor frame').toMatchObject({
           blankFrames: []
         });
       });
