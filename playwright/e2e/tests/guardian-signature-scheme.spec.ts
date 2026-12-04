@@ -161,6 +161,7 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
           const [falconHeight, ecdsaHeight, sphincsHeight] = await picker
             .locator('label')
             .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
+          if (falconHeight === undefined) throw new Error('Falcon card height is missing');
           expect(ecdsaHeight).toBe(falconHeight);
           expect(sphincsHeight).toBeLessThan(falconHeight);
           await picker.screenshot({
