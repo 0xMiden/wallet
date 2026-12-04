@@ -1176,8 +1176,6 @@ jobs:
         run: node scripts/wallet-e2e/job.cjs capture-build
       - name: Run the mainnet AggLayer loop
         id: agglayer-run
-        env:
-          MAINNET_AGGLAYER_INDEXER_PREFLIGHT: ${{ steps.agglayer-indexer-preflight.outputs.indexed }}
         run: |
           export MAINNET_AGGLAYER_REVERT_RECEIPT="$RUNNER_TEMP/agglayer-revert-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
           E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts

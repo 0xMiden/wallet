@@ -3,24 +3,16 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import {
   AGGLAYER_INDEXER,
-  fetchIndexedDeposits,
   isMainnetAgglayerConfigured,
-  mainnetEvmKey
+  mainnetEvmKey,
+  probeIndexedDeposits
 } from '../playwright/e2e/helpers/mainnet-bridge-read';
-import { readMainnetJson } from './mainnet-read-json.mjs';
 
 async function main() {
   if (process.env.E2E_NETWORK !== 'mainnet' || !process.env.GITHUB_OUTPUT) throw new Error('Expected mainnet CI');
   if (await isMainnetAgglayerConfigured()) {
     const { address } = privateKeyToAccount(mainnetEvmKey());
-    await fetchIndexedDeposits(AGGLAYER_INDEXER, address, async url => {
-      const body: unknown = await readMainnetJson(url, {
-        label: 'AggLayer indexer',
-        timeoutMs: 6_000,
-        delays: [1_000, 3_000]
-      });
-      return { ok: true, status: 200, json: async () => body };
-    });
+    await probeIndexedDeposits(AGGLAYER_INDEXER, address);
     appendFileSync(process.env.GITHUB_OUTPUT, 'indexed=true\n');
   }
 }

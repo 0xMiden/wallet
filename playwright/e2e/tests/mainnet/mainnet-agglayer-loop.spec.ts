@@ -31,6 +31,7 @@ import {
   shouldBroadcastClaim
 } from '../../helpers/mainnet-bridge-evm';
 import { agglayerShortfall, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { readAgglayerIndexerWithRetry } from '../../helpers/mainnet-bridge-read';
 import {
   AGGLAYER_BRIDGE,
   AGGLAYER_INDEXER,
@@ -99,9 +100,8 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const chain = mainnetChain(1);
-  // An unavailable indexer cannot settle this loop. Run this before opening the wallet outside CI too.
-  if (process.env.MAINNET_AGGLAYER_INDEXER_PREFLIGHT !== 'true')
-    await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
+  // The setup probe checks one page. Read the full history before opening the wallet.
+  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address, readAgglayerIndexerWithRetry);
   const { address } = await openPlainAccount(walletA);
 
   const problems: string[] = [];

@@ -1,5 +1,6 @@
 import type { Hex } from 'viem';
 
+import { readMainnetJson } from '../../../scripts/mainnet-read-json.mjs';
 import { bridgeLoops } from './mainnet-bridge-plan';
 import type { MainnetUsdcxDocument } from './mainnet-bridge-sources';
 import type { AgglayerDeposit } from '../../../src/lib/agglayer/status';
@@ -78,6 +79,34 @@ export interface IndexerResponse {
   json(): Promise<unknown>;
 }
 
+type ReadIndexer = (url: string) => Promise<IndexerResponse>;
+
+export async function readAgglayerIndexerWithRetry(url: string): Promise<IndexerResponse> {
+  const body: unknown = await readMainnetJson(url, {
+    label: 'AggLayer indexer',
+    timeoutMs: 6_000,
+    delays: [1_000, 3_000]
+  });
+  return { ok: true, status: 200, json: async () => body };
+}
+
+async function readIndexedDepositPage(indexerUrl: string, address: string, offset: number, read: ReadIndexer) {
+  const url = `${indexerUrl}/bridges/${address}?limit=${EXITS_PAGE}&offset=${offset}`;
+  const response = await read(url);
+  if (!response.ok) throw new Error(`the AggLayer indexer answered ${response.status} for ${url}`);
+  const body: unknown = await response.json();
+  const deposits = isRecord(body) ? body.deposits : undefined;
+  if (!Array.isArray(deposits) || !deposits.every(isDeposit)) {
+    throw new Error(`the AggLayer indexer answered ${url} with an unreadable deposit list`);
+  }
+  return { deposits, total: indexedDepositTotal(isRecord(body) ? body.total_cnt : undefined, url) };
+}
+
+export async function probeIndexedDeposits(indexerUrl: string, address: string): Promise<void> {
+  const { deposits, total } = await readIndexedDepositPage(indexerUrl, address, 0, readAgglayerIndexerWithRetry);
+  if (deposits.length < Math.min(total, EXITS_PAGE)) throw new Error('Incomplete AggLayer indexer first page');
+}
+
 /**
  * Every deposit the indexer files under `address`, all pages. The listing mixes Miden exits with L1 deposits and is
  * not ordered by exit number, so a single page cannot answer which exit is the newest.
@@ -85,22 +114,14 @@ export interface IndexerResponse {
 export async function fetchIndexedDeposits(
   indexerUrl: string,
   address: string,
-  read: (url: string) => Promise<IndexerResponse> = url =>
-    fetch(url, { signal: AbortSignal.timeout(INDEXER_TIMEOUT_MS) })
+  read: ReadIndexer = url => fetch(url, { signal: AbortSignal.timeout(INDEXER_TIMEOUT_MS) })
 ): Promise<AgglayerDeposit[]> {
   const found: AgglayerDeposit[] = [];
   let total = Number.POSITIVE_INFINITY;
   for (let page = 0; page < MAX_EXIT_PAGES && page * EXITS_PAGE < total; page += 1) {
-    const url = `${indexerUrl}/bridges/${address}?limit=${EXITS_PAGE}&offset=${page * EXITS_PAGE}`;
-    const response = await read(url);
-    if (!response.ok) throw new Error(`the AggLayer indexer answered ${response.status} for ${url}`);
-    const body: unknown = await response.json();
-    const deposits = isRecord(body) ? body.deposits : undefined;
-    if (!Array.isArray(deposits) || !deposits.every(isDeposit)) {
-      throw new Error(`the AggLayer indexer answered ${url} with an unreadable deposit list`);
-    }
+    const { deposits, total: indexedTotal } = await readIndexedDepositPage(indexerUrl, address, page * EXITS_PAGE, read);
     found.push(...deposits);
-    total = indexedDepositTotal(isRecord(body) ? body.total_cnt : undefined, url);
+    total = indexedTotal;
     if (deposits.length === 0) break;
   }
   if (found.length < total && Number.isFinite(total)) {

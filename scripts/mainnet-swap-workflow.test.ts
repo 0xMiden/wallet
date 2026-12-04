@@ -117,10 +117,11 @@ describe('funded nightly swap workflow', () => {
     { fixture: 'empty history', probeStatus: 200, total: 0, malformed: false, exit: 0 },
     { fixture: '21-page history', probeStatus: 200, total: 201, malformed: false, exit: 0 },
     { fixture: 'malformed deposit', probeStatus: 200, total: 1, malformed: true, exit: 1 },
+    { fixture: 'incomplete page', probeStatus: 200, total: 1, malformed: false, empty: true, exit: 1 },
     { fixture: 'HTTP 404', probeStatus: 404, total: 0, malformed: false, exit: 1 }
   ])(
     'marks the AggLayer indexer ready only after a successful single-page probe ($fixture)',
-    ({ probeStatus, total, malformed, exit }) => {
+    ({ probeStatus, total, malformed, empty = false, exit }) => {
       const directory = mkdtempSync(resolve(tmpdir(), 'nightly-agglayer-preflight-'));
       try {
         const output = resolve(directory, 'outputs');
@@ -149,7 +150,7 @@ globalThis.fetch = async url => {
   const page = ${JSON.stringify(indexerUrls)}.indexOf(url);
   if (page === -1) throw new Error('Unexpected preflight request');
   const offset = page * 10;
-  const deposits = Array.from({ length: Math.min(10, ${total} - offset) }, (_, index) => ({
+  const deposits = Array.from({ length: ${empty} ? 0 : Math.min(10, ${total} - offset) }, (_, index) => ({
     network_id: 1,
     dest_net: 0,
     dest_addr: ${JSON.stringify(address)},
