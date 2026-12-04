@@ -1925,14 +1925,26 @@ describe('Vault rotated-out hot key', () => {
 
 describe('Vault.finalizeSignatureSwitch custody retry', () => {
   it.each([
-    { title: 'removes verified old keys after old hot storage deletion fails once', failingKey: 'old hot' },
-    { title: 'removes verified old keys after old cold storage deletion fails once', failingKey: 'old cold' },
-    { title: 'preserves shared ECDSA cold custody for a sibling account', failingKey: undefined }
-  ])('$title', async ({ failingKey }) => {
-    const oldHotPublicKey = '02' + '11'.repeat(32);
-    const oldColdPublicKey = '03' + '22'.repeat(32);
-    const newHotPublicKey = 'a1'.repeat(897);
-    const newColdPublicKey = 'b2'.repeat(897);
+    {
+      title: 'removes verified old keys after old hot storage deletion fails once',
+      failingKey: 'old hot',
+      targetScheme: undefined
+    },
+    {
+      title: 'removes verified old keys after old cold storage deletion fails once',
+      failingKey: 'old cold',
+      targetScheme: undefined
+    },
+    { title: 'preserves shared ECDSA cold custody for a sibling account', failingKey: undefined, targetScheme: undefined },
+    { title: 'resumes ECDSA custody cleanup after a restart', failingKey: 'old cold', targetScheme: 'ecdsa' as const }
+  ])('$title', async ({ failingKey, targetScheme }) => {
+    const reverse = targetScheme === 'ecdsa';
+    const oldSchemeTag = reverse ? '02' : '01';
+    const newSchemeTag = reverse ? '01' : '02';
+    const oldHotPublicKey = reverse ? 'a1'.repeat(897) : '02' + '11'.repeat(32);
+    const oldColdPublicKey = reverse ? 'b2'.repeat(897) : '03' + '22'.repeat(32);
+    const newHotPublicKey = reverse ? '02' + '33'.repeat(32) : 'a1'.repeat(897);
+    const newColdPublicKey = reverse ? '03' + '44'.repeat(32) : 'b2'.repeat(897);
     const oldHotCommitment = '11'.repeat(32);
     const oldColdCommitment = '22'.repeat(32);
     const newColdCommitment = '33'.repeat(32);
@@ -1943,6 +1955,7 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
       type: WalletType.Guardian,
       hdIndex: 0,
       authScheme: 'ecdsa',
+      ...(reverse && { guardianWalletAuthScheme: 'falcon' as const }),
       hotPublicKey: oldHotPublicKey,
       coldPublicKey: oldColdPublicKey
     };
@@ -1980,6 +1993,7 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
       initialCommitment: '55'.repeat(32),
       oldSignerCommitments: [oldHotCommitment, oldColdCommitment],
       maxFee: '1',
+      ...(targetScheme && { targetScheme }),
       newHotCommitment: '66'.repeat(32),
       newColdCommitment,
       newHotPublicKey,
@@ -1990,7 +2004,7 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
 
     const { PublicKey, AuthSecretKey, Word } = jest.requireMock<{
       PublicKey: { deserialize: jest.Mock };
-      AuthSecretKey: { rpoFalconWithRNG: jest.Mock };
+      AuthSecretKey: { rpoFalconWithRNG: jest.Mock; ecdsaWithRNG: jest.Mock };
       Word: { fromHex: jest.Mock };
     }>('@miden-sdk/miden-sdk/lazy');
     const previousDeserialize = PublicKey.deserialize.getMockImplementation()!;
@@ -2010,17 +2024,19 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
     const word = (hex: string) => fakeInputs([...Buffer.from(hex.replace(/^0x/, ''), 'hex')]);
     Word.fromHex.mockImplementation(word);
     const oldCommitments = new Map([
-      ['01' + oldHotPublicKey, oldHotCommitment],
-      ['01' + oldColdPublicKey, oldColdCommitment]
+      [oldSchemeTag + oldHotPublicKey, oldHotCommitment],
+      [oldSchemeTag + oldColdPublicKey, oldColdCommitment]
     ]);
     PublicKey.deserialize.mockImplementation((bytes: Uint8Array) => {
       const commitment = oldCommitments.get(Buffer.from(bytes).toString('hex'));
       if (!commitment) throw new Error('Unknown test Wallet signer');
       return { toCommitment: () => word(commitment), free: jest.fn() };
     });
-    AuthSecretKey.rpoFalconWithRNG.mockImplementationOnce(() => ({
+    const deriveNewCold = reverse ? AuthSecretKey.ecdsaWithRNG : AuthSecretKey.rpoFalconWithRNG;
+    const originalDeriveNewCold = deriveNewCold.getMockImplementation()!;
+    deriveNewCold.mockImplementation(() => ({
       publicKey: () => ({
-        serialize: () => Buffer.from('02' + newColdPublicKey, 'hex'),
+        serialize: () => Buffer.from(newSchemeTag + newColdPublicKey, 'hex'),
         toCommitment: () => ({ toHex: () => newColdCommitment, free: jest.fn() }),
         verify: () => true,
         free: jest.fn()
@@ -2042,18 +2058,23 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
         (error: unknown) => error
       );
       const storageFailure = expect.any(Error);
-      expect(firstFailure).toEqual(rejectedKey ? storageFailure : undefined);
-      expect(mockRejectStorageRemovalKey).toBeUndefined();
-      expect(PublicKey.deserialize).toHaveBeenCalledWith(Uint8Array.from(Buffer.from('01' + oldHotPublicKey, 'hex')));
-      expect(PublicKey.deserialize).toHaveBeenCalledWith(Uint8Array.from(Buffer.from('01' + oldColdPublicKey, 'hex')));
-
       const restarted = await Vault.setup('pw');
-      const falconPointers = {
+      const targetPointers = {
+        publicKey: account.publicKey,
         hotPublicKey: newHotPublicKey,
         coldPublicKey: newColdPublicKey,
-        guardianWalletAuthScheme: 'falcon'
+        guardianWalletAuthScheme: targetScheme ?? 'falcon',
+        authScheme: 'ecdsa'
       };
-      expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
+      expect(await restarted.getCurrentAccount()).toMatchObject(targetPointers);
+      expect(firstFailure).toEqual(rejectedKey ? storageFailure : undefined);
+      expect(mockRejectStorageRemovalKey).toBeUndefined();
+      expect(PublicKey.deserialize).toHaveBeenCalledWith(
+        Uint8Array.from(Buffer.from(oldSchemeTag + oldHotPublicKey, 'hex'))
+      );
+      expect(PublicKey.deserialize).toHaveBeenCalledWith(
+        Uint8Array.from(Buffer.from(oldSchemeTag + oldColdPublicKey, 'hex'))
+      );
       const pending = (await Repo.transactions.get(transaction.id))!;
       expect(pending.status).toBe(ITransactionStatus.Unconfirmed);
       expect(rejectedKey ? await isStored(rejectedKey) : undefined).toBe(rejectedKey ? true : undefined);
@@ -2061,7 +2082,7 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
         await restarted.finalizeSignatureSwitch(pending);
       }
 
-      expect(await restarted.getCurrentAccount()).toMatchObject(falconPointers);
+      expect(await restarted.getCurrentAccount()).toMatchObject(targetPointers);
       expect(await restarted.getAuthSecretKey(newHotPublicKey)).toBe('NEW_HOT_CIPHERTEXT');
       expect(await isStored(keys.accAuthPubKey(newHotPublicKey))).toBe(true);
       expect(await fetchAndDecryptOne(keys.accColdSecretKey(newColdPublicKey), vaultKey)).toBe('020304');
@@ -2086,6 +2107,7 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
     } finally {
       PublicKey.deserialize.mockImplementation(previousDeserialize);
       Word.fromHex.mockImplementation(previousWord);
+      deriveNewCold.mockImplementation(originalDeriveNewCold);
       mockKeystoreRemove.mockImplementation(async () => {});
       mockKeystoreGetAccountId.mockResolvedValue(null);
       log.mockRestore();
@@ -2095,10 +2117,12 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
 });
 
 describe('Vault.releaseFailedSignatureSwitch', () => {
-  it.each(['unused', 'adopted', 'crossed', 'wrong commitment'])(
+  it.each(['unused', 'adopted', 'crossed', 'wrong commitment', 'unused ECDSA'])(
     'releases only a verified unused key (%s)',
     async mode => {
-      const hotPublicKey = 'bd'.repeat(897);
+      const reverse = mode === 'unused ECDSA';
+      const unused = mode === 'unused' || reverse;
+      const hotPublicKey = reverse ? '02' + 'bd'.repeat(32) : 'bd'.repeat(897);
       const hotCommitment = '11'.repeat(32);
       const accounts: WalletAccount[] =
         mode === 'adopted'
@@ -2123,28 +2147,131 @@ describe('Vault.releaseFailedSignatureSwitch', () => {
         initialCommitment: '33'.repeat(32),
         oldSignerCommitments: ['44'.repeat(32), '55'.repeat(32)],
         maxFee: '1',
+        ...(reverse && { targetScheme: 'ecdsa' as const }),
         newHotCommitment: hotCommitment,
         newColdCommitment: '66'.repeat(32),
         newHotPublicKey: hotPublicKey,
-        newColdPublicKey: 'ae'.repeat(897)
+        newColdPublicKey: reverse ? '03' + 'ae'.repeat(32) : 'ae'.repeat(897)
       });
       transaction.status = ITransactionStatus.Failed;
       await Repo.transactions.add({ ...transaction, mayHaveSubmitted: mode === 'crossed' });
       const { PublicKey } = jest.requireMock<{ PublicKey: { deserialize: jest.Mock } }>('@miden-sdk/miden-sdk/lazy');
       const original = PublicKey.deserialize.getMockImplementation()!;
-      PublicKey.deserialize.mockImplementation(() => ({
-        toCommitment: () => ({ toHex: () => (mode === 'wrong commitment' ? '77'.repeat(32) : hotCommitment) })
+      PublicKey.deserialize.mockImplementation((bytes: Uint8Array) => ({
+        toCommitment: () => ({
+          toHex: () => (mode === 'wrong commitment' || bytes[0] !== (reverse ? 1 : 2) ? '77'.repeat(32) : hotCommitment)
+        })
       }));
       try {
-        await vault.releaseFailedSignatureSwitch(transaction.id);
-        expect(await isStored(keys.accAuthSecretKey(hotPublicKey))).toBe(mode !== 'unused');
-        expect(mockDeleteHotKey.mock.calls).toEqual(mode === 'unused' ? [['STAGED_CIPHERTEXT']] : []);
+        const released = vault.releaseFailedSignatureSwitch(transaction.id);
+        try {
+          await released;
+        } finally {
+          expect(await isStored(keys.accAuthSecretKey(hotPublicKey))).toBe(!unused);
+        }
+        expect(mockDeleteHotKey.mock.calls).toEqual(unused ? [['STAGED_CIPHERTEXT']] : []);
       } finally {
         PublicKey.deserialize.mockImplementation(original);
         await Repo.transactions.delete(transaction.id);
       }
     }
   );
+});
+
+it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for the same account', async () => {
+  const oldHotPublicKey = 'a1'.repeat(897);
+  const oldColdPublicKey = 'b2'.repeat(897);
+  const ecdsaHot = {
+    publicKeyHex: '02' + '31'.repeat(32),
+    commitmentHex: '66'.repeat(32),
+    ciphertext: 'fixture:opaque-ecdsa'
+  };
+  const falconHot = { publicKeyHex: 'c3'.repeat(897), commitmentHex: '77'.repeat(32), ciphertext: 'fixture:opaque-falcon' };
+  const ecdsaColdPublicKey = '03' + '32'.repeat(32);
+  const ecdsaColdCommitment = '88'.repeat(32);
+  const account: WalletAccount = {
+    publicKey: 'guardian-reverse-stage',
+    name: 'Guardian',
+    isPublic: false,
+    type: WalletType.Guardian,
+    hdIndex: 0,
+    authScheme: 'ecdsa',
+    guardianWalletAuthScheme: 'falcon',
+    hotPublicKey: oldHotPublicKey,
+    coldPublicKey: oldColdPublicKey
+  };
+  const vault = await seedVault('pw', { accounts: [account] });
+  await vault.persistNewHotKey(oldHotPublicKey, 'fixture:existing-falcon');
+  const terms = {
+    guardianEndpoint: 'https://guardian.example',
+    guardianCommitment: '22'.repeat(32),
+    initialCommitment: '33'.repeat(32),
+    oldSignerCommitments: ['44'.repeat(32), '55'.repeat(32)],
+    maxFee: '1',
+    targetScheme: 'ecdsa' as const
+  };
+  const transaction = new SwitchSignatureSchemeTransaction(account.publicKey, terms);
+  const native = jest.requireMock<{ generateHotKey: jest.Mock; signHotDigest: jest.Mock }>('lib/secure-hot-key');
+  const { AuthSecretKey, PublicKey, Signature } = jest.requireMock<{
+    AuthSecretKey: { rpoFalconWithRNG: jest.Mock; ecdsaWithRNG: jest.Mock };
+    PublicKey: { deserialize: jest.Mock };
+    Signature: { deserialize: jest.Mock };
+  }>('@miden-sdk/miden-sdk/lazy');
+  const key = (serializedPublic: string, commitment: string) => ({
+    serialize: () => Buffer.from(serializedPublic, 'hex'),
+    toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+    verify: () => true,
+    free: jest.fn()
+  });
+  const recoveryKey = (publicKey: ReturnType<typeof key>) => ({
+    publicKey: () => publicKey,
+    sign: () => ({ free: jest.fn() }),
+    free: jest.fn()
+  });
+  const originalEcdsa = AuthSecretKey.ecdsaWithRNG.getMockImplementation()!;
+  const originalFalcon = AuthSecretKey.rpoFalconWithRNG.getMockImplementation()!;
+  let ecdsaSeedHex: string | undefined;
+  AuthSecretKey.ecdsaWithRNG.mockImplementation((seed: Uint8Array) => {
+    ecdsaSeedHex = Buffer.from(seed).toString('hex');
+    return recoveryKey(key('01' + ecdsaColdPublicKey, ecdsaColdCommitment));
+  });
+  AuthSecretKey.rpoFalconWithRNG.mockImplementation(() => recoveryKey(key('02' + 'd4'.repeat(897), '99'.repeat(32))));
+  native.generateHotKey.mockImplementationOnce(async scheme => (scheme === 'ecdsa' ? ecdsaHot : falconHot));
+  native.signHotDigest.mockResolvedValueOnce('aabb');
+  PublicKey.deserialize.mockImplementationOnce((bytes: Uint8Array) => {
+    const hex = Buffer.from(bytes).toString('hex');
+    if (hex === '01' + ecdsaHot.publicKeyHex) return key(hex, ecdsaHot.commitmentHex);
+    if (hex === '02' + falconHot.publicKeyHex) return key(hex, falconHot.commitmentHex);
+    throw new Error('Unexpected staged everyday key');
+  });
+  Signature.deserialize.mockImplementationOnce(() => ({ free: jest.fn() }));
+  await Repo.transactions.add(transaction);
+  try {
+    await expect(vault.prepareRecoveryTransaction(transaction.id)).resolves.toEqual({ ready: true });
+    expect(await Repo.transactions.get(transaction.id)).toMatchObject({
+      accountId: account.publicKey,
+      extraInputs: {
+        ...terms,
+        newHotPublicKey: ecdsaHot.publicKeyHex,
+        newHotCommitment: ecdsaHot.commitmentHex,
+        newColdPublicKey: ecdsaColdPublicKey,
+        newColdCommitment: ecdsaColdCommitment
+      }
+    });
+    expect(ecdsaSeedHex).toBe('a8ecedd7d91f0355bfa4f914044e00b1395c77db738e91ba7b6d897322ec383c');
+    expect(Signature.deserialize).toHaveBeenCalledWith(new Uint8Array([1, 0xaa, 0xbb]));
+    const restarted = await Vault.setup('pw');
+    expect(await restarted.getCurrentAccount()).toMatchObject(account);
+    expect(await restarted.getAuthSecretKey(ecdsaHot.publicKeyHex)).toBe(ecdsaHot.ciphertext);
+    expect(await restarted.getAuthSecretKey(oldHotPublicKey)).toBe('fixture:existing-falcon');
+    expect(await isStored(keys.accColdSecretKey(ecdsaColdPublicKey))).toBe(false);
+    await expect(restarted.prepareRecoveryTransaction(transaction.id)).resolves.toEqual({ ready: true });
+    expect(native.generateHotKey).toHaveBeenCalledTimes(1);
+  } finally {
+    AuthSecretKey.ecdsaWithRNG.mockImplementation(originalEcdsa);
+    AuthSecretKey.rpoFalconWithRNG.mockImplementation(originalFalcon);
+    await Repo.transactions.delete(transaction.id);
+  }
 });
 
 it('releases the generated Falcon wrapper when staging cannot save its ciphertext', async () => {
