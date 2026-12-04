@@ -462,33 +462,19 @@ describe('NearDepositFlow amount step', () => {
 });
 
 describe('NearDepositFlow refund address', () => {
-  it('gives the relay address on an EVM chain, with no field', () => {
-    render(<NearDepositFlow {...props({ initialPairId: '1:CIRCLE_USDC' })} />);
-    expect(screen.queryByTestId('near-deposit-refund')).not.toBeInTheDocument();
-    expect(lastQuoteInput()?.refundTo).toBe(RELAY);
-  });
-
-  it('gives the EVM address of an account with no relay address', () => {
+  it('asks for the address on an EVM chain and never fills in an address of the account', () => {
     const evmAddress = '0x2222222222222222222222222222222222222222';
+    mockQuote = { loading: false, request: request(evmAddress), quote: quote(evmAddress), amountUnits: 1n };
     render(
-      <NearDepositFlow
-        {...props({
-          initialPairId: '1:CIRCLE_USDC',
-          midenAccount: { ...ACCOUNT, relayEvmAddress: undefined, evmAddress }
-        })}
-      />
+      <NearDepositFlow {...props({ initialPairId: '1:CIRCLE_USDC', midenAccount: { ...ACCOUNT, evmAddress } })} />
     );
-    expect(lastQuoteInput()?.refundTo).toBe(evmAddress);
-  });
-
-  it('asks for the address on an EVM chain when the account has no EVM address', () => {
-    render(
-      <NearDepositFlow
-        {...props({ initialPairId: '1:CIRCLE_USDC', midenAccount: { ...ACCOUNT, relayEvmAddress: undefined } })}
-      />
-    );
-    expect(screen.getByTestId('near-deposit-refund')).toBeInTheDocument();
+    expect(screen.getByTestId('near-deposit-refund')).toHaveValue('');
     expect(lastQuoteInput()?.refundTo).toBeUndefined();
+    expect(amountProps?.isValidAmount).toBe(false);
+
+    typeRefund(evmAddress);
+    expect(lastQuoteInput()?.refundTo).toBe(evmAddress);
+    expect(amountProps?.isValidAmount).toBe(true);
   });
 
   it('asks for the address on another chain, refuses one that is not valid, and quotes with a valid one', async () => {

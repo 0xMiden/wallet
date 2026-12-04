@@ -47,8 +47,7 @@ export async function openMainnetNearIntentsDeposit(wallet: GuardianAwareWalletP
 
 /**
  * Fill the NEAR Intents form of the Deposit page for a deposit address. It requests no wet quote. The form asks for the
- * refund address only on a chain that is not an EVM chain: on an EVM chain it names the account's own EVM address. A
- * route whose refund address the form cannot take is refused here, before any quote, and never sent to another address.
+ * refund address on every chain, an EVM chain included, and never fills in an address of the account.
  */
 export async function selectMainnetNearIntentsDeposit(page: Page, route: MainnetNearIntentsRoute): Promise<void> {
   // The Home tabs stay mounted under the Deposit page, so the form is read in its own layer. The token sheet is a
@@ -59,16 +58,7 @@ export async function selectMainnetNearIntentsDeposit(page: Page, route: Mainnet
   await page.getByTestId('deposit-token-search').fill(route.outputSymbol);
   await page.getByTestId(nearDepositTokenTestId(route)).click();
   await form.getByTestId('deposit-amount-input').fill(route.amount);
-  const refund = form.getByTestId('near-deposit-refund');
-  try {
-    await refund.waitFor({ state: 'visible', timeout: 15_000 });
-  } catch (error) {
-    throw new Error(
-      `The Deposit form names its own refund address on ${route.chainId}; it cannot refund to the route's address`,
-      { cause: error }
-    );
-  }
-  await refund.fill(route.refundAddress);
+  await form.getByTestId('near-deposit-refund').fill(route.refundAddress);
 }
 
 /**

@@ -264,7 +264,7 @@ describe('DepositFlow', () => {
     expect(lastQuoteInput()).toMatchObject({
       config: CONFIG,
       amount: '5',
-      refundTo: RELAY.address,
+      refundTo: undefined,
       recipient: 'miden-account',
       active: true
     });

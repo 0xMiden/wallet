@@ -22,7 +22,7 @@ import { depositPairs, pairOfRelay } from './deposit-pairs';
 import { NEAR_ROUTE_ID } from './deposit-routes';
 import { type DepositUnavailableCause, DepositUnavailable } from './DepositUnavailable';
 import { EvmBridgeDepositScreen } from './EvmBridgeDepositScreen';
-import { nearRefundAddressOf, nearRouteOption } from './near-deposit';
+import { nearRouteOption } from './near-deposit';
 import { NearDepositFlow } from './NearDepositFlow';
 import { depositSourceNetworks, relayTokenChoiceId, relayTokenChoices } from './relay-token-choices';
 import { useNearDepositQuote } from './useNearDepositQuote';
@@ -134,8 +134,9 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     config: nearConfig,
     route: relayMode ? relayNearRoute : undefined,
     amount: relayForm?.amount ?? '',
-    refundTo:
-      relayNearRoute === undefined ? undefined : nearRefundAddressOf(midenAccount, relayNearRoute.chain.addressKind),
+    // The relay screen has no refund field, so this dry quote takes the preview placeholder. The user types the
+    // refund address in the NEAR Intents form, before any deposit quote.
+    refundTo: undefined,
     recipient: midenAccount.publicKey,
     active: pageActive && relayMode && relayForm?.step === 'amount'
   });
