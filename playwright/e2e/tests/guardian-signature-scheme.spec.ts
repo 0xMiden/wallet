@@ -311,6 +311,7 @@ test('returns both Wallet keys to ECDSA and spends after phrase recovery', async
     await walletB.recoverGuardianFromSeed(mnemonic, { viaUI: true, guardianUrl: envConfig.guardianUrl });
     expect(await walletB.getAccountAddress()).toBe(address);
     await expect(walletB.page.getByTestId(BADGE)).toHaveCount(0);
+    walletB.trackGuardianCommitments();
     const sdk = await loadMidenSdk();
     const recipient = faucet.startsWith('0x')
       ? sdk.Address.fromAccountId(sdk.AccountId.fromHex(faucet), 'BasicWallet').toBech32(sdk.NetworkId.custom('mlcl'))
