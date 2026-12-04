@@ -51,6 +51,7 @@ export interface GuardianConfig {
   location: string;
   /** The Guardian base URL, without a trailing slash; unique in the list. */
   endpoint: string;
+  falconWalletKeyAckCommitment?: string;
   /** Who runs the operator, in one English sentence: the guardian step shows it under the operator's name. */
   about?: string;
   /** What kind of company runs the operator, in a short English line: the Change provider sheet shows it. */
@@ -845,6 +846,13 @@ function guardianLabel(value: unknown, maxLength = MAX_GUARDIAN_LABEL_LENGTH): s
 
 function readGuardian(value: unknown, url: (value: unknown) => string): GuardianConfig {
   if (!isRecord(value)) return invalid();
+  const { falconWalletKeyAckCommitment } = value;
+  if (
+    falconWalletKeyAckCommitment !== undefined &&
+    (typeof falconWalletKeyAckCommitment !== 'string' || !/^0x[0-9a-f]{64}$/.test(falconWalletKeyAckCommitment))
+  ) {
+    return invalid();
+  }
   // Optional: without them the wallet shows its bundled words for the id, else `operatedBy`.
   const about = value.about === undefined ? undefined : guardianLabel(value.about, MAX_GUARDIAN_ABOUT_LENGTH);
   const kind = value.kind === undefined ? undefined : guardianLabel(value.kind, MAX_GUARDIAN_KIND_LENGTH);
@@ -854,6 +862,7 @@ function readGuardian(value: unknown, url: (value: unknown) => string): Guardian
     operatedBy: guardianLabel(value.operatedBy),
     location: guardianLabel(value.location),
     endpoint: url(value.endpoint),
+    ...(falconWalletKeyAckCommitment === undefined ? {} : { falconWalletKeyAckCommitment }),
     ...(about === undefined ? {} : { about }),
     ...(kind === undefined ? {} : { kind })
   };

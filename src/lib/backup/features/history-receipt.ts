@@ -197,6 +197,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   },
   'switch-guardian': { commitUnconfirmed: 'boolean', registerFailed: 'boolean', endpointPersistFailed: 'boolean' },
   'replace-hot-key': { newHotPublicKey: 'string', guardianEndpoint: 'string', reRegisterFailed: 'boolean' },
+  'switch-signature-scheme': {},
   'update-procedure-threshold': { procedure: 'string', threshold: 'number' },
   'register-name': {
     label: 'string',

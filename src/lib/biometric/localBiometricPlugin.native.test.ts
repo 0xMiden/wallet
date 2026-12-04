@@ -82,7 +82,15 @@ describe('one-use reveal approval', () => {
     expect(reveal).toMatch(
       /guard let publicKey = RevealApprovalStore\.shared\.consume\(approval\) else \{\s+call\.reject\([^\n]+"APPROVAL_EXPIRED"\)\s+return/
     );
-    expect(reveal).toContain('guard publicKey == normalizedPublicKeyHex(approved) else {');
+    expect(reveal).toContain(
+      'performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: publicKey)'
+    );
+    expect(reveal).toMatch(
+      /let publicKey = scheme == \.falcon\s+\? MidenFalconHotKey\.publicKey\(for: unwrapped\)\s+: \(try\? P256K\.Signing\.PrivateKey\(dataRepresentation: unwrapped\)\)\?\.publicKey\.dataRepresentation/
+    );
+    expect(reveal).toMatch(
+      /guard publicKey\.map\(hotKeyHex\) == normalizedPublicKeyHex\(approved\) else \{\s+zeroBytes\(&unwrapped\)\s+call\.reject\([^\n]+"APPROVAL_MISMATCH"\)\s+return/
+    );
     expect(reveal.indexOf('"APPROVAL_MISMATCH"')).toBeLessThan(reveal.indexOf('"secretKeyHex"'));
   });
 

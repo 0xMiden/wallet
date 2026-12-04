@@ -13,6 +13,7 @@ import type {
   OneClickStatusResponse
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -155,6 +156,7 @@ export type ITransactionType =
   | 'earn-withdraw'
   | 'switch-guardian'
   | 'replace-hot-key'
+  | 'switch-signature-scheme'
   | 'swap'
   | 'update-procedure-threshold'
   | 'register-name';
@@ -170,6 +172,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
   'earn-withdraw': 'DEFAULT',
   'switch-guardian': 'DEFAULT',
   'replace-hot-key': 'DEFAULT',
+  'switch-signature-scheme': 'DEFAULT',
   swap: 'SWAP',
   'update-procedure-threshold': 'DEFAULT',
   'register-name': 'SEND'
@@ -182,6 +185,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
 export const STRUCTURAL_GUARDIAN_TYPES: readonly ITransactionType[] = [
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold'
 ];
 
@@ -2430,6 +2434,28 @@ export class ReplaceHotKeyTransaction implements ITransaction {
     this.extraInputs = {};
     this.delegateTransaction = delegateTransaction;
   }
+}
+
+export class SwitchSignatureSchemeTransaction implements ITransaction {
+  id = uuid();
+  type = 'switch-signature-scheme' as const;
+  status = ITransactionStatus.Queued;
+  initiatedAt = Math.floor(Date.now() / 1000);
+  queuedSeq = nextQueuedSeq();
+  displayIcon = 'DEFAULT' as const;
+  displayMessage = 'Switching signature scheme';
+
+  constructor(
+    public accountId: string,
+    public extraInputs: GuardianSignatureSwitchTerms & {
+      newHotPublicKey?: string;
+      newColdPublicKey?: string;
+      proposalNonce?: number;
+      proposalId?: string;
+      nodeDiscarded?: boolean;
+    },
+    public delegateTransaction?: boolean
+  ) {}
 }
 
 /**

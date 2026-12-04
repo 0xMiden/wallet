@@ -1,4 +1,5 @@
 import { ITransaction } from 'lib/miden/db/types';
+import { isGuardianKeyCommitment } from 'lib/miden/guardian/key-commitment';
 import type { GuardianRecoveryAction } from 'lib/shared/types';
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -36,6 +37,7 @@ export function isRecoveryTransaction(transaction: ITransaction): boolean {
   switch (transaction.type) {
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
       return true;
     default:
@@ -60,6 +62,44 @@ export function getRecoveryAction(transaction: ITransaction): GuardianRecoveryAc
       const endpoint = transaction.extraInputs?.newGuardianEndpoint;
       if (typeof endpoint !== 'string' || !endpoint) throw new Error('Invalid Guardian target');
       return { type: transaction.type, accountId, newGuardianEndpoint: endpoint };
+    }
+    case 'switch-signature-scheme': {
+      const {
+        guardianEndpoint,
+        initialCommitment,
+        guardianCommitment,
+        oldSignerCommitments,
+        maxFee,
+        newHotCommitment,
+        newColdCommitment
+      } = transaction.extraInputs ?? {};
+      if (
+        typeof guardianEndpoint !== 'string' ||
+        guardianEndpoint.length === 0 ||
+        !isGuardianKeyCommitment(initialCommitment) ||
+        !isGuardianKeyCommitment(guardianCommitment) ||
+        !Array.isArray(oldSignerCommitments) ||
+        oldSignerCommitments.length !== 2 ||
+        !isGuardianKeyCommitment(oldSignerCommitments[0]) ||
+        !isGuardianKeyCommitment(oldSignerCommitments[1]) ||
+        typeof maxFee !== 'string' ||
+        !/^[1-9][0-9]{0,19}$/.test(maxFee) ||
+        ((newHotCommitment !== undefined || newColdCommitment !== undefined) &&
+          (!isGuardianKeyCommitment(newHotCommitment) || !isGuardianKeyCommitment(newColdCommitment)))
+      ) {
+        throw new Error('Invalid signature switch terms');
+      }
+      return {
+        type: transaction.type,
+        accountId,
+        guardianEndpoint,
+        initialCommitment,
+        guardianCommitment,
+        oldSignerCommitments: [oldSignerCommitments[0], oldSignerCommitments[1]],
+        maxFee,
+        newHotCommitment,
+        newColdCommitment
+      };
     }
     case 'update-procedure-threshold': {
       const procedure = transaction.extraInputs?.procedure;
