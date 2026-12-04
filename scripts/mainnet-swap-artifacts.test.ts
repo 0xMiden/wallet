@@ -492,7 +492,7 @@ describe('GitHub API reads', () => {
       .fn()
       .mockResolvedValueOnce(status(502))
       .mockRejectedValueOnce(new TypeError('fetch failed'))
-      .mockResolvedValueOnce(status(429))
+      .mockResolvedValueOnce({ ...status(429), headers: new Headers({ 'retry-after': '0' }) })
       .mockResolvedValueOnce(ok({ id: 1 }));
     await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
     expect(fetchImpl).toHaveBeenCalledTimes(4);
@@ -532,5 +532,13 @@ describe('GitHub API reads', () => {
     await expect(github('actions/runs/1', { fetchImpl: permissionDenied, delays })).rejects.toThrow('HTTP 403');
     expect(invalidJson).toHaveBeenCalledTimes(1);
     expect(permissionDenied).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    new Headers({ 'retry-after': '60' }),
+    new Headers({ 'retry-after': '0', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '9999999999' })
+  ])('respects a rate window outside the retry budget', async headers => {
+    const fetchImpl = jest.fn().mockResolvedValue({ ...status(403), headers });
+    await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 403');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

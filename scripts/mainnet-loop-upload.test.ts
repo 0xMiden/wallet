@@ -214,6 +214,30 @@ it.each([
   expect(result.status).toBe(1);
 });
 
+it.each([0, 17])('publishes complete exit code %i after the expected readiness state', code => {
+  const command = `
+    source scripts/mainnet-loop-process.sh
+    mv() {
+      [[ ! -e "$3" && $(cat "$2") == "$FIXTURE_CODE" ]] || return 1
+      if [[ "$FIXTURE_CODE" == 0 ]]; then
+        [[ -f "$RUNNER_TEMP/synthetic.ready" ]] || return 1
+      fi
+      command mv "$@"
+    }
+    start_mainnet_loop "$RUNNER_TEMP/synthetic" "$RUNNER_TEMP/synthetic.ready" bash -c 'exit "$FIXTURE_CODE"'
+    wait_mainnet_loop "$RUNNER_TEMP/synthetic"
+  `;
+  const result = spawnSync('bash', ['-e', '-c', command], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, RUNNER_TEMP: directory, FIXTURE_CODE: String(code) }
+  });
+
+  expect(result.status).toBe(code === 0 ? 0 : 1);
+  expect(readFileSync(join(directory, 'synthetic.exit'), 'utf8')).toBe(`${code}\n`);
+  expect(existsSync(join(directory, 'synthetic.ready'))).toBe(code === 0);
+});
+
 it('names the exited process and prints a sanitized log tail before failing', () => {
   const input = fixture();
   rmSync(`${input.gate}.ready`);
