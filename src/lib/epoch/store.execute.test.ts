@@ -174,7 +174,7 @@ it('fails the tracking row at the solve, with what failed it, when the Epoch SDK
   expect(mockSwitchWebWalletChain).not.toHaveBeenCalled();
 });
 
-it('stores the display ID for an unconfirmed wallet reply and keeps the provider cause in diagnostics', async () => {
+it('requires the live native send observation to classify an unconfirmed wallet reply', async () => {
   const cause = 'An unknown RPC error occurred. Details: Request expired';
   mockBuildIntent.mockResolvedValue({
     taskTypeString: 'bridge',
@@ -195,8 +195,8 @@ it('stores the display ID for an unconfirmed wallet reply and keeps the provider
   expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
   expect(mockRegister).not.toHaveBeenCalled();
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
-    errorId: 'bridgeWalletReplyUnconfirmed',
-    failure: expect.objectContaining({ step: 'epoch_solve', cause: new Error(cause), requestClient: 'native_reown' })
+    error: cause,
+    failure: expect.objectContaining({ step: 'epoch_solve', cause, requestClient: 'native_reown' })
   });
 });
 

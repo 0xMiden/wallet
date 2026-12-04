@@ -50,7 +50,7 @@ const getTaskData = jest.fn();
 beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => undefined));
 afterEach(() => jest.restoreAllMocks());
 
-it('preserves the closed native failure for an unconfirmed wallet reply without repeating the solve', async () => {
+it('keeps a marked SDK solve rejection diagnostic-only without repeating the solve', async () => {
   const cause = new Error('An unknown RPC error occurred. Details: Request expired');
   expect(
     markReownNativeFailure(cause, {
@@ -67,12 +67,7 @@ it('preserves the closed native failure for an unconfirmed wallet reply without 
   expect(solveIntent).toHaveBeenCalledTimes(1);
   expect(intent.error).toBe(cause.message);
   expect(console.error).toHaveBeenCalledWith('[EpochBridge] EVM→Miden solveIntent failed:', cause);
-  expect(intent).toHaveProperty('nativeFailure', {
-    nativeOrigin: 'request_expired',
-    requestAge: 'over_300s',
-    published: 'confirmed',
-    backgrounded: 'yes'
-  });
+  expect(intent).not.toHaveProperty('nativeFailure');
 });
 
 it('reports the deposit that a refused allocation left in the lock (#2120)', async () => {
