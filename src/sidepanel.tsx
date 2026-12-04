@@ -7,6 +7,7 @@ import './main.css';
 
 import React from 'react';
 
+import { MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { createRoot } from 'react-dom/client';
 
 import App, { preloadAppPresentation } from 'app/App';
@@ -14,6 +15,9 @@ import { WindowType } from 'app/env';
 import { initTheme } from 'lib/settings/theme';
 
 initTheme();
+
+// Start the local WASM load now. The provider still awaits it and handles failures.
+void MidenClient.ready().catch(() => undefined);
 
 // Start the independent presentation work before the lock check finishes, so the first
 // wallet render can use it from cache instead of showing the root Suspense fallback.
