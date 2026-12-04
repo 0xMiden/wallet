@@ -37,6 +37,11 @@ function advertisedDelay(response) {
   return response.status >= 500 ? (delay ?? 0) : Infinity;
 }
 
+/**
+ * @param {string | URL} url
+ * @param {{ fetchImpl?: typeof fetch, headers?: HeadersInit, label: string,
+ *   timeoutMs: number, delays: readonly number[], withDate?: boolean }} options
+ */
 export async function readMainnetJson(url, { fetchImpl = fetch, headers, label, timeoutMs, delays, withDate = false }) {
   const largestDelay = Math.max(0, ...delays);
   for (let attempt = 0; ; attempt++) {
