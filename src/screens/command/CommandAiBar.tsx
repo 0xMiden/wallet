@@ -330,9 +330,18 @@ export function CommandAiBar({
 
       try {
         const helpContext = topic ?? (helpAnswer === 'topics' ? null : (helpAnswer?.topic ?? null));
-        let output = await compileCommandPrompt({
+        const snapshot =
+          !helpOnly && previousClarifying
+            ? createClarificationSnapshot(
+                previousClarifying.draft,
+                previousClarifying.slot,
+                previousClarifying.allowedOptionIds
+              )
+            : undefined;
+        const output = await compileCommandPrompt({
           redactedText: redaction.redactedText,
           helpContext,
+          ...(snapshot ? { snapshot } : {}),
           signal: controller.signal
         });
         if (controller.signal.aborted) return;
@@ -347,20 +356,6 @@ export function CommandAiBar({
           return;
         }
         if (helpOnly) throw new CommandAiClientError('invalid_response', 'The service did not return an explanation');
-
-        if (previousClarifying) {
-          output = await compileCommandPrompt({
-            redactedText: redaction.redactedText,
-            snapshot: createClarificationSnapshot(
-              previousClarifying.draft,
-              previousClarifying.slot,
-              previousClarifying.allowedOptionIds
-            ),
-            signal: controller.signal
-          });
-          if (controller.signal.aborted) return;
-          if (output.op === 'explain') throw new CommandAiClientError('invalid_response', 'Unexpected explanation');
-        }
         if (previousClarifying && output.op === 'unsupported') {
           setRequestError({ kind: 'error', messageKey: 'commandAiUnsupported', redactedKinds });
           return;
