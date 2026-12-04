@@ -79,7 +79,7 @@ test('Deposit gives a NEAR Intents deposit address and follows the row to delive
   await page.getByTestId(nearDepositTokenTestId(ORIGIN_CHAIN_ID, ORIGIN_TOKEN_ASSET_ID, MIDEN_ASSET_ID)).click();
   await expect(form.getByTestId('deposit-token-selector')).toContainText(ORIGIN_TOKEN_SYMBOL);
   await form.getByTestId('deposit-amount-input').fill(AMOUNT_SOL);
-  // Solana is not an EVM chain, so the form asks for the refund address.
+  // The form asks for the refund address on every chain.
   await form.getByTestId('near-deposit-refund').fill(REFUND_ADDRESS);
 
   // Review enables once the dry quote has loaded for a usable refund address. The review asks for the deposit address

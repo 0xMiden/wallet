@@ -11,7 +11,6 @@ import {
   nearQuoteFee,
   nearQuoteReceived,
   nearQuoteRouteKey,
-  nearRefundAddressOf,
   nearRouteOption,
   NO_FEE_YET,
   quoteUsdOf
@@ -89,14 +88,6 @@ describe('near deposit helpers', () => {
     expect(isUsableRefundAddress('evm', 'nope')).toBe(false);
     expect(isUsableRefundAddress('evm', '')).toBe(false);
     expect(isUsableRefundAddress('evm', EVM_PLACEHOLDER)).toBe(false);
-  });
-
-  it('refunds an EVM deposit to the relay address, else the EVM address, and has none for another chain', () => {
-    expect(nearRefundAddressOf({ relayEvmAddress: RELAY, evmAddress: EVM }, 'evm')).toBe(RELAY);
-    expect(nearRefundAddressOf({ evmAddress: EVM }, 'evm')).toBe(EVM);
-    expect(nearRefundAddressOf({ relayEvmAddress: 'bad', evmAddress: EVM }, 'evm')).toBe(EVM);
-    expect(nearRefundAddressOf({}, 'evm')).toBeUndefined();
-    expect(nearRefundAddressOf({ relayEvmAddress: RELAY, evmAddress: EVM }, 'solana')).toBeUndefined();
   });
 
   it('reads a USD text as a number', () => {

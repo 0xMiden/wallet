@@ -42,7 +42,6 @@ import {
   nearQuoteFee,
   nearQuoteReceived,
   nearQuoteRouteKey,
-  nearRefundAddressOf,
   nearRouteOption,
   quoteUsdOf
 } from './near-deposit';
@@ -140,12 +139,11 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   );
   const addressKind = route?.chain.addressKind;
 
-  // The refund address: the account's own EVM address on an EVM chain, else the one the user types.
-  const ownRefund = addressKind === undefined ? undefined : nearRefundAddressOf(midenAccount, addressKind);
-  const needsRefundField = route !== undefined && ownRefund === undefined;
+  // The refund address is always the one the user types, on an EVM chain too. The wallet never fills in an address
+  // of the account.
   const typedRefundUsable = addressKind !== undefined && isUsableRefundAddress(addressKind, refundInput);
-  const refundTo = ownRefund ?? (typedRefundUsable ? refundInput.trim() : undefined);
-  const refundError = needsRefundField && refundInput.trim() !== '' && !typedRefundUsable;
+  const refundTo = typedRefundUsable ? refundInput.trim() : undefined;
+  const refundError = refundInput.trim() !== '' && !typedRefundUsable;
   useUserVisibleError(refundError ? 'invalidAddress' : null, 'field');
 
   const quoteState = useNearDepositQuote({
@@ -363,7 +361,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     pair.relay?.chainId ?? 0
   );
 
-  const refundField = needsRefundField ? (
+  const refundField = (
     <DepositField
       label={t('nearIntentsRefundAddress')}
       value={refundInput}
@@ -383,7 +381,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
       }
       data-testid="near-deposit-refund"
     />
-  ) : undefined;
+  );
 
   const quoteNotice = quoteFailed ? (
     <DepositNotice kind="negative" role="alert" data-testid="near-deposit-quote-failed">

@@ -31,7 +31,7 @@ const route = {
 const tokenRow = `deposit-token-near:arb:${route.originAssetId}:${route.outputAssetId}`;
 
 /** A page whose controls record clicks, fills and key presses, as `scope:test-id` (`page` or `form`). */
-function depositPage(options: { refundField?: boolean } = {}) {
+function depositPage() {
   const actions: string[] = [];
   const fills: Record<string, string> = {};
   const page = jest.createMockFromModule<Page>('@playwright/test');
@@ -47,9 +47,6 @@ function depositPage(options: { refundField?: boolean } = {}) {
     };
     control.press = async key => {
       actions.push(`${name}:${key}`);
-    };
-    control.waitFor = async () => {
-      if (id === 'near-deposit-refund' && options.refundField === false) throw new Error('Timeout');
     };
     return control;
   };
@@ -90,13 +87,6 @@ describe('Deposit page NEAR Intents selection', () => {
       'form:deposit-amount-input': '1.5',
       'form:near-deposit-refund': route.refundAddress
     });
-  });
-
-  it('refuses a route whose refund address the form does not take, before any quote', async () => {
-    const ui = depositPage({ refundField: false });
-    await expect(selectMainnetNearIntentsDeposit(ui.page, route)).rejects.toThrow(/own refund address on arb/);
-    expect(ui.fills).not.toHaveProperty('form:near-deposit-refund');
-    expect(ui.actions).not.toContain('form:deposit-amount-review');
   });
 
   it('never requests the deposit address while selecting', async () => {

@@ -1,13 +1,12 @@
 /**
  * The parts of a NEAR Intents deposit that the Deposit flow shares: the quote request rules (the slippage, the
- * deadline, the route key), the refund address of the account, and what a 1Click quote shows on the deposit views.
+ * deadline, the route key), the check of a typed refund address, and what a 1Click quote shows on the deposit views.
  * The binding checks of a quote are in `lib/one-click` (`requestOneClickQuote`, `persistNearIntentsDeposit`).
  */
 import BigNumber from 'bignumber.js';
 
 import { isValidNearIntentsRefundAddress } from 'lib/one-click/address';
 import type { NearIntentsAddressKind, OneClickQuoteRequest, OneClickQuoteResponse } from 'lib/one-click/types';
-import type { WalletAccount } from 'lib/shared/types';
 import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
 import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types';
 import { isPreviewRefundAddress } from 'screens/near-intents-flow/preview-refund';
@@ -46,21 +45,6 @@ export function isNearNoLiquidity(error: Error | undefined): boolean {
 export function isUsableRefundAddress(kind: NearIntentsAddressKind, value: string): boolean {
   const trimmed = value.trim();
   return trimmed !== '' && isValidNearIntentsRefundAddress(kind, trimmed) && !isPreviewRefundAddress(trimmed);
-}
-
-/**
- * The refund address that the wallet gives for a deposit from a chain of `kind`, with no field: on an EVM chain the
- * account's relay address (`relayEvmAddress`), else its EVM address (`evmAddress`). Undefined on another chain kind, and
- * for an account with no usable EVM address: the user then types the address.
- */
-export function nearRefundAddressOf(
-  account: Pick<WalletAccount, 'relayEvmAddress' | 'evmAddress'>,
-  kind: NearIntentsAddressKind
-): string | undefined {
-  if (kind !== 'evm') return undefined;
-  return [account.relayEvmAddress, account.evmAddress].find(
-    (candidate): candidate is string => candidate !== undefined && isUsableRefundAddress(kind, candidate)
-  );
 }
 
 /** A base-unit integer text as a bigint, or undefined when it is not one. */
