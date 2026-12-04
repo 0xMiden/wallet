@@ -4394,9 +4394,17 @@
     "message": "Falcon'a geçin",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSA'ya geçin",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "Cüzdan anahtarlarınızı kuantum sonrası imzalamaya geçirmek için bir anahtar rotasyonunu onaylayın.",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Her iki Cüzdan anahtarını da ECDSA'ya geçirmek için anahtar rotasyonunu onaylayın.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "Günlük anahtar",
@@ -4433,6 +4441,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "Cüzdan anahtarlarınız artık Falcon'u kullanıyor.",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Cüzdan anahtarlarınız artık ECDSA kullanmaktadır.",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "Ana sayfaya dön",

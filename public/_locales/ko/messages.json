@@ -4394,9 +4394,17 @@
     "message": "Falcon으로 전환",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSA로 전환",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "키 로테이션을 승인하여 지갑 키를 양자 저항형 서명 방식으로 전환하십시오.",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "키 로테이션을 승인하여 두 지갑 키를 모두 ECDSA로 전환하십시오.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "일상적인 키",
@@ -4433,6 +4441,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "귀하의 지갑 키는 이제 Falcon을 사용합니다.",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "지갑 키는 이제 ECDSA를 사용합니다.",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "홈페이지로 돌아가기",
