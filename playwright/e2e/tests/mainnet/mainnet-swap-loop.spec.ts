@@ -42,6 +42,7 @@ import {
   type SwapLoopPlan
 } from '../../helpers/mainnet-swap-plan';
 import {
+  MainnetSwapFloorUnavailable,
   prepareMainnetSwapReview,
   readLiveSwapLeg,
   swapDisplayAmount,
@@ -53,6 +54,7 @@ import {
 import { exportPublicInputNote } from '../../helpers/swap';
 import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
 import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { publishVerifiedForwardUnspent } from '../../../../scripts/mainnet-swap-forward-unspent.mjs';
 import { getEnvironmentConfig } from '../../config/environments';
 import {
   assertRecoveryOfferMeetsWalletMinimum,
@@ -1344,7 +1346,15 @@ test(testTitle, async ({ walletB }) => {
   const leg = mode === 'forward' ? 'forward' : 'reverse';
   if (state.phase !== `${leg}-authorized` || state.authorizationRunId !== runId)
     throw new Error('This run has no authorization to submit that swap leg');
-  const live = await submitAuthorizedSwap(walletB, state, leg);
+  const live = await submitAuthorizedSwap(walletB, state, leg).catch(async (error: unknown) => {
+    if (mode !== 'forward' || !(error instanceof MainnetSwapFloorUnavailable)) throw error;
+    const gate = process.env.MAINNET_SWAP_SDK_GATE;
+    if (!gate) throw new Error('Missing exact SDK swap authorization upload gate');
+    await publishVerifiedForwardUnspent(STATE_PATH, gate, runId);
+    test.skip(true, 'No solver quote held the original minimum');
+    return undefined;
+  });
+  if (!live) return;
   const result = await settle(walletB, state, leg);
   if (leg === 'forward') await authorizeReturn(state, runId, live, result);
   else completeReturn(state, result);

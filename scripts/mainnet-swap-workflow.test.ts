@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -93,6 +94,21 @@ describe('funded nightly swap workflow', () => {
     for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
       expect(enabled(step(name), inputs, 'true', '')).toBe(true);
   });
+  it('starts the actual AggLayer preflight bundle without opening a wallet', () => {
+    const agglayer = object(jobs['mainnet-agglayer']);
+    const preflight = Array.isArray(agglayer.steps)
+      ? agglayer.steps.filter(record).find(entry => entry.id === 'agglayer-indexer-preflight')
+      : undefined;
+    expect(preflight?.run).toEqual(expect.any(String));
+    const result = spawnSync('bash', ['-e', '-c', String(preflight?.run)], {
+      cwd: resolve(__dirname, '..'),
+      encoding: 'utf8',
+      env: { ...process.env, E2E_NETWORK: 'testnet', E2E_MAINNET_EVM_KEY: '' },
+      timeout: 15_000
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('AggLayer indexer preflight failed before opening the wallet.');
+  }, 20_000);
   it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
     const sdk = freshSwapStep('Upload swap SDK forward authority');
     const withArgs = object(sdk.with);
@@ -119,6 +135,7 @@ describe('funded nightly swap workflow', () => {
     const directory = mkdtempSync(resolve(tmpdir(), 'nightly-swap-unspent-'));
     try {
       const marker = resolve(directory, `${alternative}.ready`);
+      const checkpoint = resolve(directory, String(withArgs.checkpoint));
       const output = resolve(directory, 'outputs');
       const workflowEnv = resolve(directory, 'workflow-env');
       mkdirSync(dirname(marker), { recursive: true });
@@ -134,7 +151,7 @@ describe('funded nightly swap workflow', () => {
       const stepEnv = Object.fromEntries(
         Object.entries(waitEnv).map(([key, value]) => [key, sdkOutputs[String(value)] ?? String(value)])
       );
-      expect(() =>
+      const runWait = () =>
         execFileSync('bash', ['-e', '-c', waitScript], {
           cwd: directory,
           env: {
@@ -150,10 +167,33 @@ describe('funded nightly swap workflow', () => {
           },
           stdio: 'pipe',
           timeout: 5_000
-        })
-      ).toThrow();
+        });
+      expect(runWait).toThrow();
       expect(readFileSync(output, 'utf8')).toBe('');
       expect(readFileSync(workflowEnv, 'utf8')).toBe('');
+
+      const unspent = {
+        version: 1,
+        network: 'mainnet',
+        account: 'guardian',
+        phase: 'unspent',
+        sourceRunId: '200',
+        authorizationRunId: '200',
+        knownOrderIds: [],
+        paidFees: '0'
+      };
+      function publishFixture(state: object) {
+        const bytes = JSON.stringify(state);
+        writeFileSync(checkpoint, bytes);
+        writeFileSync(marker, `${createHash('sha256').update(bytes).digest('hex')}\n`);
+      }
+      publishFixture({ ...unspent, forwardOrderId: 'unexpected-order' });
+      expect(runWait).toThrow();
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('');
+      publishFixture(unspent);
+      expect(runWait).not.toThrow();
+      expect(readFileSync(output, 'utf8')).toBe('skipped=true\n');
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID=200\n');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

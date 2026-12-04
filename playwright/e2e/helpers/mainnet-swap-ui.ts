@@ -50,8 +50,13 @@ export function recordTerminalRouteRefusal(
   if (first && refusals.length === attempted && refusals.every(refusal => refusal.errorCode === first.errorCode)) {
     observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
   }
-  return attempted > 0 && refusals.length + excludedByRouteLimits === attempted &&
-    refusals.every(refusal => refusal.errorCode !== 'quote_price_stale' && refusal.errorCode !== 'quote_price_clock_skew');
+  return (
+    attempted > 0 &&
+    refusals.length + excludedByRouteLimits === attempted &&
+    refusals.every(
+      refusal => refusal.errorCode !== 'quote_price_stale' && refusal.errorCode !== 'quote_price_clock_skew'
+    )
+  );
 }
 
 export function quotedSwapMinimum(
@@ -87,7 +92,11 @@ export function quotedSwapMinimum(
   if (ageMs > PRICE_MAX_AGE_MS || ageMs < -PRICE_MAX_CLOCK_SKEW_MS) {
     const message = 'Stale, mismatched or invalid mainnet swap price';
     if (body.asOf > 0 && Number.isSafeInteger(ageMs)) {
-      throw new QuoteRefusal(message, ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew', 'inicio_pair_price');
+      throw new QuoteRefusal(
+        message,
+        ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew',
+        'inicio_pair_price'
+      );
     }
     throw new Error(message);
   }
@@ -147,6 +156,10 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
 
 class SwapReviewBelowMinimum extends Error {}
 
+export class MainnetSwapFloorUnavailable extends Error {
+  override name = 'MainnetSwapFloorUnavailable';
+}
+
 export function validateSwapReview(
   offer: bigint,
   minimum: bigint,
@@ -184,7 +197,14 @@ export async function runPreparedSwap<T>(
       ) {
         throw error;
       }
-      submit = await prepare();
+      try {
+        submit = await prepare();
+      } catch (retryError) {
+        if (retryError instanceof SwapReviewBelowMinimum && Date.now() < reviewRetryDeadline) {
+          throw new MainnetSwapFloorUnavailable(SWAP_REVIEW_DRIFT);
+        }
+        throw retryError;
+      }
     }
   } catch (error) {
     unspent();
@@ -270,7 +290,9 @@ async function readSolverQuote(url: URL, endpoint: QuoteEndpoint, observe?: Obse
   try {
     const body = await swapJson(
       url,
-      status => { httpStatus = status; },
+      status => {
+        httpStatus = status;
+      },
       endpoint
     );
     observe(undefined, { ...details, status: 'passed', httpStatus, ...timing() });

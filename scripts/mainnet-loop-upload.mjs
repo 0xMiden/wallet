@@ -3,7 +3,7 @@ import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } fro
 import { basename, join } from 'node:path';
 import { publishMainnetLoopDigest } from './mainnet-loop-digest.mjs';
 
-function boundedFile(path) {
+export function boundedFile(path) {
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > 65_536)
     throw new Error('Invalid mainnet authorization file');

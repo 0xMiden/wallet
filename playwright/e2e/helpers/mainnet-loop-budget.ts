@@ -1,4 +1,5 @@
 import { tokenValueUsdMicro } from './mainnet-one-click-plan';
+import { isPristineForwardUnspent } from '../../../scripts/mainnet-swap-forward-unspent.mjs';
 
 export type MainnetLoopProvider = 'swap' | 'epoch' | 'near';
 export interface PortfolioSample {
@@ -46,11 +47,12 @@ export function remainingMainnetLoopBudget(
     throw new Error('Missing same-run predecessor evidence for the shared mainnet budget');
   }
   const seen = new Set<string>();
-  const provedNoFit =
-    process.env.MAINNET_SWAP_NO_FIT_RUN_ID === runId &&
+  const recoveredCurrentRun =
     process.env.GITHUB_RUN_ID === runId &&
     process.env.GITHUB_RUN_ATTEMPT === '1' &&
     process.env.MAINNET_LOOP_RECOVERY_CLEARED === 'true';
+  const provedNoFit = recoveredCurrentRun && process.env.MAINNET_SWAP_NO_FIT_RUN_ID === runId;
+  const provedForwardUnspent = recoveredCurrentRun && process.env.MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID === runId;
   let account: string | undefined;
   let spent = 0n;
   for (const entry of completed) {
@@ -63,6 +65,19 @@ export function remainingMainnetLoopBudget(
       throw new Error('Unexpected or duplicate mainnet loop cost evidence');
     }
     const state = entry.checkpoint;
+    if (entry.provider === 'swap' && provedForwardUnspent) {
+      if (
+        !record(state) ||
+        typeof state.account !== 'string' ||
+        !isPristineForwardUnspent(state, runId) ||
+        (account !== undefined && state.account !== account)
+      ) {
+        throw new Error('Verified forward swap skip does not match unspent budget evidence');
+      }
+      account = state.account;
+      seen.add(entry.provider);
+      continue;
+    }
     if (entry.provider === 'swap' && (process.env.MAINNET_LOOP_BRIDGES_ONLY === 'true' || provedNoFit)) {
       if (
         state !== undefined &&

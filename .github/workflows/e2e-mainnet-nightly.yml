@@ -610,6 +610,7 @@ jobs:
             E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-forward-results" \
             bash scripts/wallet-e2e/run.sh swap-forward xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK forward authority
+        id: swap-forward-sdk-auth
         if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
@@ -618,8 +619,9 @@ jobs:
           artifact-name: mainnet-swap-forward-sdk-authorized-${{ github.run_id }}
           process-id: ${{ runner.temp }}/swap-forward.pid
           snapshot-directory: ${{ runner.temp }}/swap-forward-auth
+          alternative-gates: test-results/mainnet-swap-state/roundtrip.json.forward.sdk.unspent
       - name: Upload swap SDK forward claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.swap-forward-sdk-auth.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -631,11 +633,21 @@ jobs:
         id: wallet-wait-swap-forward
         if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         timeout-minutes: 31
+        env:
+          SWAP_FORWARD_ALTERNATIVE_GATE: ${{ steps.swap-forward-sdk-auth.outputs.alternative-gate }}
+          SWAP_FORWARD_SDK_SKIPPED: ${{ steps.swap-forward-sdk-auth.outputs.skipped }}
         run: |
           source scripts/mainnet-loop-process.sh
           wait_mainnet_loop "$RUNNER_TEMP/swap-forward" || { echo 'Swap forward blocked; retain original authority.' >&2; exit 1; }
+          if [[ "$SWAP_FORWARD_SDK_SKIPPED" == 'true' || -n "$SWAP_FORWARD_ALTERNATIVE_GATE" ]]; then
+            [[ "$SWAP_FORWARD_SDK_SKIPPED" == 'true' ]]
+            checkpoint=test-results/mainnet-swap-state/roundtrip.json
+            node scripts/mainnet-swap-forward-unspent.mjs "$checkpoint" "$checkpoint.forward.sdk" "$SWAP_FORWARD_ALTERNATIVE_GATE"
+            printf 'skipped=true\n' >> "$GITHUB_OUTPUT"
+            printf 'MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID=%s\n' "$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+          fi
       - name: Upload mainnet swap reverse authorization
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-swap-reverse-authorized-${{ github.run_id }}
@@ -644,7 +656,7 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet swap reverse
         id: wallet-observe-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         run: |
           umask 077
           source scripts/mainnet-loop-process.sh
@@ -653,7 +665,7 @@ jobs:
             E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-reverse-results" \
             bash scripts/wallet-e2e/run.sh swap-reverse xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK reverse authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -662,7 +674,7 @@ jobs:
           process-id: ${{ runner.temp }}/swap-reverse.pid
           snapshot-directory: ${{ runner.temp }}/swap-reverse-auth
       - name: Upload swap SDK reverse claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -672,7 +684,7 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/swap-reverse-claim-auth
       - name: Wait for mainnet swap return
         id: wallet-wait-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         timeout-minutes: 31
         run: |
           source scripts/mainnet-loop-process.sh
@@ -1041,6 +1053,7 @@ jobs:
           REPORT_INVOCATION_SWAP_PREPARE: ${{ steps.wallet-observe-swap-prepare.outcome }}
           REPORT_INVOCATION_SWAP_FORWARD: ${{ steps.swap-forward-run.outcome }}
           REPORT_WAIT_SWAP_FORWARD: ${{ steps.wallet-wait-swap-forward.outcome }}
+          REPORT_SWAP_FORWARD_UNSPENT: ${{ steps.wallet-wait-swap-forward.outputs.skipped }}
           REPORT_INVOCATION_SWAP_REVERSE: ${{ steps.wallet-observe-swap-reverse.outcome }}
           REPORT_WAIT_SWAP_REVERSE: ${{ steps.wallet-wait-swap-reverse.outcome }}
           REPORT_INVOCATION_EPOCH_PREPARE: ${{ steps.wallet-observe-epoch-prepare.outcome }}
