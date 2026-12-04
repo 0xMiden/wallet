@@ -150,11 +150,8 @@ export const FinanceHero: FC<FinanceHeroProps> = ({ items }) => {
           />
         </div>
       </div>
-      {/* The headline breaks where its string has a line break (English: after "Your money,"). Both
-          lines are sized from the screen width so that, in English, the line runs the full width
-          between the page margins on any phone: measured at 14.8px of width per px of size for the
-          headline (less 1px of tracking a letter) and 23.5px per px for the line. A longer
-          translation wraps instead of overflowing. */}
+      {/* Both lines are sized from the screen width, so they keep their proportion to the page on any
+          phone; a string's own line break is kept. A longer translation wraps instead of overflowing. */}
       <h2 className="mt-3 px-4 text-hero-name text-[length:calc(6.75vw-0.5px)] leading-[1.2] tracking-[-1px] whitespace-pre-line text-ink">
         {t('exploreFinanceHeroTitle')}
       </h2>

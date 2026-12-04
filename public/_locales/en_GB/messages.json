@@ -6182,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Your money,\nprivate by default",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Put your money to work",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Trade, pay and get paid with apps built on Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "All Miden apps are private by default.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Featured",
