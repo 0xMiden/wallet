@@ -1,5 +1,5 @@
 import { chromium, expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +16,14 @@ for (const theme of ['light', 'dark'] as const) {
     const manifestPath = join(extension, 'manifest.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
+    const sidebarHtml = join(extension, 'sidepanel.html');
+    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    expect(sidebarSource).toContain('<div id="root"');
+    writeFileSync(
+      sidebarHtml,
+      sidebarSource.replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
+    );
+    cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
     const launch = () =>
       chromium.launchPersistentContext(profile, {
@@ -47,11 +55,12 @@ for (const theme of ['light', 'dark'] as const) {
       rootFallback: boolean;
       routeFallback: boolean;
       rootEmpty: boolean;
+      bodyBackground: string | null;
       unlock: boolean;
-      navigation: boolean;
+      wallet: boolean;
     };
-    type SidebarSummary = { timeOrigin: number; current: SidebarState; samples: SidebarState[] };
-    const sidebarSnapshot = async (capturePath?: string) => {
+    type SidebarSummary = { timeOrigin: number; current: SidebarState; frames: SidebarState[] };
+    const sidebarSnapshot = async () => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -59,91 +68,44 @@ for (const theme of ['light', 'dark'] as const) {
       const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
-      let captured = false;
-      const summary = await new Promise<SidebarSummary>((resolveSnapshot, reject) => {
-        let diagnostic: SidebarSummary | undefined;
+      const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
-        const timeout = setTimeout(() => {
+        const close = () => {
+          clearTimeout(timeout);
           connection.close();
+        };
+        const timeout = setTimeout(() => {
+          close();
           reject(new Error('Sidebar snapshot timed out'));
         }, 5000);
-        connection.addEventListener('open', () => {
+        connection.addEventListener('open', () =>
           connection.send(
             JSON.stringify({
               id: 1,
               method: 'Runtime.evaluate',
               params: {
-                expression: `(() => {
-              const inspect = () => ({
-                at: performance.now(),
-                hidden: document.hidden,
-                rootFallback: Boolean(document.querySelector('.flex.items-center.justify-center.h-screen.bg-app-bg')),
-                routeFallback: Boolean(document.querySelector('[data-testid="wallet-route-loading"]')),
-                loadingText: /(?:^|\\n)Loading(?:\\.\\.\\.|…)?(?:$|\\n)/.test(document.body?.innerText ?? ''),
-                rootEmpty: !document.getElementById('root')?.childElementCount,
-                unlock: Boolean(document.querySelector('#unlock-password, [data-testid="unlock-passcode"]')),
-                navigation: Boolean(document.querySelector('nav'))
-              });
-              if (!window.__sidebarReopenProbe) {
-                const samples = [];
-                const record = () => { samples.push(inspect()); if (samples.length > 600) samples.shift(); };
-                const observer = new MutationObserver(record);
-                observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-                document.addEventListener('visibilitychange', record);
-                window.__sidebarReopenProbe = samples;
-                record();
-              }
-              return { timeOrigin: performance.timeOrigin, current: inspect(), samples: window.__sidebarReopenProbe };
-            })()`,
+                expression: 'window.__sidebarReopenProbe?.read() ?? null',
                 returnByValue: true
               }
             })
-          );
-        });
+          )
+        );
         connection.addEventListener('message', event => {
           const message = JSON.parse(String(event.data));
-          if (message.id !== 1 && message.id !== 2) return;
+          if (message.id !== 1) return;
+          close();
           if (message.error || message.result?.exceptionDetails) {
-            clearTimeout(timeout);
-            connection.close();
             reject(new Error('Sidebar evaluation failed'));
             return;
           }
-          if (message.id === 1) {
-            const value = message.result?.result?.value;
-            if (!value || typeof value.timeOrigin !== 'number' || !Array.isArray(value.samples)) {
-              clearTimeout(timeout);
-              connection.close();
-              reject(new Error('Sidebar diagnostic payload unavailable'));
-              return;
-            }
-            diagnostic = value;
-            if (capturePath && value.current.routeFallback) {
-              connection.send(
-                JSON.stringify({
-                  id: 2,
-                  method: 'Page.captureScreenshot',
-                  params: { format: 'png', captureBeyondViewport: false }
-                })
-              );
-              return;
-            }
-          } else if (capturePath && typeof message.result?.data === 'string') {
-            writeFileSync(capturePath, Buffer.from(message.result.data, 'base64'));
-            execFileSync('convert', [capturePath, '-resize', '1800x1800>', capturePath]);
-            captured = true;
-          }
-          clearTimeout(timeout);
-          connection.close();
-          if (diagnostic) resolveSnapshot(diagnostic);
-          else reject(new Error('Sidebar diagnostic missing after capture'));
+          resolveSnapshot(message.result?.result?.value ?? undefined);
         });
         connection.addEventListener('error', () => {
-          clearTimeout(timeout);
+          close();
           reject(new Error('Sidebar debugging connection failed'));
         });
       });
-      return { present: true, targetId: target.id, summary, captured };
+      return { present: true, targetId: target.id, summary };
     };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
@@ -161,22 +123,54 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
     };
-    const verifyWarmReopen = async () => {
-      const samples = [];
-      const path = testInfo.outputPath(`${theme}-warm-route-loading.png`);
-      let captured = false;
-      let readyFrames = 0;
-      for (let frame = 0; frame < 600 && readyFrames < 3; frame++) {
-        const snapshot = await sidebarSnapshot(captured ? undefined : path);
-        if (snapshot.captured) captured = true;
-        samples.push({ frame, snapshot });
-        readyFrames = snapshot.summary?.current.navigation ? readyFrames + 1 : 0;
-        await new Promise(resolve => setTimeout(resolve, 16));
+    const verifyWarmReopen = async (clickedAt: number) => {
+      let frames: SidebarState[] = [];
+      let timeOrigin: number | undefined;
+      try {
+        await expect
+          .poll(
+            async () => {
+              const { summary } = await sidebarSnapshot();
+              if (!summary) return false;
+              timeOrigin = summary.timeOrigin;
+              frames = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
+              return (
+                !summary.current.hidden &&
+                summary.current.wallet &&
+                frames.length >= 3 &&
+                frames.slice(-3).every(frame => frame.wallet)
+              );
+            },
+            { message: 'warm reopen settles on visible wallet content' }
+          )
+          .toBe(true);
+      } finally {
+        const elapsed = (frame: SidebarState | undefined) =>
+          timeOrigin !== undefined && frame ? timeOrigin + frame.at - clickedAt : null;
+        await persistDiagnostic('warm-reopen-regression', {
+          timeOrigin,
+          firstFrameMs: elapsed(frames[0]),
+          firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
+          firstWalletFrameMs: elapsed(frames.find(frame => frame.wallet)),
+          frames
+        });
       }
-      await persistDiagnostic('warm-reopen-regression', samples);
-      if (captured) await testInfo.attach('warm-route-loading', { path, contentType: 'image/png' });
-      expect(readyFrames).toBe(3);
-      expect(samples.some(sample => sample.snapshot.summary?.samples.some(state => state.routeFallback))).toBe(false);
+      const firstAppFrame = frames.findIndex(frame => !frame.rootEmpty);
+      expect(firstAppFrame, 'warm reopen records visible app content').toBeGreaterThanOrEqual(0);
+      expect(
+        frames.filter(frame => frame.rootFallback || frame.routeFallback),
+        'warm reopen keeps wallet content visible without a loading spinner'
+      ).toEqual([]);
+      expect(
+        frames.slice(firstAppFrame).filter(frame => !frame.wallet),
+        'warm reopen keeps wallet content visible from the first rendered app frame'
+      ).toEqual([]);
+      const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
+      const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
+      expect(
+        [...new Set(documentFrames.map(frame => frame.bodyBackground))],
+        'warm reopen paints the chosen theme throughout document startup'
+      ).toEqual([expectedBackground]);
     };
     const activate = () => {
       const value: unknown = JSON.parse(
@@ -186,9 +180,11 @@ for (const theme of ['light', 'dark'] as const) {
       );
       if (!Array.isArray(value) || value.length !== 2 || !value.every(item => Number.isInteger(item)))
         throw new Error('Native toolbar bounds invalid');
+      const clickedAt = Date.now();
       execFileSync('xdotool', ['mousemove', String(value[0]), String(value[1]), 'click', '1'], {
         timeout: 10000
       });
+      return clickedAt;
     };
     try {
       let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
@@ -304,14 +300,80 @@ for (const theme of ['light', 'dark'] as const) {
       await persistDiagnostic('settled-warm-sidebar', readySidebar);
       expect(readySidebar).toMatchObject({
         present: true,
-        summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, navigation: true } }
+        summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, wallet: true } }
       });
-      activate();
-      await expect.poll(panelCount).toBe(0);
-      await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-      activate();
-      await verifyWarmReopen();
-      await expect.poll(panelCount).toBe(1);
+      await test.step('record the warm native sidebar close and reopen', async () => {
+        const display = process.env.DISPLAY;
+        if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
+        const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
+          .trim()
+          .split(/\s+/)
+          .join('x');
+        const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const recorder = spawn('ffmpeg', [
+          '-loglevel',
+          'error',
+          '-progress',
+          'pipe:1',
+          '-stats_period',
+          '0.1',
+          '-f',
+          'x11grab',
+          '-framerate',
+          '60',
+          '-video_size',
+          dimensions,
+          '-i',
+          display,
+          '-t',
+          '30',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-threads',
+          '2',
+          '-pix_fmt',
+          'yuv420p',
+          '-movflags',
+          '+faststart',
+          videoPath
+        ]);
+        let progress = '';
+        let errors = '';
+        recorder.stdout.on('data', data => (progress += String(data)));
+        recorder.stderr.on('data', data => (errors += String(data)));
+        recorder.on('error', error => (errors += error.message));
+        recorder.stdin.on('error', error => (errors += error.message));
+        const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
+        try {
+          await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
+          activate();
+          await expect.poll(panelCount).toBe(0);
+          await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
+          await new Promise(resolve => setTimeout(resolve, 500));
+          const clickedAt = activate();
+          await expect.poll(panelCount).toBe(1);
+          await verifyWarmReopen(clickedAt);
+        } finally {
+          if (recorder.exitCode === null && recorder.signalCode === null) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            recorder.stdin.end('q');
+          }
+          expect(await exited, errors || 'native recording finalized').toBe(0);
+          await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
+        }
+        const compositor: unknown = JSON.parse(
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
+            encoding: 'utf8',
+            timeout: 15000
+          })
+        );
+        await persistDiagnostic('warm-native-compositor', compositor);
+        expect(compositor, 'native sidebar shows wallet content from its first visible compositor frame').toMatchObject({
+          blankFrames: []
+        });
+      });
       await capture('settled-warm-reopen');
       activate();
       await expect.poll(panelCount).toBe(0);

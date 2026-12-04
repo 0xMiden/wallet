@@ -1,13 +1,20 @@
 import { FC } from 'react';
 
-import useSWR from 'swr';
+import useSWR, { mutate } from 'swr';
 
 import { onInited } from 'lib/i18n';
 
+const I18N_KEY = 'i18n';
+
+export function preloadI18N() {
+  return mutate(I18N_KEY, awaitI18n(), { revalidate: false });
+}
+
 const AwaitI18N: FC = () => {
-  useSWR('i18n', awaitI18n, {
+  useSWR(I18N_KEY, awaitI18n, {
     suspense: true,
     shouldRetryOnError: false,
+    revalidateIfStale: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false
   });

@@ -55,8 +55,8 @@ jobs:
       - name: Drop apt repositories this repo never installs from
         uses: ./.github/actions/apt-drop-unused-repos
 
-      - name: Install native action and screenshot tools
-        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool imagemagick at-spi2-core python3-pyatspi python3-pil dbus-x11 gsettings-desktop-schemas
+      - name: Install native action and capture tools
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool imagemagick at-spi2-core python3-pyatspi python3-pil dbus-x11 gsettings-desktop-schemas ffmpeg
 
       - name: Test native toolbar locator
         run: /usr/bin/python3 -m unittest -v playwright/toolbar/native_bread_button_test.py
@@ -100,7 +100,7 @@ jobs:
 
       - name: Run Activity filter drag regressions
         timeout-minutes: 5
-        run: xvfb-run -a yarn playwright test --config playwright.activity.config.ts
+        run: xvfb-run -a yarn playwright test --config playwright.activity.config.ts --output test-results/activity-filter
 
       - name: Upload native toolbar evidence
         if: always()
