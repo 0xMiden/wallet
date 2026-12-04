@@ -4,8 +4,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { defineChain, encodeAbiParameters, getAddress, isHex, toEventSelector, type Hex } from 'viem';
+import {
+  defineChain,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAddress,
+  isHex,
+  toEventSelector,
+  type Hex
+} from 'viem';
 
+import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import type { AgglayerDeposit } from '../../../src/lib/agglayer/status';
 import {
   agglayerNightMarkdown,
@@ -31,6 +40,11 @@ import {
 const mockEstimateContractGas = jest.fn();
 const mockWriteContract = jest.fn();
 const mockWaitForReceipt = jest.fn();
+const mockGetBlock = jest.fn();
+const mockGetChainId = jest.fn();
+const mockGetTransaction = jest.fn();
+const mockGetTransactionCount = jest.fn();
+const mockGetTransactionReceipt = jest.fn();
 
 jest.mock('viem', () => {
   const actual = jest.requireActual<typeof import('viem')>('viem');
@@ -38,6 +52,11 @@ jest.mock('viem', () => {
     ...actual,
     createPublicClient: () => ({
       estimateContractGas: mockEstimateContractGas,
+      getBlock: mockGetBlock,
+      getChainId: mockGetChainId,
+      getTransaction: mockGetTransaction,
+      getTransactionCount: mockGetTransactionCount,
+      getTransactionReceipt: mockGetTransactionReceipt,
       waitForTransactionReceipt: mockWaitForReceipt
     }),
     createWalletClient: () => ({ writeContract: mockWriteContract })
@@ -522,7 +541,7 @@ describe('AggLayer nightly deposit', () => {
     rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
   });
 
-  const deposit = () => {
+  const deposit = (onVerifiedRevert?: ReturnType<typeof jest.fn>) => {
     const options = {
       key: `0x${'11'.repeat(32)}` as const,
       chain,
@@ -531,20 +550,71 @@ describe('AggLayer nightly deposit', () => {
       rollupId: 30,
       midenAddress: 'fixture',
       wei,
-      onMined: recordMined
+      onMined: recordMined,
+      ...(onVerifiedRevert && { onVerifiedRevert })
     };
     return bridgeEthToMiden(options);
   };
+
+  const blockHash = `0x${'12'.repeat(32)}` as const;
+  const blockNumber = 22_000_000n;
+  const originalDeposit = {
+    hash: CLAIM,
+    blockHash,
+    blockNumber,
+    transactionIndex: 0,
+    from: sender,
+    to: getAddress(BRIDGE),
+    chainId: 1,
+    nonce: 42,
+    type: 'eip1559',
+    gas: 236_737n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 100_000_000n,
+    value: wei,
+    input: encodeFunctionData({
+      abi: AGGLAYER_BRIDGE_ABI,
+      functionName: 'bridgeAsset',
+      args: [30, zero, wei, zero, true, '0x']
+    })
+  };
+  const revertedReceipt = {
+    status: 'reverted',
+    transactionHash: CLAIM,
+    blockHash,
+    blockNumber,
+    transactionIndex: 0,
+    from: sender,
+    to: getAddress(BRIDGE),
+    gasUsed: 211_000n,
+    effectiveGasPrice: 1_000_000_000n,
+    logs: []
+  };
+
+  function returnedRevert(receipt = revertedReceipt) {
+    mockWaitForReceipt.mockResolvedValue(receipt);
+    mockGetTransactionReceipt.mockResolvedValue(receipt);
+  }
 
   beforeEach(() => {
     mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
     mockWriteContract.mockReset().mockResolvedValue(CLAIM);
     mockWaitForReceipt.mockReset().mockResolvedValue({ transactionHash: CLAIM, status: 'success' });
+    mockGetChainId.mockReset().mockResolvedValue(1);
+    mockGetTransactionCount.mockReset().mockResolvedValue(originalDeposit.nonce);
+    mockGetTransaction.mockReset().mockResolvedValue(originalDeposit);
+    mockGetTransactionReceipt.mockReset().mockResolvedValue(revertedReceipt);
+    mockGetBlock
+      .mockReset()
+      .mockImplementation(async ({ blockTag }) =>
+        blockTag === 'finalized' ? { number: blockNumber + 1n } : { number: blockNumber, hash: blockHash }
+      );
     recordMined.mockReset();
   });
 
   it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
-    await expect(deposit()).resolves.toBe(CLAIM);
+    const onVerifiedRevert = jest.fn();
+    await expect(deposit(onVerifiedRevert)).resolves.toBe(CLAIM);
     expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
     const request = mockEstimateContractGas.mock.calls[0]?.[0];
     expect(request).toMatchObject({
@@ -558,6 +628,7 @@ describe('AggLayer nightly deposit', () => {
     expect(mockWriteContract).toHaveBeenCalledWith({ ...request, gas: 236_737n });
     expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
     expect(recordMined.mock.calls).toEqual([[CLAIM]]);
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
   });
 
   it('accepts a padded gas limit equal to the reserved gas', async () => {
@@ -607,12 +678,83 @@ describe('AggLayer nightly deposit', () => {
     );
   });
 
+  it('records a finalized original deposit revert exactly once and still rejects', async () => {
+    returnedRevert();
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(onVerifiedRevert).toHaveBeenCalledTimes(1);
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'an unfinalized block',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag }) =>
+          blockTag === 'finalized' ? { number: blockNumber - 1n } : { number: blockNumber, hash: blockHash }
+        )
+    ],
+    [
+      'a noncanonical block',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag }) =>
+          blockTag === 'finalized' ? { number: blockNumber + 1n } : { number: blockNumber, hash: CLAIM }
+        )
+    ],
+    ['an Ethereum chain mismatch', () => mockGetChainId.mockResolvedValue(8453)],
+    [
+      'a wrong sender',
+      () => {
+        mockGetTransaction.mockResolvedValue({ ...originalDeposit, from: ME });
+        returnedRevert({ ...revertedReceipt, from: ME });
+      }
+    ],
+    [
+      'a wrong bridge',
+      () => {
+        mockGetTransaction.mockResolvedValue({ ...originalDeposit, to: ME });
+        returnedRevert({ ...revertedReceipt, to: ME });
+      }
+    ],
+    [
+      'a wrong recipient in the calldata',
+      () =>
+        mockGetTransaction.mockResolvedValue({
+          ...originalDeposit,
+          input: encodeFunctionData({
+            abi: AGGLAYER_BRIDGE_ABI,
+            functionName: 'bridgeAsset',
+            args: [30, ME, wei, zero, true, '0x']
+          })
+        })
+    ],
+    ['a wrong value', () => mockGetTransaction.mockResolvedValue({ ...originalDeposit, value: wei + 1n })],
+    ['an oversized gas charge', () => returnedRevert({ ...revertedReceipt, gasUsed: originalDeposit.gas + 1n })],
+    [
+      'a gas price above the cap',
+      () => returnedRevert({ ...revertedReceipt, effectiveGasPrice: originalDeposit.maxFeePerGas + 1n })
+    ]
+  ])('cannot record a verified revert with %s', async (_reason, invalidateEvidence) => {
+    returnedRevert();
+    invalidateEvidence();
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow();
+
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['success', 'reverted'])(
     'rejects a replacement receipt with %s status without recording the submitted hash',
     async status => {
       mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status });
-      await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+      const onVerifiedRevert = jest.fn();
+      await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
       expect(recordMined).not.toHaveBeenCalled();
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
       expect(mockWriteContract).toHaveBeenCalledTimes(1);
     }
   );
