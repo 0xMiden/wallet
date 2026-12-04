@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 
 import sharp from 'sharp';
 
@@ -32,6 +33,7 @@ interface NativeReply {
 
 const active = new Set<ChildProcess>();
 const helper = resolve(__dirname, '../helpers/idb_hid_path.py');
+const run = promisify(execFile);
 
 function idb(udid: string, bundle: string, op: string, request: object, phase?: (reply: NativeReply) => void) {
   const child = spawn('python3', [helper, '--udid', udid, '--bundle', bundle, '--op', op], {
@@ -166,12 +168,68 @@ test.describe('iOS native capsule gestures', () => {
     await walletA.createGuardianWallet();
     const notification = await walletA.settleNotificationPrompt();
     expect(notification.answered, 'system permission UI must be gone before native input').toBe(true);
+    const sim = new SimulatorControl();
+    await test.step('Wallet left edge pops a pushed screen once in each appearance', async () => {
+      const appearance = ['simctl', 'ui', walletA.udid, 'appearance'];
+      const original = (await run('xcrun', appearance, { timeout: 30_000 })).stdout.trim().toLowerCase();
+      expect(['light', 'dark']).toContain(original);
+      const profile = `[data-tabbar-footer="true"] button[aria-label=${JSON.stringify(english.profile)}]`;
+      const badges = '[data-testid="my-badges-preview"]';
+      const navigation = () =>
+        walletA.evalJs<{ hash: string; position: number }>(
+          'return { hash: location.hash, position: history.position ?? 0 };'
+        );
+      const { width, height } = await walletA.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      const y = Math.round(height * 0.5);
+      const endX = Math.round(width * 0.7);
+      const swipe = (startX: number) =>
+        run('idb', ['ui', 'swipe', '--udid', walletA.udid, ...[startX, y, endX, y].map(String), '--duration', '0.45'], {
+          timeout: 30_000
+        });
+
+      await walletA.waitFor(profile);
+      await walletA.click(profile);
+      await expect.poll(navigation).toMatchObject({ hash: '#/me' });
+      const parent = await navigation();
+      const evidence = [];
+      try {
+        for (const theme of ['light', 'dark']) {
+          await run('xcrun', [...appearance, theme], { timeout: 30_000 });
+          await expect
+            .poll(() => walletA.evaluate(() => document.documentElement.classList.contains('dark')))
+            .toBe(theme === 'dark');
+          await walletA.waitFor(badges);
+          await walletA.click(badges);
+          const child = { hash: '#/me/badges', position: parent.position + 1 };
+          await expect.poll(navigation).toEqual(child);
+          await walletA.waitFor('[data-testid="my-badges-page"]');
+          const interiorStart = Math.round(width * 0.25);
+          await swipe(interiorStart);
+          await sim.screenshot(walletA.udid, testInfo.outputPath(`wallet-edge-${theme}-before.png`));
+          const afterInterior = await navigation();
+          expect(afterInterior, 'interior swipe must leave the pushed screen in place').toEqual(child);
+          await swipe(1);
+          await expect.poll(navigation, { message: 'real left-edge swipe must pop one Wallet entry' }).toEqual(parent);
+          await walletA.waitFor('[data-testid="profile-scroll"]');
+          await expect.poll(() => walletA.locatorText('[data-testid="my-badges-page"]')).toBeNull();
+          await sim.screenshot(walletA.udid, testInfo.outputPath(`wallet-edge-${theme}-after.png`));
+          const afterEdge = await navigation();
+          expect(afterEdge).toEqual(parent);
+          evidence.push({ theme, parent, child, afterInterior, afterEdge, interiorStart, edgeStart: 1, endX, y });
+        }
+      } finally {
+        await run('xcrun', [...appearance, original], { timeout: 30_000 });
+      }
+      await writeFile(
+        testInfo.outputPath('wallet-edge-back-cases.json'),
+        JSON.stringify({ sourceSha: process.env.GITHUB_SHA, evidence })
+      );
+    });
     const prefersReducedMotion = await walletA.evalJs<boolean>(
       'return window.matchMedia("(prefers-reduced-motion: reduce)").matches;'
     );
     expect(prefersReducedMotion, 'this lane requires observable native shrink, not a no-motion substitute').toBe(false);
     const fixture = await startDappFixtureServer({ deviceHost: '127.0.0.1', fullscreen: true });
-    const sim = new SimulatorControl();
     const driver = new DappBrowserDriver({
       target: walletA,
       server: fixture,
