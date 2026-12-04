@@ -109,7 +109,7 @@ async function replayAnnotations(
   reporter.onTestBegin(test, result);
   reporter.onTestEnd(test, result);
   reporter.onEnd({ status: runStatus } as Parameters<WalletE2eReporter['onEnd']>[0]);
-  await main(env, ['invocation-end', invocationId, status === 'passed' ? '0' : '1']);
+  await main(env, ['invocation-end', invocationId, status === 'passed' || status === 'skipped' ? '0' : '1']);
 }
 
 async function assembled(workflow: NodeJS.ProcessEnv = {}, fixtureName?: string) {
@@ -382,6 +382,25 @@ it('keeps contradictory and mixed quote declines from explaining route selection
   const observe = jest.fn();
   recordTerminalRouteRefusal(observe, 2, [insufficient!, paused!]);
   expect(observe).not.toHaveBeenCalled();
+});
+
+it('requires every queried candidate to have confirmed market evidence before declaring a no-fit', () => {
+  const observe = jest.fn();
+  const paused = { errorCode: 'quote_settlement_paused', endpoint: 'inicio_swap_eta' } as const;
+  const illiquid = { errorCode: 'quote_liquidity_insufficient', endpoint: 'inicio_swap_eta' } as const;
+  const stale = { errorCode: 'quote_price_stale', endpoint: 'inicio_pair_price' } as const;
+
+  expect(recordTerminalRouteRefusal(observe, 2, [paused, illiquid])).toBe(true);
+  expect(recordTerminalRouteRefusal(observe, 2, [paused])).toBe(false);
+  expect(recordTerminalRouteRefusal(observe, 2, [paused, stale])).toBe(false);
+  expect(recordTerminalRouteRefusal(observe, 0, [])).toBe(false);
+});
+
+it('reports a proved no-fit solver preparation as selected and skipped with no fresh swap', async () => {
+  await replayAnnotations('swap-prepare', 'skipped', []);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.swap.status).toBe('skipped');
+  expect(report.coverage.freshSwapsStarted.value).toBe(0);
 });
 
 it.each([

@@ -47,11 +47,13 @@ function freshSwapStep(name: string): Record<string, unknown> {
 function enabled(
   entry: Record<string, unknown>,
   inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean },
-  recovered = 'true'
+  recovered = 'true',
+  swapAuthorized = 'true'
 ): boolean {
   const condition = String(entry.if ?? 'true')
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
     .replaceAll('steps.recovery-barrier.outputs.recovery_cleared', JSON.stringify(recovered))
+    .replaceAll('steps.wallet-observe-swap-prepare.outputs.authorized', JSON.stringify(swapAuthorized))
     .replaceAll('always()', 'true')
     .replace(/hashFiles\('[^']+'\)/g, "'checkpoint-present'");
   return runInNewContext(condition, { inputs }) === true;
@@ -77,6 +79,13 @@ describe('funded nightly swap workflow', () => {
       expect({ name, enabled: enabled(freshSwapStep(name), inputs) }).toEqual({ name, enabled: inputs.swaps });
     for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
       expect({ name, enabled: enabled(step(name), inputs) }).toEqual({ name, enabled: inputs.bridges });
+  });
+  it('keeps market-unavailable preparation from uploading old authority or launching a fresh swap', () => {
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    expect(enabled(freshSwapStep(freshSwapSteps[0]), inputs, 'true', '')).toBe(true);
+    for (const name of freshSwapSteps.slice(1)) expect(enabled(freshSwapStep(name), inputs, 'true', '')).toBe(false);
+    for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
+      expect(enabled(step(name), inputs, 'true', '')).toBe(true);
   });
   it('blocks fresh groups until original all-provider recovery has cleared in bridge-only mode', () => {
     const inputs = { swaps_only: false, bridges_only: true, loops_only: false };
