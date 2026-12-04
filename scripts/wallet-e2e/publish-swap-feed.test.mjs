@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -41,7 +41,8 @@ test('publishes sanitized deltas from a clean checkout and rejects a stale base 
   let n = 0;
   const checkout = () => join(temp, 'checkout-' + n++);
   const previous = () => run(process.execPath, [cli, 'previous', checkout()]);
-  const publish = base => run(process.execPath, [cli, 'publish', checkout(), snapshot, base]);
+  const publish = (base, destination = checkout()) =>
+    run(process.execPath, [cli, 'publish', destination, snapshot, base]);
   const published = (...args) => git('--git-dir=remote.git', ...args);
 
   assert.equal(previous(), 'absent');
@@ -68,13 +69,17 @@ test('publishes sanitized deltas from a clean checkout and rejects a stale base 
   assert.equal(published('show', '-s', '--format=%P', second), first);
   assert.throws(() => publish(first), /Feed branch changed/);
   index(detail('2')); // An old cached index can still resolve detail 1 after the active window moves on.
-  publish(second);
+  const rollingCheckout = checkout();
+  publish(second, rollingCheckout);
   const third = previous();
   assert.deepEqual(published('ls-tree', '-r', '--name-only', third).split('\n'), [
     prefix + '/' + detail('1'),
     prefix + '/' + detail('2'),
     prefix + '/index.json'
   ]);
+  assert.equal(published('show', third + ':' + prefix + '/' + detail('1')), '1');
+  assert.equal(existsSync(join(rollingCheckout, prefix, detail('1'))), false, 'expired detail was checked out');
+  assert.equal(existsSync(join(rollingCheckout, prefix, detail('2'))), true);
   publish(third);
   assert.equal(previous(), third);
 
