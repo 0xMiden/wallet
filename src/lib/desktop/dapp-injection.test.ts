@@ -66,6 +66,8 @@ type Wallet = {
   connect: (...args: unknown[]) => Promise<unknown>;
   disconnect: () => Promise<unknown>;
   requestAssets: () => Promise<unknown>;
+  requestGuardianInfo: () => Promise<{ guardianInfo: unknown }>;
+  createAccount: () => Promise<unknown>;
   requestLoginKey: () => Promise<{ loginKey: Uint8Array }>;
   signLoginBytes: (data: Uint8Array, kind: 'word') => Promise<{ signature: Uint8Array }>;
   signBytes: (data: Uint8Array, kind: string) => Promise<{ signature: Uint8Array; signedCommitment?: Uint8Array }>;
@@ -737,5 +739,44 @@ describe('login key', () => {
     const signRequest = h.win.midenWallet.signLoginBytes(new Uint8Array(32), 'word');
     refuse();
     await expect(signRequest).rejects.toMatchObject({ name: new MidenWalletError().name, message: refusal });
+  });
+});
+
+// The extension and the mobile provider have both of these; the desktop provider had neither, so a dApp calling
+// them got `TypeError: ... is not a function`.
+describe('Guardian info and createAccount, as on the other providers', () => {
+  const guardianInfo = {
+    isGuardianAccount: true,
+    guardianEndpoint: 'https://guardian.example',
+    guardianProvider: 'open-zeppelin',
+    guardianSyncStatus: 'in-sync'
+  };
+
+  it('asks for the connected account’s Guardian info and returns it', async () => {
+    const h = await connected();
+    const request = h.win.midenWallet.requestGuardianInfo();
+    expect(h.last().payload).toEqual({ type: 'GUARDIAN_INFO_REQUEST', sourcePublicKey: '0xabc' });
+    h.answer(h.last().reqId, { type: 'GUARDIAN_INFO_RESPONSE', guardianInfo });
+    await expect(request).resolves.toEqual({ guardianInfo });
+  });
+
+  it('rejects a refused Guardian info request with the extension error class', async () => {
+    const h = await connected();
+    const request = h.win.midenWallet.requestGuardianInfo();
+    h.win.__midenWalletResponse(
+      JSON.stringify({ type: 'MIDEN_PAGE_ERROR_RESPONSE', error: 'NOT_GRANTED', reqId: h.last().reqId })
+    );
+    await expect(request).rejects.toMatchObject({ name: new NotGrantedMidenWalletError().name });
+  });
+
+  it('refuses createAccount with the other providers’ message, without a bridge request', async () => {
+    const h = load();
+    const sentBefore = h.sent.length;
+    await expect(h.win.midenWallet.createAccount()).rejects.toMatchObject({
+      name: 'Error',
+      message:
+        'createAccount is not supported by the Miden wallet. No provider implements it and there is no wire message for it.'
+    });
+    expect(h.sent).toHaveLength(sentBefore);
   });
 });
