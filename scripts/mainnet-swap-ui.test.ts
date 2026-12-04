@@ -214,6 +214,128 @@ describe('read-only preparation versus possibly submitted swaps', () => {
   });
 });
 
+describe('fresh forward swap review retry', () => {
+  const authorizedOffer = 1_010_000n;
+  const authorizedMinimum = 1_009_000n;
+  const expiresAt = 12_000;
+  const belowFloor = { offer: authorizedOffer, minimum: authorizedMinimum - 1n };
+  const runForwardSwap: (
+    prepare: () => Promise<() => Promise<void>>,
+    unspent: () => void,
+    reviewRetryDeadline: number
+  ) => Promise<void> = runPreparedSwap;
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(expiresAt - 1);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function fixture(...reviews: ({ offer: bigint; minimum: bigint } | Error)[]) {
+    const arm = jest.fn();
+    const submit = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+    const unspent = jest.fn();
+    const prepare = jest.fn(async () => {
+      const review = reviews.shift();
+      if (review instanceof Error) throw review;
+      const { offer, minimum } = review ?? { offer: authorizedOffer, minimum: authorizedMinimum };
+      validateSwapReview(offer, minimum, authorizedOffer, authorizedMinimum);
+      arm();
+      return submit;
+    });
+    return { arm, submit, unspent, prepare };
+  }
+
+  it('refreshes a same-offer quote below the original floor once before arming', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).resolves.toBeUndefined();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(unspent).not.toHaveBeenCalled();
+  });
+
+  it('reports persistent verified floor drift only after the fresh review is also too low', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
+
+    const result = runForwardSwap(prepare, unspent, expiresAt);
+    await expect(result).rejects.toThrow();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+    await expect(result).rejects.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
+  });
+
+  it('keeps a failed refresh as its original preparation error', async () => {
+    const failure = new Error('quote transport lost');
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, failure);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not declare persistent floor drift when expiry elapses during the refresh', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
+    const readReview = jest.fn(async () => {
+      if (prepare.mock.calls.length === 1) jest.spyOn(Date, 'now').mockReturnValue(expiresAt);
+      return prepare();
+    });
+
+    await expect(runForwardSwap(readReview, unspent, expiresAt)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: 'a mismatched offer', review: { ...belowFloor, offer: authorizedOffer + 1n }, deadline: expiresAt },
+    { name: 'a zero minimum', review: { ...belowFloor, minimum: 0n }, deadline: expiresAt },
+    { name: 'an expired authorization', review: belowFloor, deadline: expiresAt - 1 }
+  ])('does not refresh $name', async ({ review, deadline }) => {
+    const { arm, submit, unspent, prepare } = fixture(review);
+
+    await expect(runForwardSwap(prepare, unspent, deadline)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the refresh disabled for callers without an explicit deadline', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor);
+
+    await expect(runPreparedSwap(prepare, unspent)).rejects.not.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('never prepares or submits again after an ambiguous submission error', async () => {
+    const { arm, submit, unspent, prepare } = fixture();
+    const failure = new Error('submission response lost');
+    submit.mockRejectedValue(failure);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(unspent).not.toHaveBeenCalled();
+  });
+});
+
 describe('live nightly swap pre-sign boundary', () => {
   it('uses the wallet fill price and 5 bps slippage, rounding down in token base units', () => {
     expect(quotedSwapMinimum(price(), 'a', 'b', 6, 6, 1_010_000n, 1_000_000)).toBe(1_009_444n);
