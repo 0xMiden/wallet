@@ -541,7 +541,7 @@ describe('AggLayer nightly deposit', () => {
     rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
   });
 
-  const deposit = (onVerifiedRevert?: ReturnType<typeof jest.fn>) => {
+  const deposit = (onVerifiedRevert?: ReturnType<typeof jest.fn>, verifiedRevertDeadlineAtMs?: number) => {
     const options = {
       key: `0x${'11'.repeat(32)}` as const,
       chain,
@@ -550,6 +550,7 @@ describe('AggLayer nightly deposit', () => {
       rollupId: 30,
       midenAddress: 'fixture',
       wei,
+      verifiedRevertDeadlineAtMs,
       onMined: recordMined,
       ...(onVerifiedRevert && { onVerifiedRevert })
     };
@@ -558,6 +559,13 @@ describe('AggLayer nightly deposit', () => {
 
   const blockHash = `0x${'12'.repeat(32)}` as const;
   const blockNumber = 22_000_000n;
+  const canonicalBlock = { number: blockNumber, hash: blockHash, transactions: [CLAIM] };
+  const parentBlock = { number: blockNumber + 1n, hash: `0x${'34'.repeat(32)}` as const, parentHash: blockHash };
+  const finalizedBlock = {
+    number: blockNumber + 2n,
+    hash: `0x${'56'.repeat(32)}` as const,
+    parentHash: parentBlock.hash
+  };
   const originalDeposit = {
     hash: CLAIM,
     blockHash,
@@ -606,8 +614,8 @@ describe('AggLayer nightly deposit', () => {
     mockGetTransactionReceipt.mockReset().mockResolvedValue(revertedReceipt);
     mockGetBlock
       .mockReset()
-      .mockImplementation(async ({ blockTag }) =>
-        blockTag === 'finalized' ? { number: blockNumber + 1n } : { number: blockNumber, hash: blockHash }
+      .mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+        blockTag === 'finalized' ? finalizedBlock : requestedHash === parentBlock.hash ? parentBlock : canonicalBlock
       );
     recordMined.mockReset();
   });
@@ -685,7 +693,70 @@ describe('AggLayer nightly deposit', () => {
     await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
 
     expect(onVerifiedRevert).toHaveBeenCalledTimes(1);
+    expect(onVerifiedRevert).toHaveBeenCalledWith({
+      hash: CLAIM,
+      feeWei: revertedReceipt.gasUsed * revertedReceipt.effectiveGasPrice
+    });
     expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a reverted deposit when the finalized head does not descend from its reported block', async () => {
+    const otherBlockHash = `0x${'78'.repeat(32)}` as const;
+    returnedRevert();
+    mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) => {
+      if (blockTag === 'finalized') return finalizedBlock;
+      if (requestedHash === parentBlock.hash) return { ...parentBlock, parentHash: otherBlockHash };
+      if (requestedHash === otherBlockHash) return { ...canonicalBlock, hash: otherBlockHash };
+      return canonicalBlock;
+    });
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for finality within the proof deadline without another deposit write', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValueOnce({ number: blockNumber - 1n });
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 30_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(10_000);
+      await failure;
+
+      expect(onVerifiedRevert).toHaveBeenCalledTimes(1);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps a deposit revert unresolved when its proof deadline expires', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValue({ number: blockNumber - 1n });
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 1_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      await failure;
+
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([
@@ -693,14 +764,18 @@ describe('AggLayer nightly deposit', () => {
       'an unfinalized block',
       () =>
         mockGetBlock.mockImplementation(async ({ blockTag }) =>
-          blockTag === 'finalized' ? { number: blockNumber - 1n } : { number: blockNumber, hash: blockHash }
+          blockTag === 'finalized' ? { number: blockNumber - 1n } : canonicalBlock
         )
     ],
     [
       'a noncanonical block',
       () =>
-        mockGetBlock.mockImplementation(async ({ blockTag }) =>
-          blockTag === 'finalized' ? { number: blockNumber + 1n } : { number: blockNumber, hash: CLAIM }
+        mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+          blockTag === 'finalized'
+            ? finalizedBlock
+            : requestedHash === parentBlock.hash
+              ? parentBlock
+              : { ...canonicalBlock, hash: CLAIM }
         )
     ],
     ['an Ethereum chain mismatch', () => mockGetChainId.mockResolvedValue(8453)],
