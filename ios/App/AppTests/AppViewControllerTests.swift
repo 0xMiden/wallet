@@ -1,6 +1,5 @@
 import XCTest
 import UIKit
-import UIKit.UIGestureRecognizerSubclass
 import WebKit
 import Capacitor
 @testable import InappbrowserPlugin
@@ -50,8 +49,8 @@ final class AppViewControllerTests: XCTestCase {
             webView.addGestureRecognizer(gesture)
             defer { webView.removeGestureRecognizer(gesture) }
 
-            gesture.finish(in: state)
-            XCTAssertEqual(gesture.state, state)
+            gesture.reportedState = state
+            XCTAssertEqual((gesture as UIScreenEdgePanGestureRecognizer).state, state)
             _ = controller.perform(action, with: gesture)
         }
 
@@ -100,9 +99,11 @@ final class AppViewControllerTests: XCTestCase {
 }
 
 private final class TestEdgePanGestureRecognizer: UIScreenEdgePanGestureRecognizer {
-    func finish(in finalState: UIGestureRecognizer.State) {
-        state = .began
-        state = finalState
+    var reportedState: UIGestureRecognizer.State = .possible
+
+    override var state: UIGestureRecognizer.State {
+        get { reportedState }
+        set { reportedState = newValue }
     }
 
     override func translation(in view: UIView?) -> CGPoint {

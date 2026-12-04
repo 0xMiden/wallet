@@ -85,7 +85,8 @@ describe('ForgotPasswordInfo', () => {
       expect(screen.getByTestId('forgot-password-info-screen')).toBeVisible();
       await initMobileBackHandler();
       expect(App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
-      const [, onBack] = jest.mocked(App.addListener).mock.calls[0];
+      const onBack = jest.mocked(App.addListener).mock.calls[0]?.[1];
+      if (!onBack) throw new Error('Expected the Capacitor backButton listener');
 
       act(() => onBack({ canGoBack: true }));
 
