@@ -1,5 +1,5 @@
 name: Public testnet Guardian Falcon admission proof
-run-name: Probe one disposable Falcon admission on OpenZeppelin testnet
+run-name: Probe one disposable Falcon admission on LambdaClass Testnet
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.ref == 'refs/heads/proof/falcon-public-testnet-admission-2533' && github.run_attempt == '1'
+    if: github.ref == 'refs/heads/proof/falcon-lambdaclass-testnet-admission' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

@@ -2,9 +2,9 @@ import { Account, AuthSecretKey, PublicKey } from '@miden-sdk/miden-sdk';
 import { GuardianHttpClient, GuardianHttpError } from '@openzeppelin/guardian-client';
 import { AccountInspector, createMultisigAccount, FalconSigner } from '@openzeppelin/miden-multisig-client';
 
-const ENDPOINT = 'https://guardian-testnet.openzeppelin.com';
-const ACK = '0x6b3e7eda3e144c8f58980385492da4cc1e474a691771704b8f99da441609990f';
-const REVISION = '88a0f14f9f81';
+const ENDPOINT = 'https://miden-guardian.lambdaclass.com';
+const ACK = '0x1f1a708490a9cd99015d2e7777d35337ed357e028945ae7bfa573367af583049';
+const REVISION = '490bb02a857f';
 const originalFetch = globalThis.fetch;
 const report = { phase: 'startup', configureAttempts: 0, authenticatedStateReads: 0 };
 
@@ -78,7 +78,7 @@ try {
   requireCondition(
     status.status === 'ok' &&
       status.environment === 'testnet' &&
-      status.version === '0.20.0' &&
+      status.version === '0.19.1' &&
       status.gitCommit === REVISION,
     'unexpected-guardian-version-or-network'
   );
