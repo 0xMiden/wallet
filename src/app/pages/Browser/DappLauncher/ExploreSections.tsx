@@ -22,7 +22,7 @@ import { cn } from 'lib/ui/util';
 
 import { AppBanner } from './AppBanner';
 import { AppList, AppRow } from './AppRow';
-import { FeaturedCard } from './FeaturedCard';
+import { FeaturedCard, type FeaturedCardLook } from './FeaturedCard';
 import { TileRow } from './TileRow';
 
 /** How a `list` section draws its apps: rows, or stacked brand banners (the Finance chip). */
@@ -37,11 +37,12 @@ interface SectionBodyProps {
 }
 
 /** Several featured cards in one scrolling row, with a dot per card under it. */
-const FeaturedRow: FC<{ items: ExploreItem[]; headlines: Record<string, string>; onOpen: (url: string) => void }> = ({
-  items,
-  headlines,
-  onOpen
-}) => {
+const FeaturedRow: FC<{
+  items: ExploreItem[];
+  headlines: Record<string, string>;
+  look: FeaturedCardLook;
+  onOpen: (url: string) => void;
+}> = ({ items, headlines, look, onOpen }) => {
   const [active, setActive] = useState(0);
   return (
     <>
@@ -58,6 +59,7 @@ const FeaturedRow: FC<{ items: ExploreItem[]; headlines: Record<string, string>;
             key={item.id}
             item={item}
             headline={headlines[item.id]}
+            look={look}
             onOpen={onOpen}
             className="w-[85%] shrink-0 snap-start"
           />
@@ -79,15 +81,18 @@ const SectionBody: FC<SectionBodyProps> = ({ resolved, listStyle, recents, headl
   const { section, items } = resolved;
 
   switch (section.kind) {
-    case 'featured':
+    case 'featured': {
+      // The Finance chip draws the store card under its hero, so it reads apart from the All page's.
+      const look: FeaturedCardLook = listStyle === 'banners' ? 'store' : 'spotlight';
       if (items.length === 1 && items[0]) {
         return (
           <div className="px-4">
-            <FeaturedCard item={items[0]} headline={headlines[items[0].id]} onOpen={onOpen} />
+            <FeaturedCard item={items[0]} headline={headlines[items[0].id]} look={look} onOpen={onOpen} />
           </div>
         );
       }
-      return <FeaturedRow items={items} headlines={headlines} onOpen={onOpen} />;
+      return <FeaturedRow items={items} headlines={headlines} look={look} onOpen={onOpen} />;
+    }
     case 'list':
       if (listStyle === 'banners') {
         return (
@@ -267,11 +272,14 @@ export const ExploreSections: FC<ExploreSectionsProps> = ({
                   // the Finance hero, which the banner style always follows.
                   <div aria-hidden="true" className="mx-4 mb-5 h-px bg-hairline/50" />
                 )}
-                <div className="px-4">
-                  <SectionHeader size="xl" className="px-0 pb-3">
-                    {section.title}
-                  </SectionHeader>
-                </div>
+                {/* Under the Finance hero the featured cards follow its headline with no title of their own. */}
+                {!(listStyle === 'banners' && section.kind === 'featured') && (
+                  <div className="px-4">
+                    <SectionHeader size="xl" className="px-0 pb-3 **:font-black">
+                      {section.title}
+                    </SectionHeader>
+                  </div>
+                )}
                 <SectionBody
                   resolved={resolved}
                   listStyle={listStyle}

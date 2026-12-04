@@ -5965,8 +5965,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Your money, private by default",
-    "englishSource": "Your money, private by default"
+    "message": "Your money,\nprivate by default",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Trade, pay and get paid with apps built on Miden.",

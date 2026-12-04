@@ -14,9 +14,9 @@
  * `<DappActive>`. On its first mount the page reveals itself top to bottom (`useExploreMotion`).
  */
 
-import React, { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
@@ -119,9 +119,7 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
   // While searching, the sections collapse into one results list (or "No results").
   const sections = useMemo<ResolvedExploreSection[]>(() => {
     if (!searching) {
-      const resolved = resolveExploreSections(visibleCatalog, filter);
-      // Finance's hero already shows its apps, so a Featured section there would show them twice.
-      return filter === 'finance' ? resolved.filter(({ section }) => section.kind !== 'featured') : resolved;
+      return resolveExploreSections(visibleCatalog, filter);
     }
     if (results.length === 0) return [];
     const itemIds = results.map(item => item.id);
@@ -189,8 +187,23 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
     markRevealed();
   }, []);
 
+  // Finance draws a different page (its hero, then banners) from the other chips' rows, so a switch
+  // to or from it swaps the whole page: the old one fades out where it stands while the new one
+  // rises in under it section by section, hero first, so the screen is never empty and the rows
+  // never morph into banners mid-move.
+  const financePage = filter === 'finance' && !searching;
+  const pageKey = financePage ? 'finance' : 'list';
+  const firstPageKey = useRef(pageKey);
+  const [pageSwapped, setPageSwapped] = useState(false);
+  useEffect(() => {
+    if (pageKey !== firstPageKey.current) setPageSwapped(true);
+  }, [pageKey]);
+  const pageRises = reveal || (pageSwapped && motionTokens.reveal);
+
   const chooseFilter = (next: ExploreFilter) => {
     setSettled(true);
+    // A chip that keeps the same page answers the user, so what it brings in comes without the stagger.
+    if ((next === 'finance' && !searching ? 'finance' : 'list') === pageKey) setPageSwapped(false);
     setFilter(next);
     onChooseFilter?.(next);
   };
@@ -251,7 +264,7 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
       {/* `pt-2` and nothing more: the first section title sits right under the category row. */}
       <motion.main
         layoutScroll
-        className="grow overflow-y-auto pt-2 pb-[calc(6rem+var(--wallet-control-safe-bottom,0px))]"
+        className="relative grow overflow-y-auto pt-2 pb-[calc(6rem+var(--wallet-control-safe-bottom,0px))]"
         style={{ overscrollBehavior: 'contain' }}
         data-testid="explore-launcher"
       >
@@ -259,30 +272,32 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
           <ArcadeLanding catalog={catalog} pending={pending} onOpen={onOpen} />
         ) : (
           !pending && (
-            <>
-              {filter === 'finance' && !searching && financeItems.length > 0 && (
-                <motion.div
-                  className="pt-2 pb-5"
-                  custom={0}
-                  variants={motionTokens.section}
-                  initial={exploreSectionVariant.hidden}
-                  animate={exploreSectionVariant.shown}
-                >
-                  <FinanceHero items={financeItems} />
-                </motion.div>
-              )}
-              <ExploreSections
-                sections={sections}
-                recents={recents}
-                listStyle={filter === 'finance' && !searching ? 'banners' : 'rows'}
-                headlines={featuredHeadlines}
-                empty={empty}
-                onOpen={onOpen}
-                reveal={reveal}
-                firstRevealIndex={FIRST_SECTION_REVEAL}
-                staggered={reveal && !settled}
-              />
-            </>
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div key={pageKey} variants={motionTokens.section} exit={exploreSectionVariant.gone}>
+                {financePage && financeItems.length > 0 && (
+                  <motion.div
+                    className="pb-4"
+                    custom={0}
+                    variants={motionTokens.section}
+                    initial={exploreSectionVariant.hidden}
+                    animate={exploreSectionVariant.shown}
+                  >
+                    <FinanceHero items={financeItems} />
+                  </motion.div>
+                )}
+                <ExploreSections
+                  sections={sections}
+                  recents={recents}
+                  listStyle={financePage ? 'banners' : 'rows'}
+                  headlines={featuredHeadlines}
+                  empty={empty}
+                  onOpen={onOpen}
+                  reveal={pageRises}
+                  firstRevealIndex={financePage && financeItems.length > 0 ? 1 : FIRST_SECTION_REVEAL}
+                  staggered={(reveal && !settled) || pageSwapped}
+                />
+              </motion.div>
+            </AnimatePresence>
           )
         )}
       </motion.main>
