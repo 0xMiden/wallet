@@ -6812,6 +6812,15 @@
     "message": "Cartera EVM conectada",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "El monedero conectado no pudo añadir $network$ porque rechazó los datos de la red.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "El monedero conectado no ha aprobado $network$. Vuelve a conectar el monedero para aprobarlo.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -9341,6 +9350,21 @@
   "oneClickDepositAmount": {
     "message": "Importe del depósito",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ de $total$ $symbol$ depositado",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Resultado de la cotización",

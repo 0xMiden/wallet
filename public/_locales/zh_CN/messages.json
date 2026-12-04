@@ -6806,6 +6806,15 @@
     "message": "已连接 EVM 钱包",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "已连接的钱包拒绝了网络参数，无法添加$network$。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "已连接的钱包未批准$network$。请重新连接钱包以进行批准。",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -9335,6 +9344,21 @@
   "oneClickDepositAmount": {
     "message": "存入金额",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "已存入 $deposited$ 的 $total$ $symbol$",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "引用内容",

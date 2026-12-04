@@ -6806,6 +6806,15 @@
     "message": "EVMウォレットが接続されました",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "接続されたウォレットは、ネットワーク情報を拒否したため、$network$を追加できませんでした。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "接続されたウォレットが$network$を承認しませんでした。ウォレットを再接続して承認してください。",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -9335,6 +9344,21 @@
   "oneClickDepositAmount": {
     "message": "預入金額",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$の$total$ $symbol$が預け入れられました",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "引用された出力",

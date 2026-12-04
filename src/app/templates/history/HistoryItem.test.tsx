@@ -1,11 +1,12 @@
 import React from 'react';
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { isMobile } from 'lib/platform';
 
 import HistoryItem from './HistoryItem';
-import { bridgeRowDisplay, isFaucetRequest } from './transactionUtils';
+import { bridgeRowDisplay, isBridgeInEntry, isFaucetRequest } from './transactionUtils';
 
 // `react-i18next` pulls in the full i18n runtime; stub `useTranslation` so
 // `t(key)` echoes `t:<key>` back and we can assert which label branch rendered.
@@ -91,6 +92,8 @@ jest.mock('./TransactionIcon', () => ({
 jest.mock('./transactionUtils', () => ({
   isFaucetRequest: jest.fn(() => false),
   bridgeRowDisplay: jest.fn(),
+  bridgeInRowDisplay: jest.requireActual('./transactionUtils').bridgeInRowDisplay,
+  nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
   isReceiveEntry: jest.requireActual('./transactionUtils').isReceiveEntry,
@@ -669,5 +672,58 @@ describe('HistoryItem', () => {
       expect(line).not.toContainElement(screen.getByText(/earnWithdrawStatusDelivering/));
       expectCappedColumn([line]);
     });
+  });
+});
+
+describe('HistoryItem for a NEAR Intents deposit into Miden (#2514)', () => {
+  const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+  const deposit = (tracking: Parameters<typeof paymentTracking>[0] = {}) =>
+    makeEntry({
+      txType: 'bridged-receive',
+      token: 'USDCx',
+      bridgeInProvider: 'near-intents',
+      bridgeInPhase: 'delivering',
+      bridgeInOutputAmount: '45.91',
+      bridgeInOutputSymbol: 'USDCx',
+      bridgeInSourceSymbol: 'USDC',
+      oneClickTracking: paymentTracking(tracking)
+    });
+
+  beforeEach(() => {
+    jest.mocked(isBridgeInEntry).mockImplementation(entry => entry.txType === 'bridged-receive');
+  });
+
+  afterEach(() => {
+    jest.mocked(isBridgeInEntry).mockImplementation(() => false);
+    jest.useRealTimers();
+  });
+
+  it('reads Waiting for deposit with its amount before the deadline, then Expired with no amount at the deadline', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline - 1_000);
+
+    render(<HistoryItem entry={deposit()} />);
+
+    expect(screen.getByText('t:oneClickStatusPendingDeposit')).toBeInTheDocument();
+    expect(screen.getByText('45.91 USDCx')).toBeInTheDocument();
+
+    // No data changes at the deadline: the row's own timer draws it again.
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByText('t:statusExpired')).toBeInTheDocument();
+    expect(screen.queryByText('t:oneClickStatusPendingDeposit')).not.toBeInTheDocument();
+    expect(screen.queryByText('45.91 USDCx')).not.toBeInTheDocument();
+  });
+
+  it('keeps Pending and the amount once 1Click saw the deposit, past the deadline', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline + 60_000);
+
+    render(<HistoryItem entry={deposit({ phase: 'processing', providerStatus: 'PROCESSING' })} />);
+
+    expect(screen.getByText('t:pending')).toBeInTheDocument();
+    expect(screen.getByText('45.91 USDCx')).toBeInTheDocument();
   });
 });

@@ -6807,6 +6807,15 @@
     "message": "EVM cüzdanı bağlandı",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "Bağlı cüzdan, ağ bilgilerini reddettiği için $network$ ağını ekleyemedi.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "Bağlı cüzdan $network$'yi onaylamadı. Onaylamak için cüzdanı yeniden bağlayın.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -9336,6 +9345,21 @@
   "oneClickDepositAmount": {
     "message": "Para yatırma tutarı",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$'lik $total$'lik $symbol$ yatırıldı",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Alıntılanan çıktı",

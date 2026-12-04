@@ -3,6 +3,7 @@ import React from 'react';
 import { Filesystem } from '@capacitor/filesystem';
 import { Share, type ShareResult } from '@capacitor/share';
 import { fireEvent, waitFor } from '@testing-library/react';
+import { animate } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
@@ -38,6 +39,7 @@ jest.mock('framer-motion', () => {
   ));
   return {
     ...actual,
+    animate: jest.fn(actual.animate),
     useReducedMotion: () => mockReduceMotion,
     motion: new Proxy(actual.motion, { get: (target: any, key: string) => (key === 'div' ? MotionDiv : target[key]) })
   };
@@ -380,6 +382,56 @@ describe('Receive - Address', () => {
       );
     });
   };
+
+  describe('Near Intents rainbow ring', () => {
+    const animation = jest.mocked(animate);
+    const ring = '[data-testid="segmented-control-rainbow-ring"]';
+    const ringLoop = [expect.anything(), 360, expect.objectContaining({ repeat: Infinity })];
+
+    beforeEach(() => {
+      mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
+      animation.mockClear();
+    });
+
+    it('does not start a loop when Receive first mounts behind Home', async () => {
+      mockPathname = '/';
+      const container = await renderReceive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('stops the loop on leaving Receive and restarts it on return', async () => {
+      const container = await renderReceive();
+      const tabs = container.querySelector('[data-testid="receive-tabs"]');
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+      const startIndex = animation.mock.calls.findIndex((call: readonly unknown[]) => call[1] === 360);
+      const stop = jest.spyOn(animation.mock.results[startIndex]!.value, 'stop');
+      animation.mockClear();
+
+      mockPathname = '/';
+      await setPageActive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).toBe(tabs);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+
+      mockPathname = '/receive';
+      await setPageActive(true);
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('shows the ring without a loop under reduced motion', async () => {
+      mockReduceMotion = true;
+      const container = await renderReceive();
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+  });
 
   it('keeps a selected faucet across Receive minimize and reopen without changing the live account QR or copy', async () => {
     testContainer = document.createElement('div');

@@ -40,7 +40,9 @@ import {
   isFaucetMintTransaction,
   isFaucetRequest,
   loadedActivityOneClickTracking,
+  nearIntentsDepositProgressOf,
   networkHasFaucetClaims,
+  nextNearIntentsEntryExpiryAt,
   isReceiveEntry,
   labelHistoryEntry,
   MoneyKind,
@@ -770,28 +772,222 @@ describe('bridgeBadgeStatusOf for a NEAR Intents deposit', () => {
       ...overrides
     });
 
-  it('reads Pending before the funding deadline and its grace time', () => {
-    expect(bridgeBadgeStatusOf(deposit({}), deadline)).toBe('pending');
+  it('reads Waiting for deposit before the funding deadline while 1Click saw no deposit', () => {
+    expect(bridgeBadgeStatusOf(deposit({}), deadline - 1)).toBe('awaitingDeposit');
+    expect(
+      bridgeBadgeStatusOf(deposit({ phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT' }), deadline - 1)
+    ).toBe('awaitingDeposit');
+    // The icon keeps the in-flight bridge status.
+    expect(bridgeStatusOf(deposit({}), deadline - 1)).toBe('pending');
   });
 
-  it('reads Expired once the deadline and its grace time pass with no deposit, before the reconciler records it', () => {
+  it('reads Pending for a waiting deposit that already has a known origin transaction', () => {
+    const originTransactionHash = `0x${'a'.repeat(64)}`;
+    const submitted = deposit({ phase: 'depositing', providerStatus: undefined, originTransactionHash });
+    const awaitingProvider = deposit(
+      { phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT', originTransactionHash },
+      { bridgeInOutputAmount: '45.91', bridgeInOutputSymbol: 'USDCx' }
+    );
+    for (const now of [deadline - 1, deadline, pastGrace]) {
+      expect(bridgeBadgeStatusOf(submitted, now)).toBe('pending');
+      expect(bridgeBadgeStatusOf(awaitingProvider, now)).toBe('pending');
+      expect(bridgeStatusOf(awaitingProvider, now)).toBe('pending');
+    }
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, awaitingProvider, pastGrace).outAmount).toBe('45.91');
+
+    const noHash = deposit({ originTransactionHash: '' });
+    expect(bridgeBadgeStatusOf(noHash, deadline - 1)).toBe('awaitingDeposit');
+    expect(bridgeBadgeStatusOf(noHash, deadline)).toBe('expired');
+
+    const incomplete = deposit({ phase: 'incomplete-deposit', originTransactionHash });
+    expect(bridgeBadgeStatusOf(incomplete, deadline - 1)).toBe('awaitingDeposit');
+    expect(bridgeBadgeStatusOf(incomplete, pastGrace)).toBe('awaitingDeposit');
+  });
+
+  it('reads Waiting for deposit for an incomplete deposit, also past the deadline, as the deposit page keeps it open', () => {
+    const incomplete = deposit({ phase: 'incomplete-deposit', providerStatus: 'INCOMPLETE_DEPOSIT' });
+    expect(bridgeBadgeStatusOf(incomplete, deadline - 1)).toBe('awaitingDeposit');
+    expect(bridgeBadgeStatusOf(incomplete, pastGrace)).toBe('awaitingDeposit');
+  });
+
+  it('reads Expired from the funding deadline with no grace time, before the reconciler records it', () => {
+    expect(bridgeBadgeStatusOf(deposit({}), deadline)).toBe('expired');
+    expect(bridgeBadgeStatusOf(deposit({}), deadline + 1)).toBe('expired');
+    expect(
+      bridgeBadgeStatusOf(deposit({ phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT' }), deadline + 1)
+    ).toBe('expired');
     expect(bridgeBadgeStatusOf(deposit({}), pastGrace)).toBe('expired');
-    expect(bridgeBadgeStatusOf(deposit({ providerStatus: 'PENDING_DEPOSIT' }), pastGrace)).toBe('expired');
   });
 
   it('reads Expired, not Failed, once the reconciler records the expiry', () => {
     const expired = deposit({ phase: 'expired' }, { bridgeInPhase: 'failed' });
-    expect(bridgeBadgeStatusOf(expired, deadline)).toBe('expired');
+    expect(bridgeBadgeStatusOf(expired, deadline - 1)).toBe('expired');
     expect(bridgeStatusOf(expired)).toBe('expired');
   });
 
-  it('keeps Pending past the deadline once 1Click saw a deposit', () => {
-    expect(bridgeBadgeStatusOf(deposit({ providerStatus: 'PROCESSING' }), pastGrace)).toBe('pending');
-    expect(bridgeBadgeStatusOf(deposit({ originTransactionHash: '0xhash' }), pastGrace)).toBe('pending');
+  it('reads Pending past the deadline once 1Click saw the deposit', () => {
+    expect(
+      bridgeBadgeStatusOf(deposit({ phase: 'known-deposit-tx', providerStatus: 'KNOWN_DEPOSIT_TX' }), pastGrace)
+    ).toBe('pending');
+    expect(bridgeBadgeStatusOf(deposit({ phase: 'processing', providerStatus: 'PROCESSING' }), pastGrace)).toBe(
+      'pending'
+    );
+    expect(bridgeBadgeStatusOf(deposit({ phase: 'arriving', providerStatus: 'SUCCESS' }), pastGrace)).toBe('pending');
+  });
+
+  it('walks Waiting for deposit, then Pending, then Confirmed', () => {
+    const now = deadline - 60_000;
+    const steps: Array<[Partial<IOneClickTrackingData>, Partial<IHistoryEntry>]> = [
+      [{ phase: 'depositing' }, { bridgeInPhase: 'submitting' }],
+      [{ phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT' }, { bridgeInPhase: 'delivering' }],
+      [{ phase: 'incomplete-deposit', providerStatus: 'INCOMPLETE_DEPOSIT' }, { bridgeInPhase: 'delivering' }],
+      [{ phase: 'known-deposit-tx', providerStatus: 'KNOWN_DEPOSIT_TX' }, { bridgeInPhase: 'delivering' }],
+      [{ phase: 'processing', providerStatus: 'PROCESSING' }, { bridgeInPhase: 'delivering' }],
+      [{ phase: 'arriving', providerStatus: 'SUCCESS' }, { bridgeInPhase: 'delivering' }],
+      [{ phase: 'delivered', providerStatus: 'SUCCESS' }, { bridgeInPhase: 'received' }]
+    ];
+    const words = steps.map(([tracking, row]) => bridgeBadgeStatusOf(deposit(tracking, row), now));
+    expect(words).toEqual([
+      'awaitingDeposit',
+      'awaitingDeposit',
+      'awaitingDeposit',
+      'pending',
+      'pending',
+      'pending',
+      'confirmed'
+    ]);
   });
 
   it('keeps Failed for a failed or refunded deposit', () => {
     expect(bridgeBadgeStatusOf(deposit({ phase: 'refunded' }, { bridgeInPhase: 'failed' }), pastGrace)).toBe('failed');
+  });
+
+  it('keeps Failed for a failed Miden row, and the plain status for a restored row', () => {
+    expect(bridgeBadgeStatusOf(deposit({}, { status: ITransactionStatus.Failed }), deadline - 1)).toBe('failed');
+    expect(bridgeBadgeStatusOf(deposit({}, { restoredFromBackup: true }), deadline - 1)).toBe('pending');
+  });
+});
+
+describe('bridgeInRowDisplay for a NEAR Intents deposit', () => {
+  const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+  const deposit = (tracking: Partial<IOneClickTrackingData> = {}) =>
+    bridgeEntry({
+      txType: 'bridged-receive',
+      bridgeInProvider: 'near-intents',
+      bridgeInPhase: 'delivering',
+      bridgeInOutputAmount: '45.91',
+      bridgeInOutputSymbol: 'USDCx',
+      oneClickTracking: paymentTracking(tracking)
+    });
+
+  it('shows the amount while the deposit waits, and none once it shows as expired', () => {
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, deposit(), deadline - 1).outAmount).toBe('45.91');
+    const expired = bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, deposit(), deadline);
+    expect(expired.status).toBe('expired');
+    expect(expired.outAmount).toBeUndefined();
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, deposit({ phase: 'expired' }), deadline - 1).outAmount).toBe(
+      undefined
+    );
+  });
+
+  it('keeps the amount of a deposit that 1Click saw, past the deadline', () => {
+    expect(
+      bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, deposit({ phase: 'processing' }), deadline + 60_000).outAmount
+    ).toBe('45.91');
+  });
+});
+
+describe('nextNearIntentsEntryExpiryAt', () => {
+  const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+  const deposit = (tracking: Partial<IOneClickTrackingData>) =>
+    bridgeEntry({
+      txType: 'bridged-receive',
+      bridgeInProvider: 'near-intents',
+      oneClickTracking: paymentTracking(tracking)
+    });
+
+  it('gives the earliest deadline still ahead of now among waiting deposits', () => {
+    const later = new Date(deadline + 60_000).toISOString();
+    const entries = [
+      deposit({ fundingDeadline: later }),
+      deposit({}),
+      deposit({ phase: 'processing' }),
+      bridgeEntry({ txType: 'bridged-send' })
+    ];
+    expect(nextNearIntentsEntryExpiryAt(entries, deadline - 1)).toBe(deadline);
+    expect(nextNearIntentsEntryExpiryAt(entries, deadline)).toBe(deadline + 60_000);
+    expect(nextNearIntentsEntryExpiryAt(entries, deadline + 60_000)).toBeUndefined();
+  });
+
+  it('gives nothing for an incomplete or a seen deposit', () => {
+    expect(nextNearIntentsEntryExpiryAt([deposit({ phase: 'incomplete-deposit' })], deadline - 1)).toBeUndefined();
+    expect(nextNearIntentsEntryExpiryAt([deposit({ phase: 'arriving' })], deadline - 1)).toBeUndefined();
+  });
+});
+
+describe('nearIntentsDepositProgressOf', () => {
+  const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+  const incomplete = (
+    depositedAmount: string | undefined,
+    overrides: Partial<IOneClickTrackingData> = {}
+  ): IOneClickTrackingData => {
+    const tracking = paymentTracking({
+      phase: 'incomplete-deposit',
+      providerStatus: 'INCOMPLETE_DEPOSIT',
+      ...overrides
+    });
+    if (depositedAmount === undefined) return tracking;
+    return {
+      ...tracking,
+      statusResponse: {
+        correlationId: 'c',
+        quoteResponse: tracking.quote,
+        status: 'INCOMPLETE_DEPOSIT',
+        updatedAt: '2026-11-10T14:28:00Z',
+        swapDetails: {
+          depositedAmount,
+          intentHashes: [],
+          nearTxHashes: [],
+          originChainTxHashes: [],
+          destinationChainTxHashes: []
+        }
+      }
+    };
+  };
+
+  it('gives the deposited part of the quoted amount, rounded down', () => {
+    expect(nearIntentsDepositProgressOf(incomplete('20000000'), deadline - 1)).toEqual({
+      deposited: 20_000_000n,
+      total: 46_000_000n,
+      progress: { value: 43.4, text: '43.4' }
+    });
+  });
+
+  it('gives a part above zero that rounds to zero as below 0.1 percent', () => {
+    expect(nearIntentsDepositProgressOf(incomplete('1'), deadline - 1)?.progress).toEqual({ value: 0, text: '<0.1' });
+  });
+
+  it('gives nothing for a value that is not base units, a missing value or a zero total', () => {
+    expect(nearIntentsDepositProgressOf(incomplete('1.5'), deadline - 1)).toBeUndefined();
+    expect(nearIntentsDepositProgressOf(incomplete(undefined), deadline - 1)).toBeUndefined();
+    const zeroTotal = incomplete('1');
+    expect(
+      nearIntentsDepositProgressOf(
+        { ...zeroTotal, quote: { ...zeroTotal.quote, quote: { ...zeroTotal.quote.quote, amountIn: '0' } } },
+        deadline - 1
+      )
+    ).toBeUndefined();
+  });
+
+  it('gives nothing for any phase but an incomplete deposit, or an outbound row', () => {
+    expect(
+      nearIntentsDepositProgressOf(incomplete('20000000', { phase: 'pending-deposit' }), deadline - 1)
+    ).toBeUndefined();
+    expect(nearIntentsDepositProgressOf(incomplete('46000000', { phase: 'delivered' }), deadline - 1)).toBeUndefined();
+    expect(nearIntentsDepositProgressOf(incomplete('20000000', { phase: 'expired' }), deadline - 1)).toBeUndefined();
+    expect(
+      nearIntentsDepositProgressOf(incomplete('20000000', { direction: 'miden-to-evm' }), deadline - 1)
+    ).toBeUndefined();
   });
 });
 
