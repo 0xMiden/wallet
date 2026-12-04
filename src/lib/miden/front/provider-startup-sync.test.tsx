@@ -165,6 +165,23 @@ it('hydrates the live extension backend during local startup so its first wallet
   expect(views).toEqual(['app']);
 });
 
+it('shows the authenticated sidebar account while local WASM is still pending', async () => {
+  const finish = holdLocalStartup();
+  startupIntercom.request.mockResolvedValue(
+    stateResponse({ ...readyState, currentAccount: { publicKey: 'fixture-account' }, networks: [{ id: 'testnet' }] })
+  );
+  render(
+    <MidenProvider earlySidebarHome>
+      <WalletView />
+    </MidenProvider>
+  );
+
+  await waitFor(() => expect(startupStore.getState().isInitialized).toBe(true));
+  expect(screen.queryByTestId('boot-view')).toHaveTextContent('app:fixture-account:testnet');
+  expect(views).not.toContain('loading');
+  await act(async () => finish());
+});
+
 it('restores the background settings mirror after setup wipes it without remounting the provider', async () => {
   const mirror = jest.requireMock('lib/settings/helpers').mirrorBackgroundSettings;
   let mirrored = false;

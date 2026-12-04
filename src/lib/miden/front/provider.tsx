@@ -75,7 +75,7 @@ const preloadedStorageKeys = () => [
  * now acts as an adapter that exposes the Zustand state via the
  * existing useMidenContext() hook API.
  */
-export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
+export const MidenProvider: FC<PropsWithChildren & { earlySidebarHome?: boolean }> = ({ children }) => {
   // Combined readiness gate: apply any developer endpoint override BEFORE
   // the SDK's WASM module resolves, so the getMidenClient() effect below
   // always sees the effective (possibly overridden) endpoints rather than
