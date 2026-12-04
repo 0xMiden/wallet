@@ -241,6 +241,7 @@
   "earnCollateralMismatch": "Cette vérification a été préparée pour un jeton de dépôt différent. Revenez en arrière et saisissez à nouveau le montant.",
   "epochCollateralNoteMismatch": "La note de garantie doit utiliser le token validé, le montant validé et l’allocateur configuré. Rien n’a été envoyé. Revenez en arrière et réessayez.",
   "bridgeReviewChanged": "Les termes du pont ont changé. Vérifiez l’activité avant de continuer.",
+  "bridgeWalletReplyUnconfirmed": "Le portefeuille connecté n’a renvoyé aucun résultat. Vérifiez l’activité de votre portefeuille avant de réessayer.",
   "bridgeStoppedBeforeSending": "Interrompu avant l’envoi",
   "earnTotalEarnedRewards": "Total gagné",
   "earnEarningBlendedApy": "Bénéficier d'un taux de rendement annuel (APY) combiné de l'$apy$",

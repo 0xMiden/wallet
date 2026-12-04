@@ -1310,6 +1310,10 @@
     "message": "브리지 용어가 변경되었습니다. 계속하기 전에 활동 내역을 확인하십시오.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "연결된 지갑에서 결과를 받지 못했습니다. 다시 시도하기 전에 지갑 활동 내역을 확인하세요.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "전송 전에 중단됨",
     "englishSource": "Stopped before sending"

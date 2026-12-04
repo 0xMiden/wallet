@@ -1310,6 +1310,10 @@
     "message": "桥接术语已变更。请先查看“活动”记录，然后再继续操作。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "已连接的钱包未返回结果。请先查看钱包的活动记录，再重试。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "发送前已停止",
     "englishSource": "Stopped before sending"

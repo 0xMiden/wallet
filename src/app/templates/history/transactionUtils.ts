@@ -390,6 +390,14 @@ const outboundNearIntentsStatusOf = (entry: IHistoryEntry): BridgeStatus => {
   }
 };
 
+export const isUnconfirmedEpochReceive = (inputs: IBridgedReceiveExtraInputs | undefined): boolean =>
+  inputs?.provider === 'epoch' &&
+  inputs.phase === 'failed' &&
+  inputs.errorId === 'bridgeWalletReplyUnconfirmed' &&
+  !inputs.evmTxHash &&
+  !inputs.intentNonce &&
+  !inputs.epochLockedDeposit;
+
 /**
  * Normalize a `bridged-send` row to a single Pending/Confirmed/Failed status
  * across both routes: Agglayer derives it from the L1 claim lifecycle, Epoch from

@@ -1310,6 +1310,10 @@
     "message": "The bridge terms changed. Check Activity before continuing.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "The connected wallet did not return a result. Check your wallet activity before trying again.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Stopped before sending",
     "englishSource": "Stopped before sending"

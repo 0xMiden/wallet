@@ -147,11 +147,14 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
     firstLoadedRow.current.failed = inputs.phase === 'failed';
   }
   const failureIsFresh = newSubmissionTxId === txId || firstLoadedRow.current.failed === false;
-  const failureId = !inputs?.error
-    ? 'transactionErrorDescription'
-    : isUserErrorId(inputs.errorId)
-      ? inputs.errorId
-      : 'raw_bridge_deposit_failed';
+  const walletReplyUnconfirmed = inputs?.phase === 'failed' && inputs.errorId === 'bridgeWalletReplyUnconfirmed';
+  const failureId = walletReplyUnconfirmed
+    ? 'bridgeWalletReplyUnconfirmed'
+    : !inputs?.error
+      ? 'transactionErrorDescription'
+      : isUserErrorId(inputs.errorId)
+        ? inputs.errorId
+        : 'raw_bridge_deposit_failed';
   useUserVisibleError(
     matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh ? failureId : null,
     'status_screen'
@@ -271,13 +274,20 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
       >
         <section className="flex w-full flex-col items-center pt-5">
           <Hero
-            visual={<TransactionHeroIcon accent="receive" state={failed ? 'failed' : 'processing'} />}
+            visual={
+              <TransactionHeroIcon
+                accent="receive"
+                state={walletReplyUnconfirmed ? 'unconfirmed' : failed ? 'failed' : 'processing'}
+              />
+            }
             name={
-              failed
-                ? t('bridgeDepositFailed')
-                : waiting
-                  ? t('bridgeDepositAwaitingNextConfirmation')
-                  : t('bridgeDepositProcessing')
+              walletReplyUnconfirmed
+                ? t('notConfirmed')
+                : failed
+                  ? t('bridgeDepositFailed')
+                  : waiting
+                    ? t('bridgeDepositAwaitingNextConfirmation')
+                    : t('bridgeDepositProcessing')
             }
           />
           <TransactionSummaryBadge
@@ -295,11 +305,13 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
             role={failed ? undefined : 'status'}
             data-testid="bridge-deposit-processing-description"
           >
-            {failed
-              ? inputs.error || t('transactionErrorDescription')
-              : waiting
-                ? t('bridgeDepositAwaitingNextConfirmationDescription')
-                : t('bridgeDepositProcessingDescription')}
+            {walletReplyUnconfirmed
+              ? t('bridgeWalletReplyUnconfirmed')
+              : failed
+                ? inputs.error || t('transactionErrorDescription')
+                : waiting
+                  ? t('bridgeDepositAwaitingNextConfirmationDescription')
+                  : t('bridgeDepositProcessingDescription')}
           </p>
         </section>
       </FlowLayout>

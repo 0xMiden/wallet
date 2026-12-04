@@ -242,6 +242,7 @@
   "earnCollateralMismatch": "Esta revisão foi preparada para um token de depósito diferente. Volte e insira o valor novamente.",
   "epochCollateralNoteMismatch": "A note de garantia deve usar o token revisado, o valor revisado e o alocador configurado. Nada foi enviado. Volte e tente novamente.",
   "bridgeReviewChanged": "Os termos da ponte foram alterados. Verifique a Atividade antes de continuar.",
+  "bridgeWalletReplyUnconfirmed": "A carteira conectada não retornou um resultado. Verifique a atividade da sua carteira antes de tentar novamente.",
   "bridgeStoppedBeforeSending": "Interrompido antes do envio",
   "earnTotalEarnedRewards": "Total ganho",
   "earnEarningBlendedApy": "Obter uma taxa de rendimento anual (APY) combinad$apy$",

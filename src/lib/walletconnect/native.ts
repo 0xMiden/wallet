@@ -517,6 +517,8 @@ export interface NativeReownProviderOptions {
    * (`eth_call`, `eth_estimateGas`, receipts, …) must hit a node directly.
    */
   rpcUrl: string;
+  /** Observes a marked expiry from this provider's transaction send. */
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
 }
 
 // Methods the external wallet must sign - routed over the WalletConnect relay.
@@ -580,7 +582,12 @@ async function rpcRead(rpcUrl: string, method: string, params: unknown): Promise
  * through to `rpcUrl`. Mirrors how wagmi's WalletConnect provider splits
  * wallet vs. RPC traffic on web.
  */
-export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReownProviderOptions) {
+export function buildNativeReownProvider({
+  chainId,
+  address,
+  rpcUrl,
+  onNativeSendFailure
+}: NativeReownProviderOptions) {
   let selectedChainId = chainId;
   let selectedRpcUrl = rpcUrl;
   const request = async ({ method, params }: { method: string; params?: unknown }): Promise<unknown> => {
@@ -611,7 +618,7 @@ export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReo
         // also checks before it starts the Fast deposit, so that it can show the localized message
         // before the Epoch SDK starts; this check is the backstop for every provider caller.
         await prepareNativeSessionChain(selectedChainId);
-        const { hash } = await NativeReown.sendTransaction({
+        const sendOptions: ReownSendTransactionOptions = {
           chainId: selectedChainId,
           from: txField(tx, 'from') ?? address,
           to: txField(tx, 'to') ?? '',
@@ -625,6 +632,17 @@ export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReo
           ...(txField(tx, 'gasPrice') || txField(tx, 'maxFeePerGas') || txField(tx, 'maxPriorityFeePerGas')
             ? { maxFeePerGas: txField(tx, 'maxFeePerGas'), maxPriorityFeePerGas: txField(tx, 'maxPriorityFeePerGas') }
             : await readNativeFeeFields(selectedChainId))
+        };
+        const { hash } = await NativeReown.sendTransaction(sendOptions).catch((err: unknown) => {
+          const failure = readReownNativeFailure(err);
+          if (onNativeSendFailure && failure?.nativeOrigin === 'request_expired') {
+            try {
+              onNativeSendFailure(failure);
+            } catch {
+              // The observer must preserve the wallet's original rejection.
+            }
+          }
+          throw err;
         });
         return unwrapNativeResult(hash);
       }

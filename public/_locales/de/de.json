@@ -241,6 +241,7 @@
   "earnCollateralUnavailable": "Das Einzahlungstoken ist derzeit nicht verfügbar, daher sind Einzahlungen vorübergehend ausgesetzt. Bitte versuchen Sie es später erneut.",
   "earnCollateralMismatch": "Diese Überprüfung wurde für einen anderen Einzahlungstoken erstellt. Gehen Sie zurück und geben Sie den Betrag erneut ein.",
   "bridgeReviewChanged": "Die Bridge-Begriffe haben sich geändert. Überprüfen Sie die Aktivität, bevor Sie fortfahren.",
+  "bridgeWalletReplyUnconfirmed": "Die verbundene Wallet hat kein Ergebnis zurückgegeben. Prüfen Sie die Aktivitäten in Ihrer Wallet, bevor Sie es erneut versuchen.",
   "bridgeStoppedBeforeSending": "Vor dem Senden gestoppt",
   "earnTotalEarnedRewards": "Gesamtverdienst",
   "earnEarningBlendedApy": "$apy$-gemischter APY erzielen",

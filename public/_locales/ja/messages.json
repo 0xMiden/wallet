@@ -1310,6 +1310,10 @@
     "message": "ブリッジの用語が変更されました。続行する前に「アクティビティ」を確認してください。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "接続したウォレットから結果が返されませんでした。再試行する前に、ウォレットの履歴を確認してください。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "送信前に停止",
     "englishSource": "Stopped before sending"

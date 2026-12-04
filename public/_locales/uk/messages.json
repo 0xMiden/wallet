@@ -1310,6 +1310,10 @@
     "message": "Термінологія «bridge» змінилася. Перевірте «Activity», перш ніж продовжувати.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Підключений гаманець не повернув результату. Перш ніж спробувати ще раз, перевірте історію операцій у гаманці.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Зупинено перед відправленням",
     "englishSource": "Stopped before sending"

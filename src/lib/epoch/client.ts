@@ -6,6 +6,7 @@ import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { wagmiConfig } from 'lib/walletconnect/appkit';
 import { EVM_CHAIN_DEFINITIONS, getChain } from 'lib/walletconnect/config';
 import { buildNativeReownProvider, isNativeReownAvailable, NativeReown } from 'lib/walletconnect/native';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
 
@@ -72,7 +73,7 @@ export async function switchWebWalletChain(chainId: number): Promise<void> {
  */
 export async function buildEpochWalletClient(
   address: `0x${string}`,
-  opts?: { chainOverride?: number }
+  opts?: { chainOverride?: number; onNativeSendFailure?: (failure: ReownNativeFailure) => void }
 ): Promise<WalletClient> {
   const baseChain = epochChain(opts?.chainOverride);
   const chain = withE2eRpc(baseChain);
@@ -80,7 +81,9 @@ export async function buildEpochWalletClient(
   // connected), so back the viem walletClient with a native EIP-1193 shim.
   const rpcUrl = chain.rpcUrls.default.http[0] ?? '';
   const transport = isNativeReownAvailable()
-    ? custom(buildNativeReownProvider({ chainId: chain.id, address, rpcUrl }))
+    ? custom(
+        buildNativeReownProvider({ chainId: chain.id, address, rpcUrl, onNativeSendFailure: opts?.onNativeSendFailure })
+      )
     : custom(await getWalletClient(wagmiConfig));
   return createWalletClient({
     account: address,
