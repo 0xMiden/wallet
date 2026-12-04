@@ -2189,6 +2189,10 @@
     "message": "Estado",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Has recibido",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Clave privada",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian cambiado",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian cambió a",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "de $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Cambio de Guardian enviado",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "¡Orden de intercambio creada!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "Intercambiar $offer$ por unos $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Desliza para intercambiar",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Orden de intercambio creada",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "por unos $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Ejecutándose",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Pagas",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Recibes (est.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Suele ejecutarse en unos 30 segundos.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "¡Estás generando rendimientos!",
@@ -6098,8 +6160,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Próximamente en Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "Próximamente en Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Las nuevas apps aparecerán aquí cuando se lancen en Miden.",
@@ -6126,12 +6188,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Tu dinero, privado por defecto",
-    "englishSource": "Your money, private by default"
+    "message": "Pon tu dinero a trabajar",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Opera, paga y recibe pagos con aplicaciones desarrolladas en Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Todas las aplicaciones de Miden son privadas por defecto.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Destacado",

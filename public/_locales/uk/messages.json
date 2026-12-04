@@ -2189,6 +2189,10 @@
     "message": "Статус",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Ви отримали",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Приватний ключ",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian змінено",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian перейшов на",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "від $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Зміну Guardian надіслано",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "Замовлення на обмін створено!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "Обміняти $offer$ приблизно на $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Проведіть, щоб обміняти",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Ордер на обмін створено",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "приблизно за $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Виконується",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Ви платите",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Ви отримаєте (оцінка)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Зазвичай виконується приблизно за 30 секунд.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "Ви заробляєте!",
@@ -6094,8 +6156,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Незабаром у Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "Незабаром у Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Нові застосунки з’являтимуться тут, щойно вони запрацюють у Miden.",
@@ -6122,12 +6184,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ваші гроші — приватні за замовчуванням",
-    "englishSource": "Your money, private by default"
+    "message": "Заставте свої гроші працювати",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Торгуйте, платіть та отримуйте оплату за допомогою додатків, створених на базі Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Усі додатки Miden за замовчуванням є приватними.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "У центрі уваги",
