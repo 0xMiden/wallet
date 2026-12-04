@@ -3,17 +3,22 @@ import { RequestAuthPayload, SignatureScheme, Signer } from '@openzeppelin/guard
 import { AuthDigest } from './digest';
 export type SignWordFunction = (publicKey: string, wordHex: string) => Promise<string>;
 
+export function walletSignerScheme(publicKey: string): SignatureScheme {
+  return /^(?:0x)?[0-9a-f]{1794}$/i.test(publicKey) ? 'falcon' : 'ecdsa';
+}
+
 export class WalletSigner implements Signer {
   readonly commitment: string;
   readonly publicKey: string;
-  // Must match the scheme of the secret key the vault signs with. Guardian
-  // accounts derive their signer key via `AuthSecretKey.ecdsaWithRNG`, so the
-  // guardian verifies these signatures as ECDSA. Configurable so cold/hot paths
-  // can opt into a different scheme if ever needed; defaults to ECDSA.
   readonly scheme: SignatureScheme;
   private signWordFn: (wordHex: string) => Promise<string>;
 
-  constructor(publicKey: string, commitment: string, signWordFn: SignWordFunction, scheme: SignatureScheme = 'ecdsa') {
+  constructor(
+    publicKey: string,
+    commitment: string,
+    signWordFn: SignWordFunction,
+    scheme = walletSignerScheme(publicKey)
+  ) {
     this.publicKey = publicKey;
     this.commitment = commitment;
     this.scheme = scheme;

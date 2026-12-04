@@ -980,6 +980,7 @@ body[data-home-band]::before {
     --accent-primary: #e77537;
     --accent-primary-hover: #c95a21;
     --action-send-tint: #272b2d;
+    --accent-send-tint: var(--action-send-tint);
     --action-receive-tint: #2a2c2a;
     --action-earn-tint: #242426;
     --action-swap-tint: #2d2b2f;
@@ -1561,14 +1562,36 @@ body[data-home-band]::before {
   border-radius: inherit;
   pointer-events: none;
   z-index: 1;
-  background: linear-gradient(110deg, transparent 35%, #dce5ed0a 43%, #edf2f51c 50%, #dce5ed0a 57%, transparent 65%);
+  background: linear-gradient(
+    110deg,
+    transparent 35%,
+    color-mix(in srgb, var(--ds-muted) 1%, transparent) 43%,
+    color-mix(in srgb, var(--ds-muted) 3%, transparent) 50%,
+    color-mix(in srgb, var(--ds-muted) 1%, transparent) 57%,
+    transparent 65%
+  );
   transform: translateX(-100%);
   animation: command-ai-silver-wave 7s ease-in-out infinite;
 }
 
 .command-ai-wave-busy::before {
-  background: linear-gradient(110deg, transparent 35%, #dce5ed14 43%, #edf2f528 50%, #dce5ed14 57%, transparent 65%);
+  background: linear-gradient(
+    110deg,
+    transparent 35%,
+    color-mix(in srgb, var(--ds-muted) 2%, transparent) 43%,
+    color-mix(in srgb, var(--ds-muted) 4%, transparent) 50%,
+    color-mix(in srgb, var(--ds-muted) 2%, transparent) 57%,
+    transparent 65%
+  );
   animation: command-ai-silver-wave-busy 2.2s ease-in-out infinite;
+}
+
+:where(.dark) .command-ai-wave::before {
+  background: linear-gradient(110deg, transparent 35%, #dce5ed0a 43%, #edf2f51c 50%, #dce5ed0a 57%, transparent 65%);
+}
+
+:where(.dark) .command-ai-wave-busy::before {
+  background: linear-gradient(110deg, transparent 35%, #dce5ed14 43%, #edf2f528 50%, #dce5ed14 57%, transparent 65%);
 }
 
 @keyframes command-ai-silver-wave {

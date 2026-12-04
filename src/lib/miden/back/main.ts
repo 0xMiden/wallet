@@ -758,6 +758,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
+    case WalletMessageType.GuardianSignatureSchemeStatusRequest:
+      return {
+        type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+        status: await Actions.getGuardianSignatureSchemeStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.SwitchGuardianSignatureSchemeRequest: {
+      const transactionId = await Actions.switchGuardianSignatureScheme(req.accountPublicKey, req.reviewToken);
+      startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      return { type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId };
+    }
     case WalletMessageType.PrepareRecoveryRequest:
       return {
         type: WalletMessageType.PrepareRecoveryResponse,
@@ -856,6 +866,12 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return {
         type: WalletMessageType.SignEvmResponse,
         result: evmSignResult
+      };
+    case WalletMessageType.SignRelayRequest:
+      const relaySignResult = await Actions.signRelay(req.accountPublicKey, req.request);
+      return {
+        type: WalletMessageType.SignRelayResponse,
+        result: relaySignResult
       };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);

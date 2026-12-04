@@ -1,9 +1,11 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MotionConfig } from 'framer-motion';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { Drawer, DrawerContent, DrawerTitle } from 'lib/ui/drawer';
 
 import type { BridgeNetwork } from './bridge-networks';
 import type { NetworkOption } from './NetworkField';
@@ -88,6 +90,73 @@ describe('SelectRecipient', () => {
     const pills = screen.getByTestId('send-address-book').parentElement;
     expect(pills).toHaveClass('flex-wrap');
     expect(pills?.className).not.toMatch(/overflow-x-|-mx-/);
+  });
+
+  // Focus returns in a microtask after the panel closes; the panel's exit animates, as it does in
+  // the app. A case per dropdown, so cleanup clears the floating portals between mounts.
+  describe('command dropdown anchors', () => {
+    const anchors: Record<string, HTMLElement | null> = {};
+    // One drawer per case: two modal focus managers mounted together fight over the return in jsdom.
+    const Harness: React.FC<{ paste: boolean; target: 'book' | 'scan' }> = ({ paste, target }) => {
+      const addressBookAnchorRef = React.useRef<HTMLElement>(null);
+      const scanAnchorRef = React.useRef<HTMLElement>(null);
+      React.useEffect(() => {
+        anchors.book = addressBookAnchorRef.current;
+        anchors.scan = scanAnchorRef.current;
+      });
+      const [open, setOpen] = React.useState(false);
+      const anchorRef = target === 'book' ? addressBookAnchorRef : scanAnchorRef;
+      return (
+        <MotionConfig reducedMotion="never">
+          <FlowPresentationProvider value="command">
+            <SelectRecipient
+              {...baseRecipientProps({
+                onPaste: paste ? jest.fn() : undefined,
+                onScan: () => setOpen(true),
+                onAddressBook: () => setOpen(true),
+                addressBookAnchorRef,
+                scanAnchorRef
+              })}
+            />
+            <Drawer open={open} onOpenChange={next => !next && setOpen(false)} anchorRef={anchorRef}>
+              <DrawerContent>
+                <DrawerTitle>{target}</DrawerTitle>
+                <button>inside</button>
+              </DrawerContent>
+            </Drawer>
+          </FlowPresentationProvider>
+        </MotionConfig>
+      );
+    };
+
+    it.each([
+      ['with Paste mounted, the scan dropdown', true, 'scanQrTitle', 'scan'],
+      ['with Paste mounted, the address-book dropdown', true, 'addressBook', 'book'],
+      ['with no Paste, the scan dropdown', false, 'scanQrTitle', 'scan']
+    ] as const)('returns Escape focus to its own pill: %s', async (_label, paste, name, target) => {
+      render(<Harness paste={paste} target={target} />);
+      const pill = screen.getByRole('button', { name });
+      expect(anchors[target]).toBe(pill);
+      pill.focus();
+      fireEvent.click(pill);
+      const dlg = await screen.findByRole('dialog', { name: target });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'inside' })).toHaveFocus());
+      fireEvent.keyDown(dlg, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: target })).toBeNull());
+      await waitFor(() => expect(pill).toHaveFocus());
+    });
+  });
+
+  it('hands the add-contact dropdown the add-to-contacts pill', () => {
+    const addContactAnchorRef = React.createRef<HTMLElement>();
+    renderRecipient({
+      address: MIDEN_ADDRESS,
+      isValidAddress: true,
+      canAddContact: true,
+      onAddContact: jest.fn(),
+      addContactAnchorRef
+    });
+    expect(addContactAnchorRef.current).toBe(screen.getByRole('button', { name: 'addToContactsPrompt' }));
   });
 
   it('keeps the prompt while the recipient field is focused, with a blinking caret before it while empty', () => {
@@ -180,12 +249,13 @@ describe('SelectRecipient', () => {
     }
   });
 
-  it.each(['', '0x1234'])('offers EVM and Solana networks before the recipient address is valid (%s)', address => {
+  it.each(['', '0x1234'])('defaults to Miden before the recipient address is valid (%j)', address => {
     const networks: NetworkOption[] = [...mockBridgeNetworks, { id: 'solana', name: 'Solana', kind: 'solana' }];
     const props = renderRecipient({ address, isValidAddress: false, chain: address ? 'ethereum' : 'miden', networks });
 
-    const picker = screen.getByRole('button', { name: 'selectNetwork' });
+    const picker = screen.getByRole('button', { name: 'miden' });
     fireEvent.click(picker);
+    expect(screen.getByTestId('send-network-miden')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('send-network-sepolia')).toHaveTextContent('Sepolia');
     expect(screen.queryByTestId('send-network-solana')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('send-network-solana'));
@@ -194,12 +264,23 @@ describe('SelectRecipient', () => {
     expect(screen.getByTestId('send-recipient-confirm')).toBeDisabled();
   });
 
+  it('offers Miden after a cross-chain network has been selected', () => {
+    const props = renderRecipient({ network: 'sepolia' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sepolia' }));
+    expect(screen.getByTestId('send-network-sepolia')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('send-network-miden'));
+
+    expect(props.onSelectNetwork).toHaveBeenCalledWith('miden');
+  });
+
   it('offers only EVM networks for a valid EVM recipient', () => {
     const networks: NetworkOption[] = [...mockBridgeNetworks, { id: 'solana', name: 'Solana', kind: 'solana' }];
     renderRecipient({ address: ETH_ADDRESS, isValidAddress: true, chain: 'ethereum', networks });
 
     fireEvent.click(screen.getByTestId('send-network-picker'));
     expect(screen.getByTestId('send-network-sepolia')).toBeInTheDocument();
+    expect(screen.queryByTestId('send-network-miden')).not.toBeInTheDocument();
     expect(screen.queryByTestId('send-network-solana')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-recipient-confirm')).toBeDisabled();
   });

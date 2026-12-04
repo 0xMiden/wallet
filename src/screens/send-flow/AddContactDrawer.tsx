@@ -19,6 +19,8 @@ const NAME_MAX_LENGTH = 50;
 
 export interface AddContactDrawerProps {
   open: boolean;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   /** The recipient address from the send step. It is already known, so the sheet only asks for a name. */
   address: string;
@@ -168,7 +170,8 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
   onBusyChange,
   address,
   initialName,
-  network
+  network,
+  anchorRef
 }) => {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
@@ -187,6 +190,7 @@ export const AddContactDrawer: React.FC<AddContactDrawerProps> = ({
     // SendManager's back handler closes this sheet, holding it while a save is in flight.
     <Drawer
       closeOnBack={false}
+      anchorRef={anchorRef}
       open={open}
       onOpenChange={next => {
         if (!next && saving) return;

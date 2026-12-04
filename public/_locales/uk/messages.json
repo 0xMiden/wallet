@@ -132,6 +132,18 @@
     "message": "Не вдалося увімкнути розблокування за допомогою пароля. Перевірте пароль свого гаманця та скористайтеся послугами провайдера, який підтримує цю функцію.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Не вдалося увімкнути розблокування за допомогою пароля. Ви можете налаштувати це пізніше в розділі «Налаштування».",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Увімкнути пароль-ключ",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Розблокуйте свій гаманець за допомогою входу на пристрої.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Не вдалося видалити розблокування за допомогою пароля. Спробуйте ще раз. Пароль вашого гаманця все ще діє.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "Тільки спалення",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "«Burn confirmed» означає, що USDCx було спалено на Miden. «Confirmed» означає, що баланс USDC на адресі призначення збільшився. Нота (note), яка спалює USDCx, та адреса призначення є публічними. Опубліковану ноту неможливо повернути.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "«Burn confirmed» означає, що USDCx було спалено на Miden. «Confirmed» означає, що Circle повідомляє про виведення коштів як підтверджене. Нота (note), яка спалює USDCx, та адреса призначення є публічними. Опубліковану ноту неможливо повернути.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Цей тест faucet спалює USDCx на Miden без виплати на адресу призначення. Процес спалювання note та адреса призначення є публічними. Опубліковані дані про спалювання notes не можна повернути.",
@@ -448,6 +460,14 @@
     "message": "Введіть додатну суму в USDCx з не більше ніж шістьма знаками після коми.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Не вдалося перевірити мінімальну суму для USDCx-faucet. Спробуйте ще раз.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Неможливо перевірити, скільки USDC буде отримано за цим виведенням коштів. Спробуйте ще раз.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Надішліть щонайменше $amount$ USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +501,13 @@
     "message": "Затримка виплати",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle ще не здійснив цей вивід коштів. Система автоматично повторює спробу; комісія, що перевищує ліміт послуги, може затримати процес.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Не вдалося здійснити виплату",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Гаманець все ще перевіряє наявність виплати в USDC.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Отримано",
@@ -1286,6 +1310,10 @@
     "message": "Термінологія «bridge» змінилася. Перевірте «Activity», перш ніж продовжувати.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Підключений гаманець не повернув результату. Перш ніж спробувати ще раз, перевірте історію операцій у гаманці.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Зупинено перед відправленням",
     "englishSource": "Stopped before sending"
@@ -2076,6 +2104,10 @@
   "transactionStageSwitching": {
     "message": "Перехід на guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Зміна схеми підпису",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "Обмін токенами",
@@ -3842,6 +3874,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Зазвичай від $min$ до $max$ хвилин",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Відсутність комісії за міст",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "З",
     "englishSource": "From"
@@ -4261,6 +4309,158 @@
   "keys": {
     "message": "Ключі",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Криптографія",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Схема підпису",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Зміна схеми підпису",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Переглянути хід перемикання",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Керуйте тим, як ключі вашого гаманця підписують транзакції Miden.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Виберіть, як ключі вашого гаманця підписують транзакції Miden.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Постквантове підписання",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Розроблено для захисту від атак квантових комп’ютерів.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Швидша верифікація на Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(скоро)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian підтверджує транзакції за допомогою ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Перевірка ключів вашого гаманця…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Переключення на тій самій адресі доступне для відповідних рахунків Guardian.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Наразі для цього рахунку зміна підпису недоступна.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Зміна підпису недоступна з вашим поточним Guardian.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Перед переходом гаманець повинен перевірити ваш обліковий запис та ключ відновлення.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Ця функція доступна, якщо у вашому гаманці є один повсякденний ключ.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Додайте MIDEN для покриття мережевої комісії, а потім спробуйте ще раз.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Зараз відбувається ротація вашого ключа.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Перегляд перемикача",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Перейти на Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Перехід на ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Затвердіть ротацію ключів, щоб перевести ключі вашого гаманця на постквантове підписання.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Затвердіть ротацію ключів, щоб перевести обидва ключі гаманця на ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Повсякденний ключ",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Ключ відновлення",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Підтвердження Guardian",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Максимальна комісія мережі",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Перемикач підтвердження",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "Ротація не змогла розпочатися. Поверніться до розділу «Криптографія», щоб перевірити наявність оновлень.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "Термін дії перевірки закінчився. Поверніться до розділу «Криптографія», щоб подати запит на нову перевірку.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Змінено схему підпису",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Ключі вашого гаманця тепер використовують Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Ключі вашого гаманця тепер використовують алгоритм ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Назад на головну сторінку",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Ключі гаманця використовують Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Ваші повсякденні та резервні ключі використовують постквантове підписання. Guardian підтверджує за допомогою ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Custom Guardian",
@@ -6813,6 +7013,15 @@
     "message": "Підключено гаманець EVM",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "Підключений гаманець не зміг додати мережу $network$, оскільки відхилив її параметри.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "Підключений гаманець не затвердив $network$. Підключіть гаманець знову, щоб затвердити це.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -7719,8 +7928,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "Вкажіть, які екрани ви відкриваєте і як довго кожен із них залишається видимим, як ви туди потрапили, які елементи керування ви бачите або обираєте, яке вікно використовуєте, де виникають затримки, загальні категорії помилок, версію додатка та вашу платформу, щоб ми могли виправити те, що не працює. Ніколи — ваші ключі, фраза відновлення, пароль, адреси, залишки на рахунках, суми або зміст транзакцій. Ми не відстежуємо ваші дії в інших додатках чи на сайтах, не використовуємо дані для реклами та не продаємо чи не передаємо їх брокерам даних. Звіти про збій надсилаються в будь-якому випадку: інформація про помилку та місце її виникнення в коді, очищена від конфіденційних даних, без ідентифікаторів вас чи вашого пристрою. Ви можете змінити це в будь-який час.",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "Які екрани ви відкриваєте і як довго кожен із них залишається видимим, як ви туди потрапили, які елементи керування ви бачите або вибираєте, до яких етапів «Відправлення» та «Поповнення» ви доходите і як довго кожен із них залишається видимим, яке вікно ви використовуєте, де у вас виникають труднощі, загальні категорії помилок, версія додатка та ваша платформа — щоб ми могли виправити те, що не працює. Ніколи — ваші ключі, фраза відновлення, пароль, адреси, залишки на рахунках, суми або зміст транзакцій. Ми не відстежуємо ваші дії в інших додатках чи на інших сайтах, не використовуємо дані для реклами та не продаємо їх і не передаємо брокерам даних. Звіти про збій надсилаються в будь-якому разі: інформація про помилку та місце її виникнення в коді, очищена від конфіденційних даних, без ідентифікаторів вас чи вашого пристрою. Ви можете змінити ці налаштування в будь-який час.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "Поділіться даними про використання",
@@ -7739,8 +7948,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "Які екрани ви відкриваєте і як довго кожен з них залишається видимим, як ви туди потрапили, які елементи керування ви бачите або вибираєте, яке вікно використовуєте, де у вас виникають труднощі, загальні категорії помилок, версія додатка та ваша платформа.",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "Які екрани ви відкриваєте і як довго кожен з них залишається видимим, як ви туди потрапили, які елементи керування ви бачите або вибираєте, до яких етапів «Відправлення» та «Поповнення» ви доходите і як довго кожен з них залишається видимим, яке вікно ви використовуєте, де у вас виникають труднощі, загальні категорії помилок, версія додатка та ваша платформа.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -8142,6 +8351,38 @@
   "updateNotificationActionFailed": {
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
+  },
+  "forceUpdateTitle": {
+    "message": "Потрібне оновлення",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Ця версія гаманця ($currentVersion$) більше не підтримується. Оновіть гаманець до версії $requiredVersion$ або новішої, щоб продовжувати ним користуватися.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Ця версія гаманця ($currentVersion$) більше не підтримується. Встановіть версію $requiredVersion$ або новішу, щоб продовжувати користуватися гаманцем.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Відкрити Google Play",
+    "englishSource": "Open Google Play"
   },
   "spendingLimits": {
     "message": "Ліміти витрат",
@@ -9310,6 +9551,21 @@
   "oneClickDepositAmount": {
     "message": "Сума депозиту",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ з $total$ $symbol$ внесено",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Вихідні дані, що наводяться",
@@ -10524,6 +10780,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Результативність портфеля",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "Динаміка $symbol$",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ до $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Зміна цін",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Зміна зафіксованої вартості",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Вартість на початок",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Значення наприкінці",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Додані кошти",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Відправлені кошти",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Сплачені комісії",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Високий",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Низький",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "За токеном",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "ціна $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Гроші не додавалися й не надсилалися, тому все змінилося виключно завдяки цінам.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Поки що немає з чим порівнювати.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Вартість портфеля за період",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ до $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "Ціна в доларах США не вказана: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Немає історії цін, не враховано: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "Історія на цьому пристрої починається з $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Деякі попередні операції відсутні, тому цифри можуть бути неточними.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "Історія цін охоплює лише останній рік.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Історія цін не завантажена, тому використовуються записані значення, які включають додані або надіслані кошти.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Ці токени не мають ціни в доларах США, тому замість цього вказуються суми.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Відкрита форма",
     "englishSource": "Open form"
@@ -10761,10 +11158,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Політика конфіденційності Bridge",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "План дій",
     "englishSource": "Action plan"
@@ -10837,6 +11230,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Попередній результат",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "токенів",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Перенести $asset$ до $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Міст $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Обмін $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Обмін $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Введіть $asset$ у розділ «Earn»",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Вивести $asset$ з «Earn»",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Надіслати $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Отримати $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Відкритий крок $num$: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Надіслати 10 USDCx Джону",

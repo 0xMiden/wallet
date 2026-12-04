@@ -8,15 +8,18 @@ import {
   type GetKeyCallback,
   getWasmOrThrow,
   Poseidon2,
+  Signature,
   SigningInputs,
   Word,
   PublicKey
 } from '@miden-sdk/miden-sdk/lazy';
 import { SendTransaction, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
+import { hexToBytes } from '@noble/hashes/utils';
 import { v4 as uuid } from 'uuid';
 import { parseTransaction, toHex } from 'viem';
 import type { Hex } from 'viem';
 import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
+import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
@@ -46,6 +49,7 @@ import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
+import { deriveRelayKeyScalar } from 'lib/miden/relay-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
 import { signBytesInputs } from 'lib/miden/sign-bytes/domain';
@@ -98,6 +102,7 @@ import {
   resolveGuardianEndpoint
 } from '../guardian/account';
 import { normalizeHex } from '../guardian/operator-map';
+import { walletSignerScheme } from '../guardian/signer';
 import { deriveClientSeed, makeColdSeedDeriver, walletTypeIndex } from '../sdk/derive-seed';
 import { getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
 import {
@@ -118,6 +123,7 @@ import type {
 import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitments';
 import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -127,10 +133,7 @@ export interface VaultSpawnOptions {
 // AUTH SCHEME POLICY
 // ============================================================================
 //
-// Every account this wallet creates is ECDSA. Miden accounts cannot rotate
-// auth, so a created account's scheme is fixed for life: restore paths pass the
-// stored `authScheme` through to the SDK, and an imported private key keeps the
-// scheme it was made with.
+// New accounts start with ECDSA. `authScheme` records the original account scheme.
 
 /** Scheme stamped on every NEW account this wallet creates. */
 const NEW_ACCOUNT_AUTH_SCHEME: AuthScheme = 'ecdsa';
@@ -152,6 +155,38 @@ const NEW_ACCOUNT_KEY_DERIVATION: KeyDerivation = 'v1';
  */
 const authSecretKeyFromSeed = (scheme: AuthScheme, seed: Uint8Array): AuthSecretKey =>
   scheme === 'ecdsa' ? AuthSecretKey.ecdsaWithRNG(seed) : AuthSecretKey.rpoFalconWithRNG(seed);
+
+async function deriveSwitchRecoveryKey(
+  mnemonic: string,
+  hdIndex: number,
+  scheme: AuthScheme,
+  challenge: string,
+  saveSecret: boolean
+) {
+  const seed = makeColdSeedDeriver(mnemonic)(hdIndex, scheme);
+  try {
+    return await withWasmClientLock(
+      async () =>
+        readWasmHandle(authSecretKeyFromSeed(scheme, seed), key =>
+          readWasmHandle(key.publicKey(), publicKey =>
+            readWasmHandle(Word.fromHex(challenge), word =>
+              readWasmHandle(key.sign(word), signature => {
+                if (!publicKey.verify(word, signature)) throw new Error('The new recovery key could not be verified');
+                return {
+                  publicKey: Buffer.from(publicKey.serialize().slice(1)).toString('hex'),
+                  commitment: readWasmHandle(publicKey.toCommitment(), commitment => commitment.toHex()),
+                  secretHex: saveSecret ? Buffer.from(key.serialize()).toString('hex') : undefined
+                };
+              })
+            )
+          )
+        ),
+      { label: 'derive-signature-switch-recovery-key' }
+    );
+  } finally {
+    seed.fill(0);
+  }
+}
 
 /**
  * Detects the scheme of an `AuthSecretKey` deserialized from raw hex.
@@ -248,11 +283,9 @@ const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
 
-// Leading byte of a serialized SDK `Signature` for the ECDSA (secp256k1) scheme. Guardian hot
-// keys are always ECDSA, and `signHotDigest`/`signWord` strip this tag; signData re-prepends it so
-// `signBytes` returns a full serialized `Signature`. Verified against `@miden-sdk/miden-sdk` 0.15.2
-// (`AuthSecretKey.ecdsaWithRNG(...).sign(word).serialize()[0] === 0x01`).
+// The SDK prefixes serialized public keys and signatures with their scheme tag.
 const ECDSA_SIGNATURE_SCHEME_TAG = 0x01;
+const FALCON_SIGNATURE_SCHEME_TAG = 0x02;
 
 /** A dApp signature and the base64 word the key signed. */
 export type SignedBytes = { signature: string; signedCommitment: string };
@@ -299,6 +332,25 @@ async function persistGuardianKeys(vaultKey: CryptoKey, keys: CreatedGuardianKey
  */
 async function persistRecoveredGuardianColdKey(vaultKey: CryptoKey, coldPublicKey: string, coldSecretKeyHex: string) {
   await encryptAndSaveMany([[accColdSecretKeyStrgKey(coldPublicKey), coldSecretKeyHex]], vaultKey);
+}
+
+function hasWalletSignerReference(accounts: WalletAccount[], publicKey: string): boolean {
+  const normalized = normalizeHex(publicKey);
+  return accounts.some(
+    account =>
+      (account.hotPublicKey && normalizeHex(account.hotPublicKey) === normalized) ||
+      (account.coldPublicKey && normalizeHex(account.coldPublicKey) === normalized)
+  );
+}
+
+async function restoredEverydayCiphertext(publicKey: string, taggedSecretHex: string): Promise<string> {
+  if (walletSignerScheme(publicKey) !== 'falcon') return taggedSecretHex;
+  const wrapped = await withWasmClientLock(async () => secureHotKey.importHotKey(taggedSecretHex.slice(2), 'falcon'));
+  if (wrapped.publicKeyHex !== publicKey) {
+    await secureHotKey.deleteHotKey(wrapped.ciphertext);
+    throw new PublicError(getMessage('importHotKeyInvalid'));
+  }
+  return wrapped.ciphertext;
 }
 /**
  * Persist a wallet-derived EVM private key under the vault key, mirroring the
@@ -426,8 +478,14 @@ export class Vault {
         }
         const [pending] = await readTransactionIndexChunks(
           Repo.transactions,
-          statusIndexSpecs([ITransactionStatus.Queued, ITransactionStatus.GeneratingTransaction]),
-          tx => !tx.restoredFromBackup,
+          statusIndexSpecs([
+            ITransactionStatus.Queued,
+            ITransactionStatus.GeneratingTransaction,
+            ITransactionStatus.Unconfirmed
+          ]),
+          tx =>
+            !tx.restoredFromBackup &&
+            (tx.status !== ITransactionStatus.Unconfirmed || tx.type === 'switch-signature-scheme'),
           { limit: 1 }
         );
         if (pending) throw new PublicError(getMessage('seedRemovalBusy'));
@@ -451,7 +509,7 @@ export class Vault {
       for (const publicKeyHex of record.recoveryPublicKeys) {
         const bytes = Buffer.from(publicKeyHex, 'hex');
         const framed = new Uint8Array(bytes.length + 1);
-        framed[0] = 1;
+        framed[0] = walletSignerScheme(publicKeyHex) === 'falcon' ? 2 : 1;
         framed.set(bytes, 1);
         const publicKey = PublicKey.deserialize(framed);
         let commitment: Word | undefined;
@@ -495,9 +553,15 @@ export class Vault {
   async prepareRecoveryTransaction(transactionId: string): Promise<RecoveryPreparation> {
     const transaction = await Repo.transactions.get(transactionId);
     if (!transaction || !isRecoveryTransaction(transaction)) return { ready: true };
-    if ((await this.fetchSeedPhraseStatus()) === 'stored') return { ready: true };
+    const seedStatus = await this.fetchSeedPhraseStatus();
+    if (seedStatus === 'stored' && transaction.type !== 'switch-signature-scheme') return { ready: true };
     const accounts = await this.fetchAccounts();
     const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, transaction.accountId));
+    if (seedStatus === 'stored') {
+      const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+      await this.stageSignatureSwitchKeys(transaction, account, mnemonic);
+      return { ready: true };
+    }
     // A hot-key-only import stores no cold public key. The seed prompt derives
     // one for this transaction; the authorization is the only place it lives.
     const coldPublicKey = account?.coldPublicKey ?? getAuthorizedRecoveryPublicKey(transaction);
@@ -541,14 +605,15 @@ export class Vault {
         ? [account.hdIndex]
         : Array.from({ length: RECOVERY_SEED_HD_INDEX_LIMIT }, (_, hdIndex) => hdIndex);
     const deriveColdSeed = makeColdSeedDeriver(phrase, account.type);
-    await withWasmClientLock(async hold => {
+    const authorization = await withWasmClientLock(async hold => {
       const sdkAccount = await midenClientProxy.getAccount(account.publicKey);
       assertWasmHoldCurrent(hold, 'in provideRecoverySeed after the account read');
       if (!sdkAccount) throw new PublicError(getMessage('recoveryActionUnavailable'));
       for (const hdIndex of hdIndices) {
-        const seed = deriveColdSeed(hdIndex);
-        const key = AuthSecretKey.ecdsaWithRNG(seed);
-        seed.fill(0); // zero the seed out
+        const scheme = account.guardianWalletAuthScheme ?? 'ecdsa';
+        const seed = deriveColdSeed(hdIndex, scheme);
+        const key = authSecretKeyFromSeed(scheme, seed);
+        seed.fill(0);
         // readWasmHandle frees the commitment, then the public key, then the key.
         const matched = readWasmHandle(key, secretKey =>
           readWasmHandle(secretKey.publicKey(), pub =>
@@ -557,17 +622,26 @@ export class Vault {
               const matchesStoredKey = account.coldPublicKey === undefined || publicKeyHex === account.coldPublicKey;
               // The derived cold key must be a member of the signer set, in any slot.
               if (matchesStoredKey && hasSignerCommitment(sdkAccount, commitment.toHex())) {
-                authorizeRecovery(transaction, publicKeyHex, secretKey.serialize());
-                return true;
+                return { publicKeyHex, secret: secretKey.serialize() };
               }
-              return false;
+              return undefined;
             })
           )
         );
-        if (matched) return;
+        if (matched) return matched;
       }
       throw new PublicError(getMessage('wrongRecoverySeed'));
     });
+    try {
+      const authorizedRow =
+        transaction.type === 'switch-signature-scheme'
+          ? await this.stageSignatureSwitchKeys(transaction, account, phrase)
+          : transaction;
+      authorizeRecovery(authorizedRow, authorization.publicKeyHex, authorization.secret);
+    } catch (error) {
+      authorization.secret.fill(0);
+      throw error;
+    }
     // The key was authorized BEFORE this write, so every way the write can fail
     // to hand the row to the pipeline must zero it again. A rejected write and a
     // write that matched no row leave the same state - an authorized key no
@@ -595,6 +669,84 @@ export class Vault {
     if (!updated) {
       clearRecoveryAuthorization(transactionId);
       throw new PublicError(getMessage('recoveryActionUnavailable'));
+    }
+  }
+
+  private async stageSignatureSwitchKeys(
+    transaction: ITransaction,
+    account: WalletAccount | undefined,
+    mnemonic: string
+  ): Promise<ITransaction> {
+    const action = getRecoveryAction(transaction);
+    if (
+      action.type !== 'switch-signature-scheme' ||
+      account?.type !== WalletType.Guardian ||
+      account.hdIndex < 0 ||
+      transaction.restoredFromBackup ||
+      transaction.status !== ITransactionStatus.Queued
+    ) {
+      throw new PublicError(getMessage('recoveryActionUnavailable'));
+    }
+    if (action.newHotCommitment && action.newColdCommitment) return transaction;
+
+    const { targetScheme } = action;
+    const tag = targetScheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
+    const cold = await deriveSwitchRecoveryKey(
+      mnemonic,
+      account.hdIndex,
+      targetScheme,
+      action.initialCommitment,
+      false
+    );
+    const hot = await withWasmClientLock(async () => secureHotKey.generateHotKey(targetScheme), {
+      label: 'generate-signature-switch-everyday-key'
+    });
+    try {
+      await withWasmClientLock(
+        async hold => {
+          const rawSignature = await secureHotKey.signHotDigest(hot.ciphertext, action.initialCommitment);
+          assertWasmHoldCurrent(hold, 'signature switch: verify the new everyday key');
+          const publicKey = Buffer.from(hot.publicKeyHex, 'hex');
+          const raw = Buffer.from(rawSignature.replace(/^0x/, ''), 'hex');
+          const verified = readWasmHandle(PublicKey.deserialize(new Uint8Array([tag, ...publicKey])), key =>
+            readWasmHandle(
+              key.toCommitment(),
+              commitment =>
+                sameCommitment(commitment.toHex(), hot.commitmentHex) &&
+                readWasmHandle(Word.fromHex(action.initialCommitment), word =>
+                  readWasmHandle(Signature.deserialize(new Uint8Array([tag, ...raw])), signature =>
+                    key.verify(word, signature)
+                  )
+                )
+            )
+          );
+          if (!verified) throw new Error('The new everyday key could not be verified');
+        },
+        { label: 'verify-signature-switch-everyday-key' }
+      );
+      await this.persistNewHotKey(hot.publicKeyHex, hot.ciphertext);
+      const extraInputs = {
+        ...transaction.extraInputs,
+        newHotCommitment: hot.commitmentHex,
+        newColdCommitment: cold.commitment,
+        newHotPublicKey: hot.publicKeyHex,
+        newColdPublicKey: cold.publicKey
+      };
+      const updated = await Repo.transactions
+        .where({ id: transaction.id })
+        .filter(
+          row =>
+            row.status === ITransactionStatus.Queued &&
+            JSON.stringify(getRecoveryAction(row)) === JSON.stringify(action)
+        )
+        .modify(row => {
+          row.extraInputs = extraInputs;
+        });
+      if (!updated) throw new PublicError(getMessage('recoveryActionUnavailable'));
+      return { ...transaction, extraInputs };
+    } catch (error) {
+      await this.releaseHotKeyBlobs(hot.publicKeyHex, 'stageSignatureSwitchKeys', hot.ciphertext);
+      throw error;
     }
   }
 
@@ -936,6 +1088,7 @@ export class Vault {
         keyDerivation: KeyDerivation;
         guardianKeys?: CreatedGuardianKeys;
         guardianEndpoint?: string;
+        guardianWalletAuthScheme?: AuthScheme;
         recoveredCold?: { coldPublicKey: string; coldSecretKeyHex: string };
       };
 
@@ -948,11 +1101,11 @@ export class Vault {
         // Pre-commit validation & remote lookups (ZERO storage wipes / DB writes until commit passes).
         if (isGuardianRecovery) {
           console.log('[Vault.spawn] Step 7a: pre-commit scanning Guardian accounts...');
+          const deriveColdSeed = makeColdSeedDeriver(resolvedMnemonic, WalletType.Guardian);
           preparedSeedRecovery = await (async () =>
-            (await liveClient()).prepareGuardianRecoveryBySeed(
-              makeColdSeedDeriver(resolvedMnemonic, WalletType.Guardian),
-              resolvedGuardianEndpoint
-            ))().catch(mapGuardianRecoveryError);
+            (await liveClient()).prepareGuardianRecoveryBySeed(deriveColdSeed, resolvedGuardianEndpoint))().catch(
+            mapGuardianRecoveryError
+          );
 
           await options?.checkAccountsAdmitted?.(preparedSeedRecovery.accountIds);
         } else if (walletType === WalletType.Guardian) {
@@ -994,8 +1147,8 @@ export class Vault {
           createdAccounts = uniqueRecovered.map(r => ({
             accountId: r.accountId,
             hdIndex: r.hdIndex,
-            // Guardian accounts are always ECDSA under the 3-key model.
             authScheme: NEW_ACCOUNT_AUTH_SCHEME,
+            guardianWalletAuthScheme: r.guardianWalletAuthScheme,
             keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
             // Recovery is scoped to a single operator endpoint, so every adopted
             // account is registered with the same endpoint we looked up against.
@@ -1081,12 +1234,12 @@ export class Vault {
         throw error;
       }
 
-      // Wallet-derived EVM identity per HD account, derived while the mnemonic
-      // is in scope. Only the address is stamped on the record; the key is
-      // persisted encrypted in the loop below.
-      const evmKeys = new Map<number, { address: Hex; privateKeyHex: Hex }>();
+      // Derive the EVM keys and relay addresses for the HD accounts.
+      // Save the addresses on the accounts and encrypt the EVM keys below.
+      const evmKeys = new Map<number, { address: Hex; privateKeyHex: Hex; relayAddress: Hex }>();
       for (const c of createdAccounts) {
-        evmKeys.set(c.hdIndex, deriveEvmKeyPair(resolvedMnemonic, walletType, c.hdIndex));
+        const evmKey = deriveEvmKeyPair(resolvedMnemonic, walletType, c.hdIndex);
+        evmKeys.set(c.hdIndex, { ...evmKey, relayAddress: relayEvmAddressOf(evmKey.privateKeyHex) });
       }
 
       const initialAccounts: WalletAccount[] = createdAccounts.map(
@@ -1099,7 +1252,9 @@ export class Vault {
           authScheme: c.authScheme,
           keyDerivation: c.keyDerivation,
           evmAddress: evmKeys.get(c.hdIndex)?.address,
+          relayEvmAddress: evmKeys.get(c.hdIndex)?.relayAddress,
           ...(c.guardianEndpoint && { guardianEndpoint: c.guardianEndpoint }),
+          ...(c.guardianWalletAuthScheme && { guardianWalletAuthScheme: c.guardianWalletAuthScheme }),
           ...(c.guardianKeys && {
             hotPublicKey: c.guardianKeys.hotPublicKey,
             coldPublicKey: c.guardianKeys.coldPublicKey
@@ -1169,6 +1324,7 @@ export class Vault {
       if (!pair) throw new PublicError(getMessage('importHotKeyInvalid'));
       const evmPrivateKey: Hex = `0x${pair.evmPrivateKey}`;
       const evmAccount = privateKeyToAccount(evmPrivateKey);
+      const relayEvmAddress = relayEvmAddressOf(evmPrivateKey);
       const vaultKeyBytes = Passworder.generateVaultKey();
       const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
 
@@ -1182,18 +1338,15 @@ export class Vault {
           rethrowTrapOrKill(error);
           throw new PublicError(getMessage('importHotKeyInvalid'));
         }
-        // readWasmHandle frees the public key, then the secret key.
-        return readWasmHandle(secretKey, key => {
-          // Guardian hot keys are always ECDSA under the 3-key model; a Falcon
-          // blob that happens to deserialize is some other key pasted by mistake.
-          if (detectAuthScheme(key) !== 'ecdsa') {
-            throw new PublicError(getMessage('importHotKeyWrongScheme'));
-          }
-          return readWasmHandle(key.publicKey(), pub => ({
-            hotPublicKey: Buffer.from(pub.serialize().slice(1)).toString('hex'),
-            hotSecretKeyHex: Buffer.from(key.serialize()).toString('hex')
-          }));
-        });
+        return readWasmHandle(secretKey, key =>
+          readWasmHandle(key.publicKey(), pub => {
+            const hotPublicKey = Buffer.from(pub.serialize().slice(1)).toString('hex');
+            if (detectAuthScheme(key) !== walletSignerScheme(hotPublicKey)) {
+              throw new PublicError(getMessage('importHotKeyWrongScheme'));
+            }
+            return { hotPublicKey, hotSecretKeyHex: Buffer.from(key.serialize()).toString('hex') };
+          })
+        );
       });
 
       const preparedProtector = await prepareVaultProtector(vaultKeyBytes, password);
@@ -1206,7 +1359,8 @@ export class Vault {
 
       const resolvedGuardianEndpoint = guardianEndpoint ?? getEffectiveDefaultGuardianEndpoint();
       let preparedHotKeyRecovery: PreparedGuardianHotKeyRecovery | undefined;
-      let recovered: { accountId: string; hotPublicKey: string }[];
+      let recovered: { accountId: string; hotPublicKey: string; guardianWalletAuthScheme?: AuthScheme }[];
+      let hotCiphertext: string;
 
       try {
         preparedHotKeyRecovery = await (async () =>
@@ -1215,6 +1369,7 @@ export class Vault {
         );
 
         await options?.checkAccountsAdmitted?.(preparedHotKeyRecovery.accountIds);
+        hotCiphertext = await restoredEverydayCiphertext(hotPublicKey, hotSecretKeyHex);
 
         // COMMIT POINT: paste validation, protector setup, Guardian lookup, and admission check passed.
         await options?.onBeforeCommit?.();
@@ -1242,10 +1397,12 @@ export class Vault {
           type: WalletType.Guardian,
           hdIndex: -1,
           authScheme: NEW_ACCOUNT_AUTH_SCHEME,
+          ...(r.guardianWalletAuthScheme && { guardianWalletAuthScheme: r.guardianWalletAuthScheme }),
           hotPublicKey: r.hotPublicKey,
           guardianEndpoint: resolvedGuardianEndpoint,
           guardianNoteRecoveryPending: true,
-          evmAddress: evmAccount.address
+          evmAddress: evmAccount.address,
+          relayEvmAddress
           // Deliberately ABSENT: coldPublicKey (not derivable without the
           // seed; its absence is the "no recovery capability" marker the UI
           // gates on), requiresHotKeyRotation (see the method doc).
@@ -1260,17 +1417,7 @@ export class Vault {
         ],
         vaultKey
       );
-      // Persist the pasted hot key in the `persistNewHotKey` shape. The plain
-      // serialized-hex blob routes signWord → secureHotKey's JS fallback on
-      // every platform, mobile included — a pasted key cannot be SE/StrongBox
-      // wrapped retroactively.
-      await encryptAndSaveMany(
-        [
-          [accAuthPubKeyStrgKey(hotPublicKey), hotPublicKey],
-          [accAuthSecretKeyStrgKey(hotPublicKey), hotSecretKeyHex]
-        ],
-        vaultKey
-      );
+      await spawned.persistNewHotKey(hotPublicKey, hotCiphertext);
       await persistEvmKey(vaultKey, evmAccount.address, evmPrivateKey);
       await savePlain(currentAccPubKeyStrgKey, initialAccounts[0]!.publicKey);
       await savePlain(ownMnemonicStrgKey, true);
@@ -1462,15 +1609,15 @@ export class Vault {
               validatedImportedAccountIds.push(walletAccount.publicKey);
               continue;
             }
-            // Each WalletAccount carries the auth scheme it was created under.
-            // Re-derive the matching secret key so the keystore entry signs correctly.
+            const scheme = walletAccount.guardianWalletAuthScheme ?? walletAccount.authScheme;
             const walletSeed = deriveClientSeed(mnemonic, {
               keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
               walletType: walletAccount.type,
-              authScheme: walletAccount.authScheme,
+              authScheme: scheme,
               hdIndex: walletAccount.hdIndex
             });
-            const secretKey = authSecretKeyFromSeed(walletAccount.authScheme, walletSeed);
+            const secretKey = authSecretKeyFromSeed(scheme, walletSeed);
+            walletSeed.fill(0);
             if (walletAccount.type === WalletType.Guardian) {
               // The phrase has to derive the cold signer the restored account names on chain, else the
               // file and the phrase belong to different wallets and nothing would ever sign.
@@ -1545,17 +1692,20 @@ export class Vault {
       // blobs must be re-derived on every import). A file with no phrase carries
       // no HD account - the guard above refuses that pairing - so this loop simply
       // has nothing to derive in that case.
+      // The relay address is never read from the file: an HD account gets the one its re-derived EVM key gives, and
+      // an imported account, which has no stored EVM key, gets none.
       const accountsToSave: WalletAccount[] = [];
-      for (const wa of walletAccounts) {
+      for (const { relayEvmAddress: _fileRelayAddress, ...wa } of walletAccounts) {
         if (wa.hdIndex < 0) {
           accountsToSave.push(wa);
           continue;
         }
         const evmKey = deriveEvmKeyPair(mnemonic, wa.type, wa.hdIndex);
+        const relayEvmAddress = relayEvmAddressOf(evmKey.privateKeyHex);
         await persistEvmKey(vaultKey, evmKey.address, evmKey.privateKeyHex);
         const cold = restoredGuardianColdKeys.get(wa.publicKey);
         if (!cold) {
-          accountsToSave.push({ ...wa, evmAddress: evmKey.address });
+          accountsToSave.push({ ...wa, evmAddress: evmKey.address, relayEvmAddress });
           continue;
         }
         await persistRecoveredGuardianColdKey(vaultKey, cold.coldPublicKey, cold.coldSecretKeyHex);
@@ -1564,6 +1714,7 @@ export class Vault {
         accountsToSave.push({
           ...withoutHotKey,
           evmAddress: evmKey.address,
+          relayEvmAddress,
           coldPublicKey: cold.coldPublicKey,
           requiresHotKeyRotation: true,
           hotKeyRotationRequest: uuid(),
@@ -1782,6 +1933,7 @@ export class Vault {
         authScheme: newScheme,
         keyDerivation: created.keyDerivation,
         evmAddress: evmKey.address,
+        relayEvmAddress: relayEvmAddressOf(evmKey.privateKeyHex),
         ...(created.guardianEndpoint && { guardianEndpoint: created.guardianEndpoint }),
         ...(created.guardianKeys && {
           hotPublicKey: created.guardianKeys.hotPublicKey,
@@ -1960,6 +2112,181 @@ export class Vault {
     });
   }
 
+  async finalizeSignatureSwitch(transaction: ITransaction) {
+    const action = getRecoveryAction(transaction);
+    const accounts = await this.fetchAccounts();
+    const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, transaction.accountId));
+    const { newHotPublicKey, newColdPublicKey } = transaction.extraInputs ?? {};
+    if (
+      action.type !== 'switch-signature-scheme' ||
+      !action.newColdCommitment ||
+      !action.newHotCommitment ||
+      account?.type !== WalletType.Guardian ||
+      !account.hotPublicKey ||
+      !account.coldPublicKey ||
+      typeof newHotPublicKey !== 'string' ||
+      typeof newColdPublicKey !== 'string'
+    ) {
+      throw new PublicError(getMessage('recoveryActionUnavailable'));
+    }
+    const matches = (row: ITransaction) =>
+      !row.restoredFromBackup &&
+      (row.status === ITransactionStatus.GeneratingTransaction || row.status === ITransactionStatus.Unconfirmed) &&
+      row.accountId === transaction.accountId &&
+      row.extraInputs?.newHotPublicKey === newHotPublicKey &&
+      row.extraInputs?.newColdPublicKey === newColdPublicKey &&
+      JSON.stringify(getRecoveryAction(row)) === JSON.stringify(action);
+    const pending = await Repo.transactions.get(transaction.id);
+    if (!pending || !matches(pending)) throw new PublicError(getMessage('recoveryActionUnavailable'));
+
+    const { targetScheme } = action;
+    const oldScheme = targetScheme === 'falcon' ? 'ecdsa' : 'falcon';
+    const currentScheme = account.guardianWalletAuthScheme ?? 'ecdsa';
+    const swapped =
+      currentScheme === targetScheme &&
+      account.hotPublicKey === newHotPublicKey &&
+      account.coldPublicKey === newColdPublicKey;
+    const previous = pending.extraInputs?.previousWalletSigners;
+    const oldHotPublicKey = previous?.hotPublicKey ?? account.hotPublicKey;
+    const oldColdPublicKey = previous?.coldPublicKey ?? account.coldPublicKey;
+    if (
+      typeof oldHotPublicKey !== 'string' ||
+      typeof oldColdPublicKey !== 'string' ||
+      (swapped
+        ? !previous
+        : currentScheme !== oldScheme ||
+          account.hotPublicKey !== oldHotPublicKey ||
+          account.coldPublicKey !== oldColdPublicKey)
+    ) {
+      throw new PublicError(getMessage('recoveryActionUnavailable'));
+    }
+
+    const oldColdCommitment = await withWasmClientLock(async hold => {
+      this.assertRealmSinkIsMine();
+      const hot = await commitmentFromPublicKeyHex(oldHotPublicKey, oldScheme);
+      assertWasmHoldCurrent(hold, 'signature switch: verify the old everyday key');
+      const cold = await commitmentFromPublicKeyHex(oldColdPublicKey, oldScheme);
+      assertWasmHoldCurrent(hold, 'signature switch: verify the old recovery key');
+      if (
+        sameCommitment(hot, cold) ||
+        !action.oldSignerCommitments.some(expected => sameCommitment(expected, hot)) ||
+        !action.oldSignerCommitments.some(expected => sameCommitment(expected, cold))
+      ) {
+        throw new PublicError(getMessage('recoveryActionUnavailable'));
+      }
+      return normalizeHex(cold);
+    });
+
+    if (!swapped && (await this.fetchSeedPhraseStatus()) === 'stored') {
+      const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+      const key = await deriveSwitchRecoveryKey(
+        mnemonic,
+        account.hdIndex,
+        targetScheme,
+        action.initialCommitment,
+        true
+      );
+      if (
+        key.publicKey !== newColdPublicKey ||
+        !sameCommitment(key.commitment, action.newColdCommitment) ||
+        !key.secretHex
+      ) {
+        throw new PublicError(getMessage('recoveryActionUnavailable'));
+      }
+      await persistRecoveredGuardianColdKey(this.vaultKey, newColdPublicKey, key.secretHex);
+    }
+
+    // Keep public references on the pending row so cleanup can resume after the pointer write.
+    const marked = await Repo.transactions
+      .where({ id: transaction.id })
+      .filter(
+        row => matches(row) && JSON.stringify(row.extraInputs?.previousWalletSigners) === JSON.stringify(previous)
+      )
+      .modify(row => {
+        row.extraInputs = {
+          ...row.extraInputs,
+          previousWalletSigners: { hotPublicKey: oldHotPublicKey, coldPublicKey: oldColdPublicKey }
+        };
+      });
+    if (!marked) throw new PublicError(getMessage('recoveryActionUnavailable'));
+    this.assertRealmSinkIsMine();
+    const result = await this.swapHotKey(account.publicKey, newHotPublicKey, account.hotPublicKey, {
+      expectedColdPubKey: oldColdPublicKey,
+      newColdPubKey: newColdPublicKey,
+      targetScheme
+    });
+    if (!hasWalletSignerReference(result.accounts, oldHotPublicKey)) {
+      await this.releaseHotKeyBlobs(oldHotPublicKey, 'finalizeSignatureSwitch');
+    }
+    if (!hasWalletSignerReference(result.accounts, oldColdPublicKey)) {
+      await this.releaseRetiredSignatureRecoveryKey(account.publicKey, oldColdPublicKey, oldColdCommitment);
+    }
+    return result;
+  }
+
+  private async releaseRetiredSignatureRecoveryKey(accountPublicKey: string, publicKey: string, commitmentHex: string) {
+    const safeToRemove = await withWasmClientLock(async hold => {
+      this.assertRealmSinkIsMine();
+      const client = await getMidenClient();
+      assertWasmHoldCurrent(hold, 'signature switch: load the keystore');
+      const commitment = Word.fromHex(`0x${commitmentHex}`);
+      let trapped = false;
+      try {
+        const owner = await client.client.keystore.getAccountId(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: find the old recovery key owner');
+        if (!owner) return true;
+        if (!readWasmHandle(owner, id => sameWalletAccountId(id.toString(), accountPublicKey))) return false;
+        await client.client.keystore.remove(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: remove the old recovery key');
+        const retained = await client.client.keystore.getAccountId(commitment);
+        assertWasmHoldCurrent(hold, 'signature switch: check the old recovery key removal');
+        if (retained) {
+          retained.free();
+          throw new PublicError(getMessage('recoveryActionUnavailable'));
+        }
+        return true;
+      } catch (error) {
+        trapped = isWasmTrap(error);
+        throw error;
+      } finally {
+        if (!trapped && getCurrentWasmLockHold() === hold) commitment.free();
+      }
+    });
+    if (!safeToRemove) return;
+    await removeMany([
+      accColdSecretKeyStrgKey(publicKey),
+      accAuthPubKeyStrgKey(publicKey),
+      accAuthSecretKeyStrgKey(publicKey),
+      accAuthPubKeyStrgKey(commitmentHex),
+      accAuthSecretKeyStrgKey(commitmentHex)
+    ]);
+  }
+
+  async releaseFailedSignatureSwitch(transactionId: string) {
+    const row = await Repo.transactions.get(transactionId);
+    if (!isFailedSignatureSwitchBeforeSubmit(row)) return;
+    const action = getRecoveryAction(row);
+    const publicKey = row.extraInputs?.newHotPublicKey;
+    if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || typeof publicKey !== 'string') return;
+    if (hasWalletSignerReference(await this.fetchAccounts(), publicKey)) return;
+    const commitment = await withWasmClientLock(async hold => {
+      const derived = await commitmentFromPublicKeyHex(publicKey, action.targetScheme);
+      assertWasmHoldCurrent(hold, 'signature switch: verify the unused everyday key');
+      return derived;
+    });
+    if (!sameCommitment(commitment, action.newHotCommitment)) return;
+    // The queue protects account references, while the transaction may still receive submit evidence.
+    const current = await Repo.transactions.get(transactionId);
+    if (
+      isFailedSignatureSwitchBeforeSubmit(current) &&
+      current.extraInputs?.newHotPublicKey === publicKey &&
+      JSON.stringify(getRecoveryAction(current)) === JSON.stringify(action)
+    ) {
+      this.assertRealmSinkIsMine();
+      await this.releaseHotKeyBlobs(publicKey, 'releaseFailedSignatureSwitch');
+    }
+  }
+
   /**
    * Give a recovered or file-restored Guardian account (no everyday key, `requiresHotKeyRotation`)
    * the everyday key from a saved key pair, in place of a rotation that needs the Guardian operator.
@@ -1983,7 +2310,10 @@ export class Vault {
         throw new PublicError('This account does not need an everyday key');
       }
       const coldPublicKey = account.coldPublicKey;
-      const [{ deserializeHotSecretKey }] = await Promise.all([import('../guardian/hot-key-import'), getWasmOrThrow()]);
+      const [{ deserializeHotSecretKey, hasActiveFalconWalletSigner }] = await Promise.all([
+        import('../guardian/hot-key-import'),
+        getWasmOrThrow()
+      ]);
       const { hotPublicKey, hotSecretKeyHex } = await withWasmClientLock(async hold => {
         const sdkAccount = await midenClientProxy.getAccount(account.publicKey);
         assertWasmHoldCurrent(hold, 'in importHotKeyPair after the account read');
@@ -1999,7 +2329,10 @@ export class Vault {
         let commitment: Word | undefined;
         let trapped = false;
         try {
-          if (detectAuthScheme(secretKey) !== 'ecdsa') throw new PublicError(getMessage('importHotKeyWrongScheme'));
+          const scheme = detectAuthScheme(secretKey);
+          if (scheme !== (account.guardianWalletAuthScheme ?? 'ecdsa')) {
+            throw new PublicError(getMessage('importHotKeyWrongScheme'));
+          }
           const derivedPublicKey = secretKey.publicKey();
           publicKey = derivedPublicKey;
           const derivedCommitment = derivedPublicKey.toCommitment();
@@ -2012,7 +2345,12 @@ export class Vault {
           }
           // Accept the key when any slot holds its commitment. The signer set can hold more than
           // one everyday key, and a membership change moves the slots.
-          if (!hasSignerCommitment(sdkAccount, derivedCommitment.toHex())) {
+          const commitmentHex = derivedCommitment.toHex();
+          if (
+            scheme === 'falcon'
+              ? !hasActiveFalconWalletSigner(sdkAccount, commitmentHex)
+              : !hasSignerCommitment(sdkAccount, commitmentHex)
+          ) {
             throw new PublicError(getMessage('importHotKeyNotActive'));
           }
           return {
@@ -2031,15 +2369,7 @@ export class Vault {
           }
         }
       });
-      // The plain serialized-hex blob, as the onboarding import stores it: a pasted key cannot be
-      // wrapped by the secure element retroactively.
-      await encryptAndSaveMany(
-        [
-          [accAuthPubKeyStrgKey(hotPublicKey), hotPublicKey],
-          [accAuthSecretKeyStrgKey(hotPublicKey), hotSecretKeyHex]
-        ],
-        this.vaultKey
-      );
+      await this.persistNewHotKey(hotPublicKey, await restoredEverydayCiphertext(hotPublicKey, hotSecretKeyHex));
       return this.swapHotKey(account.publicKey, hotPublicKey, null);
     });
   }
@@ -2061,12 +2391,32 @@ export class Vault {
    * keyless pending activation). Any other record is refused with a `PublicError` coded
    * `HOT_KEY_CHANGED`, and nothing is written or released.
    */
-  async swapHotKey(accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) {
+  async swapHotKey(
+    accountPublicKey: string,
+    newHotPubKey: string,
+    expectedHotPubKey?: string | null,
+    signatureSwitch?: { expectedColdPubKey: string; newColdPubKey: string; targetScheme: AuthScheme }
+  ) {
     return withError('Failed to swap hot key', async () => {
       const allAccounts = await this.fetchAccounts();
       const account = allAccounts.find(acc => acc.publicKey === accountPublicKey);
       if (!account) {
         throw new PublicError('Account not found');
+      }
+      if (
+        signatureSwitch &&
+        account.type === WalletType.Guardian &&
+        (account.guardianWalletAuthScheme ?? 'ecdsa') === signatureSwitch.targetScheme &&
+        account.hotPublicKey === newHotPubKey &&
+        account.coldPublicKey === signatureSwitch.newColdPubKey
+      ) {
+        return { accounts: allAccounts, currentAccount: await this.getCurrentAccount() };
+      }
+      if (
+        signatureSwitch &&
+        (account.type !== WalletType.Guardian || account.coldPublicKey !== signatureSwitch.expectedColdPubKey)
+      ) {
+        throw new PublicError(getMessage('recoveryActionUnavailable'));
       }
       // Checked here, inside the caller's accounts-write-queue turn, because a background heal in
       // another realm shares no lock with the rotation pipeline. Ahead of the stored-key check, whose
@@ -2078,6 +2428,15 @@ export class Vault {
       // encrypted-file restore keeps the rotation rows without necessarily keeping their keys.
       if (!(await isStored(accAuthSecretKeyStrgKey(newHotPubKey)))) {
         throw Object.assign(new PublicError('The new hot key is not stored in this wallet'), {
+          code: HOT_KEY_NOT_STORED
+        });
+      }
+      if (
+        signatureSwitch &&
+        (await this.fetchSeedPhraseStatus()) === 'stored' &&
+        !(await isStored(accColdSecretKeyStrgKey(signatureSwitch.newColdPubKey)))
+      ) {
+        throw Object.assign(new PublicError('The new recovery key is not stored in this wallet'), {
           code: HOT_KEY_NOT_STORED
         });
       }
@@ -2095,6 +2454,10 @@ export class Vault {
           ? {
               ...acc,
               hotPublicKey: newHotPubKey,
+              ...(signatureSwitch && {
+                coldPublicKey: signatureSwitch.newColdPubKey,
+                guardianWalletAuthScheme: signatureSwitch.targetScheme
+              }),
               requiresHotKeyRotation: false,
               hotKeyRotationRequest: undefined,
               hotKeyRotatedOut: undefined
@@ -2105,7 +2468,7 @@ export class Vault {
 
       // Now best-effort release the old hot key. A crash here only orphans the
       // old blobs (inert) — never a broken pointer.
-      if (oldHotPubKey && oldHotPubKey !== newHotPubKey) {
+      if (!signatureSwitch && oldHotPubKey && oldHotPubKey !== newHotPubKey) {
         await this.releaseHotKeyBlobs(oldHotPubKey, 'swapHotKey');
       }
 
@@ -2120,9 +2483,10 @@ export class Vault {
    * called AFTER the account pointer has moved off the key, so a crash here
    * orphans inert blobs and never breaks a pointer.
    */
-  private async releaseHotKeyBlobs(hotPubKey: string, caller: string): Promise<void> {
+  private async releaseHotKeyBlobs(hotPubKey: string, caller: string, generatedCiphertext?: string): Promise<void> {
     try {
-      const ciphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(hotPubKey), this.vaultKey);
+      const ciphertext =
+        generatedCiphertext ?? (await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(hotPubKey), this.vaultKey));
       await secureHotKey.deleteHotKey(ciphertext);
     } catch (e) {
       console.warn(`${caller}: failed to release old native key (non-fatal):`, e);
@@ -2442,7 +2806,12 @@ export class Vault {
     // verify against it. The extension refuses this after approval, before signing; mobile and desktop only here.
     // Read in every encoding the sign gate accepts (the connect base64 too), or a request it let through fails here.
     const requested = commitmentToHex(publicKey);
-    if (requested === undefined || !sameCommitment(await commitmentFromPublicKeyHex(account.hotPublicKey), requested)) {
+    const scheme = walletSignerScheme(account.hotPublicKey);
+    const commitment =
+      scheme === 'falcon'
+        ? await commitmentFromPublicKeyHex(account.hotPublicKey, scheme)
+        : await commitmentFromPublicKeyHex(account.hotPublicKey);
+    if (requested === undefined || !sameCommitment(commitment, requested)) {
       throw new PublicError(
         "This Guardian account's everyday key changed after this site connected. Reconnect the site, then try again."
       );
@@ -2459,12 +2828,9 @@ export class Vault {
       word.free();
     }
     const sigHex = await this.signWord(account.hotPublicKey, wordHex);
-    // `signWord` strips the ECDSA scheme tag; `signBytes` returns the full serialized Signature, as the default
-    // path does, and consumers such as MidenWalletSigner strip the tag themselves.
-    const rawEcdsaSig = new Uint8Array(Buffer.from(sigHex.startsWith('0x') ? sigHex.slice(2) : sigHex, 'hex'));
-    const fullSignature = new Uint8Array(rawEcdsaSig.length + 1);
-    fullSignature[0] = ECDSA_SIGNATURE_SCHEME_TAG;
-    fullSignature.set(rawEcdsaSig, 1);
+    const rawSignature = Buffer.from(sigHex.replace(/^0x/, ''), 'hex');
+    const tag = scheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
+    const fullSignature = new Uint8Array([tag, ...rawSignature]);
     return { signature: u8ToB64(fullSignature), signedCommitment };
   }
 
@@ -2660,22 +3026,12 @@ export class Vault {
    * viem `toAccount` CustomSource callbacks of the frontend WalletClient
    * (see lib/epoch/evm-account.ts). Decrypts only the 32-byte leaf key
    * (never the mnemonic), signs, and lets every reference fall out of scope.
+   * The relay key never signs here: see `signRelayDigest`.
    */
   async signEvm(accountPublicKey: string, operation: SignEvmOperation): Promise<Hex> {
     return withError('Failed to sign EVM payload', async () => {
-      const accounts = await this.fetchAccounts();
-      const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
-      if (!account?.evmAddress) {
-        throw new PublicError('Account has no EVM key');
-      }
-      const privateKeyHex = await fetchAndDecryptOne<Hex>(
-        accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase()),
-        this.vaultKey
-      );
-      if (!privateKeyHex) {
-        throw new PublicError('EVM key not found');
-      }
-      const evmAccount = privateKeyToAccount(privateKeyHex);
+      const { key } = await this.fetchEvmPrivateKey(accountPublicKey);
+      const evmAccount = privateKeyToAccount(key);
       switch (operation.op) {
         case 'transaction':
           return evmAccount.signTransaction(parseTransaction(operation.serializedTransaction));
@@ -2685,6 +3041,69 @@ export class Vault {
           return evmAccount.signMessage({ message: { raw: operation.messageHex } });
       }
     });
+  }
+
+  /**
+   * Sign one 32-byte digest with the relay key of the account. Only the relay sign action calls it, with a digest
+   * that the backend built under the relay rules (`lib/miden/relay-key/sign-rules.ts`). The vault derives the relay
+   * key from the decrypted EVM key for this call only, and refuses when its address is not the account's
+   * `relayEvmAddress`.
+   */
+  async signRelayDigest(accountPublicKey: string, digest: Hex): Promise<Hex> {
+    return withError('Failed to sign relay payload', async () => {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(digest)) throw new PublicError('Relay digest is not 32 bytes');
+      const { account, key } = await this.fetchEvmPrivateKey(accountPublicKey);
+      const relayAccount = relayEvmAccount(key);
+      if (account.relayEvmAddress?.toLowerCase() !== relayAccount.address.toLowerCase()) {
+        throw new PublicError('Account has no relay key');
+      }
+      return relayAccount.sign({ hash: digest });
+    });
+  }
+
+  /** The account and its decrypted EVM private key. Throws a `PublicError` when either is missing. */
+  private async fetchEvmPrivateKey(accountPublicKey: string): Promise<{ account: WalletAccount; key: Hex }> {
+    const accounts = await this.fetchAccounts();
+    const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
+    if (!account?.evmAddress) {
+      throw new PublicError('Account has no EVM key');
+    }
+    const key = await fetchAndDecryptOne<Hex>(accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase()), this.vaultKey);
+    if (!key) {
+      throw new PublicError('EVM key not found');
+    }
+    return { account, key };
+  }
+
+  /**
+   * Stamp `relayEvmAddress` on each account record that has a stored EVM key and no relay address, which is a record
+   * from before relay keys existed. It needs no recovery phrase. Unlock runs it on the accounts write queue. An account
+   * whose EVM key does not read is logged and skipped, and the next unlock tries it again. When no record changes, it
+   * writes nothing, so a second run is a no-op.
+   */
+  async backfillRelayEvmAddresses(): Promise<void> {
+    const relayAddresses = new Map<string, Hex>();
+    for (const account of await this.fetchAccounts()) {
+      if (account.relayEvmAddress || !account.evmAddress) continue;
+      try {
+        const evmStorageKey = accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase());
+        if (!(await isStored(evmStorageKey))) continue;
+        const privateKeyHex = await fetchAndDecryptOne<Hex>(evmStorageKey, this.vaultKey);
+        if (privateKeyToAccount(privateKeyHex).address.toLowerCase() !== account.evmAddress.toLowerCase()) {
+          throw new Error('the stored EVM key does not match the account');
+        }
+        relayAddresses.set(account.publicKey, relayEvmAddressOf(privateKeyHex));
+      } catch (error) {
+        console.warn('[Vault.backfillRelayEvmAddresses] skipped an account:', error);
+      }
+    }
+    if (relayAddresses.size === 0) return;
+    // Read the records again just before the write, so the write keeps every other field as it is now.
+    const accounts = (await this.fetchAccounts()).map(account => {
+      const relayEvmAddress = relayAddresses.get(account.publicKey);
+      return relayEvmAddress && !account.relayEvmAddress ? { ...account, relayEvmAddress } : account;
+    });
+    await encryptAndSaveMany([[accountsStrgKey, accounts]], this.vaultKey);
   }
 
   /**
@@ -3098,6 +3517,31 @@ function decodeLoginKeyRoot(hex: string): Uint8Array {
   const root = new Uint8Array(decoded);
   decoded.fill(0);
   return root;
+}
+
+/**
+ * The relay key of the EVM key `evmPrivateKeyHex` (with or without `0x`), as a viem account. The key exists only in
+ * memory for the caller's use. The decoded EVM key bytes and the derived scalar are zeroed here.
+ */
+function relayEvmAccount(evmPrivateKeyHex: string): PrivateKeyAccount {
+  const unprefixed = evmPrivateKeyHex.startsWith('0x') ? evmPrivateKeyHex.slice(2) : evmPrivateKeyHex;
+  if (!isValidHex(unprefixed) || unprefixed.length !== 64) throw new PublicError('EVM key not found');
+  const root = hexToBytes(unprefixed);
+  try {
+    const scalar = deriveRelayKeyScalar(root);
+    try {
+      return privateKeyToAccount(`0x${bytesToHex(scalar)}`);
+    } finally {
+      scalar.fill(0);
+    }
+  } finally {
+    root.fill(0);
+  }
+}
+
+/** The relay address of the EVM key `evmPrivateKeyHex`: the public data that goes on the account record. */
+function relayEvmAddressOf(evmPrivateKeyHex: string): Hex {
+  return relayEvmAccount(evmPrivateKeyHex).address;
 }
 
 /** Decode base64 of 32 bytes holding four little-endian u64s strictly below 0xffffffff00000001, before any key read. */

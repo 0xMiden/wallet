@@ -132,6 +132,18 @@
     "message": "Nie udało się włączyć odblokowania za pomocą klucza dostępu. Sprawdź hasło do portfela i skorzystaj z usług dostawcy obsługującego tę funkcję.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Nie udało się włączyć odblokowywania za pomocą klucza dostępu. Możesz to skonfigurować później w Ustawieniach.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Włącz hasło dostępu",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Odblokuj swój portfel, logując się za pomocą urządzenia.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Nie udało się usunąć odblokowania za pomocą klucza dostępu. Spróbuj ponownie. Hasło do portfela nadal działa.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,10 @@
     "message": "Tylko spalanie",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "Potwierdzone spalenie oznacza, że tokeny USDCx zostały spalone na platformie Miden. Potwierdzenie oznacza, że saldo USDC na koncie docelowym wzrosło. Note, która powoduje spalenie tokenów USDCx, oraz adres docelowy są publiczne. Opublikowanej note nie można cofnąć.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Ten test faucet powoduje spalenie USDCx na platformie Miden bez wypłaty na adres docelowy. Adres spalania note oraz adres docelowy są publiczne. Opublikowane spalanie notes nie podlega odzyskaniu.",
@@ -448,6 +461,14 @@
     "message": "Wprowadź dodatnią kwotę w USDCx z maksymalnie sześcioma miejscami po przecinku.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Nie można sprawdzić minimalnej kwoty dla fauceta USDCx. Spróbuj ponownie.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Nie można sprawdzić, jaką kwotę w USDC otrzyma ta wypłata. Spróbuj ponownie.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Wyślij co najmniej $amount$ USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +502,13 @@
     "message": "Opóźnienie wypłaty",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle nie zrealizowało jeszcze tej wypłaty. Próba zostanie podjęta automatycznie; opłata przekraczająca limit usługi może spowodować opóźnienie.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Wypłata nie powiodła się",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Portfel nadal sprawdza, czy nastąpiła wypłata w USDC.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Otrzymano",
@@ -1286,6 +1311,10 @@
     "message": "Zmieniły się terminy dotyczące mostu. Przed kontynuowaniem sprawdź aktywność.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Połączony portfel nie zwrócił wyniku. Sprawdź historię aktywności portfela przed ponowną próbą.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Zatrzymane przed wysłaniem",
     "englishSource": "Stopped before sending"
@@ -2076,6 +2105,10 @@
   "transactionStageSwitching": {
     "message": "Zmiana guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Zmiana schematu podpisu",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "Wymiana tokenów",
@@ -3842,6 +3875,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Zazwyczaj od $min$ do $max$ min",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Brak opłaty za most",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "Z",
     "englishSource": "From"
@@ -4261,6 +4310,158 @@
   "keys": {
     "message": "Klucze",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Kryptografia",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Schemat podpisów",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Zmiana schematu podpisu",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Wyświetl postęp zmiany",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Zarządzaj sposobem, w jaki klucze Twojego portfela podpisują transakcje Miden.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Wybierz, w jaki sposób klucze Twojego portfela mają podpisywać transakcje Miden.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Podpisywanie postkwantowe",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Zaprojektowany tak, by wytrzymać ataki komputerów kwantowych.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Szybsza weryfikacja w Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(wkrótce)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian potwierdza transakcje za pomocą algorytmu ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Sprawdzanie kluczy do portfela…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Przełączanie na tym samym adresie jest dostępne dla kwalifikujących się kont typu Guardian.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Zmiana podpisu nie jest obecnie dostępna dla tego konta.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Zmiana podpisu nie jest dostępna w przypadku Twojego obecnego Guardiana.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Przed dokonaniem zmiany portfel musi zweryfikować Twoje konto i klucz odzyskiwania.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Ta opcja jest dostępna, gdy portfel posiada jeden klucz codzienny.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Dodaj MIDEN, aby pokryć opłatę sieciową, a następnie spróbuj ponownie.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Trwa rotacja kluczy.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Przełącznik przeglądu",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Przejdź na Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Przejście na ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Zatwierdź rotację kluczy, aby przełączyć klucze portfela na podpisywanie postkwantowe.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Zatwierdź rotację kluczy, aby przełączyć oba klucze portfela na ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Klucz codziennego użytku",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Klucz odzyskiwania",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Potwierdzenie Guardiana",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Maksymalna opłata sieciowa",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Przełącznik potwierdzenia",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "Rotacja nie mogła się rozpocząć. Wróć do sekcji „Kryptografia”, aby sprawdzić, czy pojawiły się aktualizacje.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "Okres ważności recenzji upłynął. Wróć do sekcji „Kryptografia”, aby poprosić o nową recenzję.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Zmiana schematu podpisywania",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Klucze Twojego portfela korzystają teraz z Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Klucze Twojego portfela wykorzystują teraz algorytm ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Powrót do strony głównej",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Klucze portfela wykorzystują Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Klucze do codziennego użytku i odzyskiwania korzystają z podpisów postkwantowych. Guardian potwierdza transakcje za pomocą ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Guardian dostosowany do potrzeb",
@@ -6813,6 +7014,15 @@
     "message": "Podłączono portfel EVM",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "Podłączony portfel nie mógł dodać sieci $network$, ponieważ odrzucił jej parametry.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "Podłączony portfel nie zatwierdził $network$. Podłącz ponownie portfel, aby to zatwierdzić.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
@@ -7719,8 +7929,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "Informacje o tym, które ekrany otwierasz i jak długo każdy z nich jest widoczny, w jaki sposób się tam dostałeś, które elementy sterujące widzisz lub wybierasz, z którego okna korzystasz, gdzie napotykasz trudności, ogólne kategorie błędów, wersję aplikacji oraz platformę, z której korzystasz, abyśmy mogli naprawić to, co nie działa. Nigdy nie gromadzimy Twoich kluczy, frazy odzyskiwania, hasła, adresów, sald, kwot ani treści transakcji. Nie śledzimy aktywności w innych aplikacjach ani na stronach internetowych, nie wykorzystujemy danych do celów reklamowych ani nie sprzedajemy ani nie udostępniamy ich brokerom danych. Raporty o awariach są wysyłane w każdym przypadku: zawierają opis błędu i miejsce jego wystąpienia w kodzie, po usunięciu danych wrażliwych, bez identyfikatorów użytkownika ani urządzenia. Użytkownik może zmienić te ustawienia w dowolnym momencie.",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "Informacje o tym, które ekrany otwierasz i jak długo każdy z nich jest widoczny, w jaki sposób się tam dostałeś, które elementy sterujące widzisz lub wybierasz, do których etapów wysyłania i zasilania konta dochodzisz oraz jak długo każdy z nich pozostaje widoczny, z jakiego okna korzystasz, gdzie napotykasz trudności, ogólne kategorie błędów, wersję aplikacji oraz platformę, z której korzystasz – wszystko to pozwala nam naprawić to, co nie działa. Nigdy nie gromadzimy kluczy, frazy odzyskiwania, hasła, adresów, sald, kwot ani treści transakcji. Nie śledzimy Twojej aktywności w innych aplikacjach ani na stronach internetowych, nie wykorzystujemy tych danych do celów reklamowych ani nie sprzedajemy ich ani nie udostępniamy brokerom danych. Raporty o awariach są wysyłane w każdym przypadku: zawierają opis błędu i miejsce jego wystąpienia w kodzie, po usunięciu danych wrażliwych, bez identyfikatorów dotyczących Ciebie ani Twojego urządzenia. Możesz to zmienić w dowolnym momencie.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "Udostępnij dane dotyczące użytkowania",
@@ -7739,8 +7949,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "Które ekrany otwierasz i jak długo każdy z nich jest widoczny, w jaki sposób się tam dostałeś, które elementy sterujące widzisz lub wybierasz, z którego okna korzystasz, gdzie napotykasz trudności, ogólne kategorie błędów, wersję aplikacji oraz platformę, z której korzystasz.",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "Które ekrany otwierasz i jak długo każdy z nich jest widoczny, w jaki sposób się tam dostałeś, które elementy sterujące widzisz lub wybierasz, do których etapów „Wysyłania” i „Zasilania” dochodzisz i jak długo każdy z nich pozostaje widoczny, z którego okna korzystasz, gdzie utkniesz, ogólne kategorie błędów, wersja aplikacji oraz Twoja platforma.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -8142,6 +8352,38 @@
   "updateNotificationActionFailed": {
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
+  },
+  "forceUpdateTitle": {
+    "message": "Wymagana aktualizacja",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Ta wersja portfela ($currentVersion$) nie jest już obsługiwana. Zaktualizuj do wersji $requiredVersion$ lub nowszej, aby nadal korzystać z portfela.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Ta wersja portfela ($currentVersion$) nie jest już obsługiwana. Zainstaluj wersję $requiredVersion$ lub nowszą, aby nadal korzystać z portfela.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Otwórz Google Play",
+    "englishSource": "Open Google Play"
   },
   "spendingLimits": {
     "message": "Limity wydatków",
@@ -9310,6 +9552,21 @@
   "oneClickDepositAmount": {
     "message": "Kwota wpłaty",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ z $total$ zdeponowano $symbol$",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Cytowany wynik",
@@ -10526,6 +10783,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Wyniki portfela",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "Wyniki $symbol$",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ do $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Zmiana cen",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Zmiana wartości zapisanej",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Wartość na początku",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Wartość na koniec",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Dodane środki",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Wysłane środki",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Uiszczone opłaty",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Wysoki",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Niski",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Według tokenu",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "cena $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Nie dodano ani nie wysłano żadnych środków, więc cała zmiana wynikała wyłącznie z cen.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Na razie nie ma z czym porównać.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Wartość portfela w danym okresie",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ do $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "Brak ceny w USD, pominięto: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Brak historii cen, pominięto: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "Historia na tym urządzeniu rozpoczyna się $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Brakuje niektórych wcześniejszych danych, więc liczby mogą być niedokładne.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "Historia cen obejmuje wyłącznie ostatni rok.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Nie załadowano historii cen, więc wykorzystuje się wartości zarejestrowane, które obejmują dodane lub wysłane środki.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Tokeny te nie mają ceny w USD, dlatego zamiast tego podawane są kwoty.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Formularz otwarty",
     "englishSource": "Open form"
@@ -10763,10 +11161,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Polityka prywatności Bridge",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Plan działania",
     "englishSource": "Action plan"
@@ -10839,6 +11233,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Poprzedni wynik",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "tokeny",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Przenieś $asset$ do $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Bridge $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Swap $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Swap $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Wprowadź $asset$ do sekcji „Earn”",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Wypłać $asset$ z Earn",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Wyślij $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Otrzymaj $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Krok otwarty $num$: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Wyślij 10 USDCx do Johna",

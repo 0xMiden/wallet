@@ -316,21 +316,30 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     renderLayout();
     expect(screen.getByTestId('action-bar')).toBeInTheDocument();
     // Nothing pads the row down from the top of the pane: the bar's own 4px is the whole gap.
-    expect(screen.getByTestId('action-bar').parentElement!.className).toBe('shrink-0 relative z-10');
+    expect(screen.getByTestId('action-bar').parentElement!.className).toBe('shrink-0 relative z-10 pb-2');
     expect(screen.getByTestId('home-panes')).toBeInTheDocument();
     expect(screen.queryByTestId('child-content')).toBeNull();
+  });
+
+  it('renders the inset tab header rule below the Home actions', () => {
+    mockLocation.pathname = '/';
+    renderLayout();
+
+    const rule = screen.getByTestId('action-bar').nextElementSibling;
+    expect(rule).toHaveAttribute('aria-hidden', 'true');
+    expect(rule).toHaveClass('mx-4', 'h-1', 'rounded-full', 'bg-fill');
   });
 
   it('gives the action bar its band on mobile only', () => {
     mockLocation.pathname = '/';
     mockPlatform.isMobile = true;
     const { unmount } = renderLayout();
-    expect(screen.getByTestId('action-bar')).toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').parentElement).toHaveClass('bg-action-bar');
     unmount();
 
     mockPlatform.isMobile = false;
     renderLayout();
-    expect(screen.getByTestId('action-bar')).not.toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').parentElement).not.toHaveClass('bg-action-bar');
   });
 
   it('hides the action bar and renders children for non-home routes', () => {
@@ -789,6 +798,27 @@ describe('TabLayout mobile navbar presentation', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('condenses when the first scroll event of a touch gesture reaches the bottom', () => {
+    mockPlatform.isMobile = true;
+    mockLocation.pathname = '/browser';
+    renderLayout(
+      <div data-testid="launcher-scroll" style={{ overflowY: 'auto' }}>
+        <button type="button">Open dApp</button>
+      </div>
+    );
+    const region = screen.getByTestId('launcher-scroll');
+    Object.defineProperties(region, {
+      clientHeight: { value: 400, configurable: true },
+      scrollHeight: { value: 460, configurable: true }
+    });
+
+    fireEvent.touchStart(screen.getByRole('button', { name: 'Open dApp' }));
+    region.scrollTop = 60;
+    fireEvent.scroll(region);
+
+    expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
   });
 
   it('ignores small reversals and expands after sustained upward travel', () => {

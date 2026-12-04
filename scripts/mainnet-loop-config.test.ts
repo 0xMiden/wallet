@@ -82,14 +82,15 @@ describe('nightly-only mainnet NEAR configuration', () => {
       expect(() => qualifyMainnetLoopConfig(unsafe, catalog(), tokens())).toThrow();
     }
   );
-  it('keeps a published HTTPS provider and ignores the retired swap.oneClick section', () => {
+  it('keeps the nightly on the direct provider when the published wallet uses a browser proxy', () => {
     const published = {
       ...document(),
       swap: { etaUrl: 'https://solver.example', oneClick: { serviceUrl: 'http://insecure.example' } },
       nearIntents: { serviceUrl: 'https://proxy.example' }
     };
     const snapshot = parseBridgeConfig(qualifyMainnetLoopConfig(published, catalog(), tokens()), 'mainnet');
-    expect(snapshot?.nearIntents?.serviceUrl).toBe('https://proxy.example');
+    expect(snapshot?.nearIntents?.serviceUrl).toBe('https://1click.chaindefuser.com');
+    expect(published.nearIntents.serviceUrl).toBe('https://proxy.example');
   });
   it('writes no fee fields: fees are set up on the partner key', () => {
     const snapshot = qualifyMainnetLoopConfig(document(), catalog(), tokens());

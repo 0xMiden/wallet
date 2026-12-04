@@ -15,9 +15,12 @@ import { Account, NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
-import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
+import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
 import {
@@ -2975,10 +2978,14 @@ describe('MultisigService', () => {
       multisigClientConfig.load.mockClear();
       evictDuringClientBuild = true;
 
-      await expect(
+      const initializing = withProposalStep('service_load', () =>
         MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+      );
+      await expect(initializing).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
       expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = await initializing.catch(snapshotCrashDiagnostics);
+      expect(diagnostics).toMatchObject({ proposalStep: 'service_load' });
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
 
       // Falsifier: with the hold intact the same init loads as before.
       evictDuringClientBuild = false;
@@ -2986,13 +2993,191 @@ describe('MultisigService', () => {
       expect(multisigClientConfig.load).toHaveBeenCalledTimes(1);
     });
 
-    it('re-throws when MultisigClient.load rejects', async () => {
+    it('records client_acquire when acquiring the service client rejects', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
-      multisigClientConfig.load.mockRejectedValueOnce(new Error('load failed'));
+      const error = new Error('client acquisition failed');
+      duringClientBuild = () => {
+        throw error;
+      };
 
       await expect(
-        MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toThrow('load failed');
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'client_acquire'
+      });
+    });
+
+    it('records sdk_load when MultisigClient.load rejects', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
+    it('records sdk_load while a parked service_account_read is still pending', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      let finishAccountRead: () => void = () => {};
+      const pendingAccountRead = new Promise<void>(resolve => {
+        finishAccountRead = resolve;
+      });
+      const accountRead = withProposalStep('service_account_read', () => pendingAccountRead);
+      const error = new Error('load failed');
+
+      try {
+        multisigClientConfig.load.mockRejectedValueOnce(error);
+        await expect(
+          withProposalStep('service_load', () =>
+            MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+          )
+        ).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).toMatchObject({
+          proposalStep: 'service_load',
+          proposalServiceLoadPhase: 'sdk_load'
+        });
+      } finally {
+        finishAccountRead();
+        await accountRead;
+      }
+    });
+
+    it('leaves an account handle failure without a service load phase', async () => {
+      const error = new Error('account handle failed');
+      const account = {
+        id: () => {
+          throw error;
+        }
+      } as never;
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = snapshotCrashDiagnostics(error);
+      expect(diagnostics.proposalStep).toBe('service_load');
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it('preserves an SDK rejection when the diagnostic observer throws', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const observe = jest.fn(() => {
+        throw new Error('observation failed');
+      });
+
+      await expect(
+        MultisigService.init(
+          account,
+          'pub',
+          'commit',
+          async () => 'sig',
+          'https://acct.guardian',
+          undefined,
+          undefined,
+          observe
+        )
+      ).rejects.toBe(error);
+      expect(observe).toHaveBeenCalledWith(error, 'sdk_load');
+    });
+
+    it('clears the phase when a later unobserved attempt rejects with the same error', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('reused failure');
+      const init = () => MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian');
+      const reject = async () => {
+        throw error;
+      };
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+
+      const wrapper = new Error('unobserved wrapper', { cause: error });
+      expect(snapshotCrashDiagnostics(wrapper)).not.toHaveProperty('proposalServiceLoadPhase');
+      await expect(withProposalStep('service_load', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+      await expect(withProposalStep('chain_sync', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it('leaves the phase unset when the hold callback throws the same error as the SDK load', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('shared failure');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const onHeld = () => {
+        throw error;
+      };
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian', undefined, onHeld)
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it.each([
+      ['before', 'before'],
+      ['before', 'after'],
+      ['after', 'before'],
+      ['after', 'after']
+    ])('omits an overlapping phase when the SDK load starts %s setup and rejects %s it', async (start, finish) => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('overlapping failure');
+      let rejectSetup: (reason: Error) => void = () => {};
+      const setup = new Promise<never>((_resolve, reject) => {
+        rejectSetup = reject;
+      });
+      let rejectSdk: (reason: Error) => void = () => {};
+      let sdkStarted: () => void = () => {};
+      const started = new Promise<void>(resolve => {
+        sdkStarted = resolve;
+      });
+      multisigClientConfig.load.mockImplementationOnce(() => {
+        sdkStarted();
+        return new Promise<never>((_resolve, reject) => {
+          rejectSdk = reject;
+        });
+      });
+
+      const startSdk = () =>
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        );
+      const sdkStartedFirst = start === 'before' ? startSdk() : undefined;
+      const pendingSetup = withProposalStep('service_load', () => setup);
+      const pendingSdk = sdkStartedFirst ?? startSdk();
+      await started;
+      const operations = [
+        { wait: pendingSdk, reject: rejectSdk },
+        { wait: pendingSetup, reject: rejectSetup }
+      ];
+      if (finish === 'after') operations.reverse();
+      for (const operation of operations) {
+        operation.reject(error);
+        await expect(operation.wait).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+      }
     });
 
     it('holds its lock on the options a caller passes, and on the default hold otherwise', async () => {
@@ -3456,13 +3641,9 @@ describe('MultisigService', () => {
       expect(multisig.registerOnGuardian).not.toHaveBeenCalled();
     });
 
-    // Review Focus 5: a signer set read short, or not all ECDSA, is no policy to install on the new operator.
     it.each([
       ['a truncated read', { ...ECDSA_READ, signerCommitments: ['0xhot'] }],
-      [
-        'a falcon signer',
-        { ...ECDSA_READ, signers: [ECDSA_READ.signers[0], { commitment: '0xcold', scheme: 'falcon' }] }
-      ],
+      ['a Falcon Guardian scheme', { ...ECDSA_READ, guardianScheme: 'falcon' }],
       ['an unread guardian scheme', { ...ECDSA_READ, guardianScheme: null }]
     ])('finalizeGuardianSwitch refuses %s before any /configure', async (_label, read) => {
       const multisig = makeMultisig();
@@ -4109,6 +4290,23 @@ describe('MultisigService', () => {
   });
 
   describe('buildColdMultisigService', () => {
+    it('records the SDK load after cold signer setup awaits', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      const error = new Error('cold load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
     it('finds the cold commitment by membership of the cold public key and inits a service with cold pubkey', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
@@ -4249,6 +4447,76 @@ describe('MultisigService', () => {
         expect.not.objectContaining({ chainAnchor: expect.anything() })
       );
       expect(result).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+    });
+
+    it('authorizes the ECDSA replacement proposal with the existing Falcon recovery signer', async () => {
+      const initialCommitment = `0x${'10'.repeat(32)}`;
+      const guardianCommitment = `0x${'20'.repeat(32)}`;
+      const oldHotCommitment = `0x${'30'.repeat(32)}`;
+      const oldColdCommitment = `0x${'40'.repeat(32)}`;
+      const newHotCommitment = `0x${'50'.repeat(32)}`;
+      const newColdCommitment = `0x${'60'.repeat(32)}`;
+      const terms = {
+        guardianEndpoint: 'https://x',
+        initialCommitment,
+        guardianCommitment,
+        oldSignerCommitments: [oldHotCommitment, oldColdCommitment],
+        newHotCommitment,
+        newColdCommitment,
+        maxFee: '10000',
+        targetScheme: 'ecdsa'
+      } satisfies GuardianSignatureSwitchTerms & { targetScheme: 'ecdsa' };
+      const multisig = makeMultisig({ threshold: 2 });
+      const signer = new WalletSigner('11'.repeat(897), oldColdCommitment, async () => 'sig');
+      const service = new MultisigService(multisig as never, serviceClient() as never, terms.guardianEndpoint, signer);
+      const account = {
+        to_commitment: () => ({ toHex: () => initialCommitment, free: () => {} })
+      } as never;
+      mockGetAccount.mockResolvedValue(account);
+      mockFindOwnSignerCommitment.mockResolvedValue(oldColdCommitment);
+      mockAccountInspectorFromAccount.mockReturnValue({
+        ...ecdsaRead(terms.oldSignerCommitments),
+        signers: terms.oldSignerCommitments.map(commitment => ({ commitment, scheme: 'falcon' })),
+        guardianCommitment,
+        threshold: 2
+      });
+
+      const network = getEffectiveNetworkName();
+      setDocumentGuardians(network, [
+        {
+          id: 'test',
+          name: 'Test Guardian',
+          operatedBy: 'Test',
+          location: 'Test',
+          endpoint: terms.guardianEndpoint,
+          falconWalletKeyAckCommitment: guardianCommitment
+        }
+      ]);
+      try {
+        await expect(service.createReplaceHotKeyProposal(account, newHotCommitment, terms)).resolves.toMatchObject({
+          id: SUMMARY_COMMITMENT
+        });
+      } finally {
+        setDocumentGuardians(network, undefined);
+      }
+      expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        2,
+        [
+          { commitment: newHotCommitment, scheme: 'ecdsa' },
+          { commitment: newColdCommitment, scheme: 'ecdsa' }
+        ],
+        { accountId: 'acc-id', signatureScheme: 'falcon' }
+      );
+      expect(multisig.createProposal).toHaveBeenCalledWith(
+        expect.any(Number),
+        'base64-bytes',
+        expect.objectContaining({
+          targetThreshold: 2,
+          targetSignerCommitments: [newHotCommitment, newColdCommitment],
+          targetSignerSchemes: ['ecdsa', 'ecdsa']
+        })
+      );
     });
 
     // After a revoke of the slot-0 device, `[hotA, cold, hotB]` re-packs to `[cold, hotB]`:

@@ -58,6 +58,10 @@ export enum WalletMessageType {
   RemoveSeedPhraseResponse = 'REMOVE_SEED_PHRASE_RESPONSE',
   ProvideRecoverySeedRequest = 'PROVIDE_RECOVERY_SEED_REQUEST',
   ProvideRecoverySeedResponse = 'PROVIDE_RECOVERY_SEED_RESPONSE',
+  GuardianSignatureSchemeStatusRequest = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_REQUEST',
+  GuardianSignatureSchemeStatusResponse = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_RESPONSE',
+  SwitchGuardianSignatureSchemeRequest = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_REQUEST',
+  SwitchGuardianSignatureSchemeResponse = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_RESPONSE',
   PrepareRecoveryRequest = 'PREPARE_RECOVERY_REQUEST',
   PrepareRecoveryResponse = 'PREPARE_RECOVERY_RESPONSE',
   ReleaseRecoveryRequest = 'RELEASE_RECOVERY_REQUEST',
@@ -90,6 +94,8 @@ export enum WalletMessageType {
   SignWordResponse = 'SIGN_WORD_RESPONSE',
   SignEvmRequest = 'SIGN_EVM_REQUEST',
   SignEvmResponse = 'SIGN_EVM_RESPONSE',
+  SignRelayRequest = 'SIGN_RELAY_REQUEST',
+  SignRelayResponse = 'SIGN_RELAY_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -437,7 +443,37 @@ export interface GetStateResponse extends WalletMessageBase {
 export type GuardianRecoveryAction =
   | { type: 'switch-guardian'; accountId: string; newGuardianEndpoint: string }
   | { type: 'replace-hot-key'; accountId: string; revokedSignerCommitment?: string }
+  | ({ type: 'switch-signature-scheme'; accountId: string; targetScheme: AuthScheme } & GuardianSignatureSwitchTerms)
   | { type: 'update-procedure-threshold'; accountId: string; procedure: string; threshold: number };
+
+export interface GuardianSignatureSwitchTerms {
+  guardianEndpoint: string;
+  initialCommitment: string;
+  guardianCommitment: string;
+  oldSignerCommitments: [string, string];
+  targetScheme?: AuthScheme;
+  maxFee: string;
+  newHotCommitment?: string;
+  newColdCommitment?: string;
+}
+
+export interface GuardianSignatureSchemeStatus {
+  scheme: AuthScheme | null;
+  pending: boolean;
+  pendingTransactionId?: string;
+  eligibility: {
+    canSwitch: boolean;
+    reason?:
+      | 'unsupported-account'
+      | 'guardian-unqualified'
+      | 'account-not-ready'
+      | 'multiple-devices'
+      | 'insufficient-fee';
+  };
+  feeMaximum?: string;
+  reviewToken?: string;
+  quoteFailed?: boolean;
+}
 
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
@@ -464,8 +500,7 @@ export interface ReadyWalletState extends WalletState {
  * Auth scheme an account uses for signing.
  *
  * Mirrors `@miden-sdk/miden-sdk` `AuthSchemeType` ("falcon" | "ecdsa").
- * Miden accounts cannot rotate auth, so this field is fixed at account
- * creation time and never mutated.
+ * For the genesis scheme on a WalletAccount, this stays fixed at account creation.
  */
 export type AuthScheme = 'falcon' | 'ecdsa';
 
@@ -582,6 +617,8 @@ export interface WalletAccount {
   hotKeyRotatedOut?: HotKeyRotatedOutVerdict;
   /** Auth scheme this account was created with. See {@link AuthScheme}. */
   authScheme: AuthScheme;
+  /** Active scheme of both Wallet keys after a confirmed Guardian signature switch. */
+  guardianWalletAuthScheme?: AuthScheme;
   /**
    * Key-derivation scheme this account's seed was derived under. See
    * {@link KeyDerivation}. Absent on imported accounts (`hdIndex: -1`), which
@@ -597,6 +634,12 @@ export interface WalletAccount {
    * signing operation.
    */
   evmAddress?: string;
+  /**
+   * Address of the account's relay key, the deposit address the user sends bridge funds to. Public data. The vault
+   * derives the relay key from the stored EVM key (`lib/miden/relay-key/derive.ts`) when it signs and stores no
+   * second secret. Absent when the account has no stored EVM key.
+   */
+  relayEvmAddress?: string;
 }
 
 export interface ImportedAccountBackup {
@@ -797,6 +840,23 @@ export interface ProvideRecoverySeedRequest extends WalletMessageBase {
 }
 export interface ProvideRecoverySeedResponse extends WalletMessageBase {
   type: WalletMessageType.ProvideRecoverySeedResponse;
+}
+export interface GuardianSignatureSchemeStatusRequest extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusRequest;
+  accountPublicKey: string;
+}
+export interface GuardianSignatureSchemeStatusResponse extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusResponse;
+  status: GuardianSignatureSchemeStatus;
+}
+export interface SwitchGuardianSignatureSchemeRequest extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeRequest;
+  accountPublicKey: string;
+  reviewToken: string;
+}
+export interface SwitchGuardianSignatureSchemeResponse extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeResponse;
+  transactionId: string;
 }
 export interface PrepareRecoveryRequest extends WalletMessageBase {
   type: WalletMessageType.PrepareRecoveryRequest;
@@ -1027,6 +1087,55 @@ export interface SignEvmResponse extends WalletMessageBase {
   type: WalletMessageType.SignEvmResponse;
   /** Signed serialized tx (op 'transaction') or 65-byte signature hex. */
   result: `0x${string}`;
+}
+
+/** One call of a relay batch. `value` is a decimal string, `data` is hex. */
+export interface RelaySignCall {
+  to: string;
+  value: string;
+  data: `0x${string}`;
+}
+
+/**
+ * What the relay key of an account may sign (`lib/miden/relay-key/sign-rules.ts`). Big integers are decimal strings.
+ * The request names no delegate contract and no executor: the backend takes them from its config, and builds the
+ * signed bytes itself. `batchNonce` is the full Calibur nonce, `deadline` is in unix seconds.
+ */
+export type RelaySignRequest =
+  | { op: 'authorization'; chainId: number; nonce: number }
+  | {
+      op: 'batch';
+      chainId: number;
+      calls: RelaySignCall[];
+      batchNonce: string;
+      salt: `0x${string}`;
+      deadline: number;
+    };
+
+/** A signed EIP-7702 authorization of the relay key. `address` is the delegate: the pinned Calibur. */
+export interface RelaySignedAuthorization {
+  address: `0x${string}`;
+  chainId: number;
+  nonce: number;
+  r: `0x${string}`;
+  s: `0x${string}`;
+  yParity: 0 | 1;
+}
+
+export type RelaySignResult =
+  | { op: 'authorization'; authorization: RelaySignedAuthorization }
+  | { op: 'batch'; digest: `0x${string}`; signature: `0x${string}` };
+
+export interface SignRelayRequest extends WalletMessageBase {
+  type: WalletMessageType.SignRelayRequest;
+  /** Miden bech32 WalletAccount.publicKey selecting whose relay key signs. */
+  accountPublicKey: string;
+  request: RelaySignRequest;
+}
+
+export interface SignRelayResponse extends WalletMessageBase {
+  type: WalletMessageType.SignRelayResponse;
+  result: RelaySignResult;
 }
 
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
@@ -1433,6 +1542,8 @@ export type WalletRequest =
   | RevealHotKeyRequest
   | RemoveSeedPhraseRequest
   | ProvideRecoverySeedRequest
+  | GuardianSignatureSchemeStatusRequest
+  | SwitchGuardianSignatureSchemeRequest
   | PrepareRecoveryRequest
   | ReleaseRecoveryRequest
   | RevealMnemonicRequest
@@ -1452,6 +1563,7 @@ export type WalletRequest =
   | SignTransactionRequest
   | SignWordRequest
   | SignEvmRequest
+  | SignRelayRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -1514,6 +1626,8 @@ export type WalletResponse =
   | RevealHotKeyResponse
   | RemoveSeedPhraseResponse
   | ProvideRecoverySeedResponse
+  | GuardianSignatureSchemeStatusResponse
+  | SwitchGuardianSignatureSchemeResponse
   | PrepareRecoveryResponse
   | ReleaseRecoveryResponse
   | RevealMnemonicResponse
@@ -1533,6 +1647,7 @@ export type WalletResponse =
   | SignTransactionResponse
   | SignWordResponse
   | SignEvmResponse
+  | SignRelayResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

@@ -18,7 +18,7 @@ import { clearFieldValue } from 'lib/ui/clear-field';
 import { AddressChain } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
-import { BRIDGE_NETWORKS, BridgeNetworkId, SendNetworkId } from './bridge-networks';
+import { BRIDGE_NETWORKS, SendNetworkId } from './bridge-networks';
 import { NetworkField, NetworkOption } from './NetworkField';
 import { sendNetworkKind } from './send-network-kind';
 import { SendStepLayout } from './SendStepLayout';
@@ -76,12 +76,17 @@ export interface SelectRecipientProps {
   onAddContact?: () => void;
   /** Fills the recipient from a "Recent" row. */
   onSelectRecent?: (recipient: RecentRecipient) => void;
-  /** Picks the destination network for a cross-chain recipient. */
-  onSelectNetwork: (network: BridgeNetworkId) => void;
+  onSelectNetwork: (network: SendNetworkId) => void;
   /** Scan a recipient address from a QR code. Omitted where scanning is unavailable (desktop/extension). */
   onScan?: () => void;
   /** Fills the recipient from the clipboard. Shown only while the address field is empty. */
   onPaste?: () => void;
+  /** The address-book pill the accounts dropdown hangs from in Command, so Escape returns focus to it. */
+  addressBookAnchorRef?: React.RefObject<HTMLElement>;
+  /** The "Add to contacts?" pill the add-contact dropdown hangs from in Command. */
+  addContactAnchorRef?: React.RefObject<HTMLElement>;
+  /** The scan pill the scan dropdown hangs from in Command. */
+  scanAnchorRef?: React.RefObject<HTMLElement>;
   onConfirm: () => void;
 }
 
@@ -105,6 +110,9 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   onSelectNetwork,
   onScan,
   onPaste,
+  addressBookAnchorRef,
+  addContactAnchorRef,
+  scanAnchorRef,
   onConfirm
 }) => {
   const { t } = useTranslation();
@@ -318,7 +326,8 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         <NetworkField
           networks={networks}
           chain={isValidAddress ? chain : undefined}
-          network={network === 'miden' ? undefined : network}
+          includeMiden
+          network={network ?? (!isValidAddress && !error ? 'miden' : undefined)}
           requireSelection
           onSelect={onSelectNetwork}
           testIdPrefix="send"
@@ -342,6 +351,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           >
             {pillSet === 'add' ? (
               <Pill
+                ref={addContactAnchorRef}
                 tone="outline"
                 icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                 onClick={() => onAddContact?.()}
@@ -362,6 +372,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   </Pill>
                 )}
                 <Pill
+                  ref={addressBookAnchorRef}
                   tone="outline"
                   icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                   onClick={onAddressBook}
@@ -371,6 +382,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                 </Pill>
                 {onScan && pillSet === 'empty' && (
                   <Pill
+                    ref={scanAnchorRef}
                     tone="outline"
                     icon={<QrCodeIcon aria-hidden="true" />}
                     onClick={onScan}

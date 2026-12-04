@@ -1,4 +1,3 @@
-import { GUARDIAN_ERROR_CODES } from '@openzeppelin/guardian-client';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,6 +53,7 @@ import {
   PROVING_PREFERENCES,
   REAP_AGES,
   REAPED_ATTEMPT_ORIGINS,
+  REPORTED_GUARDIAN_CODES,
   REPORTED_IDENTITIES,
   reportTransactionFailure,
   SIGNING_STEPS,
@@ -99,6 +99,13 @@ const capturedMessage = (index: number): string => {
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
 
+const AUTH_PREPARATION_FAILURE_PHASE_VALUES = [
+  'hold_check',
+  'request_deserialize',
+  'auth_observation',
+  'request_rebuild'
+];
+
 const THROWN_CLASS_VALUES = [
   'wasm_runtime_error',
   'type_error',
@@ -137,7 +144,7 @@ const nativeHotKeyCodes = (): string[] => {
     'ios/App/App/HotKeyPlugin.swift'
   ]) {
     const text = readFileSync(join(REPO_ROOT, source), 'utf8');
-    for (const match of text.matchAll(/,\s*"([A-Z][A-Z_]+)"\s*\)/g)) codes.add(match[1]!);
+    for (const match of text.matchAll(/\breject\(\s*"[^\r\n]*",\s*"([A-Z][A-Z_]+)"\s*\)/g)) codes.add(match[1]!);
     for (const match of text.matchAll(/const val ERR_[A-Z_]+ = "([A-Z][A-Z_]+)"/g)) codes.add(match[1]!);
   }
   return [...codes].sort();
@@ -212,7 +219,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     SUBMIT_RECORDS,
     ['none', 'unrecorded', 'unavailable', 'other'],
     HOT_KEY_CODES,
-    GUARDIAN_ERROR_CODES,
+    REPORTED_GUARDIAN_CODES,
     TELEMETRY_ERROR_KINDS,
     FAILURE_OUTCOMES,
     TRANSACTION_OPERATIONS,
@@ -222,6 +229,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     FAILURE_PLATFORMS,
     FAILURE_POINTS,
     AUTH_PREPARATIONS,
+    AUTH_PREPARATION_FAILURE_PHASE_VALUES,
     AUTH_LAYOUTS,
     COMMITMENT_MATCHES,
     ACCOUNT_AUTH_CODES,
@@ -715,7 +723,18 @@ it('reports the shipped GuardianHttpError by the status and code it sets, for a 
   }
 });
 
-it.each([...GUARDIAN_ERROR_CODES])('reports the published Guardian code %s', async code => {
+it.each(['module_denied', 'module_not_disableable', 'module_params_stale', 'module_not_found', 'module_unavailable'])(
+  'keeps undocumented Guardian code %s out of telemetry',
+  async code => {
+    reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
+    const message = await reportedMessage();
+    expect(message).toContain('; guardian_http_400; guardian code other. ');
+    expect(message).not.toContain(code);
+    expect(jest.mocked(captureCrash).mock.calls[0]?.[2]?.closedNames).not.toContain(code);
+  }
+);
+
+it.each([...REPORTED_GUARDIAN_CODES])('reports the documented Guardian code %s', async code => {
   reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
   expect(await reportedMessage()).toContain(`; guardian_http_400; guardian code ${code}. `);
 });
@@ -2197,7 +2216,7 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ],
   [
     'Guardian refusal code',
-    () => [...GUARDIAN_ERROR_CODES, 'other', 'none'],
+    () => [...REPORTED_GUARDIAN_CODES, 'other', 'none'],
     () => policyText(GUARDIAN, GUARDIAN_CODES)
   ],
   ['device key code', () => [...HOT_KEY_CODES, 'other', 'none'], () => policyText(DEVICE_KEY, DEVICE_KEY_CODES)],
@@ -2258,6 +2277,11 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ['submit crossing', () => SUBMIT_CROSSINGS, () => policyText("The attempt's submit crossing")],
   ['submit record', () => [...SUBMIT_RECORDS, 'unavailable'], () => policyText('The startup check')],
   ['outcome', () => FAILURE_OUTCOMES, () => policyParagraph('Handled transaction failures are also reported')],
+  [
+    'authentication preparation failure phase',
+    () => AUTH_PREPARATION_FAILURE_PHASE_VALUES,
+    () => policyText('The authentication preparation failure phase')
+  ],
   ...Object.entries(IDENTITY_TEXT).map(
     ([identity, text]): PolicyRow => [`reported identity ${identity}`, () => [identity], text]
   )
@@ -2405,7 +2429,7 @@ it.each([
 });
 
 it('the privacy policy states the Guardian HTTP status range and its fallback', () => {
-  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(crashReportPolicy())?.[0] ?? '';
+  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(policyText('A guardian refusal'))?.[0] ?? '';
   expect(sentence).toMatch(/\b100\b[^.]*\b599\b/);
   expect(sentence).toContain('`other`');
 });

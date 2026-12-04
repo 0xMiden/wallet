@@ -7,6 +7,7 @@ export enum SettingsSelectors {
   RevealPrivateKeyButton = 'Settings/RevealPrivateKeyButton',
   RevealHotKeyButton = 'Settings/RevealHotKeyButton',
   KeysButton = 'Settings/KeysButton',
+  CryptographyButton = 'Settings/CryptographyButton',
   PasskeyUnlockButton = 'Settings/PasskeyUnlockButton',
   SpendingLimitsButton = 'Settings/SpendingLimitsButton',
   MidenNameButton = 'Settings/MidenNameButton',

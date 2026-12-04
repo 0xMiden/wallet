@@ -6,8 +6,9 @@ import { Icon, IconName } from 'app/icons/v2';
 import {
   applyChipSelection,
   carryForwardAmount,
-  formatPlanStepSummary,
+  isMidenChain,
   resolveDraftToAction,
+  shortAddr,
   type ClarificationChip,
   type CommandPrefillHandoff,
   type HydratedIntentDraft,
@@ -16,6 +17,7 @@ import {
 } from 'lib/command-ai/orchestrator';
 import type { RedactedKind, RedactionMap } from 'lib/command-ai/redactor';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { hapticLight } from 'lib/mobile/haptics';
 import { navigate } from 'lib/woozie';
 
 import { BreadMascot } from './BreadMascot';
@@ -44,6 +46,8 @@ export interface CommandAiPlanState {
   redactedKinds: RedactedKind[];
   clarifying?: PlanClarifyingState;
   error?: { messageKey: string; messageParams?: Record<string, string> };
+  /** The active step's prefilled sheet, kept so a closed sheet can be opened again. */
+  handoff?: CommandPrefillHandoff;
 }
 
 interface PlanContextValue {
@@ -56,6 +60,7 @@ interface PlanContextValue {
   ) => void;
   selectPlanChip: (chip: ClarificationChip, walletCtx: OrchestratorWalletContext) => void;
   advanceToNextStep: (walletCtx: OrchestratorWalletContext) => void;
+  reopenActiveStep: () => void;
   stopPlan: () => void;
   dismissPlan: () => void;
 }
@@ -79,38 +84,58 @@ export function stepDisplayLabels(
   draft: HydratedIntentDraft,
   t: (key: string, params?: Record<string, string>) => string
 ): { actionLabel: string; summary: string; detail: string } {
-  // The summary reads direction from the literal "Miden", which several locales translate.
-  const chainName = (chain: string) => bridgeNetworkName(chain, key => (key === 'miden' ? 'Miden' : t(key)));
-  const raw = formatPlanStepSummary({
-    ...draft,
-    ...(draft.fromChain ? { fromChain: chainName(draft.fromChain) } : {}),
-    ...(draft.toChain ? { toChain: chainName(draft.toChain) } : {}),
-    ...(draft.provider ? { provider: bridgeProviderName(draft.provider, t) } : {})
-  });
   const actionLabel = t(draft.action);
+  // An amount carried from the step before is not known yet, so the step names only its asset.
   const qty = draft.amount
     ? draft.amount
     : draft.fiatUsdAmount
       ? `$${draft.fiatUsdAmount}`
       : draft.amountIsMax
         ? t('commandAiPlanMaxAmount')
-        : draft.amountFromPrevious
-          ? t('commandAiPlanPreviousOutput')
-          : '';
-  const asset = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
+        : '';
+  const symbol = draft.assetQuery ? draft.assetQuery.toUpperCase() : '';
+  const asset = [qty, symbol].filter(Boolean).join(' ') || t('commandAiPlanAnyToken');
   const toAsset = draft.toAssetQuery ? draft.toAssetQuery.toUpperCase() : '';
-  const left = [qty, asset].filter(Boolean).join(' ');
-  const summary =
-    draft.action === 'swap' && toAsset
-      ? `${left || actionLabel} → ${toAsset}`
-      : draft.action === 'bridge' && raw.detail
-        ? `${left || actionLabel} (${raw.detail})`
-        : left || actionLabel;
-  return {
-    actionLabel,
-    summary,
-    detail: draft.action === 'send' && raw.detail ? raw.detail : ''
-  };
+  switch (draft.action) {
+    case 'bridge': {
+      const chain = draft.toChain ?? (draft.fromChain && !isMidenChain(draft.fromChain) ? 'miden' : undefined);
+      // bridgeNetworkName's literal "Miden" stays as the brand; a translated chain name follows the locale.
+      const chainName = chain ? bridgeNetworkName(chain, key => (key === 'miden' ? 'Miden' : t(key))) : '';
+      return {
+        actionLabel,
+        summary: chainName
+          ? t('commandAiPlanStepBridge', { asset, chain: chainName })
+          : t('commandAiPlanStepBridgeAnywhere', { asset }),
+        detail: draft.provider ? bridgeProviderName(draft.provider, t) : ''
+      };
+    }
+    case 'swap':
+      return {
+        actionLabel,
+        summary: toAsset ? t('commandAiPlanStepSwap', { asset, toAsset }) : t('commandAiPlanStepSwapAny', { asset }),
+        detail: ''
+      };
+    case 'earn':
+      return {
+        actionLabel,
+        summary: t(draft.earnOp === 'withdraw' ? 'commandAiPlanStepEarnWithdraw' : 'commandAiPlanStepEarnDeposit', {
+          asset
+        }),
+        detail: ''
+      };
+    case 'send':
+      return {
+        actionLabel,
+        summary: t('commandAiPlanStepSend', { asset }),
+        detail: draft.recipientLabel ?? (draft.recipient ? shortAddr(draft.recipient) : '')
+      };
+    case 'receive':
+      return {
+        actionLabel,
+        summary: t('commandAiPlanStepReceive', { asset: symbol || t('commandAiPlanAnyToken') }),
+        detail: ''
+      };
+  }
 }
 
 export function CommandAiPlanProvider({
@@ -198,7 +223,8 @@ export function CommandAiPlanProvider({
           currentIndex: stepIndex,
           status: 'executing',
           map,
-          redactedKinds
+          redactedKinds,
+          handoff: resolution.handoff
         });
         commitHandoff(resolution.handoff);
         return;
@@ -287,6 +313,12 @@ export function CommandAiPlanProvider({
     [plan, applyStepResolution, setPlanState]
   );
 
+  const reopenActiveStep = useCallback(() => {
+    // Navigate only; never rewrite the draft, so a user's edit or a form cleared by a submission
+    // survives instead of being replaced by the plan's original prefilled values.
+    if (plan?.status === 'executing' && plan.handoff) navigate(plan.handoff.path);
+  }, [plan]);
+
   const stopPlan = useCallback(() => {
     setPlanState(null);
     drafts?.clearDrafts();
@@ -298,8 +330,8 @@ export function CommandAiPlanProvider({
   }, [setPlanState]);
 
   const value = useMemo<PlanContextValue>(
-    () => ({ plan, startPlan, selectPlanChip, advanceToNextStep, stopPlan, dismissPlan }),
-    [plan, startPlan, selectPlanChip, advanceToNextStep, stopPlan, dismissPlan]
+    () => ({ plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan }),
+    [plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan]
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -315,6 +347,7 @@ function ActivePlanBanner({
   route,
   selectPlanChip,
   advanceToNextStep,
+  reopenActiveStep,
   stopPlan
 }: {
   plan: CommandAiPlanState;
@@ -322,6 +355,7 @@ function ActivePlanBanner({
   route: Exclude<CommandRoute, { kind: 'dashboard' }>;
   selectPlanChip: (chip: ClarificationChip, walletCtx: OrchestratorWalletContext) => void;
   advanceToNextStep: (walletCtx: OrchestratorWalletContext) => void;
+  reopenActiveStep: () => void;
   stopPlan: () => void;
 }): React.ReactElement {
   const { t } = useTranslation();
@@ -388,7 +422,7 @@ function ActivePlanBanner({
                 type="button"
                 data-testid="command-ai-plan-banner-next"
                 onClick={() => void runWithCtx(ctx => advanceToNextStep(ctx))}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent-primary px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent-tint-ink px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 <span>{t(isLastStep ? 'commandAiPlanFinish' : 'commandAiPlanNextStep')}</span>
                 <Icon name={IconName.ArrowRight} size="xs" aria-hidden="true" />
@@ -398,7 +432,7 @@ function ActivePlanBanner({
               type="button"
               data-testid="command-ai-plan-banner-stop"
               onClick={stopPlan}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/70 px-4 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-primary"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/70 px-4 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
               <span>{t('commandAiPlanStop')}</span>
             </button>
@@ -408,19 +442,39 @@ function ActivePlanBanner({
         <div className="flex flex-wrap items-center gap-2">
           {plan.steps.map(step => {
             const labels = stepDisplayLabels(step.draft, t);
-            return (
+            const content = (
+              <>
+                <span className="font-semibold">{step.index + 1}.</span>
+                <span>{labels.summary}</span>
+              </>
+            );
+            return step.status === 'active' && plan.status === 'executing' && plan.handoff && !isOperationView ? (
+              <button
+                key={step.index}
+                type="button"
+                data-testid={`command-ai-plan-chip-step-${step.index}`}
+                aria-label={t('commandAiPlanReopenStep', { num: String(step.index + 1), step: labels.summary })}
+                onClick={() => {
+                  hapticLight();
+                  reopenActiveStep();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent-tint-ink bg-accent-tint dark:border-accent-primary/60 px-3 py-1.5 text-body-sm font-medium text-ink transition-colors hover:border-accent-tint-ink dark:hover:border-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+              >
+                {content}
+              </button>
+            ) : (
               <span
                 key={step.index}
+                data-testid={`command-ai-plan-chip-step-${step.index}`}
                 className={
                   step.status === 'active'
-                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-primary/60 bg-accent-tint px-3 py-1.5 text-body-sm font-medium text-ink'
+                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-tint-ink bg-accent-tint dark:border-accent-primary/60 px-3 py-1.5 text-body-sm font-medium text-ink'
                     : step.status === 'done'
                       ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-receive-ink/35 bg-page/70 px-3 py-1.5 text-body-sm text-accent-receive-ink'
                       : 'inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-page/60 px-3 py-1.5 text-body-sm text-muted'
                 }
               >
-                <span className="font-semibold">{step.index + 1}.</span>
-                <span>{labels.summary}</span>
+                {content}
               </span>
             );
           })}
@@ -435,7 +489,7 @@ function ActivePlanBanner({
                 labelClassName="font-medium"
                 data-testid={`command-ai-plan-chip-${chip.id}`}
                 onClick={() => selectPlanChip(chip, getWalletContext())}
-                className="inline-flex items-center gap-2 rounded-xl border border-hairline bg-page px-3.5 py-2 text-body-sm text-ink transition-colors hover:border-accent-primary/60 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex items-center gap-2 rounded-xl border border-hairline bg-page px-3.5 py-2 text-body-sm text-ink transition-colors hover:border-accent-primary/60 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               />
             ))}
           </div>
@@ -463,6 +517,7 @@ export function CommandAiPlanBanner({
       route={route}
       selectPlanChip={ctx.selectPlanChip}
       advanceToNextStep={ctx.advanceToNextStep}
+      reopenActiveStep={ctx.reopenActiveStep}
       stopPlan={ctx.stopPlan}
     />
   );

@@ -8,6 +8,7 @@ import { useDebounce } from 'use-debounce';
 import {
   decodeFunctionResult,
   encodeFunctionData,
+  type Address,
   EIP1193Provider,
   formatUnits,
   Hash,
@@ -18,7 +19,7 @@ import {
 } from 'viem';
 import { useSwitchChain, useWriteContract } from 'wagmi';
 
-import { ReportDeposit } from 'app/hooks/useFundTelemetry';
+import { FundFlowTelemetry, ReportDeposit } from 'app/hooks/useFundTelemetry';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ReceiveStep } from 'app/pages/Receive/steps';
 import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
@@ -28,6 +29,7 @@ import { PageHeader } from 'components/PageHeader';
 import { AGGLAYER_BRIDGE_ABI, AGGLAYER_BRIDGE_NOTE_SOURCE_SYMBOL, midenAddrToEvmAddr } from 'lib/agglayer';
 import { type Erc20Holding, readErc20Holdings } from 'lib/agglayer/token-holdings';
 import { evmToMidenMinTokenOut, MIDEN_DESTINATION_CHAIN_ID, useEpochStore } from 'lib/epoch';
+import { getEvmConnection } from 'lib/epoch/client';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { amountExceedsTokenDecimals } from 'lib/i18n/numbers';
 import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'lib/miden/activity';
@@ -59,6 +61,7 @@ import {
 import { withRequestTimeout } from 'lib/remote-json';
 import { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import type { TelemetryStep } from 'lib/telemetry';
 import {
   type BridgeBalanceCheck,
   type BridgeReceiveRequestClient,
@@ -179,6 +182,20 @@ interface EvmBridgeDepositScreenProps {
   onClose: () => void;
   /** Supplied by the hosting page to report the outcome of a deposit attempt. */
   reportDeposit?: ReportDeposit;
+  /** Optional step-progression reporter shared with the hosting funding flow. */
+  fundFlow?: FundFlowTelemetry;
+  retainDepositAttempt?: () => () => void;
+}
+
+const RECEIVE_STEP_TELEMETRY: Readonly<Partial<Record<ReceiveStep, TelemetryStep>>> = {
+  [ReceiveStep.ShowBridgePageTakeAmount]: 'select_amount',
+  [ReceiveStep.ShowBridgePageRoute]: 'select_route',
+  [ReceiveStep.ShowBridgePageReview]: 'review',
+  [ReceiveStep.ShowBridgePageStatus]: 'status'
+};
+
+function stepForReceiveRoute(routeName: unknown): TelemetryStep | undefined {
+  return RECEIVE_STEP_TELEMETRY[routeName as ReceiveStep];
 }
 
 interface RpcResponse {
@@ -670,7 +687,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   midenAccount,
   onConnectAnother,
   onClose,
-  reportDeposit
+  reportDeposit,
+  fundFlow,
+  retainDepositAttempt
 }) => {
   const { t } = useTranslation();
   const { navigateTo, goBack, cardStack, activeRoute } = useNavigator();
@@ -678,11 +697,25 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const nativeReownAvailable = isNativeReownAvailable();
   const writeContract = useWriteContract();
   const { switchChainAsync } = useSwitchChain();
+  const assertReviewedEvmWallet = useCallback(
+    async (allowDisconnected = false) => {
+      const { address } = await getEvmConnection();
+      if (allowDisconnected && !address) return;
+      if (address?.toLowerCase() !== evmAddress.toLowerCase()) {
+        throw walletRaised(new Error('Bridge operation terms changed'));
+      }
+    },
+    [evmAddress]
+  );
 
   const epochStatus = useEpochStore(s => s.status);
   const epochFlow = useEpochStore(s => s.flow);
   const epochQuote = useEpochStore(s => s.quote);
   const epochError = useEpochStore(s => s.error);
+  const epochWalletReply = useEpochStore(s => {
+    if (s.status !== 'failed' || s.intent?.nativeFailure?.nativeOrigin !== 'request_expired') return undefined;
+    return s.intent.strandedDeposit ? 'locked' : 'unconfirmed';
+  });
   const compactWatchClosed = useEpochStore(s => s.compactWatchClosed);
   const quoteEVMToMiden = useEpochStore(s => s.quoteEVMToMiden);
   const executeEVMToMiden = useEpochStore(s => s.executeEVMToMiden);
@@ -692,6 +725,19 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   // deposit, nor change the amount, token or wallet it was confirmed with. Once the row exists the screen stays on the
   // status page until it closes, so the lock holds for the rest of the screen.
   const confirming = useRef(false);
+  const mountedRef = useRef(true);
+  const releaseDepositRef = useRef<(() => void) | undefined>(undefined);
+  const releaseDepositAttempt = useCallback(() => {
+    releaseDepositRef.current?.();
+    releaseDepositRef.current = undefined;
+  }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      releaseDepositAttempt();
+    };
+  }, [releaseDepositAttempt]);
   // Bumped by a confirm that ends without a row, so the quote effect runs over whatever it skipped during the confirm.
   const [confirmSettled, setConfirmSettled] = useState(0);
 
@@ -1082,19 +1128,44 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const canQuoteEpoch = !!quoteToken && fastAvailability.state === 'available';
   const [debouncedAmount] = useDebounce(canQuoteEpoch && isValidAmount(amount) ? amount.trim() : '', 500);
 
+  useEffect(() => {
+    const step = stepForReceiveRoute(activeRoute?.name);
+    if (step) fundFlow?.enterStep(step);
+  }, [activeRoute?.name, fundFlow]);
+
   useMobileBackHandler(() => {
-    if (usdcxSubmissionPending) return true;
+    if (usdcxSubmissionPending) {
+      fundFlow?.recordActionWithoutProgress();
+      return true;
+    }
     if (activeRoute?.name === ReceiveStep.ShowBridgePageStatus) {
+      fundFlow?.transitionStep('close');
+      releaseDepositAttempt();
       onClose();
       return true;
     }
+    if (creatingBridgeRow || confirming.current) {
+      fundFlow?.recordActionWithoutProgress();
+      return true;
+    }
     if (cardStack.length > 1) {
+      fundFlow?.transitionStep('back', stepForReceiveRoute(cardStack[cardStack.length - 2]?.name));
       goBack();
       return true;
     }
+    fundFlow?.transitionStep('close');
     onClose();
     return true;
-  }, [activeRoute?.name, cardStack.length, goBack, onClose, usdcxSubmissionPending]);
+  }, [
+    activeRoute?.name,
+    cardStack,
+    creatingBridgeRow,
+    fundFlow,
+    goBack,
+    onClose,
+    releaseDepositAttempt,
+    usdcxSubmissionPending
+  ]);
 
   useEffect(() => {
     resetEpoch();
@@ -1533,6 +1604,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       let step: BridgeReceiveFailureStep = 'precheck_route';
       let depositHash: `0x${string}` | undefined;
       try {
+        await assertReviewedEvmWallet();
         // AggLayer bridges any asset: native ETH rides as `msg.value` with the zero
         // token address; an ERC-20 is approved to the bridge first, unless its allowance
         // already covers the deposit, and then bridged with its own address and no value.
@@ -1581,6 +1653,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         // wallet prompt, instead of with the Sign SDK's "Invalid permissions for call.". It comes after the
         // balance check because adding and switching the chain is itself a wallet prompt.
         step = 'precheck_session_chain';
+        await assertReviewedEvmWallet();
         if (nativeReownAvailable) await prepareNativeSessionChain(agglayerChainId);
         step = 'precheck_allowance';
         // An allowance that covers the deposit needs no approval: no second prompt, gas or receipt,
@@ -1607,13 +1680,15 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
               args: [contractAddress, amountInBaseUnits]
             });
             step = 'wallet_approve';
+            const feeFields = await readNativeFeeFields(agglayerChainId);
+            await assertReviewedEvmWallet();
             const approval = await NativeReown.sendTransaction({
               chainId: agglayerChainId,
               from: evmAddress,
               to: tokenAddress,
               value: toHex(0n),
               data: approveData,
-              ...(await readNativeFeeFields(agglayerChainId))
+              ...feeFields
             });
             setAwaitingNextConfirmation(true);
             step = 'approve_receipt';
@@ -1625,13 +1700,15 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             args
           });
           step = 'wallet_deposit';
+          const feeFields = await readNativeFeeFields(agglayerChainId);
+          await assertReviewedEvmWallet();
           const result = await NativeReown.sendTransaction({
             chainId: agglayerChainId,
             from: evmAddress,
             to: contractAddress,
             value: toHex(value),
             data,
-            ...(await readNativeFeeFields(agglayerChainId))
+            ...feeFields
           });
           hash = unwrapNativeResult(result.hash) as `0x${string}`;
         } else {
@@ -1643,10 +1720,13 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           // executeEVMToMiden; the native branch above already pins DEFAULT_CHAIN_ID.
           // A USDCx deposit switches the wallet to Arc or Base, so switch it back first.
           step = 'precheck_session_chain';
+          await assertReviewedEvmWallet();
           await switchChainAsync({ chainId: agglayerChainId });
           if (needsApproval) {
             step = 'wallet_approve';
+            await assertReviewedEvmWallet();
             const approvalHash = await writeContract.mutateAsync({
+              account: evmAddress as Address,
               chainId: agglayerChainId,
               abi: ERC20_APPROVE_ABI,
               address: tokenAddress,
@@ -1658,7 +1738,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             await waitForEvmReceipt(approvalHash, chain);
           }
           step = 'wallet_deposit';
+          await assertReviewedEvmWallet();
           hash = await writeContract.mutateAsync({
+            account: evmAddress as Address,
             chainId: agglayerChainId,
             abi: AGGLAYER_BRIDGE_ABI,
             address: contractAddress,
@@ -1710,6 +1792,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       agglayerRecovery,
       agglayerChainId,
       amount,
+      assertReviewedEvmWallet,
       depositError,
       ensureBalanceCovers,
       erc20,
@@ -1753,9 +1836,11 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       const { usdc: circleUsdcAddress, chain: usdcxChain } = usdcxSource;
       const usdcxSigner = {
         nativeReownAvailable,
-        writeContract: writeContract.mutateAsync,
+        writeContract: (variables: Parameters<typeof writeContract.mutateAsync>[0]) =>
+          writeContract.mutateAsync({ ...variables, account: evmAddress as Address }),
         chainId: usdcxChain.id,
-        from: evmAddress
+        from: evmAddress,
+        beforeSend: assertReviewedEvmWallet
       };
       // A signed approval is always followed by another wallet prompt: a second approval or the deposit or burn.
       const approve = async (spender: `0x${string}`, value: bigint): Promise<Hash> => {
@@ -1781,6 +1866,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
 
       let depositHash: string | undefined;
       try {
+        await assertReviewedEvmWallet();
         // Encoded inside the try so an id the faucet cannot mint to fails the row
         // instead of throwing out of the flow.
         const recipient = usdcxRemoteRecipientFor(midenAccount.publicKey);
@@ -1796,6 +1882,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         // Native Reown signs on the source chain: a session that did not approve it fails here, before the first
         // wallet prompt, instead of with the Sign SDK's "Invalid permissions for call.".
         step = 'precheck_session_chain';
+        await assertReviewedEvmWallet();
         if (nativeReownAvailable) await prepareNativeSessionChain(usdcxChain.id);
         if (!nativeReownAvailable) await switchChainAsync({ chainId: usdcxChain.id });
         const readAllowance = (spender: `0x${string}`) => {
@@ -1909,6 +1996,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     },
     [
       amount,
+      assertReviewedEvmWallet,
       ensureBalanceCovers,
       evmAddress,
       midenAccount.publicKey,
@@ -1940,6 +2028,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     async (trackingTxId: string) => {
       let step: BridgeReceiveFailureStep = 'precheck_route';
       try {
+        await assertReviewedEvmWallet();
         if (!evmUsdc || quotedTokenIn === null) throw walletRaised(new Error('The Fast route has no quoted deposit.'));
         step = 'precheck_balance';
         // A native deposit is held to the quoted amount alone; a gas shortfall on top stays the wallet's to report.
@@ -1949,6 +2038,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             : readEpochUsdcBalance(evmAddress, evmUsdc.address, evmUsdc.chainId)
         );
         step = 'precheck_session_chain';
+        await assertReviewedEvmWallet();
         if (nativeReownAvailable) await prepareNativeSessionChain(evmUsdc.chainId);
       } catch (err) {
         console.error('[EvmBridgeDepositScreen] Fast bridge failed', err);
@@ -1963,6 +2053,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       await executeEVMToMiden(trackingTxId);
     },
     [
+      assertReviewedEvmWallet,
       depositError,
       ensureBalanceCovers,
       evmAddress,
@@ -2327,11 +2418,16 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   }, [amount, token, usdcxAssetId, usdcxAvailable, usdcxQuotedFeeUnits, usdcxSource]);
   const usdcxQuotePending = canQuoteUsdcx && currentUsdcxQuote?.fee === undefined;
   const usdcxQuoteUnavailable = usdcxQuoteExpired || currentUsdcxQuote?.fee === 'unavailable';
-  const displayedError: DepositError | null =
+  const displayedError: { text: string; id: UserErrorId | null } | null =
     route === 'epoch' && epochFlow === 'evm-to-miden'
-      ? epochError == null
-        ? null
-        : { text: epochError, id: 'raw_bridge_deposit_failed' }
+      ? epochWalletReply !== undefined
+        ? {
+            text: t(epochWalletReply === 'locked' ? 'epochDepositLocked' : 'bridgeWalletReplyUnconfirmed'),
+            id: epochWalletReply === 'locked' ? null : 'bridgeWalletReplyUnconfirmed'
+          }
+        : epochError == null
+          ? null
+          : { text: epochError, id: 'raw_bridge_deposit_failed' }
       : slowError;
   const error = displayedError?.text;
   const errorId = displayedError?.id;
@@ -2427,46 +2523,78 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const reviewConfirmLabel = fastRetryable ? t('retry') : undefined;
 
   const handleContinue = useCallback(() => {
-    if (!setupReady) return;
+    if (!setupReady) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     hapticMedium();
+    fundFlow?.transitionStep('continue', 'select_route');
     navigateTo(ReceiveStep.ShowBridgePageRoute);
-  }, [navigateTo, setupReady]);
+  }, [fundFlow, navigateTo, setupReady]);
 
   const handleHeaderBack = useCallback(() => {
-    if (usdcxSubmissionPending) return;
+    if (usdcxSubmissionPending || creatingBridgeRow || confirming.current) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     if (cardStack.length > 1) {
+      fundFlow?.transitionStep('back', stepForReceiveRoute(cardStack[cardStack.length - 2]?.name));
       goBack();
       return;
     }
+    fundFlow?.transitionStep('close');
     onClose();
-  }, [cardStack.length, goBack, onClose, usdcxSubmissionPending]);
+  }, [cardStack, creatingBridgeRow, fundFlow, goBack, onClose, usdcxSubmissionPending]);
 
   // From the Route step: proceed to Review (once the route is confirmable) rather
   // than submitting directly. The Review step's Confirm runs handleConfirm.
   const handleContinueToReview = useCallback(() => {
     if (routeRetryable) {
-      if (!confirming.current && useEpochStore.getState().status === 'failed') void requote();
+      if (!confirming.current && useEpochStore.getState().status === 'failed') {
+        fundFlow?.recordRetry();
+        void requote();
+      } else {
+        fundFlow?.recordActionWithoutProgress();
+      }
       return;
     }
-    if (!canConfirmRoute) return;
+    if (!canConfirmRoute) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     setRouteChosen(true);
     hapticMedium();
+    fundFlow?.transitionStep('continue', 'review');
     navigateTo(ReceiveStep.ShowBridgePageReview);
-  }, [canConfirmRoute, navigateTo, requote, routeRetryable]);
+  }, [canConfirmRoute, fundFlow, navigateTo, requote, routeRetryable]);
+
+  const handleStatusDone = useCallback(() => {
+    fundFlow?.transitionStep('close');
+    releaseDepositAttempt();
+    onClose();
+  }, [fundFlow, onClose, releaseDepositAttempt]);
 
   const handleConfirm = useCallback(async () => {
     // A tap that lands once a row exists (Review is still on screen while the Navigator leaves it) changes nothing.
-    if (confirming.current) return;
+    if (confirming.current) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     // Fast (Epoch): after a failed attempt the store is 'failed' and
     // executeEVMToMiden requires 'quoted', so re-quote to recover instead of
     // dead-ending until the amount changes. Once re-quoted, the next tap submits.
     if (route === 'epoch' && epochStatus === 'failed') {
       hapticMedium();
+      fundFlow?.recordRetry();
       void requote();
       return;
     }
-    if (!canConfirmRoute || creatingBridgeRow) return;
+    if (!canConfirmRoute || creatingBridgeRow) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     confirming.current = true;
+    releaseDepositRef.current = retainDepositAttempt?.();
     setUsdcxSubmissionPending(route === 'usdcx');
     setTokenDrawerOpen(false);
     setSwitchDrawerOpen(false);
@@ -2540,26 +2668,31 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           outputAmount,
           outputSymbol: outputSymbolFor(route, tokenSymbol, deliveredSymbol ?? '')
         });
+      await assertReviewedEvmWallet(true);
       const txId = await startBridgeReceiveSubmission(
         () => (reportDeposit ? reportDeposit(createTransfer) : createTransfer()),
         drive
       );
+      if (!mountedRef.current) return;
       setBridgeTxId(txId);
       navigateTo(ReceiveStep.ShowBridgePageStatus);
     } catch (err) {
       console.error('[EvmBridgeDepositScreen] bridge row creation failed', err);
-      setSlowError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
       confirming.current = false;
+      releaseDepositAttempt();
+      if (!mountedRef.current) return;
+      setSlowError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
       setUsdcxSubmissionPending(false);
       setConfirmSettled(count => count + 1);
     } finally {
-      setCreatingBridgeRow(false);
+      if (mountedRef.current) setCreatingBridgeRow(false);
     }
   }, [
     agglayerRecovery,
     allocatorUrl,
     usdcxSource,
     amount,
+    assertReviewedEvmWallet,
     canConfirmRoute,
     creatingBridgeRow,
     deliveredSymbol,
@@ -2574,7 +2707,10 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     midenUsdc,
     navigateTo,
     outputAmount,
+    fundFlow,
     reportDeposit,
+    releaseDepositAttempt,
+    retainDepositAttempt,
     requote,
     route,
     sourceChainId,
@@ -2591,7 +2727,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             <EvmBridgeDepositStatus
               txId={bridgeTxId}
               newSubmissionTxId={bridgeTxId}
-              onDone={onClose}
+              onDone={handleStatusDone}
               submissionPending={usdcxSubmissionPending}
               awaitingNextConfirmation={awaitingNextConfirmation}
             />
@@ -2804,9 +2940,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       submitting,
       usdcxSubmissionPending,
       handleHeaderBack,
+      handleStatusDone,
       reviewCanConfirm,
       reviewConfirmLabel,
-      onClose,
       setupToken,
       balanceUnreadable,
       selectedBalance.error,
@@ -2887,7 +3023,10 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
       <NetworkModeBanner />
       {activeRoute?.name !== ReceiveStep.ShowBridgePageStatus && (
         <div className="shrink-0 px-4">
-          <PageHeader title={t('bridgeInTitle')} onBack={usdcxSubmissionPending ? undefined : handleHeaderBack} />
+          <PageHeader
+            title={t('bridgeInTitle')}
+            onBack={usdcxSubmissionPending || creatingBridgeRow ? undefined : handleHeaderBack}
+          />
         </div>
       )}
       <NetworkNamedByShell>

@@ -260,15 +260,25 @@ async function probePresentation(): Promise<void> {
   }
 }
 
-function watch(kind: string, present: () => boolean): void {
+const providerStartup: unknown = Reflect.get(window, '__dappProviderStartup');
+const startupValue = (key: string): unknown =>
+  typeof providerStartup === 'object' && providerStartup !== null ? Reflect.get(providerStartup, key) : undefined;
+const pageStartedAt = startupValue('pageStartedAt');
+const providerAtBoot = startupValue('atBoot');
+
+function watch(
+  kind: string,
+  present: () => boolean,
+  snapshot: (atModuleStart: boolean) => Record<string, unknown> = atBoot => ({ atBoot })
+): void {
   if (present()) {
-    report(kind, { atBoot: true });
+    report(kind, snapshot(true));
     return;
   }
   const timer = setInterval(() => {
     if (!present()) return;
     clearInterval(timer);
-    report(kind, { atBoot: false });
+    report(kind, snapshot(false));
   }, 100);
 }
 
@@ -278,17 +288,38 @@ report('boot', {
   isSecureContext: window.isSecureContext,
   userAgent: navigator.userAgent,
   readyState: document.readyState,
-  providerAtBoot: typeof Reflect.get(window, 'midenWallet'),
+  pageStartedAt,
+  providerAtBoot,
+  providerAtModuleStart: Reflect.get(window, 'midenWallet') !== undefined,
   ...pageFacts()
 });
-window.addEventListener('load', () => {
-  report('load');
+const onLoad = (): void => {
+  report('load', {
+    pageStartedAt,
+    loadedAt: startupValue('loadedAt'),
+    providerAtLoad: startupValue('atLoad')
+  });
   void probePresentation();
-});
+};
+if (typeof startupValue('loadedAt') === 'number') onLoad();
+else window.addEventListener('load', onLoad, { once: true });
 document.addEventListener('visibilitychange', () => report('visibility'));
 window.addEventListener('pagehide', event => report('pagehide', { persisted: event.persisted }, true));
 window.addEventListener('error', event => report('pageError', { message: event.message }));
 window.addEventListener('unhandledrejection', event => report('unhandledRejection', describeError(event.reason)));
-watch('provider', () => Reflect.get(window, 'midenWallet') !== undefined);
+watch(
+  'provider',
+  () => Reflect.get(window, 'midenWallet') !== undefined,
+  atModuleStart => {
+    const providerAtLoad = startupValue('atLoad');
+    return {
+      pageStartedAt,
+      atBoot: providerAtBoot,
+      atModuleStart,
+      beforeLoad: providerAtLoad === null || typeof providerAtLoad === 'boolean' ? providerAtLoad !== false : undefined,
+      providerAtLoad
+    };
+  }
+);
 watch('ready', () => testDapp().ready);
 void loop();

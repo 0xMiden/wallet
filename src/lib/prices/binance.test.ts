@@ -206,6 +206,18 @@ it('gives the 1M series a 6h step and keeps fetchKlineData to points', async () 
   expect(await engine.fetchKlineData('USDT', '1M')).toEqual([{ time: 1, value: 0.95 }]);
 });
 
+it('reads a year of daily candles for 1Y', async () => {
+  http.get.mockResolvedValue({ data: [[1, 0, 0, 0, '0.99']] });
+  expect(await engine.fetchKlineSeries('USDT', '1Y')).toEqual({
+    points: [{ time: 1, value: 0.99 }],
+    stepMs: 86_400_000
+  });
+  expect(http.get).toHaveBeenLastCalledWith(
+    expect.stringContaining('/uiKlines'),
+    expect.objectContaining({ params: expect.objectContaining({ interval: '1d', limit: 366 }) })
+  );
+});
+
 it('gives an empty series with no step when the history request fails', async () => {
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   http.get.mockRejectedValueOnce(new Error('offline'));

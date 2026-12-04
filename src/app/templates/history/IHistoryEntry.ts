@@ -79,6 +79,7 @@ export interface IHistoryEntry {
   isCancelled?: boolean;
   /** A row whose outcome is unknown rather than confirmed-failed (`readsAsNotConfirmed`). */
   isUnconfirmed?: boolean;
+  bridgeInWalletReplyUnconfirmed?: boolean;
   /** Which not-confirmed hint the detail page shows (`notConfirmedHintKey`, #1081); set by the detail page only. */
   notConfirmedHint?: NotConfirmedHintKey | SubmissionMessageKey;
   /**

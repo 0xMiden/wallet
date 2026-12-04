@@ -17,6 +17,7 @@ import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
   type CrossChainQuote,
@@ -308,6 +309,12 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       if (tagged && request !== latestRequest) throw new Error('Bridge operation terms changed');
       set({ status: 'signing', error: null, bridgeReceiveTxId: bridgeReceiveTxId ?? null, compactWatchClosed: false });
       const inputs: IBridgedReceiveExtraInputs | undefined = row?.extraInputs;
+      const reviewedAddress = operation?.review.accounts.evmAddress ?? quote.params.evmSourceAddress;
+      const matchesReviewedAddress = (address: string | undefined) =>
+        address?.toLowerCase() === reviewedAddress.toLowerCase();
+      if (inputs?.sourceAddress !== undefined && !matchesReviewedAddress(inputs.sourceAddress)) {
+        throw walletRaised(new Error('Bridge operation terms changed'));
+      }
       // viem's writeContract rejects when walletClient.chain.id (Sepolia)
       // doesn't match the wallet's currently-selected chain. The WC session
       // namespace declares Sepolia but MetaMask's active chain can still be
@@ -317,13 +324,14 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       // id in every signing request, so there is no active-chain to guard.
       let connection = await getEvmConnection();
       // A USDCx deposit switches the web wallet to Arc or Base, so switch it back before the checks below.
-      if (connection.address && !connection.isNative && connection.chainId !== sourceChainId) {
+      if (matchesReviewedAddress(connection.address) && !connection.isNative && connection.chainId !== sourceChainId) {
         await switchWebWalletChain(sourceChainId);
         connection = await getEvmConnection();
       }
       if (!connection.address) {
         throw walletRaised(new Error('Connect an EVM wallet first'));
       }
+      if (!matchesReviewedAddress(connection.address)) throw walletRaised(new Error('Bridge operation terms changed'));
       const sourceAddress = connection.address;
       if (!connection.isNative && connection.chainId !== sourceChainId) {
         throw walletRaised(
@@ -333,7 +341,17 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         );
       }
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
-      const sdk = await getEpochSdk({ chainId: sourceChainId, allocatorUrl });
+      let nativeSendFailure: ReownNativeFailure | undefined;
+      // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
+      const onNativeSendFailure = (failure: ReownNativeFailure) => {
+        nativeSendFailure = failure;
+      };
+      const sdk = await getEpochSdk({
+        chainId: sourceChainId,
+        allocatorUrl,
+        account: reviewedAddress as `0x${string}`,
+        ...(connection.isNative ? { onNativeSendFailure } : {})
+      });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
       const assertOwnedCurrent = async () => {
         if (!claimedOperation || !row) throw new Error('Bridge operation terms changed');
@@ -361,9 +379,20 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         ...quote.params,
         preFetchedQuote: { ...quote, params: quote.params }
       };
-      const intent = claimedOperation
-        ? await buildEVMToMidenIntent(sdk, buildParams, assertOwnedCurrent)
-        : await buildEVMToMidenIntent(sdk, buildParams);
+      const assertReviewedSigner = async () => {
+        connection = await getEvmConnection();
+        if (
+          !matchesReviewedAddress(connection.address) ||
+          (!connection.isNative && connection.chainId !== sourceChainId)
+        ) {
+          throw walletRaised(new Error('Bridge operation terms changed'));
+        }
+      };
+      const intent = await buildEVMToMidenIntent(
+        sdk,
+        buildParams,
+        claimedOperation ? assertOwnedCurrent : assertReviewedSigner
+      );
       const nonce = intent.intentNonce ?? intent.solveResult?.nonce;
       const evmTxHash = intent.solveResult?.depositResult?.transactionHash ?? intent.solveResult?.hash;
       if (claimedOperation) {
@@ -377,9 +406,16 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         if (!saved) throw new Error('Bridge source attempt changed');
         if (!intent.error && !evmTxHash && !nonce) throw new Error('Bridge source outcome is uncertain');
       }
-      if (!tagged) console.log('[epoch] EVM→Miden intent', intent);
-      if (intent.error) {
-        if (!tagged || request === latestRequest) set({ status: 'failed', intent, error: intent.error });
+      const solveError = intent.error;
+      const nativeFailure = solveError ? nativeSendFailure : undefined;
+      const unconfirmed = nativeFailure?.nativeOrigin === 'request_expired';
+      if (!tagged && !unconfirmed) console.log('[epoch] EVM→Miden intent', intent);
+      if (solveError) {
+        const errorId = 'bridgeWalletReplyUnconfirmed';
+        if (!tagged || request === latestRequest) {
+          const error = unconfirmed ? errorId : solveError;
+          set({ status: 'failed', intent: unconfirmed ? { ...intent, error, nativeFailure } : intent, error });
+        }
         if (bridgeReceiveTxId && !tagged) {
           const stranded = intent.strandedDeposit;
           const params = quote.params;
@@ -396,14 +432,19 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             intentData: intent.intentData,
             lockedAt: Math.floor(Date.now() / 1000)
           };
-          // The Epoch SDK's own text, viem's flattened answer, so its report reads it as the cause.
+          // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
+          let diagnosticCause: string | Error = solveError;
+          if (unconfirmed && nativeFailure) {
+            const marked = new Error(solveError);
+            if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
+          }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
-            error: intent.error,
+            ...(unconfirmed ? { errorId } : { error: solveError }),
             ...(epochLockedDeposit ? { epochLockedDeposit, epochAllocatorUrl: allocatorUrl } : {}),
             failure: {
               step: 'epoch_solve',
               requestClient: connection.isNative ? 'native_reown' : 'wagmi',
-              cause: intent.error
+              cause: diagnosticCause
             }
           });
         }

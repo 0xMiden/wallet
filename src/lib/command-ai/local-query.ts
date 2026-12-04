@@ -10,7 +10,7 @@ import { tokenQuote } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
 
 import { resolveAssetRef, resolveNicheTokenId, resolveRecipientRef, type RedactionMap } from './redactor';
-import type { AiCompilerOutput, LedgerTimeWindow } from './schema';
+import type { AiCompilerOutput, PerformanceWindow } from './schema';
 
 export type LocalQueryCompilerOutput = Extract<AiCompilerOutput, { op: 'query_ledger' }>;
 
@@ -37,7 +37,7 @@ export interface LocalQueryContext {
   readAccountTransactions?: (accountId: string) => Promise<readonly ITransaction[]>;
 }
 
-async function defaultReadAccountTransactions(accountId: string): Promise<readonly ITransaction[]> {
+export async function defaultReadAccountTransactions(accountId: string): Promise<readonly ITransaction[]> {
   return readTransactionIndexChunks(
     Repo.transactions,
     [{ indexName: 'id', range: { type: RANGE_ANY, lower: undefined, upper: undefined } }],
@@ -45,7 +45,7 @@ async function defaultReadAccountTransactions(accountId: string): Promise<readon
   );
 }
 
-function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startMs: number; endMs: number } {
+export function resolveWindowRangeMs(window: PerformanceWindow, nowMs: number): { startMs: number; endMs: number } {
   const now = new Date(nowMs);
   switch (window) {
     case 'today': {
@@ -54,6 +54,14 @@ function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startM
     }
     case 'last_7d':
       return { startMs: nowMs - 7 * 24 * 60 * 60_000, endMs: nowMs };
+    case 'this_week': {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)).getTime();
+      return { startMs: start, endMs: nowMs };
+    }
+    case 'last_30d':
+      return { startMs: nowMs - 30 * 24 * 60 * 60_000, endMs: nowMs };
+    case 'this_year':
+      return { startMs: new Date(now.getFullYear(), 0, 1).getTime(), endMs: nowMs };
     case 'this_month': {
       const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
       return { startMs: start, endMs: nowMs };
@@ -69,7 +77,7 @@ function resolveWindowRangeMs(window: LedgerTimeWindow, nowMs: number): { startM
   }
 }
 
-function matchAssetBalance(
+export function matchAssetBalance(
   balances: readonly TokenBalanceData[],
   assetQuery: string | null,
   map: RedactionMap
@@ -111,7 +119,7 @@ function txCounterparty(tx: ITransaction): string | undefined {
   return undefined;
 }
 
-function txTimestampMs(tx: ITransaction): number {
+export function txTimestampMs(tx: ITransaction): number {
   const sec = tx.completedAt || tx.initiatedAt || 0;
   return sec > 1e12 ? sec : sec * 1000;
 }

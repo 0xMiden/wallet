@@ -10,22 +10,26 @@ import {
   type HelpCard,
   type HelpDataset,
   buildHelpPrompt,
+  cardExclusions,
   explainReply,
   isPlaceholderOnly,
   isTypedReply,
   matchTopicButton,
+  pureCardExclusions,
   selectCard,
   selectCards,
-  takeBackCards
+  takeBackCards,
+  verifyAnswerVerdict
 } from '../../services/command-ai/src/help';
 import context from './eval-context.json';
 import helpEval from './help-eval.json';
 import shippedTitles from './help-titles-1.18.2.json';
 import questions from './questions.json';
 
-const card = (id: string, mode: CardMode, urgent = false): HelpCard => ({
+const card = (id: string, mode: CardMode, urgent = false, use = `use ${id}`): HelpCard => ({
   id,
   pick: `pick ${id}`,
+  use,
   topic: 'Wallet',
   kind: 'explain',
   mode,
@@ -228,4 +232,41 @@ describe('takeBackCards', () => {
     'is my seed phrase enough to get everything back?',
     'can anyone get me back into my account?'
   ])('is not a take-back: %s', text => expect(takeBackCards(text)).toBeUndefined());
+});
+
+describe('answer check helpers', () => {
+  it('extracts Not exclusions only when present', () => {
+    expect(cardExclusions(card('a', 'write', false, 'topic summary'))).toBeUndefined();
+    expect(cardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))).toBe(
+      'Not: another detail: other_card'
+    );
+  });
+
+  it('drops ": card_id" routing redirects from pureCardExclusions', () => {
+    expect(pureCardExclusions(card('a', 'write', false, 'topic summary'))).toBeUndefined();
+    expect(
+      pureCardExclusions(card('b', 'write', false, 'topic summary. Not: another detail: other_card'))
+    ).toBeUndefined();
+    expect(
+      pureCardExclusions(card('c', 'write', false, 'topic summary. Not: pure gap. Not: other topic: other_card'))
+    ).toBe('Not: pure gap.');
+    expect(pureCardExclusions(card('d', 'write', false, 'topic summary. Not: insurance'))).toBe('Not: insurance');
+    expect(
+      pureCardExclusions(card('e', 'write', false, 'topic summary. Not: other topic: other_card. Not: police'))
+    ).toBe('Not: police');
+  });
+
+  it('requires a verbatim quote of at least 12 characters when answers is true', () => {
+    const sample = {
+      ...card('c', 'write'),
+      answer: 'Transfers arrive once accepted. You can pay fees in USDCx.'
+    };
+    expect(verifyAnswerVerdict({ answers: true, quote: 'Transfers arrive once accepted.' }, sample)).toBe(true);
+    expect(verifyAnswerVerdict({ answers: true, quote: '"You can pay fees in USDCx."' }, sample)).toBe(true);
+    expect(verifyAnswerVerdict({ answers: true, quote: 'Payments arrive after claiming.' }, sample)).toBe(false);
+    expect(verifyAnswerVerdict({ answers: true, quote: 'Transfers' }, sample)).toBe(false);
+    expect(verifyAnswerVerdict({ answers: false, quote: '' }, sample)).toBe(false);
+    expect(verifyAnswerVerdict({ answers: true }, sample)).toBeUndefined();
+    expect(verifyAnswerVerdict(null, sample)).toBeUndefined();
+  });
 });

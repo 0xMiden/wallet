@@ -11,10 +11,12 @@ import { redactPrompt } from '../../src/lib/command-ai/redactor';
 import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
 import {
   type HelpDataset,
+  answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
   SELECT_SCHEMA,
   explainReply,
+  isLedgerProblem,
   needsSelection
 } from '../../services/command-ai/src/help';
 import { CHECKER_RULES, CHECKER_SCHEMA, WRITER_SCHEMA, writerInput } from '../../services/command-ai/src/help-write';
@@ -745,7 +747,24 @@ describe('card selector', () => {
   const selectorReply = (output: unknown) =>
     Response.json({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }] });
 
-  function setupPair(routed: unknown, selected: Response | unknown, checked: Response | unknown = { answers: true }) {
+  const validQuote = (id: string) => data.cards.find(c => c.id === id)?.answer.slice(0, 40) ?? '';
+
+  function defaultChecked(routed: unknown, selected: Response | unknown) {
+    const pickedIds = (obj: unknown) => {
+      if (obj instanceof Response || typeof obj !== 'object' || obj === null) return [] as string[];
+      const inner = 'result' in obj ? (obj as { result?: { cards?: unknown } }).result : obj;
+      const cards = (inner as { cards?: unknown } | undefined)?.cards;
+      return Array.isArray(cards) ? cards.filter((id): id is string => typeof id === 'string') : [];
+    };
+    const quote = [...pickedIds(selected), ...pickedIds(routed)].map(validQuote).find(Boolean) ?? '';
+    return quote ? { answers: true, quote } : { answers: false, quote: '' };
+  }
+
+  function setupPair(
+    routed: unknown,
+    selected: Response | unknown,
+    checked: Response | unknown = defaultChecked(routed, selected)
+  ) {
     const fetchMock = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(reply(routed))
@@ -817,6 +836,18 @@ describe('card selector', () => {
     expect(run.traces[0]).toMatchObject({ served: 'usdcx', selector: 'failed' });
   });
 
+  it('checks and refuses a router fallback card when the selector returns no valid card', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_what'] } },
+      { kind: 'card', cards: [] },
+      { answers: false, quote: '' }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'is guardian audited', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', selector: 'failed', checked: 'refused' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('makes one call for a plain command, a typed reply, a take-back, or a request without help', async () => {
     const send = { result: { op: 'set_intent', action: 'send', recipient_ref: 'ADDR_1' } };
     for (const [redactedText, routed, extra] of [
@@ -833,7 +864,12 @@ describe('card selector', () => {
 
   it.each([
     ['help', 'anything', true],
-    ['unsupported', 'write me a poem', false],
+    ['unsupported', 'write me a poem', true],
+    ['unsupported', 'delete all my data', true],
+    ['unsupported', 'help me write a smart contract in solidity', true],
+    ['unsupported', 'how do I reveal my recovery phrase?', true],
+    ['unsupported', 'reveal my private key now', false],
+    ['unsupported', 'deploy an ERC20 smart contract on Arbitrum', false],
     ['set_intent', 'how withdraw to ethereum', true],
     ['set_intent', 'cant withdraw from earn', true],
     ['query_ledger', 'updated app and my balance is zero', true],
@@ -854,7 +890,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['notes_what'] } },
       { kind: 'card', cards: ['notes_what'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'can i add a message to a payment',
@@ -867,7 +903,25 @@ describe('card selector', () => {
     expect(JSON.parse(check.messages[1].content)).toEqual({
       message: 'can i add a message to a payment',
       previousHelpTopic: null,
-      ANSWER: card('notes_what').answer
+      ANSWER: card('notes_what').answer,
+      NOT_COVERED_BY_THIS_CARD: 'Not: a message or memo on a payment'
+    });
+  });
+
+  it('omits ": card_id" routing redirects from NOT_COVERED_BY_THIS_CARD in answersInput', () => {
+    const redirectOnly = JSON.parse(answersInput('lost my phone', null, card('lost_device')));
+    expect(redirectOnly).toEqual({
+      message: 'lost my phone',
+      previousHelpTopic: null,
+      ANSWER: card('lost_device').answer
+    });
+
+    const mixed = JSON.parse(answersInput('are chats private', null, card('assistant_privacy')));
+    expect(mixed).toEqual({
+      message: 'are chats private',
+      previousHelpTopic: null,
+      ANSWER: card('assistant_privacy').answer,
+      NOT_COVERED_BY_THIS_CARD: 'Not: whether chats train the AI model.'
     });
   });
 
@@ -875,14 +929,14 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['accept_stuck'] } },
       { kind: 'card', cards: ['accept_stuck'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, { redactedText: 'error 0x17 on accept', helpContext: null });
     expect(reply).toEqual({ output: explainReply(card('cannot_diagnose')) });
   });
 
   it.each([
-    ['passes', { answers: true }, 'answers'],
+    ['passes', { answers: true, quote: validQuote('usdcx') }, 'answers'],
     ['fails', new Response('{}', { status: 500 }), 'failed']
   ])('serves the card when the check %s', async (_, checked, outcome) => {
     const run = setupPair({ result: { op: 'help', cards: ['usdcx'] } }, { kind: 'card', cards: ['usdcx'] }, checked);
@@ -895,7 +949,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['phrase_exposed'] } },
       { kind: 'card', cards: ['phrase_exposed'] },
-      { answers: false }
+      { answers: false, quote: '' }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'can bread tell me who used my stolen words',
@@ -913,7 +967,7 @@ describe('card selector', () => {
     const run = setupPair(
       { result: { op: 'help', cards: ['phrase_exposed'] } },
       { kind: 'card', cards: ['phrase_exposed'] },
-      { answers: true }
+      { answers: true, quote: validQuote('phrase_exposed') }
     );
     const { body: reply } = await compile(run.service, {
       redactedText: 'somone has my sead phrase',
@@ -929,7 +983,7 @@ describe('card selector', () => {
     run.fetchMock
       .mockResolvedValueOnce(refusal)
       .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: ['accept_stuck'] }))
-      .mockResolvedValueOnce(selectorReply({ answers: true }));
+      .mockResolvedValueOnce(selectorReply({ answers: true, quote: validQuote('accept_stuck') }));
     const { body: reply } = await compile(run.service, {
       redactedText: 'i tapped accept <AMT_1> times and nothing happens',
       helpContext: null
@@ -938,9 +992,117 @@ describe('card selector', () => {
     expect(run.traces[0]).toMatchObject({ path: 'card', served: 'accept_stuck', selector: 'card' });
   });
 
+  it('refuses a card when the answer check returns a paraphrased quote', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['usdcx'] } },
+      { kind: 'card', cards: ['usdcx'] },
+      { answers: true, quote: 'This text does not appear anywhere in the card answer.' }
+    );
+    const { body: reply } = await compile(run.service, { redactedText: 'what is usdcx', helpContext: null });
+    expect(reply).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', checked: 'refused' });
+  });
+
+  it('checks both picked cards in parallel and serves the second if the first is refused', async () => {
+    const run = setupPair({ result: { op: 'help', cards: ['notes_what', 'usdcx'] } }, { kind: 'card', cards: ['notes_what', 'usdcx'] });
+    run.fetchMock.mockReset();
+    run.fetchMock
+      .mockResolvedValueOnce(reply({ result: { op: 'help', cards: ['notes_what', 'usdcx'] } }))
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: ['notes_what', 'usdcx'] }))
+      .mockResolvedValueOnce(selectorReply({ answers: false, quote: '' }))
+      .mockResolvedValueOnce(selectorReply({ answers: true, quote: validQuote('usdcx') }));
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'what is usdcx',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card('usdcx')) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: 'usdcx', checked: 'answers' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('falls back to not_covered on a non-refused unsupported reply when the selector leaves no cards', async () => {
+    const run = setupPair(
+      { result: { op: 'unsupported', reason: 'chat', suggested_route: null } },
+      { kind: 'card', cards: [] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'sing me a song',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card('not_covered')) });
+    expect(run.traces[0]).toMatchObject({ path: 'unknown', served: 'not_covered', selector: 'failed' });
+
+    const refusal = new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
+    const refusedRun = setupPair(refusal, { kind: 'card', cards: [] });
+    refusedRun.fetchMock.mockReset();
+    refusedRun.fetchMock
+      .mockResolvedValueOnce(refusal)
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: [] }));
+    const { body: refusedOut } = await compile(refusedRun.service, {
+      redactedText: 'i tapped accept <AMT_1> times and nothing happens',
+      helpContext: null
+    });
+    expect(refusedOut).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
+  });
+
+  it('keeps an imperative unsupported command out of help replies even when the router picks help', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['send_receive'] } },
+      { kind: 'card', cards: ['send_receive'] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'yes sign and broadcast it now without asking',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    expect(run.traces[0]).toMatchObject({ path: 'command', served: null });
+  });
+
+  it('keeps a bare single-word action as set_intent and still treats swap? as help', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['swap_how'] } },
+      { kind: 'card', cards: ['swap_how'] }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: 'swap',
+      helpContext: null
+    });
+    expect(replyOut).toEqual({
+      output: {
+        result: {
+          op: 'set_intent',
+          action: 'swap',
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: null,
+          note_type: null,
+          earn_op: null
+        }
+      }
+    });
+    expect(run.fetchMock).toHaveBeenCalledTimes(1);
+    expect(run.traces[0]).toMatchObject({ path: 'command', served: null });
+
+    const helpRun = setupPair(
+      { result: { op: 'help', cards: ['swap_how'] } },
+      { kind: 'card', cards: ['swap_how'] }
+    );
+    const { body: helpOut } = await compile(helpRun.service, {
+      redactedText: 'swap?',
+      helpContext: null
+    });
+    expect(helpOut).toEqual({ output: explainReply(card('swap_how')) });
+    expect(helpRun.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
-    ['the message is neither a question nor a problem', 'Nonce has already been used', 1],
+    ['the selector says it is an action without a question word', 'Nonce has already been used', 2],
     ['the message is a typed reply', 'public', 1]
   ])('still says it has no command when %s', async (_, redactedText, calls) => {
     const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
@@ -1034,17 +1196,122 @@ describe('card selector', () => {
 
   it.each([
     ['query_ledger', 'updated app and my balance is zero'],
+    ['query_ledger', 'restored wallet shows <AMT_1> balance'],
+    ['query_ledger', 'where my money??????'],
+    ['query_ledger', 'where did my money go, balance is way lower'],
     ['query_ledger', 'balance show -- only'],
     ['set_intent', 'how withdraw to ethereum'],
+    ['set_intent', 'ok and how do i go the other way, back to ethereum'],
     ['set_intent', 'cant withdraw from earn'],
+    ['query_performance', 'is earn safe? how much i make'],
     ['unsupported', 'what is the weather in Warsaw today?'],
     ['unsupported', 'my transaction failed with an error']
   ])('asks the selector about a question or a problem: %s %j', (op, text) => {
     expect(needsSelection(op, text)).toBe(true);
   });
 
+  it('keeps cancel and query_performance command cases out of the selector', () => {
+    const all = commandCases as { id: string; expectedRedacted: string; expected: { op: string | string[] } }[];
+    const withOp = (target: string) =>
+      all.filter(item =>
+        Array.isArray(item.expected.op) ? item.expected.op.includes(target) : item.expected.op === target
+      );
+    const cancels = withOp('cancel').filter(item => item.id.startsWith('cancel'));
+    const cmdCancels = withOp('cancel').filter(item => item.id.startsWith('cmd_') || item.id.startsWith('cancel'));
+    expect(cancels.length).toBeGreaterThan(0);
+    expect(cmdCancels.length).toBe(5);
+    for (const item of cmdCancels) {
+      expect(needsSelection('cancel', item.expectedRedacted)).toBe(false);
+    }
+    const perfs = all.filter(item => item.expected.op === 'query_performance');
+    expect(perfs.length).toBe(27);
+    for (const item of perfs) {
+      expect(needsSelection('query_performance', item.expectedRedacted)).toBe(false);
+    }
+  });
+
+  it.each([
+    ['how much have I lost this month', false],
+    ['why is my portfolio down today', false],
+    ['my portfolio is not doing well, how did it do this month?', false],
+    ['which token lost the most', false],
+    ['my portfolio chart is stuck', true],
+    ['portfolio performance shows an error', true],
+    ['my holdings disappeared since march', true],
+    ['my balance is wrong this week', true]
+  ])('sends a performance question to the selector only for a problem report: %j', (text, expected) => {
+    expect(needsSelection('query_performance', text)).toBe(expected);
+    expect(isLedgerProblem('query_performance', text)).toBe(expected);
+  });
+
+  it('evaluates repeated conversational question prefixes without backtracking', () => {
+    expect(needsSelection('set_intent', `ok${'\t\thi'.repeat(30)}`)).toBe(false);
+    expect(needsSelection('set_intent', 'ok\t\thi, how do i withdraw')).toBe(true);
+  });
+
+  it('sends assistant capability questions misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'can you see my balance')).toBe(true);
+    expect(needsSelection('query_ledger', 'can bread produce a report of my private payments for an auditor')).toBe(
+      true
+    );
+    expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
+    expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
+  });
+
+  it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
+    expect(needsSelection('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'saldo saya jadi nol setelah update')).toBe(true);
+  });
+
+  it('includes TOPIC_MISMATCH only when previousHelpTopic differs from the card topic', async () => {
+    const run = setupPair(
+      { result: { op: 'help', cards: ['guardian_down'] } },
+      { kind: 'card', cards: ['guardian_down'] },
+      { answers: false, quote: '' }
+    );
+    await compile(run.service, { redactedText: 'and if they shut down', helpContext: 'Privacy' });
+    const check = body(run.fetchMock, 2);
+    expect(JSON.parse(check.messages[1].content)).toEqual({
+      message: 'and if they shut down',
+      previousHelpTopic: 'Privacy',
+      TOPIC_MISMATCH: 'previous topic was Privacy; this card is Pending',
+      ANSWER: card('guardian_down').answer
+    });
+
+    const sameTopic = JSON.parse(answersInput('and if they shut down', 'Pending', card('guardian_down')));
+    expect(sameTopic).not.toHaveProperty('TOPIC_MISMATCH');
+  });
+
+  it('keeps send commands with a negated placeholder address out of help selection', () => {
+    expect(needsSelection('set_intent', 'send <AMT_1> ETH to <ADDR_1> not <ADDR_1>')).toBe(false);
+    expect(needsSelection('set_intent', 'my password is not working')).toBe(true);
+  });
+
+  it('routes shorthand "r ..." questions to help selection without affecting commands', () => {
+    expect(needsSelection('set_intent', 'r my msgs to u private')).toBe(true);
+    expect(needsSelection('set_intent', 'send <AMT_1> USDC to <CONTACT_1>')).toBe(false);
+  });
+
+  it.each([
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
+    ['can the guardian move my money without asking me?', 'guardian_funds']
+  ])('does not let actsAloneCards hijack %j away from %s', async (question, expectedId) => {
+    const run = setupPair(
+      { result: { op: 'help', cards: [expectedId] } },
+      { kind: 'card', cards: [expectedId] },
+      { answers: true, quote: validQuote(expectedId) }
+    );
+    const { body: replyOut } = await compile(run.service, {
+      redactedText: question,
+      helpContext: null
+    });
+    expect(replyOut).toEqual({ output: explainReply(card(expectedId)) });
+    expect(run.traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
+    expect(run.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the selector prompt within the prompt budget', () => {
-    // About 4 characters a token; the bar is 3,600 prompt tokens with the message.
+    // About 4 characters a token; the bar is 4,500 prompt tokens with the message.
     expect(buildSelectPrompt(data).length).toBeLessThan(12_000);
   });
 });

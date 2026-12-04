@@ -42,19 +42,23 @@ const { mockBuild } = jest.requireMock<{ mockBuild: { network: string } }>('lib/
 let mockDrawerCloseOnBack: boolean | undefined = true;
 jest.mock('lib/woozie', () => ({ useLocation: () => ({ pathname: '/', hash: '' }) }));
 jest.mock('app/providers/DappBrowserProvider', () => ({ useHideForegroundDappWhileOpen: jest.fn() }));
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
     closeOnBack,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange?: (open: boolean) => void;
     closeOnBack?: boolean;
+    anchorRef?: React.RefObject<HTMLElement | null>;
     children: React.ReactNode;
   }) => {
     mockDrawerCloseOnBack = closeOnBack;
+    mockDrawerAnchor = anchorRef?.current;
     return open ? (
       <div role="dialog">
         <button type="button" data-testid="drawer-back" onClick={() => onOpenChange?.(false)} />
@@ -137,6 +141,8 @@ describe('NetworkModePill', () => {
     expect(screen.getByRole('heading')).toHaveTextContent('networkModeSheetTitle:testnet');
     expect(pill()).toHaveAttribute('aria-expanded', 'true');
     expect(hapticLight).toHaveBeenCalledTimes(1);
+    // In Command the sheet opens as a dropdown hanging from the pill.
+    expect(mockDrawerAnchor).toBe(pill());
   });
 
   it('closes the sheet on mobile back through the shared Drawer, which the sheet does not opt out of', () => {

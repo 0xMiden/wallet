@@ -700,7 +700,7 @@ jobs:
 
   android-auth-tab-acceptance:
     name: Android Auth Tab acceptance
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'auth-tab'
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'auth-tab'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
     env:

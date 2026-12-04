@@ -9,6 +9,7 @@ import {
   COMMAND_AI_MAX_TEXT_CHARS,
   type Env,
   createService,
+  PERFORMANCE_RULES,
   SYSTEM_PROMPT
 } from '../src/index';
 import { type HelpDataset, buildHelpPrompt, explainReply } from '../src/help';
@@ -160,6 +161,84 @@ describe('command-ai standalone Worker', () => {
     });
     expect(refused.status).toBe(400);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers the performance answer only to an app that says it can show one', async () => {
+    const performance = {
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'prev_month'
+      }
+    };
+    const fetchMock = groqOkFetch(performance);
+    const service = createService({ fetchImpl: fetchMock });
+    const { env } = makeEnv();
+    const flagged = await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null, answers: ['performance'] }
+    });
+    expect(flagged.status).toBe(200);
+    await expect(flagged.json()).resolves.toEqual({ output: performance });
+    // "lost" and "down" describe performance here, so no card selector runs.
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how much have I lost this month', helpContext: null, answers: ['performance'] }
+    });
+    await send(service, env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'how did my portfolio perform last month', helpContext: null }
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const readRequest = (index: number) =>
+      JSON.parse(String((fetchMock.mock.calls[index] as [string, RequestInit])[1].body));
+    const [withFlag, , without] = [readRequest(0), readRequest(1), readRequest(2)];
+    expect(withFlag.messages[0].content).toContain(`\n${PERFORMANCE_RULES}\n- "cancel"`);
+    expect(JSON.stringify(withFlag.response_format)).toContain('"performance"');
+    expect(JSON.stringify(withFlag.response_format)).toContain('"this_year"');
+    expect(without.messages[0].content).toBe(buildHelpPrompt(HELP_SYSTEM, HELP_DATA));
+    expect(JSON.stringify(without.response_format)).not.toContain('performance');
+
+    for (const answers of [['charts'], 'performance', ['performance', 'performance']]) {
+      const refused = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: 'how did my portfolio do', helpContext: null, answers }
+      });
+      expect(refused.status).toBe(400);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('takes a performance period the message states over the one the model picked', async () => {
+    const reply = (window: string) => ({
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window
+      }
+    });
+    const { env } = makeEnv();
+    for (const [text, picked, stated] of [
+      ['how did my <TOKEN_1> do this week', 'last_30d', 'this_week'],
+      ['has my portfolio grown since I started', 'last_30d', 'all_time'],
+      ['how much have I made in total', 'last_30d', 'all_time'],
+      ['compare my portfolio now vs a month ago', 'prev_month', 'last_30d'],
+      ['what did I earn from price moves last month', 'last_30d', 'prev_month'],
+      ['how is my portfolio doing', 'last_30d', 'last_30d']
+    ] as const) {
+      const service = createService({ fetchImpl: groqOkFetch(reply(picked)) });
+      const res = await send(service, env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: text, helpContext: null, answers: ['performance'] }
+      });
+      await expect(res.json()).resolves.toEqual({ output: reply(stated) });
+    }
   });
 
   it('accepts a successful first-turn null help request without a draft', async () => {

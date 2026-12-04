@@ -10,6 +10,7 @@ import {
   answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
+  statedPeriod,
   explainReply,
   isTypedReply,
   needsSelection,
@@ -19,8 +20,11 @@ import {
   selectorPick,
   SELECT_SCHEMA,
   actsAloneCards,
+  bareActionIntent,
   isLedgerProblem,
-  takeBackCards
+  isUnsupportedCommand,
+  takeBackCards,
+  verifyAnswerVerdict
 } from './help';
 import {
   CHECKER_RULES,
@@ -71,7 +75,9 @@ const NO_STORE_HEADERS: Record<string, string> = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff'
 };
-const ALLOWED_BODY_KEYS = new Set(['redactedText', 'snapshot', 'helpContext']);
+const ALLOWED_BODY_KEYS = new Set(['redactedText', 'snapshot', 'helpContext', 'answers']);
+// Answers an app renders itself, named by the app so an older one is never sent an op its parser refuses.
+const ANSWER_KINDS = new Set(['performance']);
 
 export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -281,6 +287,28 @@ Intent Rules:
 - "cancel": user aborts ("never mind", "cancel", "stop").
 - "unsupported": anything not supported (e.g., NFT mint, perp leverage, contract deployment, exporting seed phrase, general trivia). Give a concise reason and optional suggested_route.`;
 
+// Performance reuses query_ledger: one more query and three more windows, and the app works out every figure.
+const LEDGER_RULE = `- "query_ledger": read-only questions about user's balance ("balance"), total spent/received ("tx_sum"), or history ("tx_list").`;
+// The flag rewrites the ledger rule in place under the 4,500-token router cap.
+export const PERFORMANCE_RULES = `- "query_ledger": read-only questions about the user's own account:
+  - "balance": current balance or current total portfolio worth right now ("what is my portfolio worth").
+  - "tx_sum": total amount spent or received over a period.
+  - "tx_list": transaction or transfer history.
+  - "performance": how the user's OWN portfolio, wallet or holdings changed in value over time (trend, gain, profit, loss, how much I made or lost, what is dragging my portfolio down, best or worst token in my wallet). Default window "last_30d"; use "today", "this_week", "last_7d", "this_month", "prev_month" ("last month"), "this_year", or "all_time" ("in total", "since I started"). Questions about general market prices without "my" (like "how is ETH doing") or future forecasts are NOT query_ledger: return help not_covered.`;
+
+interface SchemaVariants {
+  properties: { result: { anyOf: { properties: Record<string, { enum?: unknown[] } | undefined> }[] } };
+}
+
+/** The schema with query_ledger's performance query and windows. */
+function withPerformance(schema: object): object {
+  const copy: SchemaVariants = JSON.parse(JSON.stringify(schema));
+  const ledger = copy.properties.result.anyOf.find(variant => variant.properties.op?.enum?.[0] === 'query_ledger');
+  ledger?.properties.query?.enum?.push('performance');
+  ledger?.properties.window?.enum?.push('this_week', 'last_30d', 'this_year');
+  return copy;
+}
+
 // A clarification follow-up gets bare or partial patches without this, and the provider refuses them. Sent only with
 // a snapshot, so every other request stays as it was.
 const SNAPSHOT_RULES = `Always reply as {"result": <command>}, never the bare command. A patch_slots patch lists all of these keys, each unchanged one set to null: ${INTENT_SLOT_REQUIRED.join(', ')}.`;
@@ -449,11 +477,12 @@ function parseCompileBody(body: Record<string, unknown>): {
   redactedText: string;
   snapshot: Record<string, unknown> | undefined;
   helpContext: string | null | undefined;
+  performance: boolean;
 } {
   for (const key of Object.keys(body)) {
     if (!ALLOWED_BODY_KEYS.has(key)) throw new HttpError(400, 'bad_request', `Unexpected field: ${key}.`);
   }
-  const { redactedText, snapshot, helpContext } = body;
+  const { redactedText, snapshot, helpContext, answers } = body;
   if (
     typeof redactedText !== 'string' ||
     redactedText.trim().length === 0 ||
@@ -474,7 +503,20 @@ function parseCompileBody(body: Record<string, unknown>): {
   ) {
     throw new HttpError(400, 'bad_request', 'Invalid snapshot.');
   }
-  return { redactedText, snapshot, helpContext };
+  if (
+    answers !== undefined &&
+    (!Array.isArray(answers) ||
+      new Set(answers).size !== answers.length ||
+      !answers.every(kind => typeof kind === 'string' && ANSWER_KINDS.has(kind)))
+  ) {
+    throw new HttpError(400, 'bad_request', 'Invalid answers.');
+  }
+  return {
+    redactedText,
+    snapshot,
+    helpContext,
+    performance: Array.isArray(answers) && answers.includes('performance')
+  };
 }
 
 function compilationFailed(): HttpError {
@@ -659,7 +701,10 @@ async function handleCompile(
     throw new HttpError(503, 'service_unavailable', 'The service is not configured.');
   }
 
-  const { redactedText, snapshot, helpContext } = parseCompileBody(await readJsonBody(request));
+  const { redactedText, snapshot, helpContext, performance } = parseCompileBody(await readJsonBody(request));
+  // In place of the query_ledger rule, so the unsupported rule still closes the list as an older app's prompt does.
+  const commandPrompt = performance ? SYSTEM_PROMPT.replace(LEDGER_RULE, PERFORMANCE_RULES) : SYSTEM_PROMPT;
+  const commandSchema = helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA;
   const model = env.COMMAND_AI_MODEL?.trim() || DEFAULT_MODEL;
   const reasoningEffort = env.COMMAND_AI_REASONING_EFFORT?.trim() || DEFAULT_REASONING_EFFORT;
   if (typeof helpContext === 'string') {
@@ -698,10 +743,10 @@ async function handleCompile(
           {
             role: 'system',
             content: snapshot
-              ? `${SYSTEM_PROMPT}\n\n${SNAPSHOT_RULES}`
+              ? `${commandPrompt}\n\n${SNAPSHOT_RULES}`
               : helpContext === undefined
-                ? SYSTEM_PROMPT
-                : buildHelpPrompt(`${SYSTEM_PROMPT}\n\n${SLOT_RULES}`, dataset)
+                ? commandPrompt
+                : buildHelpPrompt(`${commandPrompt}\n\n${SLOT_RULES}`, dataset)
           },
           { role: 'user', content: userPayload }
         ],
@@ -715,7 +760,7 @@ async function handleCompile(
           json_schema: {
             name: 'bread_command_intent',
             strict: true,
-            schema: helpContext === undefined ? COMMAND_AI_JSON_SCHEMA : HELP_SCHEMA
+            schema: performance ? withPerformance(commandSchema) : commandSchema
           }
         }
       }),
@@ -763,15 +808,33 @@ async function handleCompile(
 
     // The router sent "cancel my last payment" to cancel and "my money back from <CONTACT_1>" to a send of
     // everything. Only such an action is replaced; a help pick of its own stays.
-    const routed = isRecord(output.result) ? output.result : output;
+    const reply = isRecord(output.result) ? output.result : output;
+    // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
+    const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
+    if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
+    const routed = isPerformance ? { op: 'query_performance' } : reply;
+    const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
+    const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
-    let picked: Record<string, unknown> = takeBack ? { result: { op: 'help', cards: takeBack } } : output;
+    let picked: Record<string, unknown> = bareAction
+      ? { result: bareAction }
+      : unsupportedHelp
+        ? NO_COMMAND
+        : takeBack
+          ? { result: { op: 'help', cards: takeBack } }
+          : output;
     let selector: HelpTrace['selector'];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
-    if (!takeBack && !isTypedReply(redactedText) && needsSelection(routed.op, redactedText)) {
+    if (
+      !bareAction &&
+      !unsupportedHelp &&
+      !takeBack &&
+      !isTypedReply(redactedText) &&
+      needsSelection(routed.op, redactedText)
+    ) {
       const reply = await askModel({
         fetchImpl,
         apiKey,
@@ -787,7 +850,13 @@ async function handleCompile(
       const ids = selectorPick(reply, dataset);
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
-      const cards = ids === null && isLedgerProblem(routed.op, redactedText) ? ['cannot_diagnose'] : ids;
+      // A non-command unsupported reply that the selector left empty still falls back to not_covered.
+      const cards =
+        ids === null && isLedgerProblem(routed.op, redactedText)
+          ? ['cannot_diagnose']
+          : !refused && ids === undefined && routed.op === 'unsupported'
+            ? ['not_covered']
+            : ids;
       if (cards) picked = { result: { op: 'help', cards } };
     }
     if (refused && selector !== 'card') return noCommand('refused');
@@ -797,21 +866,33 @@ async function handleCompile(
     const served = help.selected[0];
     // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
     // so a refused urgent card still gives a safe next step.
-    if (selector === 'card' && served && help.trace.path === 'card') {
-      const verdict = await askModel({
-        fetchImpl,
-        apiKey,
-        model,
-        system: ANSWERS_RULES,
-        user: answersInput(redactedText, helpContext, served),
-        name: 'bread_help_answers',
-        schema: ANSWERS_SCHEMA,
-        maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
-      });
-      const answers = isRecord(verdict) && typeof verdict.answers === 'boolean' ? verdict.answers : undefined;
-      if (answers === false) {
+    if ((selector === 'card' || selector === 'failed') && served && help.trace.path === 'card') {
+      const verdicts = await Promise.all(
+        help.selected.map(async candidate => {
+          const verdict = await askModel({
+            fetchImpl,
+            apiKey,
+            model,
+            system: ANSWERS_RULES,
+            user: answersInput(redactedText, helpContext, candidate),
+            name: 'bread_help_answers',
+            schema: ANSWERS_SCHEMA,
+            maxTokens: 1500,
+            timeoutMs: SELECT_TIMEOUT_MS,
+            effort: 'medium'
+          });
+          return verifyAnswerVerdict(verdict, candidate);
+        })
+      );
+      const passedIndex = verdicts.findIndex(v => v === true);
+      if (passedIndex >= 0) {
+        const chosen = help.selected[passedIndex]!;
+        help = {
+          output: explainReply(chosen),
+          trace: { ...help.trace, path: 'card', served: chosen.id, checked: 'answers' },
+          selected: [chosen]
+        };
+      } else if (verdicts[0] === false) {
         const unknown = unknownCard(served, dataset);
         help = {
           output: explainReply(unknown),
@@ -819,7 +900,7 @@ async function handleCompile(
           selected: [unknown]
         };
       } else {
-        help = { ...help, trace: { ...help.trace, checked: answers ? 'answers' : 'failed' } };
+        help = { ...help, trace: { ...help.trace, checked: 'failed' } };
       }
     }
     // Writing spends another model's quota only: on the router's own, it would starve every command.

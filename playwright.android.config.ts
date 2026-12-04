@@ -16,7 +16,8 @@ export default defineConfig({
     '**/dapp-browser.*.spec.ts',
     '**/dapp-inapp.*.spec.ts',
     '**/auth-tab.android.spec.ts',
-    '**/dapp-browser.gesture.android.test.mjs'
+    '**/dapp-browser.gesture.android.test.mjs',
+    '**/force-update.android.spec.ts'
   ],
   // Same 15-min ceiling as iOS — Android emulator on Apple Silicon is
   // comparable to iOS sim for our prove workload.

@@ -112,14 +112,8 @@ export const SegmentedActionBar: FC<SegmentedActionBarProps> = ({ items, activeI
   };
 
   return (
-    // No band of its own: a caller that wants one passes it in `className` (Home, on mobile). The
-    // 48px segments set the height; 4px above them keeps it snug under the status bar, and 8px below
-    // them (room for the raised pill's shadow) and a hairline rule, like the bottom nav's top rule,
-    // divide it from the content under it.
-    <div
-      role="tablist"
-      className={cn('flex items-center gap-1 overflow-hidden border-b border-hairline px-3 pt-1 pb-2', className)}
-    >
+    // The 48px segments and 4px clearance on either side match the height of a TabHeader row.
+    <div role="tablist" className={cn('flex items-center gap-1 overflow-hidden px-3 py-1', className)}>
       {/* The white pill slides between segments on the shared Highlight primitive; its layoutId is
           scoped to this bar, so two mounted bars never trade pills. */}
       <Highlight

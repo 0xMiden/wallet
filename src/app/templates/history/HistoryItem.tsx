@@ -28,6 +28,7 @@ import {
   isReceiveEntry
 } from './transactionUtils';
 import { useEpochReturnState } from './useEpochReturnState';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 
 type HistoryItemProps = {
   entry: IHistoryEntry;
@@ -134,11 +135,15 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
         <div className="flex shrink-0 max-w-1/2 flex-col items-end">
           <TokenAmount
             amount={entry.amount.toString()}
-            prefix={isReceive ? '+' : '-'}
+            prefix={entry.bridgeInWalletReplyUnconfirmed ? undefined : isReceive ? '+' : '-'}
             rounding={isReceive ? 'down' : 'up'}
             className={classNames(
               'max-w-full truncate font-heading text-sm font-medium leading-tight',
-              isReceive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+              entry.bridgeInWalletReplyUnconfirmed
+                ? 'text-ink'
+                : isReceive
+                  ? 'text-positive-tint-ink'
+                  : 'text-negative-tint-ink'
             )}
           />
           {entry.token && (
@@ -184,8 +189,13 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
   const { t } = useTranslation();
   const epochReturn = useEpochReturnState(entry, entry.address, entry.restoredFromBackup === true);
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  // The row is memoized, so it sets its own timer for the deadline of a NEAR Intents deposit.
+  useNearIntentsExpiryRender([entry]);
+  const now = Date.now();
   const { inLabel, outLabel, outAmount, providerLabel, network, status } =
-    entry.txType === 'bridged-send' ? bridgeRowDisplay(bridgeConfig, entry) : bridgeInRowDisplay(bridgeConfig, entry);
+    entry.txType === 'bridged-send'
+      ? bridgeRowDisplay(bridgeConfig, entry)
+      : bridgeInRowDisplay(bridgeConfig, entry, now);
 
   return (
     <div
@@ -219,7 +229,9 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
             {outAmount} {outLabel}
           </span>
         )}
-        <StatusBadge status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry) : status)} />
+        <StatusBadge
+          status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : status)}
+        />
       </div>
     </div>
   );

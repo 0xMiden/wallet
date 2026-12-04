@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { springs, tabBarSwap } from 'lib/animation';
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { navigate } from 'lib/woozie';
 
@@ -216,6 +217,7 @@ jest.mock('./transactionUtils', () => ({
   isBridgeInEntry: jest.fn(() => false),
   bridgeInRowDisplay: jest.fn(),
   bridgeRowDisplay: jest.fn(),
+  nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
   // Smart Withdraw rows: mirror the real predicate so the earn branch of
@@ -557,6 +559,50 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       screen.getAllByTestId('activity-row').find(row => row.getAttribute('data-amount-value') === value);
     expect(rowWithAmount('10.65 USDC')).toHaveAttribute('data-amount-preformatted', 'yes');
     expect(rowWithAmount('+0.015123 ETH')).toHaveAttribute('data-amount-preformatted', 'yes');
+  });
+
+  it('reads Waiting for deposit for an unpaid NEAR Intents deposit, then Expired with no amount at its deadline (#2514)', () => {
+    const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline - 1_000);
+    try {
+      jest.mocked(isBridgeInEntry).mockImplementation(entry => entry.txType === 'bridged-receive');
+      jest.mocked(bridgeInRowDisplay).mockImplementation(jest.requireActual('./transactionUtils').bridgeInRowDisplay);
+      render(
+        <HistoryView
+          {...baseProps}
+          entries={[
+            makeEntry({
+              key: 'near-deposit',
+              txType: 'bridged-receive',
+              txId: 'near-tx',
+              token: 'USDCx',
+              bridgeInProvider: 'near-intents',
+              bridgeInPhase: 'delivering',
+              bridgeInOutputAmount: '45.91',
+              bridgeInOutputSymbol: 'USDCx',
+              oneClickTracking: paymentTracking()
+            })
+          ]}
+          fullHistory
+        />
+      );
+
+      const row = () => screen.getByTestId('activity-row');
+      expect(row()).toHaveAttribute('data-status', 'awaitingDeposit');
+      expect(row()).toHaveAttribute('data-amount-value', '+45.91 USDCx');
+
+      // Nothing in the data changes at the deadline: the list's one timer draws it again.
+      act(() => {
+        jest.advanceTimersByTime(1_000);
+      });
+
+      expect(row()).toHaveAttribute('data-status', 'expired');
+      expect(row()).toHaveAttribute('data-amount-value', '');
+      expect(row()).toHaveAttribute('data-iconbg', 'bg-gray-400');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('shows a bridge row under the labels its display gives, not its symbols', () => {

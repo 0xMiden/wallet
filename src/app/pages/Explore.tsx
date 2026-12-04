@@ -13,6 +13,7 @@ import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
+import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
@@ -249,7 +250,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     allTokenBalances.map(token => [
       token,
       hasKnownScale(token.metadata)
-        ? token.balance * (tokenQuote(tokenPrices, token.tokenId, token.metadata.symbol)?.price ?? 0)
+        ? token.balance * (tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol)?.price ?? 0)
         : 0
     ])
   );
@@ -261,7 +262,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   });
   // Put hidden tokens in a separate list. A dust token is in neither list while the setting is on.
   const sortedTokens = sorted.filter(
-    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, tokenPrices, midenFaucetId))
+    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, displayQuotes, midenFaucetId))
   );
   const hiddenTokens = sorted.filter(token => isHidden(token.tokenId));
 
@@ -502,7 +503,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               // total is not ready (balances still loading, hidden tokens unread, or the rows are
               // not this account's snapshot), or tokens are held and none can be valued (Balance
               // hands null). Once any live price lands (stale-but-real via keepPreviousData
-              // counts), the total shows. The change pill stays on that live feed.
+              // counts), the total shows.
               amount={
                 balance !== null && totalReady ? (
                   // Keyed by the account: a switch lands on the new account's total instead of
@@ -526,7 +527,11 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               currency="USD"
               // The total's 24h move from the same quotes the asset rows show theirs with.
               delta={
-                change && livePricesReady && !usesCachedTotal
+                change &&
+                totalReady &&
+                !awaitingQuote &&
+                Number.isFinite(change.absolute) &&
+                Number.isFinite(change.percentage)
                   ? {
                       absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
                         separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
@@ -588,7 +593,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               // Keyed by the account too, for the same reason as the total: a new account's row lands.
               key={`${address}:${asset.tokenId}`}
               asset={asset}
-              tokenPrices={tokenPrices}
+              tokenPrices={displayQuotes}
+              liveTokenPrices={tokenPrices}
               onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
             />
           ))
@@ -599,11 +605,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         <HiddenAssets
           key={address}
           tokens={hiddenTokens}
-          tokenPrices={tokenPrices}
+          tokenPrices={displayQuotes}
+          liveTokenPrices={tokenPrices}
           onUnhide={onUnhide}
           assetListRef={assetListRef}
         />
       )}
+      <WalletPostQuantumBadge account={account} />
     </>
   );
 };
@@ -611,12 +619,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
+  liveTokenPrices: TokenPrices;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
 
 /** The held tokens the user hid (#813), folded under the asset list: each opens its page or comes back. */
-const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, assetListRef }) => {
+const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPrices, onUnhide, assetListRef }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const [open, setOpen] = useState(false);
@@ -687,6 +696,7 @@ const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, as
                     <AssetRow
                       asset={asset}
                       tokenPrices={tokenPrices}
+                      liveTokenPrices={liveTokenPrices}
                       sparkline={false}
                       onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
                     />
