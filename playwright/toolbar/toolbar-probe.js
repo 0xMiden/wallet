@@ -1,3 +1,4 @@
+document.documentElement.setAttribute('data-sidebar-startup-probe', '');
 const frames = [];
 
 function inspect() {
@@ -20,7 +21,27 @@ function sample() {
   requestAnimationFrame(sample);
 }
 
+function readTiming() {
+  const [navigation] = performance.getEntriesByType('navigation');
+  return {
+    navigation: navigation && {
+      responseEnd: navigation.responseEnd,
+      domContentLoadedEventEnd: navigation.domContentLoadedEventEnd,
+      loadEventEnd: navigation.loadEventEnd
+    },
+    paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
+    marks: performance
+      .getEntriesByType('mark')
+      .filter(({ name }) => name.startsWith('sidebar-startup:'))
+      .map(({ name, startTime }) => ({ name, startTime })),
+    resources: performance.getEntriesByType('resource').flatMap(({ name, startTime, responseEnd }) => {
+      const type = name.startsWith('chrome-extension:') && /\.(js|css|wasm)$/.exec(name)?.[1];
+      return type ? [{ type, startTime, responseEnd }] : [];
+    })
+  };
+}
+
 window.__sidebarReopenProbe = {
-  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames })
+  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
 };
 requestAnimationFrame(sample);

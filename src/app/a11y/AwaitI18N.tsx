@@ -3,6 +3,7 @@ import { FC } from 'react';
 import useSWR, { mutate } from 'swr';
 
 import { onInited } from 'lib/i18n';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 const I18N_KEY = 'i18n';
 
@@ -25,10 +26,12 @@ const AwaitI18N: FC = () => {
 export default AwaitI18N;
 
 async function awaitI18n() {
+  markSidebarStartup('i18n-start');
   try {
     await Promise.race([new Promise(r => onInited(() => r(null))), new Promise(r => setTimeout(r, 3_000))]);
   } catch (err: any) {
     console.error(err);
   }
+  markSidebarStartup('i18n-end');
   return null;
 }

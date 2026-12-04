@@ -59,7 +59,18 @@ for (const theme of ['light', 'dark'] as const) {
       unlock: boolean;
       wallet: boolean;
     };
-    type SidebarSummary = { timeOrigin: number; current: SidebarState; frames: SidebarState[] };
+    type SidebarTiming = {
+      navigation?: { responseEnd: number; domContentLoadedEventEnd: number; loadEventEnd: number };
+      paints: { name: string; startTime: number }[];
+      marks: { name: string; startTime: number }[];
+      resources: { type: string; startTime: number; responseEnd: number }[];
+    };
+    type SidebarSummary = {
+      timeOrigin: number;
+      current: SidebarState;
+      frames: SidebarState[];
+      timing: SidebarTiming;
+    };
     const sidebarSnapshot = async () => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
@@ -126,6 +137,7 @@ for (const theme of ['light', 'dark'] as const) {
     const verifyWarmReopen = async (clickedAt: number) => {
       let frames: SidebarState[] = [];
       let timeOrigin: number | undefined;
+      let timing: SidebarTiming | undefined;
       try {
         await expect
           .poll(
@@ -133,6 +145,7 @@ for (const theme of ['light', 'dark'] as const) {
               const { summary } = await sidebarSnapshot();
               if (!summary) return false;
               timeOrigin = summary.timeOrigin;
+              timing = summary.timing;
               frames = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
               return (
                 !summary.current.hidden &&
@@ -152,6 +165,7 @@ for (const theme of ['light', 'dark'] as const) {
           firstFrameMs: elapsed(frames[0]),
           firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
           firstWalletFrameMs: elapsed(frames.find(frame => frame.wallet)),
+          timing,
           frames
         });
       }

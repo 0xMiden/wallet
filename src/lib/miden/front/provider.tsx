@@ -24,6 +24,7 @@ import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { WalletStoreProvider } from 'lib/store/WalletStoreProvider';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 import { ALL_TOKENS_BASE_METADATA_STORAGE_KEY, TokensMetadataProvider } from './assets';
 import { NativeNoteAutoConsumeManager } from './NativeNoteAutoConsumeManager';
@@ -96,6 +97,7 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
       // uncached after the budget suspends as it did before the preload existed.
       const keys = preloadedStorageKeys();
       const pending = new Set(keys);
+      markSidebarStartup('storage-preload-start');
       const preloaded = Promise.race([
         preloadStorage(keys, { onSettled: key => pending.delete(key) }).catch(err =>
           console.warn('[MidenProvider] storage preload failed:', err)
@@ -103,14 +105,20 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
         new Promise<void>(resolve => {
           // Cleared when the race settles and on unmount, so it only ever fires for a mounted, still-waiting provider.
           budgetTimer = setTimeout(() => {
+            markSidebarStartup('storage-preload-budget');
             console.warn(
               `[MidenProvider] storage preload still pending after ${STORAGE_PRELOAD_BUDGET_MS} ms: ${[...pending].join(', ')}`
             );
             resolve();
           }, STORAGE_PRELOAD_BUDGET_MS);
         })
-      ]).finally(() => clearTimeout(budgetTimer));
+      ]).finally(() => {
+        clearTimeout(budgetTimer);
+        markSidebarStartup('storage-preload-end');
+      });
+      markSidebarStartup('provider-overrides-start');
       await loadEndpointOverrides();
+      markSidebarStartup('provider-overrides-end');
       if (!cancelled) setOverridesReady(true);
       // Prime native-asset-id discovery on every page mount. On extension this
       // also happens on the SW side, but the SW can be killed before the popup
@@ -129,8 +137,11 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
         // The override can change the effective network, so the bridge config readers follow it.
         followEffectiveNetwork();
       }
+      markSidebarStartup('wasm-start');
       await ensureSdkWasmReady();
+      markSidebarStartup('wasm-end');
       await preloaded;
+      markSidebarStartup('provider-ready');
       if (!cancelled) setReady(true);
     })().catch((reason: unknown) => {
       // An Error stays itself, so the crash report keeps the SDK's own object; any other value is named by an Error

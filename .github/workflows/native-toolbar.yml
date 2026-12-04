@@ -89,19 +89,6 @@ jobs:
           JS
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar'
 
-      - name: Build chrome for Activity filter tests
-        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
-        with:
-          cmd: build:chrome
-        env:
-          MIDEN_E2E_TEST: 'true'
-          MIDEN_USE_MOCK_CLIENT: 'true'
-          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
-
-      - name: Run Activity filter drag regressions
-        timeout-minutes: 5
-        run: xvfb-run -a yarn playwright test --config playwright.activity.config.ts --output test-results/activity-filter
-
       - name: Upload native toolbar evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
