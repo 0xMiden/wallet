@@ -210,6 +210,56 @@ it('authenticates recovered Falcon registration with the replacement key and the
   });
 });
 
+it.each(['ecdsa', 'falcon'])(
+  'reconciles an ECDSA switch only when the landed Guardian policy uses ECDSA, given %s',
+  async scheme => {
+    const hotPublicKey = `02${'31'.repeat(32)}`;
+    const coldPublicKey = `03${'41'.repeat(32)}`;
+    const row = makePendingSwitch();
+    Object.assign(row.extraInputs, {
+      targetScheme: 'ecdsa',
+      newHotPublicKey: hotPublicKey,
+      newColdPublicKey: coldPublicKey
+    });
+    const policy = {
+      ...TARGET_POLICY,
+      signers: [
+        { commitment: NEW_HOT, scheme },
+        { commitment: NEW_COLD, scheme }
+      ]
+    };
+    const account = { ...targetAccount, policy };
+    const provider = recoveryProvider();
+    mockGetAccount.mockResolvedValue(account);
+    mockDeserialize.mockReturnValue(account);
+    mockDeriveCommitment.mockImplementation(async key => (key === hotPublicKey ? NEW_HOT : NEW_COLD));
+    if (scheme === 'ecdsa') mockGetState.mockRejectedValueOnce(new Error('Replacement signer registration missing'));
+    await Repo.transactions.add(row);
+    await parkSignatureSwitch(row, TX_ID);
+
+    const pending = scheme !== 'ecdsa';
+    await expect(reconcileSignatureSwitches(provider)).resolves.toBe(pending);
+    expect(mockDeriveCommitment.mock.calls).toEqual([
+      [hotPublicKey, 'ecdsa'],
+      [coldPublicKey, 'ecdsa']
+    ]);
+    expect(await Repo.transactions.get(row.id)).toMatchObject({
+      status: pending ? ITransactionStatus.Unconfirmed : ITransactionStatus.Completed,
+      transactionId: TX_ID
+    });
+    expect(provider.finalizeSignatureSwitch).toHaveBeenCalledTimes(pending ? 0 : 1);
+    expect(mockInsertAccount).not.toHaveBeenCalled();
+    expect(mockGuardianSigner).toMatchObject({ scheme: 'ecdsa', commitment: NEW_HOT });
+    const expectedRegistration = {
+      accountId: ACCOUNT_ID,
+      auth: { MidenEcdsa: { cosigner_commitments: [NEW_HOT, NEW_COLD] } },
+      initialState: { accountId: ACCOUNT_ID, data: u8ToB64(STORED_STATE) }
+    };
+    expect(mockConfigure.mock.calls).toEqual(pending ? [] : [[expectedRegistration]]);
+    expect(provider.signWord.mock.calls).toEqual(Array(pending ? 1 : 2).fill([hotPublicKey, CHALLENGE]));
+  }
+);
+
 it("rejects another account's review or a changed quote before writing a row", async () => {
   const account = { publicKey: ACCOUNT_ID } as WalletAccount;
   const other = { publicKey: `0x${'20'.repeat(15)}` } as WalletAccount;

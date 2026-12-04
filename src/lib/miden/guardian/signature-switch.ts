@@ -22,7 +22,7 @@ import { midenClientProxy } from '../back/miden-client-proxy';
 import { FEE_RESERVE_MULTIPLE } from '../fees/spendable';
 import { getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
-import { readWasmHandle } from '../sdk/sdk-error-code';
+import { readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export function inspectSignaturePolicy(account: Account) {
   const config = AccountInspector.fromAccount(account);
@@ -96,15 +96,15 @@ export async function quoteGuardianSignatureSwitch(account: WalletAccount | unde
   const { readChainAccountCommitment } = await import('./direct-switch');
   const chainCommitment = await readChainAccountCommitment(account.publicKey, 8_000);
   if (!chainCommitment || !sameCommitment(chainCommitment, policy.commitment)) return unavailable('account-not-ready');
-  if (policy.signers.every(signer => signer.scheme === 'falcon')) return unavailable('already-falcon', 'falcon');
-  if (!policy.signers.every(signer => signer.scheme === 'ecdsa')) return unavailable('account-not-ready');
-  if (account.hdIndex < 0 || !policy.cold) return unavailable('unsupported-account', 'ecdsa');
-  if (policy.signers.length !== 2) return unavailable('multiple-devices', 'ecdsa');
+  const scheme = policy.signers[0]?.scheme;
+  if (!scheme || !policy.signers.every(signer => signer.scheme === scheme)) return unavailable('account-not-ready');
+  if (account.hdIndex < 0 || !policy.cold) return unavailable('unsupported-account', scheme);
+  if (policy.signers.length !== 2) return unavailable('multiple-devices', scheme);
   if (!isQualifiedFalconGuardian(guardianEndpoint, policy.guardianCommitment)) {
-    return unavailable('guardian-unqualified', 'ecdsa');
+    return unavailable('guardian-unqualified', scheme);
   }
 
-  const [ack, baseFee, faucetId, feeAsset] = await Promise.all([
+  const quoteInputs = await Promise.all([
     withGuardianProbe(guardianEndpoint, async () => {
       const answer = await withTimeout(
         new GuardianHttpClient(guardianEndpoint).getPubkey('ecdsa'),
@@ -116,24 +116,33 @@ export async function quoteGuardianSignatureSwitch(account: WalletAccount | unde
     getVerificationBaseFee(),
     getNativeAssetId(),
     getNativeAssetMetadata()
-  ]);
-  if (!sameCommitment(ack, policy.guardianCommitment)) return unavailable('guardian-unqualified', 'ecdsa');
+  ]).catch(error => {
+    rethrowTrapOrKill(error);
+    if (scheme === 'ecdsa') throw error;
+    return undefined;
+  });
+  if (!quoteInputs) {
+    return { status: { scheme, pending: false, eligibility: { canSwitch: false }, quoteFailed: true } };
+  }
+  const [ack, baseFee, faucetId, feeAsset] = quoteInputs;
+  if (!sameCommitment(ack, policy.guardianCommitment)) return unavailable('guardian-unqualified', scheme);
   if (baseFee === null || !Number.isSafeInteger(baseFee) || baseFee <= 0)
-    return unavailable('account-not-ready', 'ecdsa');
-  if (!feeAsset || feeAsset.scaleIsUnknown) return unavailable('account-not-ready', 'ecdsa');
+    return unavailable('account-not-ready', scheme);
+  if (!feeAsset || feeAsset.scaleIsUnknown) return unavailable('account-not-ready', scheme);
   const maxFee = BigInt(baseFee) * BigInt(FEE_RESERVE_MULTIPLE);
   const balance = policy.balances.find(asset => sameWalletAccountId(asset.faucetId, faucetId))?.amount ?? 0n;
-  if (balance < maxFee) return unavailable('insufficient-fee', 'ecdsa');
+  if (balance < maxFee) return unavailable('insufficient-fee', scheme);
   const terms: GuardianSignatureSwitchTerms = {
     guardianEndpoint,
     initialCommitment: policy.commitment,
     guardianCommitment: policy.guardianCommitment,
     oldSignerCommitments: [policy.signers[0]!.commitment, policy.signers[1]!.commitment],
+    targetScheme: scheme === 'ecdsa' ? 'falcon' : 'ecdsa',
     maxFee: maxFee.toString()
   };
   return {
     status: {
-      scheme: 'ecdsa',
+      scheme,
       pending: false,
       eligibility: { canSwitch: true },
       feeMaximum: `${formatAmountDisplay(maxFee, { decimals: feeAsset.decimals, rounding: 'up' })} ${feeAsset.symbol}`,

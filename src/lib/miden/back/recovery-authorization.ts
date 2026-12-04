@@ -70,6 +70,7 @@ export function getRecoveryAction(transaction: ITransaction): GuardianRecoveryAc
         guardianCommitment,
         oldSignerCommitments,
         maxFee,
+        targetScheme = 'falcon',
         newHotCommitment,
         newColdCommitment
       } = transaction.extraInputs ?? {};
@@ -84,6 +85,7 @@ export function getRecoveryAction(transaction: ITransaction): GuardianRecoveryAc
         !isGuardianKeyCommitment(oldSignerCommitments[1]) ||
         typeof maxFee !== 'string' ||
         !/^[1-9][0-9]{0,19}$/.test(maxFee) ||
+        (targetScheme !== 'ecdsa' && targetScheme !== 'falcon') ||
         ((newHotCommitment !== undefined || newColdCommitment !== undefined) &&
           (!isGuardianKeyCommitment(newHotCommitment) || !isGuardianKeyCommitment(newColdCommitment)))
       ) {
@@ -97,6 +99,7 @@ export function getRecoveryAction(transaction: ITransaction): GuardianRecoveryAc
         guardianCommitment,
         oldSignerCommitments: [oldSignerCommitments[0], oldSignerCommitments[1]],
         maxFee,
+        targetScheme,
         newHotCommitment,
         newColdCommitment
       };

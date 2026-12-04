@@ -19,7 +19,7 @@ import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/mid
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
-import type { GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
+import type { AuthScheme, GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
 import {
   annotateCrash,
   currentProposalServiceLoadObserver,
@@ -1564,7 +1564,7 @@ export class MultisigService {
   async createReplaceHotKeyProposal(
     _account: Account,
     newHotCommitmentHex: string,
-    signatureSwitch?: GuardianSignatureSwitchTerms
+    signatureSwitch?: GuardianSignatureSwitchTerms & { targetScheme: AuthScheme }
   ): Promise<Proposal> {
     const coldPublicKey = this.requestSigner?.publicKey;
     if (!coldPublicKey) {
@@ -1602,9 +1602,11 @@ export class MultisigService {
           const current = inspectSignaturePolicy(freshAccount);
           const { initialCommitment, guardianCommitment, oldSignerCommitments, newHotCommitment, newColdCommitment } =
             signatureSwitch;
+          const sourceScheme = signatureSwitch.targetScheme === 'falcon' ? 'ecdsa' : 'falcon';
           if (
             !newHotCommitment ||
             !newColdCommitment ||
+            this.requestSigner?.scheme !== sourceScheme ||
             !sameCommitment(newHotCommitment, newHotCommitmentHex) ||
             sameCommitment(newHotCommitment, newColdCommitment) ||
             !sameGuardianEndpoint(this.guardianEndpoint, signatureSwitch.guardianEndpoint) ||
@@ -1615,7 +1617,7 @@ export class MultisigService {
             current.signers.length !== oldSignerCommitments.length ||
             current.signers.some(
               (signer, index) =>
-                signer.scheme !== 'ecdsa' ||
+                signer.scheme !== sourceScheme ||
                 !sameCommitment(signer.commitment, oldSignerCommitments[index]!) ||
                 sameCommitment(signer.commitment, newHotCommitment) ||
                 sameCommitment(signer.commitment, newColdCommitment)
@@ -1625,8 +1627,9 @@ export class MultisigService {
           }
           targetSignerCommitments[1] = ensure0x(newColdCommitment);
         }
-        const targets = signatureSwitch
-          ? targetSignerCommitments.map(commitment => ({ commitment, scheme: 'falcon' as const }))
+        const targetScheme = signatureSwitch?.targetScheme;
+        const targets = targetScheme
+          ? targetSignerCommitments.map(commitment => ({ commitment, scheme: targetScheme }))
           : targetSignerCommitments;
         const { request, salt } = await buildUpdateSignersTransactionRequest(
           webClient,
@@ -1661,11 +1664,13 @@ export class MultisigService {
           proposalType: 'add_signer',
           targetThreshold,
           targetSignerCommitments,
-          ...(signatureSwitch && { targetSignerSchemes: ['falcon', 'falcon'] }),
+          ...(targetScheme && { targetSignerSchemes: [targetScheme, targetScheme] }),
           saltHex,
           boundBlockNum,
           requiredSignatures: this.multisig.getEffectiveThreshold('add_signer'),
-          description: signatureSwitch ? 'Switch Wallet keys to Falcon' : 'Replace device (hot) signer'
+          description: targetScheme
+            ? `Switch Wallet keys to ${targetScheme === 'ecdsa' ? 'ECDSA' : 'Falcon'}`
+            : 'Replace device (hot) signer'
         };
 
         return this.proposalStep(

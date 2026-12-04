@@ -4395,9 +4395,17 @@
     "message": "Przejdź na Falcon",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Przejście na ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "Zatwierdź rotację kluczy, aby przełączyć klucze portfela na podpisywanie postkwantowe.",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Zatwierdź rotację kluczy, aby przełączyć oba klucze portfela na ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "Klucz codziennego użytku",
@@ -4434,6 +4442,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "Klucze Twojego portfela korzystają teraz z Falcon.",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Klucze Twojego portfela wykorzystują teraz algorytm ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "Powrót do strony głównej",
