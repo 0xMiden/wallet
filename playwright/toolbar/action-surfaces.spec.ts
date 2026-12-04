@@ -363,6 +363,16 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
+        const compositor: unknown = JSON.parse(
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
+            encoding: 'utf8',
+            timeout: 15000
+          })
+        );
+        await persistDiagnostic('warm-native-compositor', compositor);
+        expect(compositor, 'native sidebar shows wallet content from its first visible compositor frame').toMatchObject({
+          blankFrames: []
+        });
       });
       await capture('settled-warm-reopen');
       activate();
