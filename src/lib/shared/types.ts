@@ -472,6 +472,7 @@ export interface GuardianSignatureSchemeStatus {
   };
   feeMaximum?: string;
   reviewToken?: string;
+  quoteFailed?: boolean;
 }
 
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
