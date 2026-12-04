@@ -2189,6 +2189,10 @@
     "message": "ステータス",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "あなたは受け取りました",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "秘密鍵",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardianを切り替えました",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardianは",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "$from$より",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian の変更を送信しました",
     "englishSource": "Guardian switch submitted"
@@ -6165,8 +6182,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "あなたの資金は、デフォルトで非公開です",
-    "englishSource": "Your money, private by default"
+    "message": "あなたの資金は、\nデフォルトで非公開です",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Miden上に構築されたアプリを使って、取引、支払い、入金を行ってください。",

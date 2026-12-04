@@ -2189,6 +2189,10 @@
     "message": "Status",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Você recebeu",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Chave privada",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian trocado",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "O Guardian mudou para",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "de $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Mudança de Guardian enviada",
     "englishSource": "Guardian switch submitted"
@@ -6171,8 +6188,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Seu dinheiro, privado por padrão",
-    "englishSource": "Your money, private by default"
+    "message": "Seu dinheiro,\nprivado por padrão",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Negocie, pague e receba pagamentos com aplicativos desenvolvidos na plataforma Miden.",

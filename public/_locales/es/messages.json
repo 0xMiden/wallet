@@ -2189,6 +2189,10 @@
     "message": "Estado",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Has recibido",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Clave privada",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian cambiado",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian cambió a",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "de $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Cambio de Guardian enviado",
     "englishSource": "Guardian switch submitted"
@@ -6171,8 +6188,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Tu dinero, privado por defecto",
-    "englishSource": "Your money, private by default"
+    "message": "Tu dinero,\nprivado por defecto",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Opera, paga y recibe pagos con aplicaciones desarrolladas en Miden.",

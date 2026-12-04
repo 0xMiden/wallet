@@ -2189,6 +2189,10 @@
     "message": "Status",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "You received",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Private Key",
     "englishSource": "Private Key"
@@ -4517,6 +4521,19 @@
   "guardianSwitchedRowTitle": {
     "message": "Guardian switched",
     "englishSource": "Guardian switched"
+  },
+  "guardianSwitchedTo": {
+    "message": "Guardian switched to",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "from $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
   },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian switch submitted",

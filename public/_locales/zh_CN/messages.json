@@ -2189,6 +2189,10 @@
     "message": "状态",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "您收到",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "私钥",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian 已切换",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian切换至",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "来自 $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "已提交 Guardian 更换",
     "englishSource": "Guardian switch submitted"
@@ -6165,8 +6182,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "您的资金，默认处于私有状态",
-    "englishSource": "Your money, private by default"
+    "message": "您的资金，\n默认处于私有状态",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "使用基于 Miden 构建的应用程序进行交易、支付和收款。",

@@ -2189,6 +2189,10 @@
     "message": "Durum",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Aldınız",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Özel Anahtar",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian değiştirildi",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian,",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "$from$'dan",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian değişikliği gönderildi",
     "englishSource": "Guardian switch submitted"
@@ -6166,8 +6183,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Paranız, varsayılan olarak gizlidir",
-    "englishSource": "Your money, private by default"
+    "message": "Paranız,\nvarsayılan olarak gizlidir",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Miden üzerine kurulu uygulamalarla işlem yapın, ödeme yapın ve ödeme alın.",

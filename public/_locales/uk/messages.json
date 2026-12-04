@@ -2189,6 +2189,10 @@
     "message": "Статус",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Ви отримали",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Приватний ключ",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian змінено",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian перейшов на",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "від $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Зміну Guardian надіслано",
     "englishSource": "Guardian switch submitted"
@@ -6167,8 +6184,8 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ваші гроші — приватні за замовчуванням",
-    "englishSource": "Your money, private by default"
+    "message": "Ваші гроші,\nприватні за замовчуванням",
+    "englishSource": "Your money,\nprivate by default"
   },
   "exploreFinanceHeroDescription": {
     "message": "Торгуйте, платіть та отримуйте оплату за допомогою додатків, створених на базі Miden.",
