@@ -22,7 +22,7 @@ import { cancelStaleQueuedTransactions, MAX_QUEUED_AGE } from 'lib/miden/transac
 import { getEffectiveDefaultGuardianEndpoint } from 'lib/miden-chain/effective-endpoints';
 import { decodePlatformBytes, wrapPlatformVaultKey } from 'lib/platform-auth/crypto';
 import { PLATFORM_UNLOCK_STORAGE_KEY } from 'lib/platform-auth/types';
-import { ImportedAccountBackup, WalletAccount } from 'lib/shared/types';
+import { type GuardianSignatureSwitchTerms, ImportedAccountBackup, WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
 import { HOT_KEY_CHANGED, HOT_KEY_NOT_STORED, PublicError } from './defaults';
@@ -2216,8 +2216,8 @@ it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for th
     initialCommitment: '33'.repeat(32),
     oldSignerCommitments: ['44'.repeat(32), '55'.repeat(32)],
     maxFee: '1',
-    targetScheme: 'ecdsa' as const
-  };
+    targetScheme: 'ecdsa'
+  } satisfies GuardianSignatureSwitchTerms;
   const transaction = new SwitchSignatureSchemeTransaction(account.publicKey, terms);
   const native = jest.requireMock<{ generateHotKey: jest.Mock; signHotDigest: jest.Mock }>('lib/secure-hot-key');
   const { AuthSecretKey, PublicKey, Signature } = jest.requireMock<{

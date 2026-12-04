@@ -248,21 +248,15 @@ it.each(['ecdsa', 'falcon'])(
       transactionId: TX_ID
     });
     expect(provider.finalizeSignatureSwitch).toHaveBeenCalledTimes(pending ? 0 : 1);
-    if (pending) {
-      expect(mockConfigure).not.toHaveBeenCalled();
-      expect(mockInsertAccount).not.toHaveBeenCalled();
-    } else {
-      expect(mockGuardianSigner).toMatchObject({ scheme: 'ecdsa', commitment: NEW_HOT });
-      expect(provider.signWord.mock.calls).toEqual([
-        [hotPublicKey, CHALLENGE],
-        [hotPublicKey, CHALLENGE]
-      ]);
-      expect(mockConfigure).toHaveBeenCalledWith({
-        accountId: ACCOUNT_ID,
-        auth: { MidenEcdsa: { cosigner_commitments: [NEW_HOT, NEW_COLD] } },
-        initialState: { accountId: ACCOUNT_ID, data: u8ToB64(STORED_STATE) }
-      });
-    }
+    expect(mockInsertAccount).not.toHaveBeenCalled();
+    expect(mockGuardianSigner).toMatchObject({ scheme: 'ecdsa', commitment: NEW_HOT });
+    const expectedRegistration = {
+      accountId: ACCOUNT_ID,
+      auth: { MidenEcdsa: { cosigner_commitments: [NEW_HOT, NEW_COLD] } },
+      initialState: { accountId: ACCOUNT_ID, data: u8ToB64(STORED_STATE) }
+    };
+    expect(mockConfigure.mock.calls).toEqual(pending ? [] : [[expectedRegistration]]);
+    expect(provider.signWord.mock.calls).toEqual(Array(pending ? 1 : 2).fill([hotPublicKey, CHALLENGE]));
   }
 );
 
