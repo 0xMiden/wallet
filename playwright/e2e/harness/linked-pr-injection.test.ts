@@ -490,6 +490,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
         'e2e-dapp.yml dapp-e2e-android',
         'e2e-dapp-browser.yml ios-dapp-browser',
         'e2e-dapp-browser.yml android-dapp-browser',
+        'e2e-deposit-address.yml deposit-address-e2e',
         'e2e-mainnet-nightly.yml mainnet-nightly',
         'e2e-mainnet-nightly.yml mainnet-agglayer',
         'e2e-mainnet-nightly.yml mainnet-deposit-address',
@@ -624,6 +625,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-dapp.yml dapp-e2e: push 220, dispatch 250',
       'e2e-dapp.yml dapp-e2e-ios: push 160, dispatch 245',
       'e2e-dapp.yml dapp-e2e-android: push 145, dispatch 190',
+      'e2e-deposit-address.yml deposit-address-e2e: push 120, dispatch 150',
       'e2e-mainnet-nightly.yml mainnet-nightly: push 200, dispatch 245',
       'e2e-mainnet-nightly.yml mainnet-agglayer: push 185, dispatch 230',
       'e2e-mainnet-nightly.yml mainnet-deposit-address: push 150, dispatch 195',
@@ -635,7 +637,6 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-usdcx-live.yml mobile-usdcx-live-executor: push 200, dispatch 285',
       'e2e-usdcx.yml chrome-usdcx-arc: push 210, dispatch 240',
       'e2e-usdcx.yml chrome-usdcx-l2: push 325, dispatch 355',
-      'pr-e2e-deposit-address.yml deposit-address-e2e: push 120, dispatch 270',
       'pr-e2e-earn.yml earn-e2e: push 120, dispatch 270',
       'pr-e2e-swap.yml swap-e2e: push 120, dispatch 270',
       'red-before.yml run: push 30, dispatch 60'

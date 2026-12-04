@@ -47,6 +47,7 @@ const RELEASE_SUITES = [
   'e2e-bridge-in.yml',
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
+  'e2e-deposit-address.yml',
   'e2e-resilience.yml',
   'e2e-telemetry.yml',
   'e2e-upgrade.yml',
@@ -54,7 +55,6 @@ const RELEASE_SUITES = [
   'e2e-usdcx-live.yml',
   'pr-compile-surfaces.yml',
   'pr-e2e-bridge-guardian.yml',
-  'pr-e2e-deposit-address.yml',
   'pr-e2e-earn.yml',
   'pr-e2e-guardian-lifecycle.yml',
   'pr-e2e-swap.yml'

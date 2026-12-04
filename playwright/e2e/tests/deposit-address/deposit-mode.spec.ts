@@ -1,4 +1,5 @@
-import { test } from '../../fixtures/hermetic-deposit-address';
+import { getEnvironmentConfig } from '../../config/environments';
+import { test } from '../../fixtures/testnet-deposit-address';
 import {
   expectDepositForm,
   expectNoDepositModeRow,
@@ -13,9 +14,12 @@ import { forgetFixtureConfig } from '../../helpers/feature-eligibility';
  * Advanced: the document's `deposit.defaultMode` applies; the "Deposit without connecting a wallet" row shows only
  * while `deposit.userSelectable` is true; the stored choice applies only then; and `deposit-address` falls back to
  * `connect-wallet` when the account has no relay source (here: the document turns the relay off).
+ *
+ * The specs send no transaction on Sepolia and no Miden transaction past the wallet's creation, so they need no funds
+ * and run without `E2E_TESTNET_RELAY_EVM_KEY`.
  */
 
-const GUARDIAN_URL = process.env.GUARDIAN_URL ?? 'http://localhost:3000';
+const GUARDIAN_URL = getEnvironmentConfig().guardianUrl;
 
 test.describe.configure({ mode: 'serial', timeout: 600_000 });
 
@@ -56,7 +60,7 @@ test.describe('the default is connect-wallet and the user can change it', () => 
     // The user's choice stays stored, but a document that makes the setting not selectable takes it out of effect.
     await setDepositWithoutWallet(walletA, true);
     depositAddress.serve({ relay: true, deposit: { defaultMode: 'connect-wallet', userSelectable: false } });
-    await forgetFixtureConfig(page, 'localnet');
+    await forgetFixtureConfig(page, 'testnet');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expectDepositForm(page, 'connect-wallet');
     await expectNoDepositModeRow(walletA);

@@ -300,9 +300,14 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
     expect(src).not.toMatch(/select-earn-e2e/);
   });
 
-  it('deposit-address-e2e is skipped on pull_request', () => {
-    const file = '.github/workflows/pr-e2e-deposit-address.yml';
-    expect(jobIf(file, 'deposit-address-e2e', configSource(file))).toBe("github.event_name != 'pull_request'");
+  it('deposit-address-e2e runs only on a dispatch, and only after its gate finds the suite key', () => {
+    const file = '.github/workflows/e2e-deposit-address.yml';
+    const src = configSource(file);
+    expect(src).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
+    expect(src).not.toMatch(/^ {2}(push|pull_request\w*|schedule):/m);
+    expect(jobIf(file, 'deposit-address-e2e', src)).toBe("needs.gate.outputs.ready == 'true'");
+    expect(src).toMatch(/^ {4}needs: gate$/m);
+    expect(src).toMatch(/^ {2}cancel-in-progress: false$/m);
   });
 
   // 0.17 expires a transaction 20 blocks after its reference block, so 500ms blocks left 10s

@@ -22,31 +22,6 @@ const SEPOLIA_CHAIN_ID = 11155111;
 
 type ParsedBridgeConfig = import('../../../src/lib/remote-config/schema').BridgeConfig;
 type NearIntentsAddressKind = import('../../../src/lib/one-click/types').NearIntentsAddressKind;
-type RelayCaliburConfig = import('../../../src/lib/remote-config/schema').RelayCaliburConfig;
-type DepositModeConfig = import('../../../src/lib/remote-config/schema').DepositModeConfig;
-type EvmAddress = import('../../../src/lib/remote-config/schema').EvmAddress;
-
-/**
- * The `relay` section as the document writes it. The parsed `RelayConfig` holds the fee limits in micro-dollars, but
- * the document gives them as USD decimal strings (`'0.50'`), so the written section has its own type.
- */
-export interface RelayDocumentSection {
-  /** An absolute `https:` URL. A build with a loopback `MIDEN_EVM_RELAY_URL` define uses the define instead. */
-  baseUrl: string;
-  executor: EvmAddress;
-  calibur: RelayCaliburConfig;
-  maxFee?: { l1?: string; l2?: string };
-  feeRecipient?: EvmAddress;
-}
-
-/**
- * The optional deposit-address sections of a served document. Each one is off when it is not given: `relay` also
- * sets `features.relayDeposit`, because the parser requires the section exactly while that switch is true.
- */
-export interface DepositAddressDocumentOptions {
-  relay?: RelayDocumentSection;
-  deposit?: DepositModeConfig;
-}
 
 /**
  * The `nearIntents` section as the document writes it: keyed maps, not the parsed lists. The key of a Miden asset is
@@ -68,43 +43,17 @@ export interface NearIntentsDocumentSection {
 
 /**
  * The document as served. The parsed type describes the other sections well enough for the suites, but the written
- * `nearIntents` and `relay` sections differ from the parsed ones, so they have their own types.
+ * `nearIntents` section is keyed maps, so it has its own type.
  */
-export type BridgeConfigDocument = Omit<ParsedBridgeConfig, 'nearIntents' | 'relay'> & {
+export type BridgeConfigDocument = Omit<ParsedBridgeConfig, 'nearIntents'> & {
   nearIntents?: NearIntentsDocumentSection;
-  relay?: RelayDocumentSection;
 };
 
 /**
- * A copy of `document` with the deposit-address sections of `options`. A section that `options` does not give is
- * left as it is in `document`; the defaults of `localnetEpochDocument` give none.
- */
-export function withDepositAddressSections(
-  document: BridgeConfigDocument,
-  options: DepositAddressDocumentOptions
-): BridgeConfigDocument {
-  const { relay, deposit } = options;
-  return {
-    ...document,
-    features: { ...document.features, ...(relay === undefined ? {} : { relayDeposit: true }) },
-    ...(relay === undefined ? {} : { relay }),
-    ...(deposit === undefined ? {} : { deposit })
-  };
-}
-
-/**
  * Epoch routes on the local node. A bridge test supplies its collateral faucet before the wallet starts.
- * Earn tests can use `__TEST_SET_EARN_FAUCET__` instead. No AggLayer route is configured. The relay and the
- * deposit-mode sections are off unless `options` gives them.
+ * Earn tests can use `__TEST_SET_EARN_FAUCET__` instead. No AggLayer route is configured.
  */
-export function localnetEpochDocument(
-  collateralFaucetId?: string,
-  options: DepositAddressDocumentOptions = {}
-): BridgeConfigDocument {
-  return withDepositAddressSections(baseLocalnetEpochDocument(collateralFaucetId), options);
-}
-
-function baseLocalnetEpochDocument(collateralFaucetId: string | undefined): BridgeConfigDocument {
+export function localnetEpochDocument(collateralFaucetId?: string): BridgeConfigDocument {
   return {
     network: 'localnet',
     version: 1,
@@ -252,7 +201,7 @@ export interface BridgeConfigRequestLog {
 
 export class FakeBridgeConfig {
   private server?: Server;
-  private readonly documents = new Map<string, BridgeConfigDocument>();
+  private readonly documents = new Map<string, unknown>();
   /** Every request served, for assertions. */
   readonly requests: BridgeConfigRequestLog[] = [];
 
@@ -271,6 +220,14 @@ export class FakeBridgeConfig {
    */
   setDocument(document: BridgeConfigDocument): void {
     this.documents.set(document.network, structuredClone(document));
+  }
+
+  /**
+   * Serve a document of another shape, for example a published document with added sections, as
+   * `/<network>.json`. The caller checks it with the wallet parser first.
+   */
+  setRawDocument(network: string, document: Record<string, unknown>): void {
+    this.documents.set(network, structuredClone(document));
   }
 
   removeDocument(network: string): void {

@@ -1,0 +1,179 @@
+name: E2E Deposit Address
+
+# Runs the deposit-address E2E suite (playwright/e2e/tests/deposit-address) when
+# Release E2E dispatches it, or by hand. Real Miden testnet and Ethereum Sepolia:
+#   - deposit-address-agglayer: a new Guardian wallet opens Deposit in the
+#     deposit-address form, picks Sepolia ETH and shows its relay address; the
+#     suite key pays the typed amount into it; the evm-relay Worker sends one
+#     EIP-7702 batch that pays its fee (`deduct` mode) and calls `bridgeAsset`
+#     on the Sepolia AggLayer bridge. The spec checks that transaction and the
+#     bridge event on Sepolia, and the wallet's processing view and row. The
+#     arrival on Miden is external AggLayer infrastructure and can take long, so
+#     it is opt-in (the `wait_for_arrival` input).
+#   - deposit-mode: which Deposit form the document and the setting select. No
+#     transaction on Sepolia.
+#
+# No relay is deployed: the suite starts the Worker itself under `wrangler dev`
+# (playwright/e2e/helpers/local-evm-relay.ts) against a Sepolia RPC, and the
+# wallet build uses it through MIDEN_EVM_RELAY_URL. The published testnet
+# document has no relay and no deposit section, so the suite serves it with both
+# added on :8550 (playwright/e2e/fixtures/testnet-deposit-address.ts).
+#
+# The secret E2E_TESTNET_RELAY_EVM_KEY is the relayer key of the Worker and the
+# key that funds each deposit; its Sepolia account needs ETH for the deposit and
+# the gas. While the secret is not set, the gate job writes a warning and the
+# suite job is skipped, so Release E2E stays green. A run spends real Sepolia
+# ETH, so it never retries, and one run goes at a time (the key's nonces).
+
+on:
+  workflow_dispatch:
+    inputs:
+      amount:
+        description: 'Sepolia ETH to deposit through the deposit address (at most 0.05)'
+        required: false
+        default: '0.005'
+        type: string
+      wait_for_arrival:
+        description: 'Also wait for the deposit to arrive on Miden (adds up to 45 minutes)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  # The linked-PR injections list a dispatched branch's open pull request and read its description.
+  pull-requests: read
+
+concurrency:
+  # One run at a time on every ref: each run sends from the same Sepolia key.
+  group: e2e-deposit-address-testnet
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Deposit address E2E key gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.read.outputs.ready }}
+    steps:
+      - name: Read whether the suite key is set
+        id: read
+        env:
+          SUITE_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
+        # Writes only a boolean; the value never goes to a log or an output.
+        run: |
+          if [ -n "$SUITE_KEY" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo '::warning title=Deposit address E2E skipped::The secret E2E_TESTNET_RELAY_EVM_KEY is not set, so the testnet deposit-address suite does not run.'
+          fi
+
+  deposit-address-e2e:
+    name: Deposit address E2E (Chrome, testnet)
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: warp-ubuntu-latest-x64-8x
+    # A cold cache (yarn, the miden-client CLI, Playwright and the extension build,
+    # about 20 min), the three deposit-mode specs, the AggLayer spec (up to 25 min)
+    # and the opt-in arrival on Miden (up to 45 min). A dispatch may first build a
+    # linked web-sdk PR and the CLI from source.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 120 }}
+    env:
+      E2E_NETWORK: testnet
+      # Baked into the app bundle at BUILD time (vite defines); the fixture serves and
+      # starts the matching services at RUN time on these exact ports:
+      #   - the config document on :8550 (also the eligibility fixture's policy source);
+      #   - the evm-relay Worker on :8788, which the wallet uses in place of the
+      #     document's `relay.baseUrl` (src/lib/evm-relay/base-url.ts).
+      MIDEN_REMOTE_CONFIG_URL: http://127.0.0.1:8550
+      MIDEN_EVM_RELAY_URL: http://127.0.0.1:8788
+      # Optional: a keyed Sepolia RPC for the Worker and the spec's Sepolia reads. The
+      # wallet build always reads the public node (package.json), so the URL is never
+      # baked into the extension. Empty: the public node.
+      E2E_SEPOLIA_RPC_URL: ${{ secrets.E2E_SEPOLIA_RPC_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # cargo installs the miden-client CLI, which the two-wallet fixture needs and
+      # which funds the Miden fee of the opt-in arrival claim.
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Cache miden-client-cli
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/miden-client
+          key: miden-client-cli-${{ runner.os }}-${{ hashFiles('package.json') }}
+
+      # On a dispatch from a pull request's branch these build against that pull request's linked
+      # web-sdk and Guardian PRs, as its own CI does; on any other run both are no-ops.
+      - name: Inject linked web-sdk PR
+        id: inject-web-sdk
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        id: inject-guardian
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Install dependencies
+        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
+        run: yarn install --frozen-lockfile
+      # Not frozen: an injection rewrites package.json to `file:` deps the committed lockfile cannot match.
+      - name: Install dependencies (linked PRs injected)
+        if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
+        uses: ./.github/actions/yarn-install
+
+      - name: Install miden-client-cli
+        uses: ./.github/actions/install-miden-client-cli
+
+      # The relay helper runs `npx --yes wrangler@<pin>` with the Wrangler that
+      # services/evm-relay pins, and waits at most 180 s for it. Fill the npm cache
+      # here, off the per-test clock.
+      - name: Pre-fetch Wrangler for the local relay
+        run: npx --yes wrangler@4.151.3 --version
+
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+
+      - name: Install xvfb
+        # The azure apt mirror intermittently blackholes. Prefer the canonical
+        # mirror, bound + retry fetches, cap the step.
+        timeout-minutes: 6
+        run: |
+          sudo sed -i 's|http://azure.archive.ubuntu.com|http://archive.ubuntu.com|g' \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get install -y xvfb
+
+      - name: Install Playwright browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+
+      # The policy source is the suite's own document server (MIDEN_REMOTE_CONFIG_URL), which
+      # starts with the specs, so the fixture reads it lazily. The prelaunch mode refuses a
+      # loopback source; the served document turns the mainnet countdown off itself.
+      - name: Start wallet eligibility fixture
+        uses: ./.github/actions/start-eligibility-fixture
+
+      - name: Build extension (testnet, e2e flags, local relay)
+        run: yarn test:e2e:deposit-address:build
+
+      - name: Run deposit-address E2E (testnet)
+        env:
+          E2E_TESTNET_RELAY_EVM_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
+          E2E_DEPOSIT_ADDRESS_AMOUNT: ${{ inputs.amount }}
+          E2E_DEPOSIT_ADDRESS_WAIT_FOR_ARRIVAL: ${{ inputs.wait_for_arrival }}
+        run: xvfb-run -a yarn test:e2e:deposit-address:run --retries=0
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deposit-address-e2e-testnet-${{ github.run_id }}
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore

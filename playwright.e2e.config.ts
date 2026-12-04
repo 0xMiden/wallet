@@ -26,8 +26,8 @@ export default defineConfig({
   // every push to main. Stored-override specs need a build that reads stored
   // endpoint overrides, which this suite's build ignores, so they run via
   // playwright.stored-override.config.ts on a second build. Deposit-address
-  // specs need a local Anvil and the evm-relay Worker, so they run via
-  // playwright.deposit-address.config.ts on the dedicated deposit-address job.
+  // specs need Sepolia, a funded key and a local evm-relay Worker, so they run
+  // via playwright.deposit-address.config.ts on e2e-deposit-address.yml.
   testIgnore: [
     '**/guardian-*.spec.ts',
     '**/swap/**',

@@ -61,7 +61,6 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id |
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, `0x` and 64 hex characters. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
 | `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and no other chain. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
-| `PRICE_FIXTURE_URL` | Worker variable, local run only | The URL of a local price fixture (see Local price fixture). It must be `http://127.0.0.1` or `http://localhost`, with an optional port and path, and no credentials, query or fragment. Any other value, the empty string also, is a config error: the routes answer `503 service_unavailable` and `/healthz` reports `ok: false`. A deploy never sets it: the release check and the deploy probe refuse it (see Deployment) |
 
 The committed `wrangler.jsonc` holds placeholders: `ALLOWED_ORIGINS` is `[]`, `DEPLOYMENT_REVISION` is `unknown`, `GAS_MODE` is `sponsor` and `RELAY_CONFIG` has only the Calibur pin: the Uniswap Calibur address and the hash of its runtime code. That contract has the same address and the same code on each chain that was checked (Ethereum, Base, Arbitrum One, Polygon and Sepolia), so with an `RPC_URL_<chainId>` in `.dev.vars` a local Worker serves that chain with no other config. The rate limits use the namespace ids 189405 and 189406; 189401 to 189404 belong to the other Workers of the account.
 
@@ -115,7 +114,7 @@ The Worker does not know a bridge. A bridge flow in the wallet gives the transac
 
 In `sponsor` mode a chain without `allowedTargets` (also a served chain without a `chains` entry) pays the gas of any batch that a relay address signs, whatever its calls do. The rate limits are then the only bound on that cost. Set `allowedTargets` in the `chains` entry of a `sponsor` chain to limit the gas to the calls of known contracts.
 
-`/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. When `PRICE_FIXTURE_URL` is set, the body also has `"priceFixture":true`. It never puts a variable or a secret in its body.
+`/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. It never puts a variable or a secret in its body.
 
 The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), and when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`). The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
 
@@ -160,17 +159,6 @@ The quote signature binds the chain, the address, the batch nonce, the fee token
 4. When both sources fail for a symbol, a kept price that is not older than `PRICE_STALE_SECONDS` (300) is used. Else the route answers `503 price_unavailable`. The Worker never guesses a price.
 
 A price is accepted only as plain decimal text above 0 (at most 30 integer digits and 18 fraction digits, no sign, no exponent). A symbol that a source does not know is a config error: the Worker writes a log line that names the source and the symbol, and the caller gets `price_unavailable` when no other source gives it. Binance does not say which symbol of a list it does not know, so with two symbols the line names both.
-
-### Local price fixture
-
-A hermetic local run (the Chrome E2E suite, through `playwright/e2e/helpers/local-evm-relay.ts`) cannot read Binance or Kraken. It sets `PRICE_FIXTURE_URL` to a price server on the loopback interface. Then that server is the only price source:
-
-- The Worker asks the fixture in the Binance ticker form, one request for all the symbols that a fee needs: `GET <PRICE_FIXTURE_URL>?symbols=["ETHUSDT","BTCUSDT"]` (URL-encoded JSON array). The fixture answers `200` with a JSON array of `{ "symbol": "<symbol>", "price": "<decimal text>" }`, for example `[{"symbol":"ETHUSDT","price":"3000"}]`. It leaves out a symbol that it does not know. The price rule above applies to each price.
-- No request goes to Binance or Kraken, and there is no fallback to them.
-- The Worker keeps no fixture price, in memory or in the Cache API. Each fee reads the fixture again, so a new fixture price applies to the next quote, and a fixture price never goes into the cache keys of the production prices.
-- A failure of the fixture (no answer, a time-out of 3 seconds, an HTTP error, a body of another shape, a price that is not valid, a missing symbol) is the usual price failure: a log line that names the source `fixture`, then `503 price_unavailable`.
-
-The fee rule does not change. Without `PRICE_FIXTURE_URL`, the Worker uses Binance, Kraken and the caches as above.
 
 ## Quote
 
@@ -368,8 +356,6 @@ The tests of the Sender run its SQL on `node:sqlite`, which Node 22.13 and later
 
 Local state goes to `.wrangler/`, and local secrets go to `.dev.vars`. Git ignores both. Requests without an `Origin` header, such as `curl`, pass the CORS gate.
 
-For a run with no internet access, put `PRICE_FIXTURE_URL` in `.dev.vars` (see Local price fixture) and an Anvil URL in `RPC_URL_<chainId>`. `playwright/e2e/helpers/local-evm-relay.ts` does all of this for the E2E suite: it installs the pinned Calibur code on Anvil, starts a price fixture and starts `wrangler dev` with a generated config in a temporary folder. Under `wrangler dev`, the rate limit bindings and the `RELAY_SENDER` Durable Object (SQLite storage and alarms) run locally, with no Cloudflare account.
-
 ## API contract
 
 This section is the reference for the wallet client. The five routes implement it.
@@ -542,7 +528,6 @@ The workflow sets `DEPLOYMENT_REVISION` to the deployed commit. The RPC URLs are
 `prepare-deployment.mjs` stops the job before the deploy when a value is wrong. Its message names the setting, and never the value of a secret. It checks that:
 
 - every setting in the table is set;
-- the step environment has no `PRICE_FIXTURE_URL` and no `EVM_RELAY_PRICE_FIXTURE_URL`, and the committed `wrangler.jsonc` does not set `PRICE_FIXTURE_URL`: the local price fixture is for a local run only;
 - `EVM_RELAY_GAS_MODE` is `sponsor` or `deduct`;
 - `EVM_RELAY_RELAYER_PRIVATE_KEY` is `0x` and 64 hex characters, and a valid secp256k1 key;
 - `EVM_RELAY_ALLOWED_ORIGINS` is a nonempty JSON array of strings with no wildcard;
@@ -559,7 +544,6 @@ The step log then prints `Relayer address (executor): 0x…`, the address that t
 After the deploy, `check-deployment.mjs` checks that:
 
 - `GET /healthz` answers `200` with `ok: true`, the deployed revision and `Cache-Control: no-store`. It tries 5 times, 2 seconds apart. `ok: true` means that the variables parse, the bindings exist, the key is valid and the RPC URL of each served chain is an HTTP(S) URL;
-- the `/healthz` body has no `priceFixture` field. The Worker adds `priceFixture: true` when `PRICE_FIXTURE_URL` is set, with a valid or a bad value; a secret of that name that an earlier `wrangler secret put` left thus fails the deploy at once, with no retry. Delete it with `npx wrangler@4.151.3 secret delete PRICE_FIXTURE_URL`;
 - a CORS preflight of `POST /v1/relay` from the first configured origin answers `204` with that origin, `Vary: Origin`, the methods `GET` and `POST` and the header `content-type`;
 - `GET /healthz` from an unknown origin answers `403` with no `Access-Control-Allow-Origin`;
 - `GET /v1/account` with no query, from the first configured origin, answers `400 invalid_request`. The route parses the config before it checks the query, so this proves that the router and the config are live. It reads no chain.

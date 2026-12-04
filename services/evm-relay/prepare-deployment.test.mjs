@@ -285,20 +285,6 @@ test('renders the committed config with an absolute entry and the release variab
   assert.ok(!JSON.stringify(rendered).includes(SECRET_FRAGMENT));
 });
 
-test('refuses the local price fixture variable in the release settings, with or without the prefix', () => {
-  for (const key of ['PRICE_FIXTURE_URL', 'EVM_RELAY_PRICE_FIXTURE_URL']) {
-    for (const value of ['http://127.0.0.1:9000', 'https://prices.example', '']) {
-      refuses({ [key]: value }, new RegExp(`${key} is for a local run only`));
-    }
-  }
-});
-
-test('refuses a committed config that sets the local price fixture variable', () => {
-  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
-  const config = { ...committed, vars: { ...committed.vars, PRICE_FIXTURE_URL: 'http://127.0.0.1:9000' } };
-  assert.throws(() => renderRelease(config, {}), /must not set PRICE_FIXTURE_URL/);
-});
-
 test('refuses a config whose rate limits, Sender binding or migration are missing or wrong', () => {
   const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
   const vars = {};

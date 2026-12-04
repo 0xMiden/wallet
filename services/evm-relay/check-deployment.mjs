@@ -93,7 +93,6 @@ export async function checkDeployment({ endpoint, origins, revision, fetchImpl =
       ...init
     });
 
-  let fixtureSet = false;
   for (let attempt = 1; ; attempt += 1) {
     try {
       let response;
@@ -104,13 +103,6 @@ export async function checkDeployment({ endpoint, origins, revision, fetchImpl =
       } catch {
         throw new Error('Deployment health did not return a JSON response');
       }
-      // A local price fixture is set (PRICE_FIXTURE_URL, for example as a secret of an earlier `wrangler secret put`).
-      // The Worker reports it with a valid or a bad value. This is a release error, not a slow start, so the probe
-      // does not try again.
-      if (record(body) && Object.hasOwn(body, 'priceFixture')) {
-        fixtureSet = true;
-        throw new Error('Deployed service reads prices from a local fixture: delete PRICE_FIXTURE_URL');
-      }
       if (!response.ok || !record(body) || body.ok !== true || !noStore(response)) {
         throw new Error('Deployed service is not ready');
       }
@@ -119,7 +111,7 @@ export async function checkDeployment({ endpoint, origins, revision, fetchImpl =
       }
       break;
     } catch (error) {
-      if (fixtureSet || attempt >= healthAttempts) throw error;
+      if (attempt >= healthAttempts) throw error;
       await new Promise(resolve => setTimeout(resolve, 2_000));
     }
   }

@@ -48,8 +48,6 @@ export interface Env {
   RELAY_CONFIG?: string;
   /** Secret: the key of the relayer account, `0x` and 64 hex characters. */
   RELAYER_PRIVATE_KEY?: string;
-  /** A local run only: the loopback URL of a price fixture (config.ts). A deploy never sets it. */
-  PRICE_FIXTURE_URL?: string;
 }
 
 export interface RequestContext {
@@ -75,8 +73,6 @@ export interface ErrorBody {
 export interface HealthResponse {
   ok: boolean;
   revision: string;
-  /** Present only when PRICE_FIXTURE_URL is set. The deploy probe refuses a deployment that reports it. */
-  priceFixture?: true;
 }
 
 /** The balance of one token of the `tokens` query, a decimal string in base units. */
