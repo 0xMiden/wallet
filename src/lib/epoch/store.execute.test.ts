@@ -167,6 +167,32 @@ it('fails the tracking row at the solve, with what failed it, when the Epoch SDK
   expect(mockSwitchWebWalletChain).not.toHaveBeenCalled();
 });
 
+it('stores the display ID for an unconfirmed wallet reply and keeps the provider cause in diagnostics', async () => {
+  const cause = 'An unknown RPC error occurred. Details: Request expired';
+  mockBuildIntent.mockResolvedValue({
+    taskTypeString: 'bridge',
+    intentData: {},
+    error: cause,
+    nativeFailure: {
+      nativeOrigin: 'request_expired',
+      requestAge: 'over_300s',
+      published: 'confirmed',
+      backgrounded: 'yes'
+    }
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockBuildIntent).toHaveBeenCalledTimes(1);
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  expect(mockRegister).not.toHaveBeenCalled();
+  expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+    errorId: 'bridgeWalletReplyUnconfirmed',
+    failure: expect.objectContaining({ step: 'epoch_solve', cause, requestClient: 'native_reown' })
+  });
+});
+
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {
   const refusal = 'Nonce has already been used; request a fresh nonce';
   jest.spyOn(Date, 'now').mockReturnValue(5_000_000);

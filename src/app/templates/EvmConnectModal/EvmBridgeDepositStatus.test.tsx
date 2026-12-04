@@ -52,8 +52,10 @@ jest.mock('lib/shared/format', () => ({
 let mockTranslatedFallback = false;
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
-      mockTranslatedFallback && key === 'transactionErrorDescription' ? 'Visible generic bridge failure' : key
+    t: (key: string) => {
+      if (key === 'bridgeWalletReplyUnconfirmed') return 'Check your wallet activity to see what happened.';
+      return mockTranslatedFallback && key === 'transactionErrorDescription' ? 'Visible generic bridge failure' : key;
+    }
   })
 }));
 
@@ -334,6 +336,21 @@ describe('EvmBridgeDepositStatus', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'done' }));
     expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  const legacyError = 'An unknown RPC error occurred. Details: Request expired';
+
+  it.each([
+    { rowKind: 'display ID only', error: undefined },
+    { rowKind: 'display ID and legacy raw error', error: legacyError }
+  ])('localizes an unconfirmed wallet reply with $rowKind', ({ error }) => {
+    const inputs = makeInputs({ phase: 'failed', error });
+    Reflect.set(inputs, 'errorId', 'bridgeWalletReplyUnconfirmed');
+    mockRowState = { row: makeRow(inputs), loaded: true };
+    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+    expect(screen.getByText('Check your wallet activity to see what happened.')).toBeInTheDocument();
+    expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
   });
 
   it('falls back to the generic transaction error for an unstamped failure', () => {
