@@ -360,6 +360,7 @@ const epochState = {
   flow: null,
   quote: null,
   error: null,
+  intent: null,
   compactWatchClosed: false,
   quoteEVMToMiden: jest.fn().mockResolvedValue(undefined),
   executeEVMToMiden: jest.fn(),
@@ -2133,6 +2134,35 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
 
     expect(quoteEVMToMiden).not.toHaveBeenCalled();
     expect(screen.getByTestId('form-error')).toHaveTextContent('The wallet rejected the deposit.');
+  });
+
+  it('shows localized guidance when the Fast route did not receive a wallet reply', async () => {
+    let rerenderScreen = (): void => undefined;
+    Object.assign(epochState, { quoteEVMToMiden: quoteMovingTheStore(() => rerenderScreen()) });
+    const { rerender } = renderScreen();
+    rerenderScreen = () => rerender(depositScreen());
+    fireEvent.click(screen.getByTestId('set-amount'));
+    await settle();
+
+    Object.assign(epochState, { status: 'signing' });
+    rerenderScreen();
+    await settle();
+    const error = 'opaque RPC payload fixture';
+    Object.assign(epochState, {
+      status: 'failed',
+      flow: 'evm-to-miden',
+      error,
+      intent: {
+        taskTypeString: 'bridge',
+        intentData: {},
+        error,
+        nativeFailure: { nativeOrigin: 'request_expired', requestAge: 'over_300s', published: 'confirmed' }
+      }
+    });
+    rerenderScreen();
+    await settle();
+
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/^bridgeWalletReplyUnconfirmed$/);
   });
 
   it('shows the USDC balance as loading, not as an error, while the config loads', async () => {
