@@ -4396,9 +4396,17 @@
     "message": "Перейти на Falcon",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Переход на ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "Одобрите ротацию ключей, чтобы перевести ключи вашего кошелька на постквантовую подпись.",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Утвердите ротацию ключей, чтобы перевести оба ключа кошелька на стандарт ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "Повседневный ключ",
@@ -4435,6 +4443,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "Ключи вашего кошелька теперь используют Falcon.",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Ключи вашего кошелька теперь используют алгоритм ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "Вернуться на главную страницу",

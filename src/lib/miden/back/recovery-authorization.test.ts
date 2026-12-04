@@ -3,6 +3,7 @@ import {
   type ITransaction,
   ReplaceHotKeyTransaction,
   SwitchGuardianTransaction,
+  SwitchSignatureSchemeTransaction,
   UpdateProcedureThresholdTransaction
 } from 'lib/miden/db/types';
 
@@ -12,6 +13,7 @@ import {
   clearRecoveryAuthorization,
   clearRecoveryAuthorizations,
   getAuthorizedRecoveryPublicKey,
+  getRecoveryAction,
   getRecoveryAuthorization,
   isRecoveryTransaction
 } from './recovery-authorization';
@@ -200,4 +202,39 @@ it('binds a Falcon switch to its on-chain state and both staged Wallet commitmen
   ]) {
     expect(getRecoveryAuthorization(retarget(change), 'old-cold')).toBeUndefined();
   }
+});
+
+function makeSignatureSwitch() {
+  return new SwitchSignatureSchemeTransaction('account', {
+    guardianEndpoint: 'https://guardian.example',
+    initialCommitment: `0x${'01'.repeat(32)}`,
+    guardianCommitment: `0x${'02'.repeat(32)}`,
+    oldSignerCommitments: [`0x${'03'.repeat(32)}`, `0x${'04'.repeat(32)}`],
+    maxFee: '10000'
+  });
+}
+
+it('normalizes older switches to Falcon and binds recovery authorization to the target scheme', () => {
+  const transaction = makeSignatureSwitch();
+  const withTarget = (targetScheme: 'ecdsa' | 'falcon') => ({
+    ...transaction,
+    extraInputs: { ...transaction.extraInputs, targetScheme }
+  });
+  const secret = new Uint8Array([4, 5]);
+
+  expect(getRecoveryAction(transaction)).toMatchObject({ targetScheme: 'falcon' });
+  authorizeRecovery(transaction, 'old-cold', secret);
+  expect(getRecoveryAuthorization(withTarget('falcon'), 'old-cold')).toBe(secret);
+  expect(getRecoveryAuthorization(withTarget('ecdsa'), 'old-cold')).toBeUndefined();
+
+  authorizeRecovery(withTarget('ecdsa'), 'old-cold', secret.slice());
+  expect(getRecoveryAction(withTarget('ecdsa'))).toMatchObject({ targetScheme: 'ecdsa' });
+  expect(getRecoveryAuthorization(transaction, 'old-cold')).toBeUndefined();
+});
+
+it.each([null, '', 'unknown'])('rejects the persisted signature switch target %p', targetScheme => {
+  const transaction = makeSignatureSwitch();
+  Object.assign(transaction.extraInputs, { targetScheme });
+
+  expect(() => getRecoveryAction(transaction)).toThrow('Invalid signature switch terms');
 });

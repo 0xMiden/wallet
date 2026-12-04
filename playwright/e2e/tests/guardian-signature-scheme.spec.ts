@@ -232,3 +232,92 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
     await proveSpend(walletB, recipient, false);
   });
 });
+
+test('returns both Wallet keys to ECDSA and spends after phrase recovery', async ({
+  walletA,
+  walletB,
+  envConfig,
+  midenCli
+}, testInfo) => {
+  test.setTimeout(1_200_000);
+  expect(envConfig.name).toBe('localhost');
+
+  await createWalletThroughUi(walletA.page, envConfig.guardianUrl);
+  const address = await walletA.getAccountAddress();
+  const faucet = await midenCli.createFaucet(TOKEN, DECIMALS);
+  walletA.trackGuardianCommitments();
+  await midenCli.mint(faucet, address, INITIAL_BALANCE, 'public');
+  await walletA.claimAllNotes(180_000);
+  await walletA.waitForGuardianSettled();
+  await waitForVaultBalance(walletA.page, TOKEN, INITIAL_BALANCE, { decimals: DECIMALS, timeoutMs: 120_000 });
+  const before = await walletA.getGuardianAuthInfo(address);
+
+  const popup = await openPopup(walletA);
+  try {
+    const mnemonic = await readRecoveryPhrase(popup);
+
+    for (const scheme of ['Falcon', 'ECDSA'] as const) {
+      await test.step(`Switch both Wallet keys to ${scheme}`, async () => {
+        await openCryptography(popup);
+        await openPicker(popup);
+        const target = popup.getByRole('radio', { name: scheme, exact: true });
+        await expect(target).toBeEnabled();
+        await popup.getByText(scheme, { exact: true }).click();
+        await expect(target).toBeChecked();
+        await popup.getByRole('button', { name: 'Review switch', exact: true }).click();
+        const review = popup.getByTestId('signature-scheme-review');
+        await expect(review.getByRole('heading', { name: `Switch to ${scheme}`, exact: true })).toBeVisible();
+        await expect(review).toContainText(address);
+        await expect(review.getByTestId('signature-scheme-fee-maximum')).toContainText(/\d.*MIDEN/);
+        if (scheme === 'ECDSA') {
+          await popup.screenshot({ path: testInfo.outputPath('ecdsa-switch-review.png'), scale: 'css' });
+        }
+        await popup.getByRole('button', { name: 'Confirm switch', exact: true }).click();
+        const success = popup.getByRole('heading', { name: 'Signature scheme switched', exact: true });
+        const firstSeedWord = popup.locator('#seed-phrase-input-0');
+        await expect(success.or(firstSeedWord)).toBeVisible({ timeout: 180_000 });
+        if (await firstSeedWord.isVisible()) {
+          await fillRecoveryPhraseFields(popup, mnemonic.split(' '));
+          await popup.getByTestId('import-seed-submit').click();
+        }
+        await expect(success).toBeVisible({ timeout: 180_000 });
+        await popup.getByRole('button', { name: 'Back to homepage', exact: true }).click();
+        await expect.poll(() => popup.getByTestId(BADGE).isVisible(), { timeout: 120_000 }).toBe(scheme === 'Falcon');
+        await popup.getByRole('button', { name: 'Profile', exact: true }).click();
+      });
+    }
+
+    const rows = (await readTransactionRows(walletA.page)).filter(row => row.type === 'switch-signature-scheme');
+    expect(rows).toHaveLength(2);
+    const reverse = rows.find(row => row.extraInputs?.targetScheme === 'ecdsa');
+    const target = [reverse?.extraInputs?.newHotCommitment, reverse?.extraInputs?.newColdCommitment];
+    expect(reverse?.transactionId).toBeTruthy();
+    expect(target).toEqual([expect.any(String), expect.any(String)]);
+    expect(before.signerCommitments.includes(String(target[0]))).toBe(false);
+    expect(before.signerCommitments).toContain(target[1]);
+    await expect
+      .poll(() => walletA.getGuardianAuthInfo(address), { timeout: 120_000 })
+      .toMatchObject({
+        signerCommitments: target,
+        signerSchemes: ['ecdsa', 'ecdsa'],
+        guardianScheme: 'ecdsa',
+        guardianCommitment: before.guardianCommitment,
+        threshold: before.threshold,
+        procedureThresholds: before.procedureThresholds
+      });
+    expect(await walletA.getAccountAddress()).toBe(address);
+
+    await suspendScreenCapture(walletB.page);
+    await walletB.recoverGuardianFromSeed(mnemonic, { viaUI: true, guardianUrl: envConfig.guardianUrl });
+    expect(await walletB.getAccountAddress()).toBe(address);
+    await expect(walletB.page.getByTestId(BADGE)).toHaveCount(0);
+    walletB.trackGuardianCommitments();
+    const sdk = await loadMidenSdk();
+    const recipient = faucet.startsWith('0x')
+      ? sdk.Address.fromAccountId(sdk.AccountId.fromHex(faucet), 'BasicWallet').toBech32(sdk.NetworkId.custom('mlcl'))
+      : faucet;
+    await proveSpend(walletB, recipient, false);
+  } finally {
+    await popup.close();
+  }
+});

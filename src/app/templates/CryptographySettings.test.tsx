@@ -16,6 +16,7 @@ const ecdsaStatus = {
   reviewToken: 'review-token'
 };
 const falconStatus = { scheme: 'falcon', pending: false, eligibility: { canSwitch: false } };
+const failedFalconQuote = { ...falconStatus, quoteFailed: true };
 const guardianAccount: WalletAccount = {
   authScheme: 'ecdsa',
   publicKey: 'account-ecdsa',
@@ -89,6 +90,47 @@ it('offers an illustrated choice and forwards the reviewed fee token through the
   expect(mockStartProcessor).toHaveBeenCalledTimes(1);
 });
 
+it('reviews and queues a return to ECDSA when both current keys are Falcon', async () => {
+  mockGetStatus.mockResolvedValue({ ...ecdsaStatus, scheme: 'falcon', reviewToken: 'reverse-token' });
+  render(<CryptographySettings />);
+  await openPicker();
+
+  expect(screen.getByRole('radio', { name: 'Falcon' })).toBeChecked();
+  const ecdsa = screen.getByRole('radio', { name: 'ECDSA' });
+  expect(ecdsa).toBeEnabled();
+  fireEvent.click(ecdsa);
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+
+  expect(screen.getByRole('heading', { name: 'signatureSchemeReviewEcdsaTitle' })).toHaveFocus();
+  fireEvent.click(screen.getByTestId('signature-scheme-confirm'));
+  await waitFor(() => expect(mockSwitch).toHaveBeenCalledWith('account-ecdsa', 'reverse-token'));
+  expect(mockSwitch).toHaveBeenCalledTimes(1);
+});
+
+it('shows Try Again for a failed Falcon quote and requests a fresh quote on retry', async () => {
+  mockGetStatus
+    .mockResolvedValueOnce(failedFalconQuote)
+    .mockResolvedValue({ ...ecdsaStatus, scheme: 'falcon', reviewToken: 'fresh-token' });
+  render(<CryptographySettings />);
+
+  const retry = await screen.findByRole('button', { name: 'tryAgain' });
+  expect(screen.getByTestId('signature-scheme-open')).toHaveTextContent('Falcon');
+  expect(screen.queryByText('signatureSchemeUnavailable')).not.toBeInTheDocument();
+  expect(screen.queryByText('signatureSchemeAccountNotReady')).not.toBeInTheDocument();
+  expect(mockSwitch).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(mockGetStatus).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('button', { name: 'tryAgain' })).not.toBeInTheDocument();
+
+  await openPicker();
+  const ecdsa = await screen.findByRole('radio', { name: 'ECDSA' });
+  await waitFor(() => expect(ecdsa).toBeEnabled());
+  fireEvent.click(ecdsa);
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+  fireEvent.click(screen.getByTestId('signature-scheme-confirm'));
+  await waitFor(() => expect(mockSwitch).toHaveBeenCalledWith('account-ecdsa', 'fresh-token'));
+});
+
 it('fails closed if eligibility arrives without a review token', async () => {
   mockGetStatus.mockResolvedValue({ ...ecdsaStatus, reviewToken: undefined });
   render(<CryptographySettings />);
@@ -141,4 +183,11 @@ it('shows the PQ star on the confirmed Falcon account only, with the Guardian ex
   expect(mockAlert).toHaveBeenCalledWith(expect.objectContaining({ children: 'walletPostQuantumDescription' }));
   rerender(<WalletPostQuantumBadge account={{ ...guardianAccount, type: WalletType.OffChain }} />);
   expect(screen.queryByTestId('wallet-pq-badge')).not.toBeInTheDocument();
+});
+
+it('keeps the post-quantum badge when a Falcon quote fails', async () => {
+  mockGetStatus.mockResolvedValue(failedFalconQuote);
+  render(<WalletPostQuantumBadge account={guardianAccount} />);
+
+  expect(await screen.findByTestId('wallet-pq-badge')).toBeVisible();
 });

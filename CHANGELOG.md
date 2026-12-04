@@ -2,6 +2,7 @@
 
 ## 1.19.1 (TBD)
 
+- [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
 - [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
 - [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).

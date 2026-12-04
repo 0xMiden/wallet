@@ -291,6 +291,11 @@ jobs:
           node scripts/ci/require-playwright-case.mjs test-results/results.json
           guardian-signature-scheme.spec.ts
           'switches both Wallet keys to Falcon and spends after recovery' ''
+      - name: Require the ECDSA round trip and recovery case
+        run: >-
+          node scripts/ci/require-playwright-case.mjs test-results/results.json
+          guardian-signature-scheme.spec.ts
+          'returns both Wallet keys to ECDSA and spends after phrase recovery' ''
       - name: Capture OS memory / OOM diagnostics on failure
         if: failure()
         # The guardian recovery specs kill the wallet page mid device-key-

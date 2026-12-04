@@ -4394,9 +4394,17 @@
     "message": "Falconに切り替える",
     "englishSource": "Switch to Falcon"
   },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSAへの切り替え",
+    "englishSource": "Switch to ECDSA"
+  },
   "signatureSchemeReviewDescription": {
     "message": "キーローテーションを承認して、ウォレットのキーをポスト量子署名に対応するように切り替えてください。",
     "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "キーローテーションを承認し、ウォレットの2つのキーをECDSAに切り替えてください。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
   },
   "signatureSchemeEverydayKey": {
     "message": "日常的なキー",
@@ -4433,6 +4441,10 @@
   "signatureSchemeSwitchedDescription": {
     "message": "ウォレットの鍵は、現在 Falcon を使用しています。",
     "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "ウォレットの鍵は、現在ECDSAを使用しています。",
+    "englishSource": "Your Wallet keys now use ECDSA."
   },
   "backToHomepage": {
     "message": "ホームページに戻る",

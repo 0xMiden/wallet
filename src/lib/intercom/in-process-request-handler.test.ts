@@ -129,6 +129,7 @@ describe('processInProcessRequest', () => {
       mnemonic: 'fixture recovery input',
       action: {
         type: 'switch-signature-scheme',
+        targetScheme: 'falcon',
         accountId: 'pk1',
         guardianEndpoint: 'https://guardian.example',
         initialCommitment: '11'.repeat(32),
