@@ -36,11 +36,16 @@ jobs:
       - name: Test native toolbar locator
         run: /usr/bin/python3 -m unittest -v playwright/toolbar/native_bread_button_test.py
 
-      - name: Install Playwright Browsers
-        timeout-minutes: 12
-        run: npx playwright install --with-deps chromium
+      - name: Install stable Chrome for Testing
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
+        with:
+          chrome-version: stable
+          install-dependencies: true
 
       - name: Run standalone sidebar regression
+        env:
+          SIDEBAR_CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar'
 
       - name: Upload native toolbar evidence

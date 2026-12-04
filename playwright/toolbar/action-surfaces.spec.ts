@@ -38,12 +38,14 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        executablePath: process.env.SIDEBAR_CHROME_PATH,
         colorScheme: theme,
         viewport: null,
         args: [
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
+          '--class=chromium',
           '--force-renderer-accessibility'
         ],
         ignoreDefaultArgs: ['--disable-extensions']
