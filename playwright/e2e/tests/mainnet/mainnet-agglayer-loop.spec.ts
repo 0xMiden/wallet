@@ -52,6 +52,7 @@ test.skip(!process.env.E2E_MAINNET_EVM_KEY, 'E2E_MAINNET_EVM_KEY is unset');
 
 /** The deposit lands on Miden after the L1 bridge's finality: about 18 minutes on 2026-10-24. */
 const LANDING_MS = 1_500_000;
+const BRIDGE_OUT_MS = 3 * 60_000;
 const POLL_MS = 30_000;
 /** The claim on Miden and the bridge-out. */
 const MIDEN_TXS = 2n;
@@ -146,6 +147,7 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
         rollupId: CEDAR_ROLLUP_ID,
         midenAddress: address,
         wei: AGGLAYER_LOOP_WEI,
+        latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS,
         onMined: depositTx => record({ depositTx, depositAt: iso() }),
         verifiedRevertDeadlineAtMs: Math.min(started + TEST_MS - VERIFY_MS, Date.now() + 20 * 60_000),
         onVerifiedRevert: ({ hash, feeWei }) => {

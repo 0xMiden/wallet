@@ -142,6 +142,7 @@ export async function bridgeEthToMiden(args: {
   rollupId: number;
   midenAddress: string;
   wei: bigint;
+  latestDepositAtMs: number;
   onMined: (hash: Hex) => void;
   onVerifiedRevert?: (proof: { hash: Hex; feeWei: bigint }) => void;
   verifiedRevertDeadlineAtMs?: number;
@@ -163,6 +164,9 @@ export async function bridgeEthToMiden(args: {
   // The exit-root update can require more gas when Ethereum state changes after estimation.
   const gas = estimate + (estimate + 3n) / 4n;
   if (gas > AGGLAYER_TX_GAS) throw new Error('AggLayer deposit gas exceeds the nightly reserve');
+  if (!Number.isSafeInteger(args.latestDepositAtMs) || Date.now() >= args.latestDepositAtMs) {
+    throw new Error('Insufficient time to settle the AggLayer round trip before the nightly deadline');
+  }
 
   const hash = await wallet.writeContract({ ...request, gas }).catch(() => {
     throw new Error('Could not submit the AggLayer deposit');
