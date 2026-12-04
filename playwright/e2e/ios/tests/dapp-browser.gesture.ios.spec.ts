@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { access, readFile, realpath, writeFile } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 import sharp from 'sharp';
@@ -186,7 +187,12 @@ test.describe('iOS native capsule gestures', () => {
       const { pid, width, height } = await state();
       const inputDir = process.env.WALLET_EDGE_INPUT_DIR;
       if (!inputDir) throw new Error('The pinned simulator edge input tool is required');
+      const derived = resolve(inputDir, 'package/.tmp/derived-wallet-edge');
+      await expect(access(derived)).rejects.toMatchObject({ code: 'ENOENT' });
       const developerDir = (await run('xcode-select', ['-p'], { timeout: 5_000 })).stdout.trim();
+      const { stdout: xcodeInfo } = await run('xcodebuild', ['-version'], { timeout: 10_000 });
+      const xcodeVersion = /^Xcode (\S+)$/m.exec(xcodeInfo)?.[1];
+      expect(xcodeVersion).toBeDefined();
       const agentDevice = async (args: string[], timeout: number) => {
         const { stdout } = await run(
           process.execPath,
@@ -219,7 +225,7 @@ test.describe('iOS native capsule gestures', () => {
               DEVELOPER_DIR: developerDir,
               AGENT_DEVICE_HOME: resolve(inputDir, 'home'),
               AGENT_DEVICE_STATE_DIR: resolve(inputDir, 'state'),
-              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: resolve(inputDir, 'package/.tmp/derived-wallet-edge'),
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: derived,
               AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1'
             },
             timeout
@@ -233,7 +239,36 @@ test.describe('iOS native capsule gestures', () => {
       await agentDevice(['open', walletA.bundleId], 60_000);
       const prepared = await agentDevice(['prepare', 'ios-runner', '--timeout', '240000'], 255_000);
       expect(prepared).toMatchObject({ kind: 'simulator', deviceId: walletA.udid });
-      expect(prepared.buildMs, 'the simulator runner must be built from the pinned package source').toBeGreaterThan(0);
+      expect(['miss', 'exact']).toContain(prepared.cache);
+      expect(['rebuilt', 'valid']).toContain(prepared.artifact);
+      // Open can build the runner before Prepare. The fresh directory and manifest then prove provenance.
+      const manifest = JSON.parse(await readFile(resolve(derived, '.agent-device-runner-cache.json'), 'utf8'));
+      expect(manifest).toMatchObject({
+        packageVersion: '0.21.41',
+        platformName: 'iOS',
+        deviceKind: 'simulator',
+        sdkName: 'iphonesimulator',
+        xcodeVersion
+      });
+      expect(manifest.runnerSourceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+      const productDir = await realpath(resolve(derived, 'Build/Products'));
+      const runnerPath = await realpath(prepared.xctestrunPath);
+      expect(runnerPath.startsWith(`${productDir}${sep}`)).toBe(true);
+      expect(await realpath(resolve(derived, manifest.artifacts.xctestrunPath))).toBe(runnerPath);
+      const runnerDigest = createHash('sha256')
+        .update(await readFile(runnerPath))
+        .digest('hex');
+      expect(runnerDigest).toBe(manifest.artifacts.xctestrunDigest);
+      await writeFile(
+        testInfo.outputPath('wallet-edge-runner.json'),
+        JSON.stringify({
+          packageVersion: manifest.packageVersion,
+          xcodeVersion,
+          runnerSourceFingerprint: manifest.runnerSourceFingerprint,
+          runnerDigest,
+          cache: prepared.cache
+        })
+      );
       expect((await state()).pid, 'edge input must retain the original Wallet process').toBe(pid);
       expect(await navigation()).toEqual(startingRoute);
       const y = Math.round(height * 0.5);
