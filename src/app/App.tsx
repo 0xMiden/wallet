@@ -185,9 +185,7 @@ const AppProvider: FC<AppProps> = ({ children, env }) => {
           </Suspense>
         )}
         <AppKitProvider>
-          <MidenProvider earlySidebarHome={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
-            {children}
-          </MidenProvider>
+          <MidenProvider>{children}</MidenProvider>
         </AppKitProvider>
       </Woozie.Provider>
     </AppEnvProvider>

@@ -1,5 +1,3 @@
-import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
-
 import { runLockUpChecks } from './checks';
 
 if (window.location.href.includes('extension://') === false)
@@ -7,6 +5,4 @@ if (window.location.href.includes('extension://') === false)
 
 // Top-level await: the pages that import this module statically render only after the lock check
 // (App.tsx's dynamic import does not wait).
-markSidebarStartup('lock-check-start');
 await runLockUpChecks();
-markSidebarStartup('lock-check-end');
