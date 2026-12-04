@@ -40,6 +40,18 @@ test('publishes the swap gate and prior recovery while excluding bridge and inte
   assert.equal(summarizeSwap(projectReport(report, row, job)).recovery, false);
 });
 
+test('preserves a stock recovery refusal inside the swap operation', () => {
+  const { report, row } = example();
+  const recovery = report.invocations[0].tests[0].attempts[0].operations[0];
+  const errorCode = 'recovery_checkpoint_account_mismatch';
+  recovery.stages.push(createStage({ key: 'recovery_gate', origin: 'wallet_assertion', status: 'failed', errorCode }));
+
+  const published = projectReport(report, row, job);
+  const stage = published.invocations[0].tests[0].attempts[0].operations[0].stages.at(-1);
+  assert.equal(stage.key, 'recovery_gate');
+  assert.deepEqual(stage.error, errorFor(errorCode));
+});
+
 test('a failed return preserves the forward receipt, fee and last observed return stage', () => {
   const { report, row } = example();
   const [template] = report.invocations;
