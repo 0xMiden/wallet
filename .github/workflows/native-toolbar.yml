@@ -40,7 +40,7 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
         with:
-          chrome-version: stable
+          chrome-version: '158.0.8127.107'
           install-dependencies: true
 
       - name: Run standalone sidebar regression
