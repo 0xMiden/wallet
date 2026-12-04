@@ -325,7 +325,7 @@ test('returns both Wallet keys to ECDSA and spends after phrase recovery', async
 });
 
 test('Testnet signature send benchmark', async ({ walletA, envConfig, midenCli }) => {
-  test.setTimeout(2_400_000);
+  test.setTimeout(3_600_000);
   expect(envConfig.name).toBe('testnet');
   expect(envConfig.guardianUrl).toBe('https://guardian-testnet.openzeppelin.com');
   await suspendScreenCapture(walletA.page);
@@ -336,7 +336,6 @@ test('Testnet signature send benchmark', async ({ walletA, envConfig, midenCli }
   await midenCli.mint(faucet, address, toBaseUnits('100', DECIMALS), 'public');
   await walletA.claimAllNotes(180_000);
   await walletA.waitForGuardianSettled();
-  await walletA.setDelegateProofEnabled(true);
   const original = await walletA.getGuardianAuthInfo(address);
   const sdk = await loadMidenSdk();
   const recipient = faucet.startsWith('0x')
@@ -383,47 +382,82 @@ test('Testnet signature send benchmark', async ({ walletA, envConfig, midenCli }
           guardianCommitment: original.guardianCommitment
         });
       expect(await walletA.getAccountAddress()).toBe(address);
-      for (let i = 0; i < count; i++) {
-        await walletA.prepareSendReview({
-          recipientAddress: recipient,
-          amount: '1',
-          tokenSymbol: TOKEN,
-          isPrivate: false
-        });
-        const before = new Set((await readTransactionRows(walletA.page)).map(row => row.id));
-        const markerStart = Date.now();
-        const start = performance.now();
-        await walletA.submitSendReview();
-        await walletA.waitForSendSubmissionAccepted();
-        const acceptedMs = Math.round(performance.now() - start);
-        await walletA.waitForGuardianSettled();
-        const settledMs = Math.round(performance.now() - start);
-        const fresh = (await readTransactionRows(walletA.page)).filter(
-          row => row.type === 'send' && !before.has(row.id)
-        );
-        expect(fresh).toHaveLength(1);
-        expect(fresh[0]).toMatchObject({ status: 2, delegateTransaction: true, transactionId: expect.any(String) });
-        await waitForVaultBalance(walletA.page, TOKEN, toBaseUnits(String(99 - sent), DECIMALS), {
-          decimals: DECIMALS,
-          timeoutMs: 120_000
-        });
-        const fallback = (await readRealmMarkers(walletA.page, 'offscreen')).some(
-          ({ ts, line }) =>
-            ts >= markerStart && line.startsWith(OFFSCREEN_PROVE_PREFIX + 'guardianPipeline delegated prove FAILED')
-        );
-        appendFileSync(
-          'test-results/falcon-send-benchmark.ndjson',
-          JSON.stringify({
-            sample: ++sent,
-            scheme,
-            acceptedMs,
-            settledMs,
-            fallback
-          }) + '\n'
-        );
+      for (const delegate of [true, false]) {
+        await walletA.setDelegateProofEnabled(delegate);
+        for (let i = 0; i < count; i++) {
+          await walletA.prepareSendReview({
+            recipientAddress: recipient,
+            amount: '1',
+            tokenSymbol: TOKEN,
+            isPrivate: false
+          });
+          const before = new Set((await readTransactionRows(walletA.page)).map(row => row.id));
+          const markerStart = Date.now();
+          const start = performance.now();
+          await walletA.submitSendReview();
+          await walletA.waitForSendSubmissionAccepted();
+          const acceptedMs = Math.round(performance.now() - start);
+          await walletA.waitForGuardianSettled();
+          const settledMs = Math.round(performance.now() - start);
+          const fresh = (await readTransactionRows(walletA.page)).filter(
+            row => row.type === 'send' && !before.has(row.id)
+          );
+          expect(fresh).toHaveLength(1);
+          expect(fresh[0]).toMatchObject({
+            status: 2,
+            delegateTransaction: delegate,
+            transactionId: expect.any(String)
+          });
+          await waitForVaultBalance(walletA.page, TOKEN, toBaseUnits(String(99 - sent), DECIMALS), {
+            decimals: DECIMALS,
+            timeoutMs: 120_000
+          });
+          const pipeline = async () =>
+            (await readRealmMarkers(walletA.page, 'offscreen')).filter(
+              marker => marker.ts >= markerStart && marker.line.startsWith(OFFSCREEN_PROVE_PREFIX + 'guardianPipeline ')
+            );
+          const marker = (markers: Awaited<ReturnType<typeof pipeline>>, text: string) =>
+            markers.find(entry => entry.line === OFFSCREEN_PROVE_PREFIX + 'guardianPipeline ' + text)?.ts;
+          await expect.poll(async () => marker(await pipeline(), 'submit returned; applying')).toBeDefined();
+          const markers = await pipeline();
+          expect(markers.filter(entry => entry.line.includes('guardianPipeline entered')).length).toBe(1);
+          expect(markers.some(entry => entry.line.includes('delegated prove FAILED'))).toBe(false);
+          expect(marker(markers, 'delegated prove, remoteProver=set') !== undefined).toBe(delegate);
+          expect(marker(markers, 'proving in the prove worker') !== undefined).toBe(!delegate);
+          const executeStart = marker(markers, 'calling executeRequest at current tip');
+          const executeEnd = marker(markers, 'executeRequest returned; proving');
+          const proofStart = marker(
+            markers,
+            delegate ? 'delegated prove, remoteProver=set' : 'proving in the prove worker'
+          );
+          const proofEnd = marker(markers, 'prove returned; submitting');
+          const submitEnd = marker(markers, 'submit returned; applying');
+          if (
+            executeStart === undefined ||
+            executeEnd === undefined ||
+            proofStart === undefined ||
+            proofEnd === undefined ||
+            submitEnd === undefined
+          )
+            throw new Error('Missing exact send-stage markers');
+          appendFileSync(
+            'test-results/falcon-send-benchmark.ndjson',
+            JSON.stringify({
+              sample: ++sent,
+              scheme,
+              mode: delegate ? 'delegated' : 'local',
+              acceptedMs,
+              settledMs,
+              preExecuteMs: executeStart - markerStart,
+              executeMs: executeEnd - executeStart,
+              proveMs: proofEnd - proofStart,
+              submitMs: submitEnd - proofEnd
+            }) + '\n'
+          );
+        }
       }
     }
-    expect(sent).toBe(20);
+    expect(sent).toBe(40);
   } finally {
     mnemonic = '';
     await popup.close();
