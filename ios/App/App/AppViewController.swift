@@ -53,7 +53,6 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
               canHandleBackGesture(in: webView) else { return }
         let translation = gesture.translation(in: webView)
         guard translation.x > abs(translation.y) else { return }
-        bridge?.plugin(withName: "App")?.notifyListeners("backButton", data: ["canGoBack": webView.canGoBack])
     }
 
     private func canHandleBackGesture(in webView: WKWebView) -> Bool {
