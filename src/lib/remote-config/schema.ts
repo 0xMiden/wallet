@@ -513,7 +513,8 @@ function nearIntents(
   const localE2E = network === 'localnet' && allowOneClickLocalE2E;
   if (network !== 'mainnet' && !localE2E) return undefined;
   const config = record(value);
-  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const serviceUrl = baseUrl(config.serviceUrl, allowLocalHttp && (localE2E || allowDevelopmentHttp));
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   // A document that still names `appFees` is accepted and the list is not read: NEAR sets the fees up on the
   // partner key.

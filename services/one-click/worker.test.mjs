@@ -82,6 +82,33 @@ test('requires an exact allowed origin before calling the provider', async () =>
   assert.equal(calls, 0);
 });
 
+test('allows direct Chrome reads on loopback with no Origin header', async () => {
+  const calls = [];
+  const service = createService({
+    fetchImpl: async url => {
+      calls.push(url.pathname);
+      return Response.json([]);
+    }
+  });
+  const localUrl = 'http://localhost:8787';
+  const headers = { 'Sec-Fetch-Site': 'none' };
+
+  const catalog = await service.fetch(new Request(`${localUrl}/v0/tokens`, { headers }), env);
+  const status = await service.fetch(new Request(`${localUrl}/v0/status?depositAddress=test`, { headers }), env);
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(status.status, 200);
+
+  const refused = [
+    new Request('https://proxy.example/v0/tokens', { headers }),
+    new Request(`${localUrl}/v0/tokens`, { headers: { ...headers, Origin: 'https://other.example' } }),
+    new Request(`${localUrl}/v0/tokens`, { headers: { 'Sec-Fetch-Site': 'cross-site' } }),
+    new Request(`${localUrl}/v0/quote`, { method: 'POST', headers })
+  ];
+  for (const request of refused) assert.equal((await service.fetch(request, env)).status, 403);
+  assert.deepEqual(calls, ['/v0/tokens', '/v0/status']);
+});
+
 test('proxies tokens to the fixed official host with the server credential', async () => {
   let captured;
   const service = createService({

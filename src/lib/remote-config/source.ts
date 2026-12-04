@@ -3,9 +3,14 @@ import { versionedDocumentSource } from 'lib/versioned-document';
 
 import { type BridgeConfig, parseBridgeConfig } from './schema';
 
-/** The highest document version each network has accepted, as `{ [network]: number }`. A wallet reset keeps it. */
-export const BRIDGE_CONFIG_FLOOR_KEY = 'bridge_config_floor_v1';
 const PUBLISHED_BASE_URL = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
+
+// Keep local development config versions separate from the published versions.
+const developmentConfigUrl = process.env.MODE_ENV === 'development' ? e2eBaseUrl() : null;
+export const BRIDGE_CONFIG_CACHE_SCOPE = developmentConfigUrl === null ? '' : `development:${developmentConfigUrl}:`;
+
+/** The highest document version each network has accepted, as `{ [network]: number }`. A wallet reset keeps it. */
+export const BRIDGE_CONFIG_FLOOR_KEY = `${BRIDGE_CONFIG_CACHE_SCOPE}bridge_config_floor_v1`;
 
 export interface StoredBridgeConfig {
   config: BridgeConfig;
@@ -14,7 +19,7 @@ export interface StoredBridgeConfig {
 
 /** `bridge_config_v1:<network>`, holding `{ fetchedAt, body }` with the body as fetched. */
 export function bridgeConfigCacheKey(network: string): string {
-  return `bridge_config_v1:${network}`;
+  return `${BRIDGE_CONFIG_CACHE_SCOPE}bridge_config_v1:${network}`;
 }
 
 // Vite folds both reads to literals, and a production build's MIDEN_E2E_TEST is 'false', so a leaked
