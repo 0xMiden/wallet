@@ -8,6 +8,7 @@ import type { TestInfo } from '@playwright/test';
 import type { FullConfig, Suite, TestCase, TestResult } from '@playwright/test/reporter';
 
 import {
+  prepareMainnetSwapReview,
   readLiveSwapLeg,
   recordTerminalRouteRefusal,
   swapQuoteRefusal,
@@ -183,7 +184,12 @@ const quoteRefusals = [
   { code: 'quote_unavailable', verdict: { ...eta, requestedFaucet: 'different-pair', settlementsRunning: false } }
 ];
 
-it.each(quoteRefusals)('emits $code only from bound solver quote evidence', async ({ code, priceOffset, verdict }) => {
+async function expectSolverQuoteEvidence({
+  code,
+  priceOffset,
+  verdict,
+  fixtureName = code.replaceAll('_', '-')
+}: { code: string; priceOffset?: number; verdict?: object; fixtureName?: string }) {
   jest.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 1000) * 1000);
   const price = {
     offeredFaucet: offered.hex,
@@ -205,18 +211,10 @@ it.each(quoteRefusals)('emits $code only from bound solver quote evidence', asyn
   await expect(readLiveSwapLeg('https://solver.example', offered, requested, 1_010_000n, record)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(verdict ? 2 : 1);
   await replayAnnotations('swap-forward', 'failed', annotations);
-  const report = await assembled({}, code.replaceAll('_', '-'));
+  const report = await assembled({}, fixtureName);
   const quote = evidence(report.invocations[0]!);
   expect(quote.provider).toBe('solver');
   expect(quote.outcome).toBe('unknown');
-  expect(quote.stages.at(-1)).toMatchObject({
-    key: 'quote_availability',
-    origin: 'wallet_assertion',
-    status: 'failed',
-    endpoint: verdict ? 'inicio_swap_eta' : 'inicio_pair_price',
-    error: { code },
-    priceAgeMs: { value: null }
-  });
   expect(
     quote.stages
       .filter(value => value.key === 'quote_request')
@@ -229,9 +227,91 @@ it.each(quoteRefusals)('emits $code only from bound solver quote evidence', asyn
         ]
       : [['inicio_pair_price', 200]]
   );
+  expect(quote.stages.at(-1)).toMatchObject({
+    key: 'quote_availability',
+    origin: 'wallet_assertion',
+    status: 'failed',
+    endpoint: verdict ? 'inicio_swap_eta' : 'inicio_pair_price',
+    error: { code },
+    priceAgeMs: { value: null }
+  });
   expect(quote.stages.some(value => value.key === 'execution')).toBe(false);
   expect(report.coverage.freshSwapsStarted.value).toBeNull();
   expect(JSON.stringify(report)).not.toContain(offered.balance);
+}
+
+it.each(quoteRefusals)('emits $code only from bound solver quote evidence', expectSolverQuoteEvidence);
+
+it('reports malformed solver ETA as unavailable even when settlement is paused', () =>
+  expectSolverQuoteEvidence({
+    code: 'quote_unavailable',
+    verdict: { ...eta, settlementsRunning: false, fillStatus: 'unrecognized' },
+    fixtureName: 'quote-unavailable-malformed-paused'
+  }));
+
+it('reports a Wallet ETA for a different requested amount as unavailable', async () => {
+  const service = 'https://solver.example';
+  const url = new URL(`${service}/v2/swap-eta`);
+  url.search = new URLSearchParams({
+    offered_faucet: eta.offeredFaucet,
+    requested_faucet: eta.requestedFaucet,
+    offered_amount: eta.offeredAmount,
+    requested_amount: (BigInt(eta.requestedAmount) + 1n).toString()
+  }).toString();
+  const response = {
+    url: () => url.href,
+    ok: () => true,
+    status: () => 200,
+    json: jest.fn().mockResolvedValue({
+      ...eta,
+      fillStatus: 'none',
+      priceBand: 'off_market',
+      reason: 'price',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    })
+  };
+  const locator = {
+    or: jest.fn(),
+    first: jest.fn(),
+    getByTestId: jest.fn(),
+    isVisible: jest.fn().mockResolvedValue(true),
+    waitFor: jest.fn(),
+    click: jest.fn(),
+    fill: jest.fn()
+  };
+  for (const lookup of [locator.or, locator.first, locator.getByTestId]) lookup.mockReturnValue(locator);
+  const wallet = {
+    extensionId: 'synthetic-wallet',
+    page: {
+      goto: jest.fn(),
+      getByTestId: locator.getByTestId,
+      waitForResponse: async (matches: (candidate: typeof response) => boolean) => {
+        if (!matches(response)) throw new Error('Fixture response did not match the active quote');
+        return response;
+      }
+    }
+  } as unknown as Parameters<typeof prepareMainnetSwapReview>[0];
+  env.E2E_WALLET_REPORT_INVOCATION = 'swap-forward';
+  const annotations: TestInfo['annotations'] = [];
+  const record = observeNightly({ annotations, timeout: 30_000 } as TestInfo, {
+    key: 'swap-forward',
+    kind: 'swap',
+    provider: 'solver'
+  });
+  await expect(
+    prepareMainnetSwapReview(wallet, service, offered, requested, BigInt(eta.offeredAmount), 1_009_000n, record)
+  ).rejects.toThrow();
+  expect(locator.fill).toHaveBeenCalledWith('1.01');
+  expect(response.json).toHaveBeenCalledTimes(1);
+  expect(locator.getByTestId).not.toHaveBeenCalledWith('swap-review-submit');
+
+  await replayAnnotations('swap-forward', 'failed', annotations);
+  const report = await assembled({}, 'quote-unavailable-mismatched-wallet-eta');
+  expect(evidence(report.invocations[0]!).stages).toMatchObject([
+    { key: 'quote_request', status: 'passed', origin: 'wallet_ui', httpStatus: { value: 200 } },
+    { key: 'quote_availability', status: 'failed', error: { code: 'quote_unavailable' } }
+  ]);
 });
 
 it('reports a consistent terminal route-search refusal before starting fresh swap execution', async () => {
