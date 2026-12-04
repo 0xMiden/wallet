@@ -218,8 +218,14 @@ async function readVerifiedAgglayerRevertFee(args: {
   const signal = AbortSignal.timeout(available);
   const client = createPublicClient({ chain, transport: http(rpcUrl, { retryCount: 0, fetchOptions: { signal } }) });
   const sameHex = (a?: Hex | null, b?: Hex | null) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
+  const waitForNextRead = async () => {
+    const remaining = (deadlineAtMs ?? 0) - Date.now();
+    if (remaining <= 0 || signal.aborted) return false;
+    await new Promise<void>(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+    return true;
+  };
 
-  while (!signal.aborted) {
+  proof: while (!signal.aborted) {
     const finalized = await client.getBlock({ blockTag: 'finalized' }).catch(() => undefined);
     if (typeof finalized?.number === 'bigint' && finalized.number >= mined.blockNumber) {
       if (
@@ -233,7 +239,11 @@ async function readVerifiedAgglayerRevertFee(args: {
       let block = finalized;
       for (let height = finalized.number; height > mined.blockNumber; height -= 1n) {
         if (signal.aborted || !isHash(block.parentHash)) return;
-        const parent = await client.getBlock({ blockHash: block.parentHash });
+        const parent = await client.getBlock({ blockHash: block.parentHash }).catch(() => undefined);
+        if (!parent) {
+          if (await waitForNextRead()) continue proof;
+          return;
+        }
         if (parent.number !== height - 1n || !sameHex(parent.hash, block.parentHash)) return;
         block = parent;
       }
@@ -289,10 +299,7 @@ async function readVerifiedAgglayerRevertFee(args: {
         return;
       }
     }
-    if (deadlineAtMs === undefined) return;
-    const remaining = deadlineAtMs - Date.now();
-    if (remaining <= 0 || signal.aborted) return;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+    if (!(await waitForNextRead())) return;
   }
 }
 
