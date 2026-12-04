@@ -171,11 +171,23 @@ it('keeps the confirmed Falcon status when its reverse quote cannot reach the Gu
       { commitment: COLD, scheme: 'falcon' }
     ])
   );
-  mockGetPubkey.mockRejectedValue(new Error('Guardian offline'));
+  mockGetPubkey.mockRejectedValueOnce(new Error('Guardian offline'));
 
   await expect(quoteGuardianSignatureSwitch(ACCOUNT)).resolves.toEqual({
-    status: { scheme: 'falcon', pending: false, eligibility: { canSwitch: false, reason: 'account-not-ready' } }
+    status: { scheme: 'falcon', pending: false, eligibility: { canSwitch: false }, quoteFailed: true }
   });
+
+  const { status, terms } = await quoteGuardianSignatureSwitch(ACCOUNT);
+  expect(mockGetPubkey).toHaveBeenCalledTimes(2);
+  expect(status.eligibility.canSwitch).toBe(true);
+  expect(status).not.toHaveProperty('quoteFailed');
+  expect(terms?.targetScheme).toBe('ecdsa');
+});
+
+it('rejects an ECDSA live quote that fails', async () => {
+  mockGetPubkey.mockRejectedValue(new Error('Guardian offline'));
+
+  await expect(quoteGuardianSignatureSwitch(ACCOUNT)).rejects.toThrow('Guardian offline');
 });
 
 it('matches the capability by network, endpoint and commitment and checks the live ECDSA ACK', async () => {
