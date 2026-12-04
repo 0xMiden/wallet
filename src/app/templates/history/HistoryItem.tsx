@@ -135,11 +135,15 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
         <div className="flex shrink-0 max-w-1/2 flex-col items-end">
           <TokenAmount
             amount={entry.amount.toString()}
-            prefix={isReceive ? '+' : '-'}
+            prefix={entry.bridgeInWalletReplyUnconfirmed ? undefined : isReceive ? '+' : '-'}
             rounding={isReceive ? 'down' : 'up'}
             className={classNames(
               'max-w-full truncate font-heading text-sm font-medium leading-tight',
-              isReceive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+              entry.bridgeInWalletReplyUnconfirmed
+                ? 'text-ink'
+                : isReceive
+                  ? 'text-positive-tint-ink'
+                  : 'text-negative-tint-ink'
             )}
           />
           {entry.token && (

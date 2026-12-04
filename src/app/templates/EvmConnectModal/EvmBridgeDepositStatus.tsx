@@ -10,6 +10,7 @@ import { FlowLayout } from 'components/flow/FlowLayout';
 import { EmptyState } from 'components/ui/EmptyState';
 import { Hero } from 'components/ui/Hero';
 import { Spinner } from 'components/ui/Spinner';
+import { epochLockedDepositState } from 'lib/epoch/bridge-in-lock';
 import { IBridgedReceiveExtraInputs, IBridgeProvider, ITransaction } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
@@ -182,6 +183,9 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
   });
   const sourceLabel = `${sourceAmount} ${sourceSymbol}`;
   const failed = inputs.phase === 'failed';
+  const depositLocked =
+    walletReplyUnconfirmed &&
+    epochLockedDepositState(inputs.epochLockedDeposit, inputs.phase, row.restoredFromBackup === true) === 'locked';
   const submitted = inputs.phase === 'delivering' || inputs.phase === 'ready' || inputs.phase === 'received';
   const dismissalBlocked = inputs.provider === 'usdcx' && submissionPending && !failed;
   // A failure has its own message, and a submitted deposit has left this screen, so the wait only
@@ -277,17 +281,19 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
             visual={
               <TransactionHeroIcon
                 accent="receive"
-                state={walletReplyUnconfirmed ? 'unconfirmed' : failed ? 'failed' : 'processing'}
+                state={walletReplyUnconfirmed && !depositLocked ? 'unconfirmed' : failed ? 'failed' : 'processing'}
               />
             }
             name={
-              walletReplyUnconfirmed
-                ? t('notConfirmed')
-                : failed
-                  ? t('bridgeDepositFailed')
-                  : waiting
-                    ? t('bridgeDepositAwaitingNextConfirmation')
-                    : t('bridgeDepositProcessing')
+              depositLocked
+                ? t('epochDepositLocked')
+                : walletReplyUnconfirmed
+                  ? t('notConfirmed')
+                  : failed
+                    ? t('bridgeDepositFailed')
+                    : waiting
+                      ? t('bridgeDepositAwaitingNextConfirmation')
+                      : t('bridgeDepositProcessing')
             }
           />
           <TransactionSummaryBadge
@@ -305,13 +311,15 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
             role={failed ? undefined : 'status'}
             data-testid="bridge-deposit-processing-description"
           >
-            {walletReplyUnconfirmed
-              ? t('bridgeWalletReplyUnconfirmed')
-              : failed
-                ? inputs.error || t('transactionErrorDescription')
-                : waiting
-                  ? t('bridgeDepositAwaitingNextConfirmationDescription')
-                  : t('bridgeDepositProcessingDescription')}
+            {depositLocked
+              ? t('epochDepositLockedTitle')
+              : walletReplyUnconfirmed
+                ? t('bridgeWalletReplyUnconfirmed')
+                : failed
+                  ? inputs.error || t('transactionErrorDescription')
+                  : waiting
+                    ? t('bridgeDepositAwaitingNextConfirmationDescription')
+                    : t('bridgeDepositProcessingDescription')}
           </p>
         </section>
       </FlowLayout>
