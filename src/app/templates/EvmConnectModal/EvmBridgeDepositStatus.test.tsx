@@ -790,6 +790,7 @@ describe('user-visible watched bridge failures', () => {
         chainId: 1,
         lockId: '1',
         tokenAddress: '0x2222222222222222222222222222222222222222',
+        isNative: false,
         amount: '1000000',
         taskTypeString: 'bridge',
         intentData: {},
