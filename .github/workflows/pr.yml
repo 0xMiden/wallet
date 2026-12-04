@@ -17,4 +17,4 @@ jobs:
           node-version: 22
       - uses: ./.github/actions/yarn-install
       - name: Run reverse-switch unit regression cases (expected RED)
-        run: yarn jest --runInBand --runTestsByPath src/lib/miden/back/vault.test.ts src/lib/miden/back/recovery-authorization.test.ts src/lib/miden/guardian/index.test.ts src/lib/miden/transaction/signature-switch.test.ts
+        run: yarn jest --runInBand --testNamePattern 'stages a fresh ECDSA|resumes ECDSA custody|unused ECDSA|target scheme|persisted signature switch target|ECDSA replacement proposal|reverse ECDSA|return to ECDSA' --runTestsByPath src/lib/miden/back/vault.test.ts src/lib/miden/back/recovery-authorization.test.ts src/lib/miden/guardian/index.test.ts src/lib/miden/transaction/signature-switch.test.ts
