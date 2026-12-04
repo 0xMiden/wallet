@@ -31,11 +31,6 @@ const mockRender = jest.fn();
 const mockCreateRoot = jest.fn<{ render: typeof mockRender }, unknown[]>(() => ({ render: mockRender }));
 const mockRunChecks = jest.fn();
 const mockPreloadAppPresentation = jest.fn<Promise<void>, []>();
-const mockSdkReady = jest.fn<Promise<void>, []>();
-
-jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
-  MidenClient: { ready: () => mockSdkReady() }
-}));
 
 // Side-effect-only CSS import — empty module so swc doesn't parse the stylesheet
 // as JS.
@@ -85,7 +80,6 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   mockCreateRoot.mockReturnValue({ render: mockRender });
   mockPreloadAppPresentation.mockResolvedValue(undefined);
-  mockSdkReady.mockResolvedValue(undefined);
 });
 
 describe('src/sidepanel.tsx', () => {
@@ -121,23 +115,6 @@ describe('src/sidepanel.tsx', () => {
   it('calls initTheme() at module scope', () => {
     loadModule();
     expect(mockInitTheme).toHaveBeenCalledTimes(1);
-  });
-
-  it('starts WASM initialization during presentation preload without gating the App mount on it', async () => {
-    let finishPresentation!: () => void;
-    mockPreloadAppPresentation.mockReturnValueOnce(
-      new Promise<void>(resolve => {
-        finishPresentation = resolve;
-      })
-    );
-    mockSdkReady.mockReturnValueOnce(new Promise<void>(() => {}));
-
-    loadModule();
-
-    expect(mockSdkReady).toHaveBeenCalledTimes(1);
-    expect(mockRender).not.toHaveBeenCalled();
-    finishPresentation();
-    await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
   });
 
   it('starts the lock check while preloading presentation, then mounts the side panel', async () => {
