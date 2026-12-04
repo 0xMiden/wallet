@@ -8,6 +8,8 @@ import { getE2eOverrides, type MidenUsdc } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
 import {
   type AgglayerRecoveryConfig,
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
   EARN_VAULT_LOGO,
   type EarnVaultConfig,
   epochCollateralFaucetId,
@@ -240,6 +242,14 @@ export function selectRelayConfig(s: BridgeConfigSnapshot): RelayConfig | null {
 }
 
 /**
+ * The Deposit UI (`deposit`): the default mode and whether the user can change it. Never null: while no document is
+ * accepted, or while the document has no section, this is `DEFAULT_DEPOSIT_MODE_CONFIG`.
+ */
+export function selectDepositModeConfig(s: BridgeConfigSnapshot): DepositModeConfig {
+  return s.config?.deposit ?? DEFAULT_DEPOSIT_MODE_CONFIG;
+}
+
+/**
  * The relay values for `chainId`, with its fee limit (`maxFee.l1` for a chain of `RELAY_L1_CHAIN_IDS`, else
  * `maxFee.l2`) and its optional `feeRecipient` (the recipient of a `deduct` fee, else the executor). The relay
  * applies to every chain of the document's `supportedEvmChains`, so this is null only while `selectRelayConfig` is
@@ -435,6 +445,11 @@ export function getBackupBaseUrl(): string | null {
  */
 export function getRelayConfig(): RelayConfig | null {
   return selectRelayConfig(getBridgeConfigSnapshot());
+}
+
+/** This realm's `selectDepositModeConfig`: the default, never a throw, while no document is accepted. */
+export function getDepositModeConfig(): DepositModeConfig {
+  return selectDepositModeConfig(getBridgeConfigSnapshot());
 }
 
 /**

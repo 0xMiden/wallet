@@ -4,11 +4,13 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useFundTelemetry } from 'app/hooks/useFundTelemetry';
 import { DepositFlow } from 'app/templates/EvmConnectModal/DepositFlow';
 import { type DepositUnavailableCause, DepositUnavailable } from 'app/templates/EvmConnectModal/DepositUnavailable';
+import { WalletDepositEntry } from 'app/templates/EvmConnectModal/WalletDepositEntry';
 import { getRelayBaseUrl } from 'lib/evm-relay/base-url';
 import { relaySourceOf } from 'lib/evm-relay/source';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { getRelayConfig } from 'lib/remote-config/values';
+import { useDepositMode } from 'lib/settings/deposit-mode';
 import { useWalletStore } from 'lib/store';
 import { navigate, useLocation } from 'lib/woozie';
 import { PENDING_DEPOSIT_PARAM } from 'screens/deposit-flow/pending-deposit-route';
@@ -26,8 +28,13 @@ function relayOffCauseOf(): DepositUnavailableCause {
 }
 
 /**
- * `/bridge/deposit`: the Deposit flow (`DepositFlow`), from the relay address of the current account and through NEAR
- * Intents, with no connect step. When neither serves the account, one "not available" page says why.
+ * `/bridge/deposit`: the Deposit page. The deposit mode selects its UI:
+ * - `deposit-address`: the Deposit flow (`DepositFlow`), from the relay address of the current account and through NEAR
+ *   Intents, with no connect step.
+ * - `connect-wallet`: the connect-wallet entry (`WalletDepositEntry`), which deposits from an external EVM wallet and
+ *   also opens NEAR Intents.
+ * A pending relay deposit (`?pending=<id>`) always opens the Deposit flow, whatever the mode, so a change of mode never
+ * hides it. With no account, one "not available" page says why.
  */
 export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
   const goBack = useBackWithFallback();
@@ -43,7 +50,10 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot is what `relaySourceOf` reads
     [bridgeConfig, currentMidenAccount]
   );
-  // This surface owns the `fund` flow.
+  // Without the relay the hook gives `connect-wallet`.
+  const depositMode = useDepositMode(relaySource !== null);
+  // This surface owns the `fund` flow, in both modes: the connect step is part of funding, and dropping out of it is
+  // exactly the abandonment worth seeing.
   const reportDeposit = useFundTelemetry();
 
   const handleClose = useCallback(() => {
@@ -63,22 +73,40 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
     navigate('/');
   }, [onClose]);
 
-  if ((relaySource !== null || nearConfig !== null) && currentMidenAccount) {
-    return (
-      <DepositFlow
-        midenAccount={currentMidenAccount}
-        relaySource={relaySource}
-        nearConfig={nearConfig}
-        pendingDepositId={pendingDepositId}
-        onClose={handleClose}
-        onExit={handleExit}
-        reportDeposit={reportDeposit}
-        relayOffCause={relayOffCauseOf()}
-      />
-    );
+  if (!currentMidenAccount) {
+    return <DepositUnavailable cause={relayOffCauseOf()} onBack={handleClose} onClose={handleExit} />;
   }
 
-  return <DepositUnavailable cause={relayOffCauseOf()} onBack={handleClose} onClose={handleExit} />;
+  const depositFlow = (
+    <DepositFlow
+      midenAccount={currentMidenAccount}
+      relaySource={relaySource}
+      nearConfig={nearConfig}
+      pendingDepositId={pendingDepositId}
+      onClose={handleClose}
+      onExit={handleExit}
+      reportDeposit={reportDeposit}
+      relayOffCause={relayOffCauseOf()}
+    />
+  );
+
+  // A pending relay deposit opens the Deposit flow in both modes.
+  if (pendingDepositId !== undefined && relaySource !== null) return depositFlow;
+
+  switch (depositMode) {
+    case 'deposit-address':
+      return depositFlow;
+    case 'connect-wallet':
+      return (
+        <WalletDepositEntry
+          midenAccount={currentMidenAccount}
+          nearConfig={nearConfig}
+          onClose={handleClose}
+          onExit={handleExit}
+          reportDeposit={reportDeposit}
+        />
+      );
+  }
 };
 
 export default BridgeDeposit;

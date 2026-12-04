@@ -34,13 +34,15 @@ export function nearDepositTokenTestId(
 }
 
 /**
- * Open the Deposit page (`/bridge/deposit`) on the side panel page. On the full page, `/bridge/deposit` is the Command
- * bridge, which has no NEAR Intents route.
+ * Open the NEAR Intents route of the Deposit page (`/bridge/deposit`) on the side panel page. On the full page,
+ * `/bridge/deposit` is the Command bridge, which has no NEAR Intents route. With no relay the deposit mode is
+ * `connect-wallet`: the page shows the connect walkthrough, and its second action opens NEAR Intents.
  */
 export async function openMainnetNearIntentsDeposit(wallet: GuardianAwareWalletPage): Promise<void> {
   await wallet.page.goto(`chrome-extension://${wallet.extensionId}/sidepanel.html#/bridge/deposit`, {
     waitUntil: 'domcontentloaded'
   });
+  await wallet.page.locator(BRIDGE_DEPOSIT_LAYER).getByTestId('bridge-connect-other-chain').click({ timeout: 120_000 });
 }
 
 /**

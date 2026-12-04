@@ -7240,6 +7240,14 @@
     "message": "Show fullscreen button",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Deposit without connecting a wallet",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Send funds to a deposit address instead",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Value unquoted tokens at $1 (test networks only)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8458,6 +8466,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Never connect a wallet holding real funds.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Deposit from another chain",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Through NEAR Intents, with no wallet to connect.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Choose a route",

@@ -7244,6 +7244,14 @@
     "message": "Кнопка «Показать в полноэкранном режиме»",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Депозит без подключения кошелька",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Вместо этого отправляйте средства на адрес депозита",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Стоимость токенов без кавычек — 1 доллар (только в тестовых сетях)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8462,6 +8470,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Никогда не подключайте кошелек, на котором хранятся реальные средства.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Депозит из другой цепочки",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Через NEAR Intents, без необходимости подключения кошелька.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Выберите маршрут",

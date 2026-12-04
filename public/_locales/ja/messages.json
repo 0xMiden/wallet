@@ -7240,6 +7240,14 @@
     "message": "全画面表示ボタン",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "ウォレットを接続せずに預け入れる",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "代わりに、入金アドレスへ資金を送金してください",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "引用符で囲まれていないトークンの価値を$1とみなす（テストネットワークのみ）",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8458,6 +8466,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "実際の資金を保有しているウォレットを絶対に接続しないでください。",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "別のチェーンからの預入",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "NEAR Intentsを通じて、接続するウォレットは不要です。",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "ルートを選択してください",

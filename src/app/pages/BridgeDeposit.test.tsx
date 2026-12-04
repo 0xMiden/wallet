@@ -30,9 +30,52 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
+// The current account: a case removes it to read the page with no account.
+let mockAccount: { publicKey: string } | null = { publicKey: 'miden-account' };
 jest.mock('lib/store', () => ({
-  useWalletStore: (select: (state: { currentAccount: { publicKey: string } }) => unknown) =>
-    select({ currentAccount: { publicKey: 'miden-account' } })
+  useWalletStore: (select: (state: { currentAccount: { publicKey: string } | null }) => unknown) =>
+    select({ currentAccount: mockAccount })
+}));
+
+// The deposit mode that the user or the document prefers. As the real hook does, `deposit-address` falls back to
+// `connect-wallet` when the relay is not available.
+let mockPreferredMode: 'connect-wallet' | 'deposit-address' = 'deposit-address';
+const mockUseDepositMode = jest.fn((relayAvailable: boolean) =>
+  mockPreferredMode === 'deposit-address' && relayAvailable ? 'deposit-address' : 'connect-wallet'
+);
+jest.mock('lib/settings/deposit-mode', () => ({
+  useDepositMode: (relayAvailable: boolean) => mockUseDepositMode(relayAvailable)
+}));
+
+// The connect-wallet entry has its own suite. The stub shows what it was given and offers its back and its close.
+jest.mock('app/templates/EvmConnectModal/WalletDepositEntry', () => ({
+  WalletDepositEntry: ({
+    midenAccount,
+    nearConfig,
+    reportDeposit,
+    onClose,
+    onExit
+  }: {
+    midenAccount: { publicKey: string };
+    nearConfig: { serviceUrl: string } | null;
+    reportDeposit?: unknown;
+    onClose: () => void;
+    onExit: () => void;
+  }) => (
+    <div
+      data-testid="wallet-deposit-entry"
+      data-account={midenAccount.publicKey}
+      data-near={nearConfig?.serviceUrl ?? 'none'}
+      data-reports={String(typeof reportDeposit === 'function')}
+    >
+      <button type="button" onClick={onClose}>
+        entry back
+      </button>
+      <button type="button" onClick={onExit}>
+        entry exit
+      </button>
+    </div>
+  )
 }));
 jest.mock('app/hooks/useMidenFaucetId', () => ({ __esModule: true, default: () => 'usdcx' }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
@@ -162,6 +205,9 @@ beforeEach(() => {
   mockRelayOn = false;
   mockRelaySource = null;
   mockNearConfig = null;
+  mockAccount = { publicKey: 'miden-account' };
+  mockPreferredMode = 'deposit-address';
+  mockUseDepositMode.mockClear();
   mockCatalogState = { status: 'ready', catalog: CATALOG };
   warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   navigate('/bridge/deposit', HistoryAction.Replace);
@@ -172,7 +218,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe('BridgeDeposit: the relay serves the account', () => {
+describe('BridgeDeposit: deposit-address mode, the relay serves the account', () => {
   beforeEach(() => {
     mockRelayOn = true;
     mockRelaySource = { accountPublicKey: 'miden-account', address: RELAY };
@@ -184,7 +230,8 @@ describe('BridgeDeposit: the relay serves the account', () => {
     const depositScreen = screen.getByTestId('bridge-deposit-screen');
     expect(depositScreen).toHaveAttribute('data-source', RELAY);
     expect(depositScreen).toHaveAttribute('data-relay', RELAY);
-    expect(screen.queryByText('bridgeConnectWalletAction')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('wallet-deposit-entry')).not.toBeInTheDocument();
+    expect(mockUseDepositMode).toHaveBeenLastCalledWith(true);
   });
 
   it('opens the relay flow on the pending deposit that the query names', () => {
@@ -260,35 +307,140 @@ describe('BridgeDeposit: the relay serves the account', () => {
   });
 });
 
-describe('BridgeDeposit: NEAR Intents alone', () => {
+describe('BridgeDeposit: connect-wallet mode', () => {
   beforeEach(() => {
-    mockNearConfig = NEAR_CONFIG;
-  });
-
-  it('opens the Deposit flow on NEAR Intents when the relay is off', () => {
-    render(<BridgeDeposit />);
-
-    expect(screen.getByTestId('near-deposit-flow')).toBeInTheDocument();
-    expect(screen.queryByTestId('deposit-unavailable')).not.toBeInTheDocument();
-  });
-
-  it('opens the Deposit flow on NEAR Intents when the account has no deposit address', () => {
+    mockPreferredMode = 'connect-wallet';
     mockRelayOn = true;
-    render(<BridgeDeposit />);
-
-    expect(screen.getByTestId('near-deposit-flow')).toBeInTheDocument();
+    mockRelaySource = { accountPublicKey: 'miden-account', address: RELAY };
   });
 
-  it('says the flow is not available, with the relay cause, when NEAR Intents has no route', () => {
-    mockCatalogState = { status: 'unavailable' };
+  it('opens the connect-wallet entry, not the relay flow, while the relay serves the account', () => {
     render(<BridgeDeposit />);
 
-    expect(screen.getByTestId('deposit-unavailable')).toHaveAttribute('data-cause', 'off');
+    const entry = screen.getByTestId('wallet-deposit-entry');
+    expect(entry).toHaveAttribute('data-account', 'miden-account');
+    expect(entry).toHaveAttribute('data-near', 'none');
+    expect(entry).toHaveAttribute('data-reports', 'true');
+    expect(screen.queryByTestId('bridge-deposit-screen')).not.toBeInTheDocument();
+    expect(mockUseDepositMode).toHaveBeenLastCalledWith(true);
+  });
+
+  it('gives the entry the NEAR Intents config while NEAR Intents is on', () => {
+    mockNearConfig = NEAR_CONFIG;
+    render(<BridgeDeposit />);
+
+    expect(screen.getByTestId('wallet-deposit-entry')).toHaveAttribute('data-near', NEAR_CONFIG.serviceUrl);
+    expect(screen.queryByTestId('near-deposit-flow')).not.toBeInTheDocument();
+  });
+
+  it.each(['/', '/receive'])('returns to %s on back', async origin => {
+    navigate(origin, HistoryAction.Replace);
+    navigate('/bridge/deposit');
+    render(<BridgeDeposit />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'entry back' }));
+
+    await waitFor(() => expect(createLocationState().pathname).toBe(origin));
+    expect(createLocationState()).toMatchObject({ trigger: HistoryAction.Pop, historyPosition: 0 });
+  });
+
+  it('returns a deposit opened without history to Home without adding a history entry', () => {
+    render(<BridgeDeposit />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'entry back' }));
+
+    expect(createLocationState()).toMatchObject({ pathname: '/', trigger: HistoryAction.Replace, historyPosition: 0 });
+  });
+
+  it('leaves for Home from the close', () => {
+    render(
+      <WoozieProvider>
+        <BridgeDeposit />
+      </WoozieProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'entry exit' }));
+    expect(createLocationState()).toMatchObject({ pathname: '/' });
+  });
+
+  it('uses an explicit close handler for back and close when provided', () => {
+    const onClose = jest.fn();
+    render(<BridgeDeposit onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'entry back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'entry exit' }));
+
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(createLocationState().pathname).toBe('/bridge/deposit');
   });
 });
 
-describe('BridgeDeposit: not available', () => {
-  it('says the relay and NEAR Intents are both off, under the network banner', () => {
+describe('BridgeDeposit: a pending relay deposit', () => {
+  beforeEach(() => {
+    mockPreferredMode = 'connect-wallet';
+    navigate('/bridge/deposit?pending=pending-7', HistoryAction.Replace);
+  });
+
+  it('opens the relay flow on the pending deposit in connect-wallet mode', () => {
+    mockRelayOn = true;
+    mockRelaySource = { accountPublicKey: 'miden-account', address: RELAY };
+    render(
+      <WoozieProvider>
+        <BridgeDeposit />
+      </WoozieProvider>
+    );
+
+    const depositScreen = screen.getByTestId('bridge-deposit-screen');
+    expect(depositScreen).toHaveAttribute('data-pending', 'pending-7');
+    expect(depositScreen).toHaveAttribute('data-relay', RELAY);
+    expect(screen.queryByTestId('wallet-deposit-entry')).not.toBeInTheDocument();
+  });
+
+  it('opens the connect-wallet entry when the account has no relay source', () => {
+    render(
+      <WoozieProvider>
+        <BridgeDeposit />
+      </WoozieProvider>
+    );
+
+    expect(screen.getByTestId('wallet-deposit-entry')).toBeInTheDocument();
+    expect(screen.queryByTestId('bridge-deposit-screen')).not.toBeInTheDocument();
+  });
+});
+
+describe('BridgeDeposit: the relay is not available', () => {
+  it('falls back to the connect-wallet entry when the relay is off, under deposit-address mode', () => {
+    render(<BridgeDeposit />);
+
+    expect(screen.getByTestId('wallet-deposit-entry')).toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-unavailable')).not.toBeInTheDocument();
+    expect(mockUseDepositMode).toHaveBeenLastCalledWith(false);
+  });
+
+  it('falls back to the connect-wallet entry when the account has no deposit address', () => {
+    mockRelayOn = true;
+    render(<BridgeDeposit />);
+
+    expect(screen.getByTestId('wallet-deposit-entry')).toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-unavailable')).not.toBeInTheDocument();
+  });
+
+  it('gives the entry the NEAR Intents config, so NEAR Intents stays reachable', () => {
+    mockNearConfig = NEAR_CONFIG;
+    render(<BridgeDeposit />);
+
+    expect(screen.getByTestId('wallet-deposit-entry')).toHaveAttribute('data-near', NEAR_CONFIG.serviceUrl);
+    expect(screen.queryByTestId('near-deposit-flow')).not.toBeInTheDocument();
+  });
+});
+
+describe('BridgeDeposit: no account', () => {
+  beforeEach(() => {
+    mockAccount = null;
+  });
+
+  it('says the flow is not available, under the network banner', () => {
+    mockNearConfig = NEAR_CONFIG;
     render(<BridgeDeposit />);
 
     expect(screen.getByTestId('network-mode-banner')).toBeInTheDocument();
@@ -296,7 +448,7 @@ describe('BridgeDeposit: not available', () => {
     expect(notice).toHaveAttribute('data-cause', 'off');
     expect(notice).toHaveTextContent('depositFlowUnavailableTitle');
     expect(notice).toHaveTextContent('depositFlowUnavailableOff');
-    expect(screen.queryByText('bridgeConnectWalletAction')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('wallet-deposit-entry')).not.toBeInTheDocument();
     expect(warn.mock.calls.filter(([message]) => String(message).startsWith('[deposit]'))).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith('[deposit] the Deposit flow is not available:', 'off');
   });
