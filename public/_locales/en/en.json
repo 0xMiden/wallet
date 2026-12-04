@@ -1496,6 +1496,7 @@
   "copy": "Copy",
   "crossChain": "Cross-chain",
   "evmWalletConnected": "EVM wallet connected",
+  "evmChainAddInvalidParams": "The connected wallet couldn't add $network$ because it rejected the network details.",
   "evmChainNotApproved": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
   "evmWalletSmartTransactionsFailed": "MetaMask Smart Transactions could not send this transaction. Turn off Smart Transactions in your MetaMask settings and try again.",
   "connectedWallet": "Connected wallet",
