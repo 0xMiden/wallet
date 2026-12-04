@@ -43,7 +43,6 @@ import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
 import '../i18n';
 
-import ConfirmPage from './ConfirmPage';
 import { ForceUpdateGate } from './ForceUpdateGate';
 import { RuntimeSupportGate } from './RuntimeSupportGate';
 import { WalletAccessGate } from './WalletAccessGate';
@@ -163,6 +162,8 @@ const App: FC<AppProps> = ({ env }) => {
 };
 
 export default App;
+
+const ConfirmPage = React.lazy(() => import('./ConfirmPage'));
 
 // Lazy load desktop components to avoid loading Tauri APIs on non-desktop platforms
 const DesktopDappHandler = React.lazy(() => import('lib/desktop/DesktopDappHandler'));

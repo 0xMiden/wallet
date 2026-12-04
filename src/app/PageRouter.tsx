@@ -37,14 +37,6 @@ import { ADDRESS_BOOK_PATH } from 'screens/contacts/contact-paths';
 import { ContactDetailPage } from 'screens/contacts/ContactDetailPage';
 import { NewContactPage } from 'screens/contacts/NewContactPage';
 import DeveloperSettings from 'screens/developer-settings/DeveloperSettings';
-import EarnDepositAmount from 'screens/earn-flow/EarnDepositAmount';
-import EarnDepositReview from 'screens/earn-flow/EarnDepositReview';
-import EarnPositionDetail from 'screens/earn-flow/EarnPositionDetail';
-import EarnPositions from 'screens/earn-flow/EarnPositions';
-import EarnVaultDetail from 'screens/earn-flow/EarnVaultDetail';
-import EarnWithdrawAmount from 'screens/earn-flow/EarnWithdrawAmount';
-import EarnWithdrawReview from 'screens/earn-flow/EarnWithdrawReview';
-import EarnWithdrawStatus from 'screens/earn-flow/EarnWithdrawStatus';
 import { GeneratingTransactionPage } from 'screens/generating-transaction/GeneratingTransaction';
 import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
 import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
@@ -70,6 +62,15 @@ import RotateGuardianReview from './pages/RotateGuardianReview';
 import TokenDetail from './pages/TokenDetail';
 import { resolveRootView } from './root-view';
 import { HistoryDetails } from './templates/history/HistoryDetails';
+
+const EarnDepositAmount = React.lazy(() => import('screens/earn-flow/EarnDepositAmount'));
+const EarnDepositReview = React.lazy(() => import('screens/earn-flow/EarnDepositReview'));
+const EarnPositionDetail = React.lazy(() => import('screens/earn-flow/EarnPositionDetail'));
+const EarnPositions = React.lazy(() => import('screens/earn-flow/EarnPositions'));
+const EarnVaultDetail = React.lazy(() => import('screens/earn-flow/EarnVaultDetail'));
+const EarnWithdrawAmount = React.lazy(() => import('screens/earn-flow/EarnWithdrawAmount'));
+const EarnWithdrawReview = React.lazy(() => import('screens/earn-flow/EarnWithdrawReview'));
+const EarnWithdrawStatus = React.lazy(() => import('screens/earn-flow/EarnWithdrawStatus'));
 
 interface RouteContext {
   popup: boolean;
