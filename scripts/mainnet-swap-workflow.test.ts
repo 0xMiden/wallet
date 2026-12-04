@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -134,6 +134,83 @@ describe('funded nightly swap workflow', () => {
       })
     ).not.toThrow();
   });
+  const guardWith = (overrides: Record<string, string>) => () =>
+    execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+      env: {
+        ...process.env,
+        GITHUB_RUN_ATTEMPT: '1',
+        SWAPS_ONLY: 'false',
+        BRIDGES_ONLY: 'false',
+        LOOPS_ONLY: 'false',
+        DEPOSIT_ADDRESS_ONLY: 'true',
+        RELAY_GATE: 'true',
+        MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+        MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+        MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+        MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919',
+        ...overrides
+      },
+      stdio: 'pipe'
+    });
+  it('accepts deposit_address_only alone while the relay variable is set', () => {
+    expect(guardWith({})).not.toThrow();
+  });
+  it.each([
+    { RELAY_GATE: 'false' },
+    { SWAPS_ONLY: 'true' },
+    { BRIDGES_ONLY: 'true' },
+    { LOOPS_ONLY: 'true' },
+    { MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'true' },
+    { MAINNET_NEAR_REPLACEMENT_APPROVED: 'true' }
+  ])('refuses deposit_address_only with %j', overrides => {
+    expect(guardWith(overrides)).toThrow();
+  });
+  it.each([
+    {
+      swap: 'false',
+      depositOnly: 'false',
+      expected: 'recovery_only=false\nrecovery_cleared=true\ndeposit_address_cleared=true\n'
+    },
+    {
+      swap: 'false',
+      depositOnly: 'true',
+      expected: 'recovery_only=false\nrecovery_cleared=false\ndeposit_address_cleared=true\n'
+    },
+    {
+      swap: 'true',
+      depositOnly: 'true',
+      expected: 'recovery_only=true\nrecovery_cleared=false\ndeposit_address_cleared=false\n'
+    }
+  ])('clears only the deposit-address job for deposit_address_only %#', ({ swap, depositOnly, expected }) => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'nightly-barrier-'));
+    try {
+      mkdirSync(resolve(dir, 'test-results'));
+      for (const name of ['mainnet-epoch-recovery.json', 'mainnet-near-recovery.json']) {
+        writeFileSync(resolve(dir, 'test-results', name), JSON.stringify({ recoveryOnly: false }));
+      }
+      writeFileSync(resolve(dir, 'output'), '');
+      writeFileSync(resolve(dir, 'env'), '');
+      execFileSync('bash', ['-c', String(step('Clear all-provider recovery barrier').run)], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          SWAP_RECOVERY_ONLY: swap,
+          DEPOSIT_ADDRESS_ONLY: depositOnly,
+          MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+          GITHUB_OUTPUT: resolve(dir, 'output'),
+          GITHUB_ENV: resolve(dir, 'env')
+        },
+        stdio: 'pipe'
+      });
+      expect(readFileSync(resolve(dir, 'output'), 'utf8')).toBe(expected);
+      // Only a run that clears the fresh loops tells them so.
+      expect(readFileSync(resolve(dir, 'env'), 'utf8')).toBe(
+        swap === 'false' && depositOnly === 'false' ? 'MAINNET_LOOP_RECOVERY_CLEARED=true\n' : ''
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('retains the fixed sanitized Epoch readiness sidecar without uploading private worker logs', () => {
     const summaries = step('Upload public summaries');
     expect(summaries.if).toBe('always()');
@@ -174,7 +251,7 @@ describe('funded nightly swap workflow', () => {
     expect(index('Check prior NEAR submission attempts')).toBeLessThan(index('Recover prior mainnet NEAR'));
     expect(object(object(object(document.on).workflow_dispatch).inputs).MAINNET_NEAR_PREAUTH_UNSPENT).toBeUndefined();
   });
-  it.each(['mainnet-nightly', 'mainnet-agglayer'])(
+  it.each(['mainnet-nightly', 'mainnet-agglayer', 'mainnet-deposit-address'])(
     'uses the existing dedicated Reown project and scoped origin for both build and counterparty in %s',
     name => {
       const environment = object(object(jobs[name]).env);
@@ -486,7 +563,7 @@ describe('funded nightly swap workflow', () => {
       if (installed) {
         writeFileSync(resolve(bin, 'xvfb-run'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
       }
-      for (const name of ['mainnet-nightly', 'mainnet-agglayer']) {
+      for (const name of ['mainnet-nightly', 'mainnet-agglayer', 'mainnet-deposit-address']) {
         const jobSteps = object(jobs[name]).steps;
         if (!Array.isArray(jobSteps)) throw new Error(`Missing steps in ${name}`);
         const install = jobSteps.filter(record).find(entry => entry.name === 'Install xvfb');
@@ -531,5 +608,8 @@ describe('funded nightly swap workflow', () => {
     expect(step('Run USDCx bridge loops').if).toContain('loops_only');
     expect(object(jobs['mainnet-agglayer']).if).toContain('swaps_only');
     expect(object(jobs['mainnet-agglayer']).if).toContain('recovery_only');
+    expect(object(jobs['mainnet-deposit-address']).if).toContain('swaps_only');
+    expect(object(jobs['mainnet-deposit-address']).if).toContain('loops_only');
+    expect(object(jobs['mainnet-deposit-address']).if).toContain('recovery_only');
   });
 });

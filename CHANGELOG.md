@@ -7,6 +7,7 @@
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FIX][all] Estimate the relay fee for Circle deposits and apply the signed relay fee when the wallet sizes the burn.
 - [FIX][all] Show the relay batch error when Epoch tries to send its calls again after a failure.
+- [CHORE][ci] Add a testnet Deposit address E2E suite (AggLayer through a local relay Worker on Sepolia) to Release E2E, and a deposit-address job to the mainnet nightly that stays off until a mainnet relay is configured.
 
 ## 1.18.3 (TBD)
 

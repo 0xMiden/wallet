@@ -201,7 +201,7 @@ export interface BridgeConfigRequestLog {
 
 export class FakeBridgeConfig {
   private server?: Server;
-  private readonly documents = new Map<string, BridgeConfigDocument>();
+  private readonly documents = new Map<string, unknown>();
   /** Every request served, for assertions. */
   readonly requests: BridgeConfigRequestLog[] = [];
 
@@ -220,6 +220,14 @@ export class FakeBridgeConfig {
    */
   setDocument(document: BridgeConfigDocument): void {
     this.documents.set(document.network, structuredClone(document));
+  }
+
+  /**
+   * Serve a document of another shape, for example a published document with added sections, as
+   * `/<network>.json`. The caller checks it with the wallet parser first.
+   */
+  setRawDocument(network: string, document: Record<string, unknown>): void {
+    this.documents.set(network, structuredClone(document));
   }
 
   removeDocument(network: string): void {

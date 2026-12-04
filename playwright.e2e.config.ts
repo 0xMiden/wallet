@@ -25,7 +25,9 @@ export default defineConfig({
   // e2e:real` runner (playwright.usdcx.config.ts), which E2E USDCx calls after
   // every push to main. Stored-override specs need a build that reads stored
   // endpoint overrides, which this suite's build ignores, so they run via
-  // playwright.stored-override.config.ts on a second build.
+  // playwright.stored-override.config.ts on a second build. Deposit-address
+  // specs need Sepolia, a funded key and a local evm-relay Worker, so they run
+  // via playwright.deposit-address.config.ts on e2e-deposit-address.yml.
   testIgnore: [
     '**/guardian-*.spec.ts',
     '**/swap/**',
@@ -36,6 +38,7 @@ export default defineConfig({
     '**/dapp/**',
     '**/usdcx/**',
     '**/stored-override/**',
+    '**/deposit-address/**',
     // Mainnet nightly spends funded accounts. It runs only through
     // playwright.mainnet.config.ts, never on a testnet or localhost blockchain run.
     '**/mainnet/**'

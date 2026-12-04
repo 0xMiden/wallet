@@ -394,9 +394,15 @@ describe('nightly workflow report wiring', () => {
 
   it('isolates projection and upload failures from verdicts and uploads only the fixed safe filename', () => {
     const jobs = record(record(YAML.parse(source)).jobs);
+    const keys = new Map([
+      ['mainnet-nightly', 'mainnet'],
+      ['mainnet-agglayer', 'agglayer'],
+      ['mainnet-deposit-address', 'deposit-address']
+    ]);
+    expect(Object.keys(jobs)).toEqual([...keys.keys()]);
     for (const [id, value] of Object.entries(jobs)) {
       const job = record(value);
-      const key = id === 'mainnet-nightly' ? 'mainnet' : 'agglayer';
+      const key = keys.get(id) ?? '';
       expect(job['continue-on-error']).toBeUndefined();
       if (!Array.isArray(job.steps)) throw new Error('Expected job steps');
       const steps = job.steps.map(record);
