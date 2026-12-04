@@ -535,7 +535,7 @@ export function restoreTransaction(row: HistoryRow): ITransaction {
   const notes = row.n ?? [];
   const isConsume = row.t === 'consume';
   const legacyExtra = restoreExtraInputs(row);
-  const receipt = readReceiptExtra(row.t, row.r);
+  const receipt = row.t === 'bridged-receive' ? undefined : readReceiptExtra(row.t, row.r);
   const assetTotals: IConsumedAssetTotal[] | undefined = row.at?.map(({ faucetId, amount }) => ({
     faucetId,
     amount: BigInt(amount)
