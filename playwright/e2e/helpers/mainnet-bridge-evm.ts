@@ -1,4 +1,14 @@
-import { createPublicClient, createWalletClient, http, isHex, type Address, type Chain, type Hex } from 'viem';
+import {
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  http,
+  isHex,
+  type Address,
+  type Chain,
+  type Hex,
+  type TransactionReceipt
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { ERC20_ABI } from './arc-usdcx';
@@ -131,6 +141,8 @@ export async function bridgeEthToMiden(args: {
   midenAddress: string;
   wei: bigint;
   onMined: (hash: Hex) => void;
+  onVerifiedRevert?: (proof: { hash: Hex; feeWei: bigint }) => void;
+  verifiedRevertDeadlineAtMs?: number;
 }): Promise<Hex> {
   const { publicClient, wallet, account } = clientFor(args.chain, args.rpcUrl, args.key);
   const request = {
@@ -160,8 +172,112 @@ export async function bridgeEthToMiden(args: {
     throw new Error('Could not confirm the AggLayer deposit on Ethereum');
   }
   args.onMined(hash);
-  if (receipt.status !== 'success') throw new Error('AggLayer deposit reverted on Ethereum');
+  if (receipt.status !== 'success') {
+    if (receipt.status === 'reverted' && args.onVerifiedRevert) {
+      try {
+        const feeWei = await readVerifiedAgglayerRevertFee({
+          chain: args.chain,
+          rpcUrl: args.rpcUrl,
+          deadlineAtMs: args.verifiedRevertDeadlineAtMs,
+          hash,
+          mined: receipt,
+          sender: account.address,
+          bridge: args.bridge,
+          calldata: encodeFunctionData(request),
+          value: args.wei,
+          gas
+        });
+        if (feeWei !== undefined) args.onVerifiedRevert({ hash, feeWei });
+      } catch {
+        // Failed evidence leaves recovery blocked and preserves the original deposit error.
+      }
+    }
+    throw new Error('AggLayer deposit reverted on Ethereum');
+  }
   return hash;
+}
+
+async function readVerifiedAgglayerRevertFee(args: {
+  chain: Chain;
+  rpcUrl: string;
+  deadlineAtMs?: number;
+  hash: Hex;
+  mined: TransactionReceipt;
+  sender: Address;
+  bridge: Address;
+  calldata: Hex;
+  value: bigint;
+  gas: bigint;
+}): Promise<bigint | undefined> {
+  const { chain, rpcUrl, deadlineAtMs, hash, mined } = args;
+  const available = deadlineAtMs === undefined ? 10_000 : deadlineAtMs - Date.now();
+  if (chain.id !== 1 || !Number.isSafeInteger(available) || available <= 0) return;
+  const signal = AbortSignal.timeout(available);
+  const client = createPublicClient({ chain, transport: http(rpcUrl, { retryCount: 0, fetchOptions: { signal } }) });
+  const sameHex = (a?: Hex | null, b?: Hex | null) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
+
+  while (!signal.aborted) {
+    const finalized = await client.getBlock({ blockTag: 'finalized' }).catch(() => undefined);
+    if (finalized?.number != null && finalized.number >= mined.blockNumber) {
+      const evidence = await Promise.all([
+        client.getChainId(),
+        client.getTransaction({ hash }),
+        client.getTransactionReceipt({ hash }),
+        client.getBlock({ blockNumber: mined.blockNumber })
+      ]).catch(() => undefined);
+      if (evidence && !signal.aborted) {
+        const [chainId, tx, receipt, block] = evidence;
+        if (
+          chainId !== chain.id ||
+          tx.chainId !== chain.id ||
+          !sameHex(tx.hash, hash) ||
+          !sameHex(receipt.transactionHash, hash) ||
+          receipt.status !== 'reverted' ||
+          !sameHex(tx.blockHash, mined.blockHash) ||
+          !sameHex(receipt.blockHash, mined.blockHash) ||
+          !sameHex(block.hash, mined.blockHash) ||
+          (finalized.number === mined.blockNumber && !sameHex(finalized.hash, mined.blockHash)) ||
+          tx.blockNumber !== mined.blockNumber ||
+          receipt.blockNumber !== mined.blockNumber ||
+          block.number !== mined.blockNumber ||
+          tx.transactionIndex !== receipt.transactionIndex ||
+          receipt.transactionIndex !== mined.transactionIndex ||
+          !sameHex(block.transactions[receipt.transactionIndex], hash)
+        )
+          return;
+        if (
+          !sameHex(tx.from, args.sender) ||
+          !sameHex(receipt.from, args.sender) ||
+          !sameHex(tx.to, args.bridge) ||
+          !sameHex(receipt.to, args.bridge) ||
+          !sameHex(tx.input, args.calldata) ||
+          tx.value !== args.value ||
+          receipt.logs.length !== 0
+        )
+          return;
+        if (
+          tx.type !== 'eip1559' ||
+          tx.maxFeePerGas == null ||
+          tx.gas !== args.gas ||
+          receipt.gasUsed !== mined.gasUsed ||
+          receipt.gasUsed <= 0n ||
+          receipt.gasUsed > tx.gas ||
+          receipt.effectiveGasPrice !== mined.effectiveGasPrice ||
+          receipt.effectiveGasPrice <= 0n ||
+          receipt.effectiveGasPrice > tx.maxFeePerGas
+        )
+          return;
+        if (deadlineAtMs === undefined || Date.now() < deadlineAtMs) {
+          return receipt.gasUsed * receipt.effectiveGasPrice;
+        }
+        return;
+      }
+    }
+    if (deadlineAtMs === undefined) return;
+    const remaining = deadlineAtMs - Date.now();
+    if (remaining <= 0 || signal.aborted) return;
+    await new Promise<void>(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+  }
 }
 
 function isFetchTimeout(error: unknown): error is Error {
