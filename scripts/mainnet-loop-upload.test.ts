@@ -170,6 +170,50 @@ it('does not wait or release when the held request process is already gone', () 
   expect(result.status).not.toBe(0);
   expect(existsSync(input.gate)).toBe(false);
 });
+
+function runSwapForwardWait(extra: NodeJS.ProcessEnv = {}) {
+  const workflow: unknown = YAML.parse(
+    readFileSync(join(process.cwd(), '.github/workflows/e2e-mainnet-nightly.yml'), 'utf8')
+  );
+  const jobs = isRecord(workflow) ? workflow.jobs : undefined;
+  const job = isRecord(jobs) ? jobs['mainnet-nightly'] : undefined;
+  const steps = isRecord(job) ? job.steps : undefined;
+  const wait = Array.isArray(steps)
+    ? steps.find(step => isRecord(step) && step.id === 'wallet-wait-swap-forward')
+    : undefined;
+  if (!isRecord(wait) || typeof wait.run !== 'string') throw new Error('Missing swap forward wait step');
+  writeFileSync(join(directory, 'swap-forward.pid'), '2147483647\n');
+  return spawnSync('bash', ['-e', '-c', wait.run], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, RUNNER_TEMP: directory, ...extra }
+  });
+}
+
+it('accepts a success receipt published as the process exits', () => {
+  const receipt = join(directory, 'swap-forward.exit');
+  const shellFixture = join(directory, 'probe-exit.bash');
+  writeFileSync(shellFixture, 'kill() { printf "0\\n" > "$FIXTURE_EXIT_RECEIPT"; return 1; }\n');
+
+  const result = runSwapForwardWait({ BASH_ENV: shellFixture, FIXTURE_EXIT_RECEIPT: receipt });
+
+  expect(readFileSync(receipt, 'utf8')).toBe('0\n');
+  expect(result.status).toBe(0);
+});
+
+it.each([
+  ['missing', undefined],
+  ['empty', ''],
+  ['multiple-status', '0\n1\n'],
+  ['nonzero', '17\n']
+])('blocks the next stage with a %s receipt', (_, receipt) => {
+  if (receipt !== undefined) writeFileSync(join(directory, 'swap-forward.exit'), receipt);
+
+  const result = runSwapForwardWait();
+
+  expect(result.status).toBe(1);
+});
+
 it('names the exited process and prints a sanitized log tail before failing', () => {
   const input = fixture();
   rmSync(`${input.gate}.ready`);
