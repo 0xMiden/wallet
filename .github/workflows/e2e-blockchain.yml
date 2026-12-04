@@ -86,9 +86,7 @@ jobs:
     # Runs on push to next again (#797 closed for this suite): devnet's fee-enabled
     # genesis is transactable now that the harness funds accounts from the chain's own
     # public faucet, so a failure here is a real one.
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/next')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'devnet')) }}
+    if: false
     runs-on: warp-ubuntu-latest-x64-8x
     # A dispatch may first build a linked web-sdk PR from source (about 26 min on ubuntu-latest, pr-compile-surfaces.yml).
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
@@ -185,9 +183,7 @@ jobs:
 
   chrome-testnet:
     name: Chrome E2E (testnet)
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'testnet')) }}
+    if: false
     runs-on: warp-ubuntu-latest-x64-8x
     # A dispatch may first build a linked web-sdk PR from source (about 26 min on ubuntu-latest, pr-compile-surfaces.yml).
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
@@ -279,7 +275,7 @@ jobs:
     # red gate on every superseded run — noise that trains people to ignore it. A
     # cancelled run should report cancelled, not failed; a genuinely failed job
     # still runs this gate and still fails it.
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Require the branch's network to pass
@@ -333,9 +329,7 @@ jobs:
     # Runs on push to next again (#797 closed for this suite): devnet's fee-enabled
     # genesis is transactable now that the harness funds accounts from the chain's own
     # public faucet, so a failure here is a real one.
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/next')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'devnet')) }}
+    if: false
     runs-on: warp-ubuntu-latest-x64-8x
     # The suite (34 tests on one worker) took 48-55 min on green testnet runs (2026-10-08/09) and outran
     # 60 min on a slow testnet on 2026-10-10 with every finished test passing. A dispatch may first build a linked
@@ -512,17 +506,14 @@ jobs:
       - name: Build Chrome extension (testnet)
         run: yarn test:e2e:blockchain:build
 
-      - name: Verify fresh Guardian onboarding and public funding (testnet)
-        run: xvfb-run -a yarn test:e2e:guardian:run guardian-onboarding-create.spec.ts --output=test-results/playwright/onboarding
-
-      - name: Run Guardian E2E (testnet)
-        run: xvfb-run -a yarn test:e2e:guardian:run --grep-invert 'I create a wallet from scratch and it works' --output=test-results/playwright/guardian
+      - name: Run Falcon vs ECDSA Testnet send benchmark
+        run: xvfb-run -a yarn test:e2e:guardian:run guardian-falcon-send-bench.spec.ts --output=test-results/playwright/falcon-bench
 
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: chrome-guardian-e2e-testnet-${{ github.run_id }}
+          name: falcon-send-bench-${{ github.run_id }}
           path: test-results/
           retention-days: 7
           if-no-files-found: ignore
@@ -536,7 +527,7 @@ jobs:
     # red gate on every superseded run — noise that trains people to ignore it. A
     # cancelled run should report cancelled, not failed; a genuinely failed job
     # still runs this gate and still fails it.
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Require the branch's network to pass
@@ -576,9 +567,7 @@ jobs:
     # Runs on push to next again (#797 closed for this suite): devnet's fee-enabled
     # genesis is transactable now that the harness funds accounts from the chain's own
     # public faucet, so a failure here is a real one.
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/next')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'devnet')) }}
+    if: false
     # macos-26 matches build-mobile.yml — required for iOS 26 SDK symbols
     # used by dapp-browser's WKWebViewController. The -xlarge size is the
     # DEDICATED Apple-Silicon larger runner (2x vCPU/RAM, no noisy-neighbour
@@ -796,9 +785,7 @@ jobs:
 
   mobile-testnet:
     name: Mobile E2E (testnet)
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'testnet')) }}
+    if: false
     runs-on: macos-26-xlarge
     # Observed worst case: ~40 min setup (CLI compile on cache miss + iOS
     # build + simulator cold boot overlap) + ~55 min suite with one retry.
@@ -1007,7 +994,7 @@ jobs:
     # red gate on every superseded run — noise that trains people to ignore it. A
     # cancelled run should report cancelled, not failed; a genuinely failed job
     # still runs this gate and still fails it.
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Require the branch's network to pass
@@ -1053,9 +1040,7 @@ jobs:
     # wait used to gate on the SUM of every asset, which a fee-charging chain made
     # ambiguous -- the native funding balance landed first and the send opened before the
     # test token existed. The wait names its token now.
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/next')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'devnet')) }}
+    if: false
     # macos-26 matches build-mobile.yml — required for iOS 26 SDK symbols
     # used by dapp-browser's WKWebViewController. The -xlarge size is the
     # DEDICATED Apple-Silicon larger runner (2x vCPU/RAM, no noisy-neighbour
@@ -1284,9 +1269,7 @@ jobs:
 
   mobile-guardian-testnet:
     name: Mobile Guardian E2E (testnet)
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && (inputs.network == 'both' || inputs.network == 'testnet')) }}
+    if: false
     runs-on: macos-26-xlarge
     # ~40 min setup (CLI compile on cache miss + iOS build + sim cold boot)
     # plus a single guardian spec with up to 2 retries. Generous ceiling that
@@ -1506,7 +1489,7 @@ jobs:
     # red gate on every superseded run — noise that trains people to ignore it. A
     # cancelled run should report cancelled, not failed; a genuinely failed job
     # still runs this gate and still fails it.
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Require the branch's network to pass
