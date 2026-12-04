@@ -469,6 +469,20 @@ it('requires every queried candidate to have confirmed market evidence before de
   expect(recordTerminalRouteRefusal(observe, 0, [])).toBe(false);
 });
 
+it('accounts for route-limit exclusions without inventing quote evidence', () => {
+  const observe = jest.fn();
+  const paused = { errorCode: 'quote_settlement_paused', endpoint: 'inicio_swap_eta' } as const;
+  const stale = { errorCode: 'quote_price_stale', endpoint: 'inicio_pair_price' } as const;
+
+  expect(recordTerminalRouteRefusal(observe, 2, [], 2)).toBe(true);
+  expect(recordTerminalRouteRefusal(observe, 2, [], 1)).toBe(false);
+  expect(recordTerminalRouteRefusal(observe, 3, [paused], 2)).toBe(true);
+  expect(recordTerminalRouteRefusal(observe, 3, [paused], 1)).toBe(false);
+  expect(recordTerminalRouteRefusal(observe, 2, [paused], 2)).toBe(false);
+  expect(recordTerminalRouteRefusal(observe, 3, [stale], 2)).toBe(false);
+  expect(observe).not.toHaveBeenCalled();
+});
+
 it('reports a proved no-fit solver preparation as selected and skipped with no fresh swap', async () => {
   await replayAnnotations('swap-prepare', 'skipped', []);
   const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
