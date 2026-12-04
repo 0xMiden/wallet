@@ -17,6 +17,7 @@ import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
@@ -4444,6 +4445,62 @@ describe('MultisigService', () => {
         expect.not.objectContaining({ chainAnchor: expect.anything() })
       );
       expect(result).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+    });
+
+    it('authorizes the ECDSA replacement proposal with the existing Falcon recovery signer', async () => {
+      const initialCommitment = `0x${'10'.repeat(32)}`;
+      const guardianCommitment = `0x${'20'.repeat(32)}`;
+      const oldHotCommitment = `0x${'30'.repeat(32)}`;
+      const oldColdCommitment = `0x${'40'.repeat(32)}`;
+      const newHotCommitment = `0x${'50'.repeat(32)}`;
+      const newColdCommitment = `0x${'60'.repeat(32)}`;
+      const terms = {
+        guardianEndpoint: 'https://x',
+        initialCommitment,
+        guardianCommitment,
+        oldSignerCommitments: [oldHotCommitment, oldColdCommitment],
+        newHotCommitment,
+        newColdCommitment,
+        maxFee: '10000',
+        targetScheme: 'ecdsa'
+      } satisfies GuardianSignatureSwitchTerms & { targetScheme: 'ecdsa' };
+      const multisig = makeMultisig({ threshold: 2 });
+      const signer = new WalletSigner('11'.repeat(897), oldColdCommitment, async () => 'sig');
+      const service = new MultisigService(multisig as never, serviceClient() as never, terms.guardianEndpoint, signer);
+      const account = {
+        to_commitment: () => ({ toHex: () => initialCommitment, free: () => {} })
+      } as never;
+      mockGetAccount.mockResolvedValue(account);
+      mockFindOwnSignerCommitment.mockResolvedValue(oldColdCommitment);
+      mockAccountInspectorFromAccount.mockReturnValue({
+        ...ecdsaRead(terms.oldSignerCommitments),
+        signers: terms.oldSignerCommitments.map(commitment => ({ commitment, scheme: 'falcon' })),
+        guardianCommitment,
+        threshold: 2
+      });
+      mockRequestBoundBlockNum.mockReturnValueOnce(4242);
+
+      await expect(service.createReplaceHotKeyProposal(account, newHotCommitment, terms)).resolves.toMatchObject({
+        id: SUMMARY_COMMITMENT
+      });
+      expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        2,
+        [
+          { commitment: newHotCommitment, scheme: 'ecdsa' },
+          { commitment: newColdCommitment, scheme: 'ecdsa' }
+        ],
+        { accountId: 'acc-id', signatureScheme: 'falcon' }
+      );
+      expect(multisig.createProposal).toHaveBeenCalledWith(
+        expect.any(Number),
+        'base64-bytes',
+        expect.objectContaining({
+          targetThreshold: 2,
+          targetSignerCommitments: [newHotCommitment, newColdCommitment],
+          targetSignerSchemes: ['ecdsa', 'ecdsa']
+        })
+      );
     });
 
     // After a revoke of the slot-0 device, `[hotA, cold, hotB]` re-packs to `[cold, hotB]`:
