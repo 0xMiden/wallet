@@ -7,6 +7,7 @@ import './main.css';
 
 import React from 'react';
 
+import { MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { createRoot } from 'react-dom/client';
 
 import App, { preloadAppPresentation } from 'app/App';
@@ -16,6 +17,12 @@ import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 markSidebarStartup('entry');
 initTheme();
+
+markSidebarStartup('wasm-prewarm-start');
+void MidenClient.ready().then(
+  () => markSidebarStartup('wasm-prewarm-end'),
+  () => markSidebarStartup('wasm-prewarm-failed')
+);
 
 // Start the independent presentation work before the lock check finishes, so the first
 // wallet render can use it from cache instead of showing the root Suspense fallback.
