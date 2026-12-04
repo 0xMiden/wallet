@@ -6184,12 +6184,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ваші гроші,\nприватні за замовчуванням",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Заставте свої гроші працювати",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Торгуйте, платіть та отримуйте оплату за допомогою додатків, створених на базі Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Усі додатки Miden за замовчуванням є приватними.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "У центрі уваги",

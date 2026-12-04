@@ -6188,12 +6188,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Tu dinero,\nprivado por defecto",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Pon tu dinero a trabajar",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Opera, paga y recibe pagos con aplicaciones desarrolladas en Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Todas las aplicaciones de Miden son privadas por defecto.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Destacado",

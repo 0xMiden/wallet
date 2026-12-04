@@ -6188,12 +6188,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ваши деньги,\nпо умолчанию конфиденциальные",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Пусть ваши деньги работают",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Торгуйте, платите и получайте оплату с помощью приложений, созданных на базе Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Все приложения Miden по умолчанию являются приватными.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "В центре внимания",

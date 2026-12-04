@@ -6182,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "あなたの資金は、\nデフォルトで非公開です",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "資金を有効活用しましょう",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden上に構築されたアプリを使って、取引、支払い、入金を行ってください。",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "すべてのMidenアプリは、デフォルトで非公開設定となっています。",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "注目記事",

@@ -6182,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "여러분의 돈은,\n기본적으로 비공개입니다",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "자금을 효과적으로 운용하세요",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden을 기반으로 구축된 앱을 통해 거래하고, 지불하고, 대금을 수령하세요.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "모든 Miden 앱은 기본적으로 비공개로 설정되어 있습니다.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "주요 내용",

@@ -6182,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "您的资金，\n默认处于私有状态",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "让您的资金发挥作用",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "使用基于 Miden 构建的应用程序进行交易、支付和收款。",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "所有 Miden 应用默认均为私有模式。",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "精选",

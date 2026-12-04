@@ -6183,12 +6183,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Paranız,\nvarsayılan olarak gizlidir",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Paranızı değerlendirin",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden üzerine kurulu uygulamalarla işlem yapın, ödeme yapın ve ödeme alın.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Tüm Miden uygulamaları varsayılan olarak gizlidir.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Öne Çıkanlar",

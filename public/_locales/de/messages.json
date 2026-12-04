@@ -6191,12 +6191,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ihr Geld,\nstandardmäßig privat",
-    "englishSource": "Your money,\nprivate by default"
+    "message": "Lassen Sie Ihr Geld für sich arbeiten",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Handeln, bezahlen und Zahlungen erhalten – mit Apps, die auf Miden basieren.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Alle Miden-Apps sind standardmäßig privat.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Im Fokus",
