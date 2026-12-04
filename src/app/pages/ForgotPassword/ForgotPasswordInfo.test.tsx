@@ -1,16 +1,35 @@
 import React from 'react';
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { App } from '@capacitor/app';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { MobileBackBridge } from 'app/MobileBackBridge';
+import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
 import { navigate } from 'lib/woozie';
 
 import ForgotPasswordInfo from './ForgotPasswordInfo';
+
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
+}));
+jest.mock('lib/platform', () => ({
+  isAndroid: () => false,
+  isIOS: () => true,
+  isMobile: () => true
+}));
+jest.mock('lib/store', () => ({
+  selectIsLocked: (state: { locked: boolean }) => state.locked,
+  useWalletStore: { getState: () => ({ locked: true }) }
+}));
 
 // `lib/woozie`'s real `navigate` depends on the woozie history/location stack
 // and analytics side effects. Stub it so we can assert the exact route each
 // callback pushes without touching that machinery.
 jest.mock('lib/woozie', () => ({
-  navigate: jest.fn()
+  goBack: jest.fn(),
+  HistoryAction: { Replace: 'replace' },
+  navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/forgot-password-info', historyPosition: 2 })
 }));
 
 // The presentational screen pulls in react-i18next, icons, and the shared
@@ -54,6 +73,27 @@ describe('ForgotPasswordInfo', () => {
 
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith('/unlock');
+  });
+
+  it('consumes iOS back on visible locked help and closes it to /unlock once', async () => {
+    render(<MobileBackBridge />);
+    const fallback = jest.fn(() => false);
+    const unregister = registerMobileBackHandler(fallback);
+
+    try {
+      render(<ForgotPasswordInfo />);
+      expect(screen.getByTestId('forgot-password-info-screen')).toBeVisible();
+      await initMobileBackHandler();
+      expect(App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
+      const [, onBack] = jest.mocked(App.addListener).mock.calls[0];
+
+      act(() => onBack({ canGoBack: true }));
+
+      expect(mockNavigate.mock.calls).toEqual([['/unlock']]);
+      expect(fallback).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
   });
 
   it('navigates to /forgot-password when the screen requests sign out', () => {

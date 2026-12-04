@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 import Capacitor
 @testable import InappbrowserPlugin
@@ -18,6 +19,47 @@ final class AppViewControllerTests: XCTestCase {
         }.filter { $0.edges == .left }
 
         XCTAssertEqual(leftEdgeGestures.count, 1, "The wallet WebView must have exactly one left-edge back gesture")
+    }
+
+    @MainActor
+    func testCompletedWalletEdgeGesturePublishesOneCapacitorBackButtonEvent() throws {
+        let controller = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap { $0.windows }
+            .filter { $0.isKeyWindow }
+            .compactMap { $0.rootViewController as? AppViewController }
+            .first)
+        let webView = try XCTUnwrap(controller.webView)
+        let appPlugin = try XCTUnwrap(controller.bridge?.plugin(withName: "App"))
+        var notifications: [Bool?] = []
+        let listener = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "addListener", options: [:],
+            success: { result, _ in notifications.append(result?.data?["canGoBack"] as? Bool) },
+            error: { _ in XCTFail("The backButton listener must succeed") }))
+        appPlugin.addEventListener("backButton", listener: listener)
+        defer { appPlugin.removeEventListener("backButton", listener: listener) }
+
+        let action = NSSelectorFromString("handleBackGesture:")
+        guard controller.responds(to: action) else {
+            XCTFail("The wallet must expose its edge gesture action")
+            return
+        }
+        func deliverGesture(endingIn state: UIGestureRecognizer.State) {
+            let gesture = TestEdgePanGestureRecognizer(target: nil, action: nil)
+            gesture.edges = .left
+            webView.addGestureRecognizer(gesture)
+            defer { webView.removeGestureRecognizer(gesture) }
+
+            gesture.finish(in: state)
+            XCTAssertEqual(gesture.state, state)
+            _ = controller.perform(action, with: gesture)
+        }
+
+        deliverGesture(endingIn: .cancelled)
+        XCTAssertTrue(notifications.isEmpty)
+
+        deliverGesture(endingIn: .ended)
+        XCTAssertEqual(notifications, [webView.canGoBack])
     }
 
     // capacitor.config.ts names the WebView error page for Android's outdated System WebView. Capacitor's iOS delegate
@@ -54,6 +96,17 @@ final class AppViewControllerTests: XCTestCase {
             .unsupported
         )
         XCTAssertEqual(webKitFeatureIsEnabled(WebKitFeature.preferNear60FPS, in: preferences), true)
+    }
+}
+
+private final class TestEdgePanGestureRecognizer: UIScreenEdgePanGestureRecognizer {
+    func finish(in finalState: UIGestureRecognizer.State) {
+        state = .began
+        state = finalState
+    }
+
+    override func translation(in view: UIView?) -> CGPoint {
+        CGPoint(x: 80, y: 10)
     }
 }
 
