@@ -68,6 +68,8 @@ jobs:
       MIDEN_E2E_TEST: 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -239,6 +241,14 @@ jobs:
           DAPP_PRESENTATION_GESTURE_IOS: '1'
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/wallet-edge-input.XXXXXX")"
+          printf '{}\n' > "$tool_dir/config.json"
+          curl --fail --silent --show-error --proto '=https' --max-time 25 \
+            'https://registry.npmjs.org/agent-device/-/agent-device-0.21.41.tgz' --output "$tool_dir/agent-device.tgz"
+          printf '%s  %s\n' '550318117cdc341c023cbad61c333489cd69583f86ae85ae923d231c2cd2f73a1bf5e7874956094d54a0c9d2da0e7d9cd9a307dcdb821ebd6f2ef67606097b53' \
+            "$tool_dir/agent-device.tgz" | shasum -a 512 --check
+          tar -xzf "$tool_dir/agent-device.tgz" -C "$tool_dir"
+          export WALLET_EDGE_INPUT_DIR="$tool_dir"
           yarn playwright test --config playwright.ios.presentation-gesture.config.ts --retries=0
           node <<'NODE'
           const fs = require('node:fs');
@@ -256,6 +266,10 @@ jobs:
           const result = JSON.parse(fs.readFileSync(evidence[0], 'utf8'));
           if (result.sourceSha !== process.env.GITHUB_SHA || result.caseCount !== 3 || result.cases.length !== 3)
             throw new Error('Expected three executed native gesture cases on the exact workflow source');
+          const edge = JSON.parse(fs.readFileSync(path.join(path.dirname(evidence[0]), 'wallet-edge-back-cases.json'), 'utf8'));
+          if (edge.sourceSha !== process.env.GITHUB_SHA || edge.evidence.map(x => x.theme).join(',') !== 'light,dark' ||
+              edge.evidence.some(x => x.executionProfile !== 'edge-ease-in' || !Number.isSafeInteger(x.pid) || x.pid <= 0))
+            throw new Error('Expected native left-edge navigation evidence in both appearances');
           NODE
 
       - name: Upload artifacts

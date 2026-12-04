@@ -89,7 +89,10 @@ function idb(udid: string, bundle: string, op: string, request: object, phase?: 
 }
 
 async function footprint(file: string) {
-  const { data, info } = await sharp(await readFile(file)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(await readFile(file))
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
   const rgb = fixtureDapp('alpha').rgb;
   let count = 0;
   let top = info.height;
@@ -179,13 +182,62 @@ test.describe('iOS native capsule gestures', () => {
         walletA.evalJs<{ hash: string; position: number }>(
           'return { hash: location.hash, position: history.position ?? 0 };'
         );
-      const { width, height } = await walletA.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      const state = () => idb(walletA.udid, walletA.bundleId, 'state', {});
+      const { pid, width, height } = await state();
+      const inputDir = process.env.WALLET_EDGE_INPUT_DIR;
+      if (!inputDir) throw new Error('The pinned simulator edge input tool is required');
+      const developerDir = (await run('xcode-select', ['-p'], { timeout: 5_000 })).stdout.trim();
+      const agentDevice = async (args: string[], timeout: number) => {
+        const { stdout } = await run(
+          process.execPath,
+          [
+            resolve(inputDir, 'package/bin/agent-device.mjs'),
+            ...args,
+            '--platform',
+            'ios',
+            '--udid',
+            walletA.udid,
+            '--session',
+            'wallet-edge',
+            '--config',
+            resolve(inputDir, 'config.json'),
+            '--daemon-transport',
+            'socket',
+            '--daemon-server-mode',
+            'socket',
+            '--json'
+          ],
+          {
+            cwd: resolve(inputDir, 'package'),
+            env: {
+              HOME: process.env.HOME,
+              PATH: process.env.PATH,
+              TMPDIR: process.env.TMPDIR,
+              USER: process.env.USER,
+              LOGNAME: process.env.LOGNAME,
+              CI: '1',
+              DEVELOPER_DIR: developerDir,
+              AGENT_DEVICE_HOME: resolve(inputDir, 'home'),
+              AGENT_DEVICE_STATE_DIR: resolve(inputDir, 'state'),
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: resolve(inputDir, 'package/.tmp/derived-wallet-edge'),
+              AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1'
+            },
+            timeout
+          }
+        );
+        const reply = JSON.parse(stdout);
+        expect(reply.success, `Simulator edge tool command ${args[0]} must succeed`).toBe(true);
+        return reply.data;
+      };
+      const startingRoute = await navigation();
+      await agentDevice(['open', walletA.bundleId], 60_000);
+      const prepared = await agentDevice(['prepare', 'ios-runner', '--timeout', '240000'], 255_000);
+      expect(prepared).toMatchObject({ kind: 'simulator', deviceId: walletA.udid });
+      expect(prepared.buildMs, 'the simulator runner must be built from the pinned package source').toBeGreaterThan(0);
+      expect((await state()).pid, 'edge input must retain the original Wallet process').toBe(pid);
+      expect(await navigation()).toEqual(startingRoute);
       const y = Math.round(height * 0.5);
       const endX = Math.round(width * 0.7);
-      const swipe = (startX: number) =>
-        run('idb', ['ui', 'swipe', '--udid', walletA.udid, ...[startX, y, endX, y].map(String), '--duration', '0.45'], {
-          timeout: 30_000
-        });
 
       await walletA.waitFor(profile);
       await walletA.click(profile);
@@ -204,18 +256,46 @@ test.describe('iOS native capsule gestures', () => {
           await expect.poll(navigation).toEqual(child);
           await walletA.waitFor('[data-testid="my-badges-page"]');
           const interiorStart = Math.round(width * 0.25);
-          await swipe(interiorStart);
+          await run(
+            'idb',
+            ['ui', 'swipe', '--udid', walletA.udid, ...[interiorStart, y, endX, y].map(String), '--duration', '0.45'],
+            { timeout: 30_000 }
+          );
           await sim.screenshot(walletA.udid, testInfo.outputPath(`wallet-edge-${theme}-before.png`));
           const afterInterior = await navigation();
           expect(afterInterior, 'interior swipe must leave the pushed screen in place').toEqual(child);
-          await swipe(1);
+          expect((await state()).pid).toBe(pid);
+          // The preset names the direction of travel, so right-edge starts at the left border.
+          const { executionProfile, from, to } = await agentDevice(
+            ['gesture', 'swipe', 'right-edge', '--no-post-gesture-stabilization'],
+            30_000
+          );
+          expect(executionProfile).toBe('edge-ease-in');
+          expect(from.x).toBeGreaterThanOrEqual(0);
+          expect(from.x).toBeLessThanOrEqual(Math.ceil(width * 0.02));
+          expect(to.x).toBeGreaterThan(width / 2);
+          expect(Math.abs(to.y - from.y)).toBeLessThanOrEqual(1);
+          expect((await state()).pid).toBe(pid);
           await expect.poll(navigation, { message: 'real left-edge swipe must pop one Wallet entry' }).toEqual(parent);
           await walletA.waitFor('[data-testid="profile-scroll"]');
           await expect.poll(() => walletA.locatorText('[data-testid="my-badges-page"]')).toBeNull();
           await sim.screenshot(walletA.udid, testInfo.outputPath(`wallet-edge-${theme}-after.png`));
           const afterEdge = await navigation();
           expect(afterEdge).toEqual(parent);
-          evidence.push({ theme, parent, child, afterInterior, afterEdge, interiorStart, edgeStart: 1, endX, y });
+          evidence.push({
+            theme,
+            pid,
+            parent,
+            child,
+            afterInterior,
+            afterEdge,
+            interiorStart,
+            endX,
+            y,
+            executionProfile,
+            from,
+            to
+          });
         }
       } finally {
         await run('xcrun', [...appearance, original], { timeout: 30_000 });
