@@ -1160,6 +1160,12 @@ jobs:
       - name: Start wallet eligibility fixture
         id: setup-start-wallet-eligibility-fixture
         uses: ./.github/actions/start-eligibility-fixture
+      - name: Check the AggLayer indexer before opening the wallet
+        id: agglayer-indexer-preflight
+        timeout-minutes: 2
+        run: |
+          yarn esbuild scripts/mainnet-agglayer-indexer-preflight.ts --bundle --packages=external --platform=node --format=cjs --outfile=node_modules/.cache/nightly-agglayer-indexer.cjs
+          node node_modules/.cache/nightly-agglayer-indexer.cjs
       - name: Build the extension for mainnet
         id: wallet-build
         run: yarn test:e2e:blockchain:build
@@ -1168,12 +1174,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: node scripts/wallet-e2e/job.cjs capture-build
-      - name: Check the AggLayer indexer before opening the wallet
-        id: agglayer-indexer-preflight
-        timeout-minutes: 2
-        run: |
-          yarn esbuild scripts/mainnet-agglayer-indexer-preflight.ts --bundle --packages=external --platform=node --format=cjs --outfile=node_modules/.cache/nightly-agglayer-indexer.cjs
-          node node_modules/.cache/nightly-agglayer-indexer.cjs
       - name: Run the mainnet AggLayer loop
         id: agglayer-run
         env:
