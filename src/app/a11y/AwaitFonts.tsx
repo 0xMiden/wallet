@@ -1,6 +1,6 @@
 import React, { FC } from 'react';
 
-import useSWR from 'swr';
+import useSWR, { mutate } from 'swr';
 
 import { PropsWithChildren } from 'lib/props-with-children';
 
@@ -10,10 +10,22 @@ interface AwaitFontsProps extends PropsWithChildren {
   className?: string;
 }
 
+const fontKey = ({ name, weights, className }: Omit<AwaitFontsProps, 'children'>): [string, number[], string] => [
+  name,
+  weights,
+  className ?? ''
+];
+
+export function preloadFonts(props: Omit<AwaitFontsProps, 'children'>) {
+  const key = fontKey(props);
+  return mutate(key, awaitFonts(key), { revalidate: false });
+}
+
 const AwaitFonts: FC<AwaitFontsProps> = ({ name, weights, className, children }) => {
-  useSWR([name, weights, className ?? ''], awaitFonts, {
+  useSWR(fontKey({ name, weights, className }), awaitFonts, {
     suspense: true,
     shouldRetryOnError: false,
+    revalidateIfStale: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false
   });

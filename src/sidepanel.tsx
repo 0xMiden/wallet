@@ -9,14 +9,16 @@ import React from 'react';
 
 import { createRoot } from 'react-dom/client';
 
-import 'lib/lock-up/run-checks';
-
-import App from 'app/App';
+import App, { preloadAppPresentation } from 'app/App';
 import { WindowType } from 'app/env';
 import { initTheme } from 'lib/settings/theme';
 
 initTheme();
 
-const container = document.getElementById('root');
-const root = createRoot(container!);
-root.render(<App env={{ windowType: WindowType.SidePanel }} />);
+// Start the independent presentation work before the lock check finishes, so the first
+// wallet render can use it from cache instead of showing the root Suspense fallback.
+void Promise.all([import('lib/lock-up/run-checks'), preloadAppPresentation()]).then(() => {
+  const container = document.getElementById('root');
+  const root = createRoot(container!);
+  root.render(<App env={{ windowType: WindowType.SidePanel }} />);
+});
