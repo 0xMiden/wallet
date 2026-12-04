@@ -351,7 +351,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             {t('signatureSchemeChecking')}
           </p>
         )}
-        {failed && (
+        {(failed || status?.quoteFailed) && (
           <Button
             type="button"
             size="sm"
@@ -362,7 +362,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             {t('tryAgain')}
           </Button>
         )}
-        {!loading && !failed && !status?.pending && !canSwitch && (
+        {!loading && !failed && !status?.quoteFailed && !status?.pending && !canSwitch && (
           <p className="text-body-sm text-muted">{t(unavailable)}</p>
         )}
       </SubPageSection>
