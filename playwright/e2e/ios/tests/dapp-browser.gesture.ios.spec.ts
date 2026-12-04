@@ -230,18 +230,27 @@ test.describe('iOS native capsule gestures', () => {
             },
             timeout
           }
-        );
+        ).catch((error: { code?: number; signal?: string; stdout?: string }) => {
+          let toolCode: unknown;
+          try {
+            toolCode = JSON.parse(error.stdout ?? '').error?.code;
+          } catch {
+            // A timeout or early process failure can end before a JSON response is written.
+          }
+          const errorCode = typeof toolCode === 'string' && /^[A-Z0-9_]+$/.test(toolCode) ? toolCode : 'NO_TOOL_CODE';
+          throw new Error(
+            `Simulator edge tool ${args[0]} failed (${errorCode}, exit ${error.code}, signal ${error.signal})`
+          );
+        });
         const reply = JSON.parse(stdout);
         expect(reply.success, `Simulator edge tool command ${args[0]} must succeed`).toBe(true);
         return reply.data;
       };
       const startingRoute = await navigation();
-      await agentDevice(['open', walletA.bundleId], 60_000);
       const prepared = await agentDevice(['prepare', 'ios-runner', '--timeout', '240000'], 255_000);
       expect(prepared).toMatchObject({ kind: 'simulator', deviceId: walletA.udid });
       expect(['miss', 'exact']).toContain(prepared.cache);
       expect(['rebuilt', 'valid']).toContain(prepared.artifact);
-      // Open can build the runner before Prepare. The fresh directory and manifest then prove provenance.
       const manifest = JSON.parse(await readFile(resolve(derived, '.agent-device-runner-cache.json'), 'utf8'));
       expect(manifest).toMatchObject({
         packageVersion: '0.21.41',
@@ -269,6 +278,8 @@ test.describe('iOS native capsule gestures', () => {
           cache: prepared.cache
         })
       );
+      // Finish building the runner before opening Wallet so both operations have their own deadlines.
+      await agentDevice(['open', walletA.bundleId, '--timeout', '120000'], 130_000);
       expect((await state()).pid, 'edge input must retain the original Wallet process').toBe(pid);
       expect(await navigation()).toEqual(startingRoute);
       const y = Math.round(height * 0.5);
