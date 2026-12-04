@@ -46,6 +46,8 @@ jobs:
         with:
           cmd: build:chrome
         env:
+          MODE_ENV: production
+          NODE_ENV: production
           MIDEN_USE_MOCK_CLIENT: 'true'
           MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
 
