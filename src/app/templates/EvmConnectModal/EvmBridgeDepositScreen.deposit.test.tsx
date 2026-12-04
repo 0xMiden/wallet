@@ -480,6 +480,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       isValidAmount,
       balanceUnreadable,
       error,
+      errorId,
       onAmountChange,
       onContinue,
       onSelectToken,
@@ -492,6 +493,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       isValidAmount: boolean;
       balanceUnreadable?: boolean;
       error?: string;
+      errorId?: string | null;
       onAmountChange: (value: string) => void;
       onContinue: () => void;
       onSelectToken: () => void;
@@ -503,7 +505,9 @@ jest.mock('./EvmBridgeDepositForm', () => {
       return (
         <div>
           <span data-testid="form-ready">{String(isValidAmount)}</span>
-          <span data-testid="form-error">{error}</span>
+          <span data-testid="form-error" data-error-id={String(errorId)}>
+            {error}
+          </span>
           <span data-testid="form-balance">
             {balanceUnreadable && token.balance === null
               ? 'unavailable'
@@ -2140,14 +2144,16 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     {
       name: 'shows localized guidance when the Fast route did not receive a wallet reply',
       strandedDeposit: undefined,
-      expectedKey: 'bridgeWalletReplyUnconfirmed'
+      expectedKey: 'bridgeWalletReplyUnconfirmed',
+      expectedErrorId: 'bridgeWalletReplyUnconfirmed'
     },
     {
       name: 'shows the proved Compact lock when the Fast route did not receive a wallet reply',
       strandedDeposit: { lockId: '1', amount: '1000000', tokenAddress: '0x2222222222222222222222222222222222222222' },
-      expectedKey: 'epochDepositLocked'
+      expectedKey: 'epochDepositLocked',
+      expectedErrorId: null
     }
-  ])('$name', async ({ strandedDeposit, expectedKey }) => {
+  ])('$name', async ({ strandedDeposit, expectedKey, expectedErrorId }) => {
     let rerenderScreen = (): void => undefined;
     Object.assign(epochState, { quoteEVMToMiden: quoteMovingTheStore(() => rerenderScreen()) });
     const { rerender } = renderScreen();
@@ -2174,7 +2180,9 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     rerenderScreen();
     await settle();
 
-    expect(screen.getByTestId('form-error')).toHaveTextContent(new RegExp('^' + expectedKey + '$'));
+    const formError = screen.getByTestId('form-error');
+    expect(formError).toHaveTextContent(new RegExp('^' + expectedKey + '$'));
+    expect(formError).toHaveAttribute('data-error-id', String(expectedErrorId));
   });
 
   it('shows the USDC balance as loading, not as an error, while the config loads', async () => {

@@ -353,30 +353,6 @@ describe('EvmBridgeDepositStatus', () => {
     expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
   });
 
-  it('shows the known locked deposit when the wallet reply also expired', () => {
-    const inputs = makeInputs({
-      phase: 'failed',
-      error: legacyError,
-      errorId: 'bridgeWalletReplyUnconfirmed',
-      epochLockedDeposit: {
-        sponsorAddress: '0x1111111111111111111111111111111111111111',
-        chainId: 1,
-        lockId: '1',
-        tokenAddress: '0x2222222222222222222222222222222222222222',
-        amount: '1000000',
-        taskTypeString: 'bridge',
-        intentData: {},
-        lockedAt: 1
-      }
-    });
-    mockRowState = { row: makeRow(inputs), loaded: true };
-    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
-
-    expect(screen.getByText('epochDepositLocked')).toBeInTheDocument();
-    expect(screen.queryByText('Check your wallet activity to see what happened.')).not.toBeInTheDocument();
-    expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
-  });
-
   it('falls back to the generic transaction error for an unstamped failure', () => {
     mockRowState = { row: makeRow(makeInputs({ phase: 'failed' })), loaded: true };
     render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
@@ -801,6 +777,35 @@ describe('user-visible watched bridge failures', () => {
     view.rerender(<EvmBridgeDepositStatus txId="bridge-1" onDone={jest.fn()} />);
     expect(screen.getByTestId('bridge-deposit-processing-description')).toHaveTextContent(copy!);
     await expectErrorAfterDwell(id!, 'status_screen');
+  });
+
+  it('shows a known lock without reporting the expired wallet reply', async () => {
+    const error = 'legacy RPC payload';
+    const inputs = makeInputs({
+      phase: 'failed',
+      error,
+      errorId: 'bridgeWalletReplyUnconfirmed',
+      epochLockedDeposit: {
+        sponsorAddress: '0x1111111111111111111111111111111111111111',
+        chainId: 1,
+        lockId: '1',
+        tokenAddress: '0x2222222222222222222222222222222222222222',
+        amount: '1000000',
+        taskTypeString: 'bridge',
+        intentData: {},
+        lockedAt: 1
+      }
+    });
+    mockRowState = { row: makeRow(inputs), loaded: true };
+    render(<EvmBridgeDepositStatus txId="bridge-1" newSubmissionTxId="bridge-1" onDone={jest.fn()} />);
+
+    expect(screen.getByText('epochDepositLocked')).toBeInTheDocument();
+    expect(screen.queryByText('Check your wallet activity to see what happened.')).not.toBeInTheDocument();
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(mockReportUserVisibleError.mock.calls).toEqual([]);
   });
 
   it('keeps the same raw failure episode when only its displayed details change', async () => {
