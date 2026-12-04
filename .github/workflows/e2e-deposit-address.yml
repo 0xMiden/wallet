@@ -7,9 +7,10 @@ name: E2E Deposit Address
 #     suite key pays the typed amount into it; the evm-relay Worker sends one
 #     EIP-7702 batch that pays its fee (`deduct` mode) and calls `bridgeAsset`
 #     on the Sepolia AggLayer bridge. The spec checks that transaction and the
-#     bridge event on Sepolia, and the wallet's processing view and row. The
-#     arrival on Miden is external AggLayer infrastructure and can take long, so
-#     it is opt-in (the `wait_for_arrival` input).
+#     bridge event on Sepolia, and the wallet's processing view and row. Then it
+#     waits until the deposit arrives on Miden and the wallet claims it (the row
+#     is `received`). The arrival is external AggLayer infrastructure: the wallet
+#     shows "About 30 minutes", and the spec allows 60.
 #   - deposit-mode: which Deposit form the document and the setting select. No
 #     transaction on Sepolia.
 #
@@ -33,11 +34,6 @@ on:
         required: false
         default: '0.005'
         type: string
-      wait_for_arrival:
-        description: 'Also wait for the deposit to arrive on Miden (adds up to 45 minutes)'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -76,9 +72,9 @@ jobs:
     if: needs.gate.outputs.ready == 'true'
     runs-on: warp-ubuntu-latest-x64-8x
     # A cold cache (yarn, the miden-client CLI, Playwright and the extension build,
-    # about 20 min), the three deposit-mode specs, the AggLayer spec (up to 25 min)
-    # and the opt-in arrival on Miden (up to 45 min). A dispatch may first build a
-    # linked web-sdk PR and the CLI from source.
+    # about 20 min), the three deposit-mode specs, the AggLayer spec up to the relay
+    # (up to 25 min) and its wait for the arrival on Miden (up to 60 min). A dispatch
+    # may first build a linked web-sdk PR and the CLI from source.
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 120 }}
     env:
       E2E_NETWORK: testnet
@@ -101,7 +97,7 @@ jobs:
           node-version: 22
 
       # cargo installs the miden-client CLI, which the two-wallet fixture needs and
-      # which funds the Miden fee of the opt-in arrival claim.
+      # which funds the Miden fee of the arrival claim.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
       - name: Cache miden-client-cli
@@ -166,7 +162,6 @@ jobs:
         env:
           E2E_TESTNET_RELAY_EVM_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
           E2E_DEPOSIT_ADDRESS_AMOUNT: ${{ inputs.amount }}
-          E2E_DEPOSIT_ADDRESS_WAIT_FOR_ARRIVAL: ${{ inputs.wait_for_arrival }}
         run: xvfb-run -a yarn test:e2e:deposit-address:run --retries=0
 
       - name: Upload artifacts

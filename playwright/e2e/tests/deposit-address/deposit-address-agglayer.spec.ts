@@ -37,14 +37,14 @@ import {
  * account on Miden. The spec checks the batch and the bridge event on Sepolia, and the wallet's processing view and
  * row.
  *
- * The arrival on Miden (AggLayer claims the deposit to the Miden bridge account, which sends the note) is external
- * infrastructure and can take a long time, so it is opt-in: `E2E_DEPOSIT_ADDRESS_WAIT_FOR_ARRIVAL=true`.
+ * Then it waits for the deposit to arrive on Miden: AggLayer claims the deposit to the Miden bridge account, which
+ * sends the note, and the wallet claims it. The spec ends only when the row is `received`. This part depends on
+ * external AggLayer infrastructure; the wallet shows "About 30 minutes", and the spec allows 60.
  *
  * The amount is `E2E_DEPOSIT_ADDRESS_AMOUNT` in ETH (default 0.005). No retry: each run spends real Sepolia ETH.
  */
 
 const AMOUNT = (process.env.E2E_DEPOSIT_ADDRESS_AMOUNT ?? '').trim() || '0.005';
-const WAIT_FOR_ARRIVAL = process.env.E2E_DEPOSIT_ADDRESS_WAIT_FOR_ARRIVAL === 'true';
 const GUARDIAN_URL = getEnvironmentConfig().guardianUrl;
 
 /** A typing error in the dispatch input must not spend much of the key's Sepolia ETH. */
@@ -52,12 +52,12 @@ const MAX_AMOUNT = parseEther('0.05');
 /** The gas that the preflight keeps for the funding transfer and the relay batch, which the same key sends. */
 const PREFLIGHT_GAS = 21_000n + 600_000n;
 /** AggLayer needs Sepolia finality and its own claim before the note reaches Miden. */
-const MIDEN_ARRIVAL_TIMEOUT_MS = 45 * 60_000;
+const MIDEN_ARRIVAL_TIMEOUT_MS = 60 * 60_000;
 const ARRIVAL_POLL_MS = 30_000;
 const BASE_TIMEOUT_MS = 25 * 60_000;
 
 test.describe.configure({ mode: 'serial', retries: 0 });
-test.setTimeout(BASE_TIMEOUT_MS + (WAIT_FOR_ARRIVAL ? MIDEN_ARRIVAL_TIMEOUT_MS : 0));
+test.setTimeout(BASE_TIMEOUT_MS + MIDEN_ARRIVAL_TIMEOUT_MS);
 
 test('ETH through the deposit address: a relayed EIP-7702 bridgeAsset to the account on Miden, less the exact fee', async ({
   walletA,
@@ -180,12 +180,14 @@ test('ETH through the deposit address: a relayed EIP-7702 bridgeAsset to the acc
   expect(state.found, `the row ${row.id} is not a bridged receive`).toBe(true);
   expect(state.phase).not.toBe('failed');
 
-  if (!WAIT_FOR_ARRIVAL) return;
-
-  // Opt-in: the note reaches the account on Miden, and the wallet claims it (the claim pays a Miden fee).
+  // The arrival: the note reaches the account on Miden, and the wallet claims it (the claim pays a Miden fee). The
+  // spec does not end before the row is `received`.
   await ensureFeeFunded(midenCli, walletA, midenAddress);
-  const deadline = Date.now() + MIDEN_ARRIVAL_TIMEOUT_MS;
+  const waitStart = Date.now();
+  const deadline = waitStart + MIDEN_ARRIVAL_TIMEOUT_MS;
+  const minutesWaited = (): string => ((Date.now() - waitStart) / 60_000).toFixed(1);
   let phase = state.phase;
+  reportFact('Row phase after the relay', phase ?? 'none');
   while (phase !== 'received' && Date.now() < deadline) {
     await walletA.triggerSync(true);
     await walletA.claimAllNotes().catch(() => {
@@ -193,9 +195,13 @@ test('ETH through the deposit address: a relayed EIP-7702 bridgeAsset to the acc
     });
     const current = await bridgeReceiveState(walletA, row.id);
     if (current.phase === 'failed') throw new Error(`The bridged receive failed: ${current.error ?? 'no reason'}`);
+    if (current.phase !== phase) {
+      reportFact('Row phase', `${current.phase ?? 'none'} after ${minutesWaited()} minutes`);
+    }
     phase = current.phase;
     // A poll spacer for the external AggLayer delivery; the loop reads the row again.
     if (phase !== 'received') await page.waitForTimeout(ARRIVAL_POLL_MS);
   }
   expect(phase, `the deposit did not arrive on Miden in ${MIDEN_ARRIVAL_TIMEOUT_MS / 60_000} minutes`).toBe('received');
+  reportFact('Arrived on Miden', `after ${minutesWaited()} minutes`, midenTestnetAccountUrl(midenAddress));
 });
