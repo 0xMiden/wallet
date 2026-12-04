@@ -2770,6 +2770,25 @@ describe('safeGenerateTransactionsLoop outcome and the ready predicate (#1266)',
     expect(seedWaitingProvider.prepareRecoveryTransaction).toHaveBeenCalledWith('ready');
   });
 
+  it('lets an incapable processor take the next ordinary row without touching a signature switch', async () => {
+    const rotation = { ...queued('rotation'), type: 'switch-signature-scheme', initiatedAt: nowSec() - 1 };
+    txStore.push(rotation, queued('ordinary'));
+
+    await expect(safeGenerateTransactionsLoop(dummySign, true, seedWaitingProvider)).resolves.toBe('processed');
+
+    expect(seedWaitingProvider.prepareRecoveryTransaction.mock.calls).toEqual([['ordinary']]);
+    expect(rotation.status).toBe(ITransactionStatus.Queued);
+  });
+
+  it('lets the vault-backed processor take a ready signature switch', async () => {
+    txStore.push({ ...queued('rotation'), type: 'switch-signature-scheme' });
+    const provider = { ...seedWaitingProvider, finalizeSignatureSwitch: jest.fn() };
+
+    await expect(safeGenerateTransactionsLoop(dummySign, true, provider)).resolves.toBe('processed');
+
+    expect(seedWaitingProvider.prepareRecoveryTransaction.mock.calls).toEqual([['rotation']]);
+  });
+
   // Jest 30 keeps a queued one-shot across clearAllMocks, so a case that stops before its one-shots run drops them
   // rather than handing them to the next case.
   const dropOneShots = (mock: jest.Mock): void => {

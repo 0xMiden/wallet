@@ -16,9 +16,9 @@ function run<T>(script: string): T {
   return new Function(script)() as T;
 }
 
-function show(hash: string, html: string): void {
+function show(hash: string, html: string, otherPanes = ''): void {
   window.location.hash = hash;
-  document.body.innerHTML = html;
+  document.body.innerHTML = `<div data-tab-pane="activity">${html}</div>${otherPanes}`;
 }
 
 const PENDING = '#/history?filter=pending&view=list';
@@ -62,6 +62,17 @@ describe('buildPendingSampleScript', () => {
     expect(run<PendingSample>(buildPendingSampleScript()).loading).toBe(true);
   });
 
+  it('ignores the retained Profile badge meter when the Pending list has drained', () => {
+    show(PENDING, '', '<div data-tab-pane="me" inert><div role="progressbar" aria-valuenow="1"></div></div>');
+    expect(isDrained(run<PendingSample>(buildPendingSampleScript()))).toBe(true);
+  });
+
+  it('waits for an active Activity pane even after the Pending URL changes', () => {
+    window.location.hash = PENDING;
+    document.body.innerHTML = '<div data-tab-pane="activity" inert></div>';
+    expect(isDrained(run<PendingSample>(buildPendingSampleScript()))).toBe(false);
+  });
+
   it.each([
     ['#/history?filter=pending&view=list', true],
     ['#/history?view=list&filter=pending', true],
@@ -95,6 +106,16 @@ describe('buildClickAcceptAllScript', () => {
   it('answers false when there is no Accept All', () => {
     show(PENDING, '');
     expect(run<boolean>(buildClickAcceptAllScript())).toBe(false);
+  });
+
+  it('leaves Accept All alone in an inactive Activity pane', () => {
+    window.location.hash = PENDING;
+    document.body.innerHTML =
+      '<div data-tab-pane="activity" inert><button data-testid="pending-row-accept-all">Accept all</button></div>';
+    const onClick = jest.fn();
+    document.querySelector('button')?.addEventListener('click', onClick);
+    expect(run<boolean>(buildClickAcceptAllScript())).toBe(false);
+    expect(onClick).not.toHaveBeenCalled();
   });
 });
 

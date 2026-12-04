@@ -101,6 +101,7 @@ export const isDirectGuardianSwitch = (tx: ITransaction | undefined): boolean =>
 /** These stamp 'confirming' for a commit wait of their own and relay no note; their last step owns that wait. */
 const OWN_COMMIT_WAIT_TYPES: ReadonlySet<ITransactionType> = new Set<ITransactionType>([
   'switch-guardian',
+  'switch-signature-scheme',
   'replace-hot-key',
   'update-procedure-threshold'
 ]);
@@ -289,6 +290,7 @@ export const getStageTitleKey = (stage?: ITransactionStage, type?: ITransactionT
   if (type === 'consume') return 'transactionStageClaiming';
   if (type === 'execute') return 'transactionStageExecuting';
   if (type === 'switch-guardian') return 'transactionStageSwitching';
+  if (type === 'switch-signature-scheme') return 'transactionStageSwitchingSignatureScheme';
   if (type === 'swap') return 'transactionStageSwapping';
   if (type === 'register-name') return 'transactionStageRegisteringName';
   return 'transactionStageSending';

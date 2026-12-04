@@ -3638,13 +3638,9 @@ describe('MultisigService', () => {
       expect(multisig.registerOnGuardian).not.toHaveBeenCalled();
     });
 
-    // Review Focus 5: a signer set read short, or not all ECDSA, is no policy to install on the new operator.
     it.each([
       ['a truncated read', { ...ECDSA_READ, signerCommitments: ['0xhot'] }],
-      [
-        'a falcon signer',
-        { ...ECDSA_READ, signers: [ECDSA_READ.signers[0], { commitment: '0xcold', scheme: 'falcon' }] }
-      ],
+      ['a Falcon Guardian scheme', { ...ECDSA_READ, guardianScheme: 'falcon' }],
       ['an unread guardian scheme', { ...ECDSA_READ, guardianScheme: null }]
     ])('finalizeGuardianSwitch refuses %s before any /configure', async (_label, read) => {
       const multisig = makeMultisig();

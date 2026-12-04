@@ -45,6 +45,7 @@ export function activityCategoryOf(entry: { txType: ITransactionType }): Activit
     case 'execute':
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
     case 'register-name':
       return 'others';
@@ -196,7 +197,11 @@ export function usableTimestamp(timestamp = -Infinity): number {
  */
 export function activityGroupKeyOf(entry: IHistoryEntry): ActivityGroupKey {
   if (entry.initiatingDappOrigin) return { kind: 'dapp', id: entry.initiatingDappOrigin };
-  if (entry.txType === 'switch-guardian' || entry.txType === 'replace-hot-key') {
+  if (
+    entry.txType === 'switch-guardian' ||
+    entry.txType === 'replace-hot-key' ||
+    entry.txType === 'switch-signature-scheme'
+  ) {
     return { kind: 'guardian', id: 'guardian' };
   }
   if (entry.txType === 'swap') return { kind: 'swap', id: 'swap' };

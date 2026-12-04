@@ -10,6 +10,9 @@ import {
   type BackupRefreshOutcome,
   type BackupRefreshReason,
   type BackupRefreshRequest,
+  type GuardianRecoveryAction,
+  type GuardianSignatureSchemeStatus,
+  type ProvideRecoverySeedRequest,
   type RelaySignRequest,
   type RelaySignResult,
   type SignEvmRequest,
@@ -36,6 +39,17 @@ const mockEstimateUsdcxBurnFee = jest.fn(async (_req: unknown) => ({
 }));
 const mockSignEvm = jest.fn(async (..._args: unknown[]) => '0xsigned');
 const mockSignRelay = jest.fn(async (_accountPublicKey: string, _request: RelaySignRequest) => RELAY_RESULT);
+const signatureSchemeStatus: GuardianSignatureSchemeStatus = {
+  scheme: 'ecdsa',
+  pending: false,
+  eligibility: { canSwitch: true },
+  reviewToken: 'review-token'
+};
+const mockGetGuardianSignatureSchemeStatus = jest.fn(async (_accountPublicKey: string) => signatureSchemeStatus);
+const mockSwitchGuardianSignatureScheme = jest.fn(async (_accountPublicKey: string, _reviewToken: string) => 'tx1');
+const mockProvideRecoverySeed = jest.fn(
+  async (_transactionId: string, _mnemonic: string, _action: GuardianRecoveryAction): Promise<void> => undefined
+);
 jest.mock('lib/miden/back/actions', () => ({
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
@@ -43,6 +57,12 @@ jest.mock('lib/miden/back/actions', () => ({
   retryDeadletteredNotes: () => mockRetryDeadletteredNotes(),
   exportAccountFile: (...args: unknown[]) => mockExportAccountFile(...(args as [string, string | undefined])),
   unlock: (password: string) => mockUnlock(password),
+  getGuardianSignatureSchemeStatus: (accountPublicKey: string) =>
+    mockGetGuardianSignatureSchemeStatus(accountPublicKey),
+  switchGuardianSignatureScheme: (accountPublicKey: string, reviewToken: string) =>
+    mockSwitchGuardianSignatureScheme(accountPublicKey, reviewToken),
+  provideRecoverySeed: (transactionId: string, mnemonic: string, action: GuardianRecoveryAction) =>
+    mockProvideRecoverySeed(transactionId, mnemonic, action),
   refreshBackup: (reason: BackupRefreshReason) => mockRefreshBackup(reason),
   deleteBackup: () => mockDeleteBackup()
 }));
@@ -72,6 +92,87 @@ describe('processInProcessRequest', () => {
         'DesktopIntercomAdapter'
       )
     ).rejects.toThrow();
+  });
+
+  it('returns the signature scheme status for an in-process account', async () => {
+    const response = await processInProcessRequest(
+      { type: WalletMessageType.GuardianSignatureSchemeStatusRequest, accountPublicKey: 'pk1' },
+      'MobileIntercomAdapter'
+    );
+
+    expect(response).toEqual({
+      type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+      status: signatureSchemeStatus
+    });
+    expect(mockGetGuardianSignatureSchemeStatus).toHaveBeenCalledWith('pk1');
+  });
+
+  it('starts processing the approved signature scheme switch in-process', async () => {
+    const response = await processInProcessRequest(
+      {
+        type: WalletMessageType.SwitchGuardianSignatureSchemeRequest,
+        accountPublicKey: 'pk1',
+        reviewToken: 'approved'
+      },
+      'DesktopIntercomAdapter'
+    );
+
+    expect(response).toEqual({ type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId: 'tx1' });
+    expect(mockSwitchGuardianSignatureScheme).toHaveBeenCalledWith('pk1', 'approved');
+    expect(mockStartTransactionProcessing).toHaveBeenCalledTimes(1);
+  });
+
+  describe('ProvideRecoverySeedRequest', () => {
+    const request: ProvideRecoverySeedRequest = {
+      type: WalletMessageType.ProvideRecoverySeedRequest,
+      transactionId: 'tx1',
+      mnemonic: 'fixture recovery input',
+      action: {
+        type: 'switch-signature-scheme',
+        accountId: 'pk1',
+        guardianEndpoint: 'https://guardian.example',
+        initialCommitment: '11'.repeat(32),
+        guardianCommitment: '22'.repeat(32),
+        oldSignerCommitments: ['33'.repeat(32), '44'.repeat(32)],
+        maxFee: '1'
+      }
+    };
+
+    it('wakes the vault processor after authorizing a signature scheme switch', async () => {
+      let finishAuthorization!: () => void;
+      mockProvideRecoverySeed.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            finishAuthorization = resolve;
+          })
+      );
+
+      const response = processInProcessRequest(request, 'MobileIntercomAdapter');
+      expect(mockProvideRecoverySeed).toHaveBeenCalledWith(request.transactionId, request.mnemonic, request.action);
+      expect(mockStartTransactionProcessing).not.toHaveBeenCalled();
+
+      finishAuthorization();
+      await expect(response).resolves.toEqual({ type: WalletMessageType.ProvideRecoverySeedResponse });
+      expect(mockStartTransactionProcessing).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns ordinary recovery approvals without waking the vault processor', async () => {
+      const action = { type: 'replace-hot-key', accountId: 'pk1' } as const;
+
+      await expect(processInProcessRequest({ ...request, action }, 'MobileIntercomAdapter')).resolves.toEqual({
+        type: WalletMessageType.ProvideRecoverySeedResponse
+      });
+      expect(mockProvideRecoverySeed).toHaveBeenCalledWith(request.transactionId, request.mnemonic, action);
+      expect(mockStartTransactionProcessing).not.toHaveBeenCalled();
+    });
+
+    it('keeps a rejected signature recovery authorization from waking the vault processor', async () => {
+      const refusal = new Error('Rejected recovery authorization');
+      mockProvideRecoverySeed.mockRejectedValueOnce(refusal);
+
+      await expect(processInProcessRequest(request, 'MobileIntercomAdapter')).rejects.toBe(refusal);
+      expect(mockStartTransactionProcessing).not.toHaveBeenCalled();
+    });
   });
 
   it('SignRelayRequest runs the relay sign action and returns its result', async () => {
