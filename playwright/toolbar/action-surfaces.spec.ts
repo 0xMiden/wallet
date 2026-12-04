@@ -360,6 +360,17 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.on('error', error => (errors += error.message));
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
+        const trace = await context.newCDPSession(context.pages()[0]);
+        const events: unknown[] = [];
+        trace.on('Tracing.dataCollected', event => events.push(...event.value));
+        const traceFinished = new Promise<void>(resolve => trace.once('Tracing.tracingComplete', () => resolve()));
+        await trace.send('Tracing.start', {
+          transferMode: 'ReportEvents',
+          traceConfig: {
+            recordMode: 'recordUntilFull',
+            includedCategories: ['devtools.timeline', 'v8', 'disabled-by-default-v8.compile', 'blink.user_timing']
+          }
+        });
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
@@ -370,6 +381,10 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(1);
           await verifyWarmReopen(clickedAt);
         } finally {
+          await trace.send('Tracing.end');
+          await traceFinished;
+          await persistDiagnostic('sidebar-cpu-trace', events);
+          await trace.detach();
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
