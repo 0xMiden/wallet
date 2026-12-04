@@ -430,7 +430,11 @@ export default defineConfig({
     // latency, and every chunk in a packaged extension is a local
     // chrome-extension:// file. Dropping the links costs no real load time and
     // avoids eagerly fetching + parsing chunks a given page may never run.
-    modulePreload: false,
+    modulePreload: {
+      polyfill: false,
+      resolveDependencies: (_url, dependencies, { hostId, hostType }) =>
+        hostType === 'html' && /(^|\/)sidepanel\.html$/.test(hostId) ? dependencies : []
+    },
     rollupOptions: {
       input: {
         // UI pages (HTML entry points at project root for Vite processing)

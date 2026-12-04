@@ -49,6 +49,11 @@ jobs:
           MIDEN_USE_MOCK_CLIENT: 'true'
           MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
 
+      - name: Verify module preload experiment is present
+        run: |
+          grep -q 'rel="modulepreload"' dist/chrome_unpacked/sidepanel.html
+          ! grep -q 'rel="modulepreload"' dist/chrome_unpacked/fullpage.html
+
       - name: Verify the built extension manifest
         run: node -e "const fs = require('node:fs'); const path = 'dist/chrome_unpacked/manifest.json'; if (!fs.statSync(path).isFile()) process.exit(1); JSON.parse(fs.readFileSync(path, 'utf8'));"
 
