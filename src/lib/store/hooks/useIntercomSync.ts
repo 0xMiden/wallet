@@ -5,6 +5,7 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { hasExtensionRuntime, isExtension } from 'lib/platform';
 import { primeCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { SyncData, WalletMessageType, WalletNotification, WalletStatus } from 'lib/shared/types';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { loadTokenPriceAssets } from 'lib/token-list/runtime';
 
 import { getIntercom, useWalletStore } from '../index';
@@ -124,11 +125,17 @@ async function rehydrateBalancesFromStorage(accountPublicKey: string, isCurrent:
 /* c8 ignore stop */
 
 async function publishState(state: MidenState, isCurrent: () => boolean, syncFromBackend: (state: MidenState) => void) {
+  markSidebarStartup('intercom-state-received');
   const address = state.currentAccount?.publicKey;
   if (isExtension() && state.status === WalletStatus.Ready && address && !useWalletStore.getState().balances[address]) {
+    markSidebarStartup('balance-preload-start');
     await rehydrateBalancesFromStorage(address, isCurrent);
+    markSidebarStartup('balance-preload-end');
   }
-  if (isCurrent()) syncFromBackend(state);
+  if (isCurrent()) {
+    markSidebarStartup('intercom-state-published');
+    syncFromBackend(state);
+  }
 }
 
 /**
@@ -149,6 +156,7 @@ export function useIntercomSync() {
     const initialRevision = updateRevision.current;
 
     (async () => {
+      markSidebarStartup('intercom-state-requested');
       const state = await retryFetchState(() => cancelled || initialRevision !== updateRevision.current);
       const isCurrent = () => !cancelled && initialRevision === updateRevision.current;
       if (state && isCurrent()) await publishState(state, isCurrent, syncFromBackend);

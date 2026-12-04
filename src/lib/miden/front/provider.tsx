@@ -23,6 +23,7 @@ import { followEffectiveNetwork } from 'lib/remote-config/runtime';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { WalletStoreProvider } from 'lib/store/WalletStoreProvider';
 
 import { ALL_TOKENS_BASE_METADATA_STORAGE_KEY, TokensMetadataProvider } from './assets';
@@ -107,6 +108,7 @@ export const MidenProvider: FC<PropsWithChildren & { earlySidebarHome?: boolean 
       // The preload runs alongside the WASM init, and `ready` waits for it for at most the budget, so the keys are
       // cached before anything reads them (a warm-WASM page with the wallet already unlocked included). A key still
       // uncached after the budget suspends as it did before the preload existed.
+      markSidebarStartup('storage-preload-start');
       const keys = preloadedStorageKeys();
       const pending = new Set(keys);
       const preloaded = Promise.race([
@@ -122,13 +124,18 @@ export const MidenProvider: FC<PropsWithChildren & { earlySidebarHome?: boolean 
             resolve();
           }, STORAGE_PRELOAD_BUDGET_MS);
         })
-      ]).finally(() => clearTimeout(budgetTimer));
+      ]).finally(() => {
+        clearTimeout(budgetTimer);
+        markSidebarStartup('storage-preload-end');
+      });
       if (earlySidebarHome) {
         void preloaded.then(() => {
           if (!cancelled) setStorageReady(true);
         });
       }
+      markSidebarStartup('provider-overrides-start');
       await loadEndpointOverrides();
+      markSidebarStartup('provider-overrides-end');
       if (!cancelled) setOverridesReady(true);
       // Prime native-asset-id discovery on every page mount. On extension this
       // also happens on the SW side, but the SW can be killed before the popup
@@ -147,8 +154,11 @@ export const MidenProvider: FC<PropsWithChildren & { earlySidebarHome?: boolean 
         // The override can change the effective network, so the bridge config readers follow it.
         followEffectiveNetwork();
       }
+      markSidebarStartup('wasm-start');
       await ensureSdkWasmReady();
+      markSidebarStartup('wasm-end');
       await preloaded;
+      markSidebarStartup('provider-ready');
       if (!cancelled) setReady(true);
     })().catch((reason: unknown) => {
       // An Error stays itself, so the crash report keeps the SDK's own object; any other value is named by an Error
