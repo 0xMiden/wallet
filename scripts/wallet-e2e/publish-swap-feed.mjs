@@ -13,7 +13,7 @@ const prefix = 'wallet-e2e/v1';
 const detailPath = /^details\/[1-9]\d{0,19}-[1-9]\d{0,19}-([a-f0-9]{64})\.json$/;
 const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trimEnd();
 
-async function checkoutFeed() {
+async function checkoutFeed(paths) {
   // A fresh data checkout also gives the first publication its own root commit.
   const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim();
   mkdirSync(checkout);
@@ -22,7 +22,11 @@ async function checkoutFeed() {
   const tip = spawnSync('git', ['ls-remote', '--exit-code', 'origin', ref], { cwd: checkout });
   if (tip.status === 2) return 'absent';
   assert.equal(tip.status, 0, 'Could not read the public feed ref');
-  if (command === 'previous') git('sparse-checkout', 'set', '--no-cone', '/' + prefix + '/index.json');
+  const patterns = ['index.json', ...paths].map(path => '/' + prefix + '/' + path);
+  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], {
+    cwd: checkout,
+    input: patterns.join('\n') + '\n'
+  });
   git('fetch', '--quiet', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', ref);
   // Immutable details accumulate. Stream branch paths and check modes before materializing any files.
   const tree = spawn('git', ['ls-tree', '-r', '--format=%(objectmode) %(path)', 'FETCH_HEAD'], { cwd: checkout });
@@ -44,24 +48,31 @@ async function checkoutFeed() {
   return git('rev-parse', 'HEAD');
 }
 
-function publish() {
-  const dest = join(checkout, prefix);
+function readSnapshot() {
   const index = join(snapshot, 'index.json');
   assert(lstatSync(index).isFile(), 'Expected a regular index');
   const bytes = readFileSync(index);
-  const details = join(snapshot, 'details');
-  if (existsSync(details)) assert(lstatSync(details).isDirectory(), 'Expected a details directory');
-  mkdirSync(join(dest, 'details'), { recursive: true });
-  for (const { detailPath: path } of JSON.parse(bytes).runs) {
-    if (path === null) continue; // Metadata-only runs have no report.
+  const directory = join(snapshot, 'details');
+  if (existsSync(directory)) assert(lstatSync(directory).isDirectory(), 'Expected a details directory');
+  const details = JSON.parse(bytes).runs.flatMap(({ detailPath: path }) => {
+    if (path === null) return []; // Metadata-only runs have no report.
     const match = detailPath.exec(path);
     assert(match && match[0] === path, 'Invalid public detail path');
+    return [{ path, digest: match[1] }];
+  });
+  return { bytes, details };
+}
+
+function publish({ bytes, details }) {
+  const dest = join(checkout, prefix);
+  mkdirSync(join(dest, 'details'), { recursive: true });
+  for (const { path, digest } of details) {
     const target = join(dest, path);
     const existing = existsSync(target);
     const source = existing ? target : join(snapshot, path);
     assert(lstatSync(source).isFile(), 'Expected a regular detail');
     const data = readFileSync(source);
-    assert.equal(createHash('sha256').update(data).digest('hex'), match[1], 'Detail digest mismatch');
+    assert.equal(createHash('sha256').update(data).digest('hex'), digest, 'Detail digest mismatch');
     if (!existing) writeFileSync(target, data, { flag: 'wx' });
   }
   // The index defines the 30-day view. Cached indexes can still resolve older immutable details.
@@ -75,9 +86,10 @@ function publish() {
 }
 
 assert(command === 'previous' || command === 'publish', 'Expected previous CHECKOUT or publish CHECKOUT SNAPSHOT BASE');
-const base = await checkoutFeed();
-if (command === 'previous') console.log(base);
+const publication = command === 'publish' ? readSnapshot() : null;
+const base = await checkoutFeed(publication?.details.map(({ path }) => path) ?? []);
+if (publication === null) console.log(base);
 else {
   assert.equal(base, expected, 'Feed branch changed during collection. Reconcile from its new tip.');
-  publish();
+  publish(publication);
 }

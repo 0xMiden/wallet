@@ -21,6 +21,7 @@ const swapStages = new Set([
   'payback',
   'claim',
   'usable_receipt',
+  'recovery_gate',
   'cleanup'
 ]);
 const operations = {
