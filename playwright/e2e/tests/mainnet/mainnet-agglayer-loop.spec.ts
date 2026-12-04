@@ -70,6 +70,25 @@ const OUTPUT_DIR = process.env.E2E_PLAYWRIGHT_OUTPUT_DIR ?? 'test-results';
 
 const night: AgglayerNight = {};
 
+type AgglayerDepositOutcome =
+  | { kind: 'history-before-wallet' | 'deadline-before-submit' }
+  | { kind: 'finalized-revert'; hash: Hex; feeWei: string };
+
+function writeAgglayerDepositOutcome(outcome: AgglayerDepositOutcome): void {
+  const receipt = process.env.MAINNET_AGGLAYER_DEPOSIT_RECEIPT;
+  if (!receipt) return;
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      run: process.env.GITHUB_RUN_ID,
+      attempt: process.env.GITHUB_RUN_ATTEMPT,
+      source: process.env.GITHUB_SHA,
+      ...outcome
+    }),
+    { flag: 'wx', mode: 0o600 }
+  );
+}
+
 /** Each step is written as it happens, so a run that times out still says how far it got. */
 function record(patch: Partial<AgglayerNight>): void {
   Object.assign(night, patch);
@@ -102,7 +121,10 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
   const evm = privateKeyToAccount(signer);
   const chain = mainnetChain(1);
   // The setup probe checks one page. Read the full history before opening the wallet.
-  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address, readAgglayerIndexerWithRetry);
+  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address, readAgglayerIndexerWithRetry).catch((error: unknown) => {
+    writeAgglayerDepositOutcome({ kind: 'history-before-wallet' });
+    throw error;
+  });
   const { address } = await openPlainAccount(walletA);
 
   const problems: string[] = [];
@@ -148,22 +170,11 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
         midenAddress: address,
         wei: AGGLAYER_LOOP_WEI,
         latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS,
+        onDepositDeadlineExpired: () => writeAgglayerDepositOutcome({ kind: 'deadline-before-submit' }),
         onMined: depositTx => record({ depositTx, depositAt: iso() }),
         verifiedRevertDeadlineAtMs: Math.min(started + TEST_MS - VERIFY_MS, Date.now() + 20 * 60_000),
-        onVerifiedRevert: ({ hash, feeWei }) => {
-          if (!process.env.MAINNET_AGGLAYER_REVERT_RECEIPT) return;
-          writeFileSync(
-            process.env.MAINNET_AGGLAYER_REVERT_RECEIPT,
-            JSON.stringify({
-              run: process.env.GITHUB_RUN_ID,
-              attempt: process.env.GITHUB_RUN_ATTEMPT,
-              source: process.env.GITHUB_SHA,
-              hash,
-              feeWei: feeWei.toString()
-            }),
-            { flag: 'wx', mode: 0o600 }
-          );
-        }
+        onVerifiedRevert: ({ hash, feeWei }) =>
+          writeAgglayerDepositOutcome({ kind: 'finalized-revert', hash, feeWei: feeWei.toString() })
       })
   );
   // Sync and claim until the balance rises above what the account held before this night's deposit.

@@ -143,6 +143,7 @@ export async function bridgeEthToMiden(args: {
   midenAddress: string;
   wei: bigint;
   latestDepositAtMs: number;
+  onDepositDeadlineExpired?: () => void;
   onMined: (hash: Hex) => void;
   onVerifiedRevert?: (proof: { hash: Hex; feeWei: bigint }) => void;
   verifiedRevertDeadlineAtMs?: number;
@@ -164,7 +165,9 @@ export async function bridgeEthToMiden(args: {
   // The exit-root update can require more gas when Ethereum state changes after estimation.
   const gas = estimate + (estimate + 3n) / 4n;
   if (gas > AGGLAYER_TX_GAS) throw new Error('AggLayer deposit gas exceeds the nightly reserve');
-  if (!Number.isSafeInteger(args.latestDepositAtMs) || Date.now() >= args.latestDepositAtMs) {
+  if (!Number.isSafeInteger(args.latestDepositAtMs)) throw new Error('Invalid AggLayer deposit deadline');
+  if (Date.now() >= args.latestDepositAtMs) {
+    args.onDepositDeadlineExpired?.();
     throw new Error('Insufficient time to settle the AggLayer round trip before the nightly deadline');
   }
 

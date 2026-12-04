@@ -1177,7 +1177,7 @@ jobs:
       - name: Run the mainnet AggLayer loop
         id: agglayer-run
         run: |
-          export MAINNET_AGGLAYER_REVERT_RECEIPT="$RUNNER_TEMP/agglayer-revert-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          export MAINNET_AGGLAYER_DEPOSIT_RECEIPT="$RUNNER_TEMP/agglayer-deposit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
           E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts
       - name: Verify original AggLayer failure is settled
         if: failure() && steps.agglayer-run.outcome == 'failure' && github.run_attempt == 1
@@ -1188,12 +1188,20 @@ jobs:
           import { join } from 'node:path';
           const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: source, RUNNER_TEMP: dir } = process.env;
           let proof;
-          try { proof = JSON.parse(readFileSync(join(dir, `agglayer-revert-${run}-${attempt}.json`), 'utf8')); } catch {}
-          if (!proof || proof.run !== run || proof.attempt !== attempt || proof.source !== source ||
-              !/^0x[0-9a-f]{64}$/i.test(proof.hash) || !/^[1-9]\d{0,29}$/.test(proof.feeWei)) {
+          try { proof = JSON.parse(readFileSync(join(dir, `agglayer-deposit-${run}-${attempt}.json`), 'utf8')); } catch {}
+          const noSpend = ['history-before-wallet', 'deadline-before-submit'].includes(proof?.kind) &&
+            Object.keys(proof).length === 4;
+          const reverted = proof?.kind === 'finalized-revert' && Object.keys(proof).length === 6 &&
+            typeof proof.hash === 'string' && /^0x[0-9a-f]{64}$/i.test(proof.hash) &&
+            typeof proof.feeWei === 'string' && /^[1-9]\d{0,29}$/.test(proof.feeWei);
+          if (!/^[1-9]\d*$/.test(run ?? '') || !/^[0-9a-f]{40}$/.test(source ?? '') || attempt !== '1' ||
+              !proof || proof.run !== run || proof.attempt !== attempt || proof.source !== source ||
+              (!noSpend && !reverted)) {
             throw new Error('Original AggLayer failure has no verified settlement.');
           }
-          console.log('The original first deposit reverted on finalized Ethereum. Its gas fee was spent.');
+          console.log(noSpend
+            ? `The original AggLayer deposit did not reach submission (${proof.kind}).`
+            : 'The original first deposit reverted on finalized Ethereum. Its gas fee was spent.');
           NODE
       - name: Publish the AggLayer summary
         if: always()
