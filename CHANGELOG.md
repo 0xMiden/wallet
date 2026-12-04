@@ -2,7 +2,7 @@
 
 ## 1.19.1 (TBD)
 
-- [FIX][extension] Preload sidebar fonts and localization alongside the lock check to avoid a startup spinner on reopen (#2546).
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
 - [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
 - [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
