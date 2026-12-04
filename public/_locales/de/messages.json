@@ -2106,6 +2106,10 @@
     "message": "Wechsel der „guardian“",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Wechsel des Signaturschemas",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "Token tauschen",
     "englishSource": "Swapping tokens"
@@ -4306,6 +4310,146 @@
   "keys": {
     "message": "Schlüssel",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Kryptografie",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Signaturschema",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Wechsel des Signaturschemas",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Fortschritt der Umschaltung anzeigen",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Verwalten Sie, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Wählen Sie aus, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Post-Quanten-Signatur",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Entwickelt, um Angriffen durch Quantencomputer standzuhalten.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Schnellere Verifizierung auf Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(in Kürze)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Der Guardian bestätigt Transaktionen mit ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Überprüfung Ihrer Wallet-Schlüssel…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Ein Wechsel unter derselben Adresse ist für berechtigte Guardian-Konten möglich.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Ein Signaturwechsel ist für dieses Konto derzeit nicht verfügbar.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Der Wechsel der Signatur ist bei Ihrem aktuellen Guardian nicht möglich.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Die Wallet muss Ihr Konto und Ihren Wiederherstellungsschlüssel vor dem Wechsel verifizieren.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Diese Umschaltfunktion ist verfügbar, wenn Ihre Wallet über einen Alltagsschlüssel verfügt.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Fügen Sie MIDEN hinzu, um die Netzwerkgebühr zu decken, und versuchen Sie es dann erneut.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Ihre Schlüsselrotation ist im Gange.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Überprüfungsschalter",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Wechseln Sie zu Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Genehmigen Sie eine Schlüsselrotation, um Ihre Wallet-Schlüssel auf postquantenes Signieren umzustellen.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Alltagsschlüssel",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Wiederherstellungsschlüssel",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Bestätigung durch den Guardian",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Maximale Netzwerkgebühr",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Bestätigungsschalter",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "Die Rotation konnte nicht gestartet werden. Kehren Sie zu „Kryptografie“ zurück, um nach Aktualisierungen zu suchen.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "Die Überprüfung ist abgelaufen. Kehren Sie zu „Kryptografie“ zurück, um eine neue Überprüfung zu beantragen.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Signaturschema geändert",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Ihre Wallet-Schlüssel verwenden nun Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "backToHomepage": {
+    "message": "Zurück zur Startseite",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Wallet-Schlüssel verwenden Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Ihre Alltags- und Wiederherstellungsschlüssel verwenden postquanten-sichere Signaturen. Der Guardian bestätigt dies mit ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Benutzerdefinierte „Guardian“",

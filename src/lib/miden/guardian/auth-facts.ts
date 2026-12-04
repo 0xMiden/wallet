@@ -7,6 +7,8 @@ import {
   type HotKeyRotationPending
 } from 'lib/telemetry/crash-diagnostics';
 
+import { walletSignerScheme } from './signer';
+
 /**
  * Structural GuardianHttpError auth-rejection check (401 /
  * `authentication_failed` / `signer_not_authorized`). Duck-typed rather than
@@ -41,7 +43,7 @@ export async function readGuardianAuthFacts(
   let guardianSignerInSet: GuardianSignerInSet = 'unknown';
   if (onChainCommitments.length > 0) {
     try {
-      const signing = await commitmentFromPublicKeyHex(signerPublicKeyHex);
+      const signing = await commitmentFromPublicKeyHex(signerPublicKeyHex, walletSignerScheme(signerPublicKeyHex));
       guardianSignerInSet = onChainCommitments.some(commitment => sameCommitment(commitment, signing)) ? 'yes' : 'no';
     } catch {
       // A key that does not decode leaves the answer unknown rather than costing the request.

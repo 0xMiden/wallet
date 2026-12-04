@@ -10,6 +10,7 @@ import { ReactComponent as GroupDeveloperIcon } from 'app/icons/settings/group-d
 import { ReactComponent as GroupPreferencesIcon } from 'app/icons/settings/group-preferences.svg';
 import { ReactComponent as GroupSecurityIcon } from 'app/icons/settings/group-security.svg';
 import AddressBook from 'app/templates/AddressBook';
+import CryptographySettings from 'app/templates/CryptographySettings';
 import DAppDrawerSettings from 'app/templates/DAppDrawerSettings';
 import DAppSettings from 'app/templates/DAppSettings';
 import DeviceSettings from 'app/templates/DeviceSettings';
@@ -216,6 +217,12 @@ const TAB_GROUPS: TabGroup[] = [
         titleI18nKey: 'keys',
         Component: KeysSettings,
         testID: SettingsSelectors.KeysButton
+      },
+      {
+        slug: 'cryptography',
+        titleI18nKey: 'cryptography',
+        Component: CryptographySettings,
+        testID: SettingsSelectors.CryptographyButton
       },
       {
         slug: 'passkey-unlock',

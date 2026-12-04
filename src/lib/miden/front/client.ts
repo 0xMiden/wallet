@@ -5,11 +5,13 @@ import constate from 'constate';
 
 import { createIntercomClient, IIntercomClient } from 'lib/intercom/client';
 import {
+  GuardianSignatureSchemeStatus,
   GuardianSyncStatus,
   ImportedAccountBackup,
   RelaySignRequest,
   SignEvmOperation,
   WalletAccount,
+  WalletMessageType,
   WalletRequest,
   WalletResponse,
   WalletSettings,
@@ -475,6 +477,24 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
 });
 
 export type MidenContext = ReturnType<typeof useMidenContext>;
+
+export async function getGuardianSignatureSchemeStatus(
+  accountPublicKey: string
+): Promise<GuardianSignatureSchemeStatus> {
+  const response = await request({ type: WalletMessageType.GuardianSignatureSchemeStatusRequest, accountPublicKey });
+  assertResponse(response.type === WalletMessageType.GuardianSignatureSchemeStatusResponse);
+  return response.status;
+}
+
+export async function switchGuardianSignatureScheme(accountPublicKey: string, reviewToken: string): Promise<string> {
+  const response = await request({
+    type: WalletMessageType.SwitchGuardianSignatureSchemeRequest,
+    accountPublicKey,
+    reviewToken
+  });
+  assertResponse(response.type === WalletMessageType.SwitchGuardianSignatureSchemeResponse);
+  return response.transactionId;
+}
 
 export async function request<T extends WalletRequest>(req: T) {
   const res = await getIntercom().request(req);

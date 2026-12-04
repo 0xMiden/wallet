@@ -2105,6 +2105,10 @@
     "message": "guardian 전환",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "서명 방식 전환",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "토큰 교환",
     "englishSource": "Swapping tokens"
@@ -4305,6 +4309,146 @@
   "keys": {
     "message": "키",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "암호학",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "서명 방식",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "서명 방식 전환",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "스위치 진행 상황 보기",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "지갑 키가 Miden 거래를 서명하는 방식을 관리하십시오.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "지갑 키가 Miden 거래를 서명하는 방식을 선택하십시오.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "포스트 양자 서명",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "양자 컴퓨터의 공격에 견딜 수 있도록 설계되었습니다.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Miden에서 더 빠른 검증.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(곧 공개 예정)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian은 ECDSA를 통해 거래를 승인합니다.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "지갑 키 확인 중…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "자격을 갖춘 Guardian 계정의 경우, 동일한 주소 내에서 전환이 가능합니다.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "현재 이 계정에서는 서명 전환 기능을 사용할 수 없습니다.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "현재 사용 중인 Guardian에서는 서명 전환 기능을 사용할 수 없습니다.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "월렛은 전환 전에 귀하의 계정과 복구 키를 확인해야 합니다.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "이 전환 기능은 지갑에 일상용 키가 하나 있을 때 사용할 수 있습니다.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "네트워크 수수료를 충당하기 위해 MIDEN을 추가한 후 다시 시도해 보십시오.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "키 교체 작업이 진행 중입니다.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "검토 전환",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Falcon으로 전환",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "키 로테이션을 승인하여 지갑 키를 양자 저항형 서명 방식으로 전환하십시오.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "일상적인 키",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "복구 키",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian 확인",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "최대 네트워크 수수료",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "확인 전환",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "회전이 시작되지 않았습니다. 업데이트 여부를 확인하려면 ‘암호학’ 섹션으로 돌아가십시오.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "검토 기간이 만료되었습니다. 새로운 검토를 요청하려면 ‘암호학’ 섹션으로 돌아가십시오.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "서명 방식 변경",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "귀하의 지갑 키는 이제 Falcon을 사용합니다.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "backToHomepage": {
+    "message": "홈페이지로 돌아가기",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "지갑 키는 Falcon을 사용합니다",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "일상용 및 복구 키는 양자 저항 서명 방식을 사용합니다. 가디언(Guardian)은 ECDSA를 통해 인증합니다.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "사용자 정의 Guardian",

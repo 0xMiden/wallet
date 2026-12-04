@@ -395,6 +395,7 @@ export const getHistoryDetailsSectionPolicy = (entry: IHistoryEntry): HistoryDet
       };
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
       return {
         bridgeClaim: false,

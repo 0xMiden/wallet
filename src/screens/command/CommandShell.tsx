@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'r
 
 import * as Dialog from '@radix-ui/react-dialog';
 
+import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useAccount } from 'lib/miden/front';
 import { useClaimableNotes, type ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
@@ -34,7 +35,7 @@ class DashboardBoundary extends React.Component<{ children: React.ReactNode }> {
   }
 }
 
-function CommandDashboard({ scope }: { scope: AccountScope }): React.ReactElement {
+function CommandDashboard({ scope, active }: { scope: AccountScope; active: boolean }): React.ReactElement {
   const account = useAccount();
   const scopeCurrent =
     !isExtension() ||
@@ -46,11 +47,14 @@ function CommandDashboard({ scope }: { scope: AccountScope }): React.ReactElemen
   const sharedRead: ScopedClaimableNotesRead | undefined = shareNotes ? { scope, result } : undefined;
 
   return (
-    <CommandPortfolio
-      scope={scope}
-      prompts={<CommandHomePrompts sharedRead={sharedRead} />}
-      recentActions={<CommandRecentActions scope={scope} sharedRead={sharedRead} scopeCurrent={scopeCurrent} />}
-    />
+    <>
+      <CommandPortfolio
+        scope={scope}
+        prompts={<CommandHomePrompts sharedRead={sharedRead} />}
+        recentActions={<CommandRecentActions scope={scope} sharedRead={sharedRead} scopeCurrent={scopeCurrent} />}
+      />
+      {active && scopeCurrent && <WalletPostQuantumBadge account={account} />}
+    </>
   );
 }
 
@@ -127,7 +131,7 @@ export function CommandShell({
                   >
                     <DashboardBoundary key={scopeKey}>
                       <Suspense fallback={null}>
-                        <CommandDashboard scope={scope} />
+                        <CommandDashboard scope={scope} active={!hasWorkbench} />
                       </Suspense>
                     </DashboardBoundary>
                   </div>
