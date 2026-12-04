@@ -5,8 +5,8 @@ import { readMainnetJson } from './mainnet-read-json.mjs';
 
 // Verified scheduled nightly whose provider checkpoints are all final and whose legacy steps all succeeded; it
 // postdates every read-only legacy pin whose retained report expires. Never bootstrap past an unknown funded run.
-const BASELINE_RUN = 45946655415;
-const BASELINE_SHA = '28d93aefcfcd85f28737131898e02343efab9d06';
+const BASELINE_RUN = 47274871363;
+const BASELINE_SHA = 'd2b313292358c68d1192e255473cdbd4357eaea5';
 const LEGACY_SPENDING_STEPS = [
   'Run native mainnet round trip',
   'Run USDCx bridge loops',
