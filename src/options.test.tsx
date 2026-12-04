@@ -132,7 +132,7 @@ describe('src/options.tsx', () => {
   });
   it('mounts the Options page into #root with heading + reset button', () => {
     // OptionsWrapper -> Options JSX executed by the real createRoot render.
-    expect(screen.getByRole('heading', { name: 'leoWalletOptions' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'options' })).toBeInTheDocument();
     expect(getResetButton()).toBeInTheDocument();
     // Dialogs child (mocked) is mounted alongside Options.
     expect(screen.getByTestId('dialogs')).toBeInTheDocument();
