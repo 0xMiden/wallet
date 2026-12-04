@@ -55,6 +55,7 @@ for (const theme of ['light', 'dark'] as const) {
       rootFallback: boolean;
       routeFallback: boolean;
       rootEmpty: boolean;
+      bodyBackground: string | null;
       unlock: boolean;
       wallet: boolean;
     };
@@ -164,6 +165,12 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
+      if (theme === 'dark') {
+        expect(
+          frames.filter(frame => frame.bodyBackground === 'rgb(255, 255, 255)'),
+          'dark warm reopen never paints the white document background'
+        ).toEqual([]);
+      }
     };
     const activate = () => {
       const value: unknown = JSON.parse(
