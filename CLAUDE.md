@@ -100,6 +100,9 @@ An evicted operation is abandoned, not cancelled - treat `WasmClientPoisonedErro
 
 Store clients are built only in `sdk/miden-client-interface.ts`: each realm's client and its realm reader, which only reads, apart from the genesis header its first build may store. `sdk/store-clients.test.ts` pins every construction site its syntax-tree reader sees in wallet source (its docblock lists the forms the reader does not follow); it cannot see a client that a dependency builds, which is how the React SDK's `MidenProvider` synced the store on every page open, so no wallet source depends on `@miden-sdk/react`; only the test dApp's React page loads it, as a devDependency, on its own origin. A sync on one client interleaved with a note import on another can leave a tracked block header whose MMR path is too short for the checkpoint, and every later sync and import fails (#1493). On the extension the service worker, the offscreen document and each page build a client of their own, so only an SDK that serializes imports with syncs across clients makes that pair safe.
 
+### An execution that loads a foreign account needs a recent sync
+The SDK executes at the client's sync height and fetches each foreign account from the node at that block. The node keeps account state for approximately 49 blocks (147 s at 3 s blocks) and refuses an older block with `block N has been pruned`, which reaches the caller as `error during processing of event 'miden::protocol::account::before_foreign_load'`. A USDCx asset has a faucet callback, so each execution that puts USDCx into a note loads the faucet this way. `useSyncTrigger` pauses frontend polling in Send on every platform. On mobile and desktop it also pauses on the generating-transaction page and is the only periodic sync. The extension service worker runs a separate background sync alarm. Thus an execution that can run there syncs in its own hold first: the USDCx burn fee estimate does (`dryRunUnderLock` in `lib/usdcx/burn-fee.ts`, #2522), as the Guardian proposal builds do. `scripts/dev/usdcx/stale-foreign-load.mjs` reproduces the failure on testnet.
+
 ### Post-await liveness inside a LOOP, not just at its boundary
 A guard at a callee's entry only proves ownership for its first WASM call. Where a helper
 loops over user-sized input - `classifySwapOrderNotes` does one lineage round trip per open
@@ -483,32 +486,21 @@ listed against it are the PREVIOUS commit's.
 
 ## USDCx destination confirmation
 
-Keep `Burn confirmed` when the faucet consumes the burn note. Show `Confirmed` only on
-Circle's exact payout mint: a GatewayMinter `AttestationUsed` log on the destination
-chain whose transaction input carries the burn note id, for the row's token and
-recipient, from the minter and depositor the Arc xReserve reports, after the block
-saved before submission, with a value from 1 up to the sent amount. Received is that
-value and the Circle fee is the sent amount minus it. Scan at most 5 chunks of 10,000
-blocks per check, and rescan the last 128 blocks on every check (the cursor never moves
-back); a scan the chunk cap stopped below the head is due again at once. A failure
-before any chunk completes (the source read, the block number) leaves the row and its
-cursor unchanged; a chunk failing mid-scan resumes after the last chunk read in full.
+Keep `Burn confirmed` when the faucet consumes the burn note. Use the burn note ID
+and its Miden network to read the public withdrawal mapping. Refresh that mapping
+while the withdrawal is open. A higher revision can replace the Circle withdrawal ID.
+Ignore results from an older revision or a different burn.
 
-A confirmed row not paid 2 hours after confirmation reads `Payout delayed`, for rows
-the wallet can scan only (not restored, snapshot saved). The review shows one line,
-`Circle fee`: deducted from the payout, varies with network fees. The allowances
-(`lib/usdcx/constant.ts`; 0.1 USDC, 1.5 USDC on Ethereum) are only the Send flow's
-refusal guard: it refuses a burn that does not exceed them. Rows confirmed earlier by
-the balance rule stay `Confirmed`. Restored rows and rows without a snapshot stay at
-`Burn confirmed`.
+Match Circle's withdrawal ID and burn note ID to the row. Show `Confirmed` when
+Circle reports `confirmed` or `finalized`. Use Circle's transaction hash for the
+destination link. Keep checking for the hash if Circle omits it. Show the received
+amount and Circle fee only when an older row saved those details.
 
-The history link is the recorded mint. Only those legacy rows use the old best-effort
-transfer search (one `eth_getLogs` over at most 2,000 blocks, 10-second timeout, no
-retries, only when the details are open); omit its link unless one match is unique.
-
-Accepted limits: a fee above the attester's operator ceiling leaves a burn unpaid and
-it reads `Payout delayed`; a mint transaction carrying two payouts to the recipient is
-skipped, so a batched payout reads `Payout delayed` too; pruned RPC history can leave an
-old row unscanned; Circle can be slow. Reviewer agents must treat these as known limits, not blocking defects.
+Show `Payout delayed` after two hours without Circle confirmation. Continue to
+check open withdrawals. Restored rows show their saved state. Rows confirmed by
+the old balance rule keep `Confirmed` and can use the legacy transaction link lookup.
+Require a successful faucet minimum read before creating a burn below 5 USDCx.
+For Base and Arbitrum, also require a live Circle quote with a positive payout for
+those burns. The Send flow uses its fee allowance to reject burns that cannot cover the fee.
 
 Game Coin sale discovery keeps one endpoint/config-scoped scan, with separate bounded historical and newer-block continuations. Each call reads at most eight note bodies, revalidates its remembered live sale first, and shares concurrent same-scope discovery. Scope changes invalidate pending results.

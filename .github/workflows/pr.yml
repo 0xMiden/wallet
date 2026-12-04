@@ -194,6 +194,9 @@ jobs:
         timeout-minutes: 1
         run: node --test scripts/ci/release-e2e-gate.test.mjs
 
+      - name: Test nightly swap report publication
+        run: node --test scripts/wallet-e2e/*swap-feed*.test.mjs
+
       # comment=false (default): translations is the designated
       # comment-poster - see its `Inject` step for rationale. Other
       # jobs just need the package.json mutation, not the comment.

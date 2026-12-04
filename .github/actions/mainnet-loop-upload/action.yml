@@ -42,21 +42,26 @@ runs:
         ALTERNATIVE_GATES: ${{ inputs.alternative-gates }}
       run: |
         set -euo pipefail
+        source scripts/mainnet-loop-process.sh
         deadline=$((SECONDS + 1100))
+        exited=false
         while [ ! -f "${GATE}.ready" ]; do
           while IFS= read -r alternative; do
             if [ -n "$alternative" ] && [ -f "${alternative}.ready" ]; then
               printf 'skipped=true\nalternative_gate=%s\n' "$alternative" >> "$GITHUB_OUTPUT"; exit 0
             fi
           done <<< "$ALTERNATIVE_GATES"
-          read -r pid < "$PID_FILE"
-          [[ "$pid" =~ ^[1-9][0-9]*$ ]]
-          if ! kill -0 "$pid" 2>/dev/null; then
+          if [ "$exited" = true ]; then
             base="${PID_FILE%.pid}"
-            echo "::error::$(basename "$base") exited (code $(cat "$base.exit" 2>/dev/null || echo unknown)) before ${GATE} was ready"
+            echo "::error::$(basename "$base") exited (code $(mainnet_loop_exit_code "$base" || echo unknown)) before ${GATE} was ready"
             # Only native NEAR logs are tailed; swap and Epoch logs stay private.
             case "$(basename "$base")" in near-*) node scripts/mainnet-log-tail.mjs "$base.log" || true ;; esac
             exit 1
+          fi
+          if ! mainnet_loop_pid_is_live "$PID_FILE"; then
+            # The runner can publish the gate and exit between the file check and the PID probe.
+            exited=true
+            continue
           fi
           if [ "$SECONDS" -ge "$deadline" ]; then echo 'Mainnet request did not become ready'; exit 1; fi
           sleep 1

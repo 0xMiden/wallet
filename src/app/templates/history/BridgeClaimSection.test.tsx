@@ -526,7 +526,7 @@ describe('BridgeClaimSection', () => {
         })
       });
       expect(screen.getByText('t:usdcxBurnConfirmed')).toBeInTheDocument();
-      expect(screen.getByText('t:usdcxWithdrawalNotice')).toBeInTheDocument();
+      expect(screen.getByText('t:usdcxCircleWithdrawalNotice')).toBeInTheDocument();
       expect(screen.queryByText('t:claimAsset')).not.toBeInTheDocument();
       expect(screen.queryByText('t:connectEvmWallet')).not.toBeInTheDocument();
       expect(screen.queryByText('t:reclaimFunds')).not.toBeInTheDocument();
@@ -560,10 +560,9 @@ describe('BridgeClaimSection', () => {
           bridgeDestinationNetwork: 5042002,
           status: 2,
           usdcxBurn: {
-            noteId: 'burn-note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' },
             ...burn
           },
           ...extra
@@ -573,6 +572,15 @@ describe('BridgeClaimSection', () => {
         renderSection({ entry: burnRow({ payout }), sentAmount: 5_000_000n });
         expect(screen.getByText('t:usdcxPayoutReceivedt:usdcxPayoutAmount|2.43')).toBeInTheDocument();
         expect(screen.getByText('t:usdcxCircleFeet:usdcxPayoutAmount|2.57')).toBeInTheDocument();
+      });
+
+      it('shows Confirmed when Circle provides a hash and no amount', () => {
+        renderSection({
+          entry: burnRow({ payout: { transactionHash: payout.transactionHash } }),
+          sentAmount: 5_000_000n
+        });
+        expect(screen.getByText('t:confirmed')).toBeInTheDocument();
+        expect(screen.queryByText(/usdcxPayoutReceived|usdcxCircleFee/)).not.toBeInTheDocument();
       });
 
       it('shows neither row for a legacy balance-confirmed row', () => {
@@ -606,25 +614,36 @@ describe('BridgeClaimSection', () => {
         expect(screen.getByText('t:receivingTx')).toBeInTheDocument();
       });
 
+      it('shows failed destination payout separately from the confirmed Miden burn', () => {
+        const withdrawal = { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' } as const;
+        render(
+          <BridgeClaimSection
+            entry={burnRow({ withdrawal })}
+            restoredFromBackup={false}
+            destinationTxHash={payout.transactionHash}
+          />
+        );
+
+        expect(screen.getByText('t:usdcxPayoutFailed')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxBurnTitlet:usdcxBurnConfirmed')).toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxCircleWithdrawalNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:receivingTx')).not.toBeInTheDocument();
+      });
+
       it('shows the delayed notice on a delayed row', () => {
         const settled = Date.now() - 3 * 3_600_000;
         renderSection({ entry: burnRow({ confirmedAt: settled }, { bridgeSettledAt: settled }) });
         expect(screen.getByText('t:usdcxPayoutDelayed')).toBeInTheDocument();
-        expect(screen.getByText('t:usdcxPayoutDelayedNotice')).toBeInTheDocument();
-        expect(screen.getByText('t:usdcxWithdrawalNotice')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxPayoutVerificationDelayedNotice')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxCircleWithdrawalNotice')).toBeInTheDocument();
       });
 
-      it('shows no delayed notice on a restored row or one without a saved snapshot', () => {
+      it('keeps the saved burn status for a restored row', () => {
         const old = Date.now() - 30 * 3_600_000;
-        const { unmount } = render(
+        render(
           <BridgeClaimSection entry={burnRow({ confirmedAt: old }, { bridgeSettledAt: old })} restoredFromBackup />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
-        unmount();
-        renderSection({
-          entry: burnRow({ confirmedAt: old, destinationBalanceBefore: undefined }, { bridgeSettledAt: old })
-        });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
 
       it('shows no delayed notice on a failed or unconfirmed row', () => {
@@ -635,12 +654,12 @@ describe('BridgeClaimSection', () => {
             restoredFromBackup={false}
           />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
         unmount();
         renderSection({
           entry: burnRow({ confirmedAt: old }, { bridgeSettledAt: old, isUnconfirmed: true, status: UNCONFIRMED })
         });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
 
       it('shows Received and Circle fee only while the burn reads confirmed', () => {
@@ -657,14 +676,14 @@ describe('BridgeClaimSection', () => {
             restoredFromBackup={false}
           />
         );
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
         unmount();
         const old = Date.now() - 30 * 3_600_000;
         renderSection({
           entry: burnRow({ confirmedAt: old, payout }, { bridgeSettledAt: old }),
           sentAmount: 5_000_000n
         });
-        expect(screen.queryByText('t:usdcxPayoutDelayedNotice')).not.toBeInTheDocument();
+        expect(screen.queryByText('t:usdcxPayoutVerificationDelayedNotice')).not.toBeInTheDocument();
       });
     });
 

@@ -154,6 +154,20 @@ describe('a document list', () => {
     expect(getNetworkGuardians('testnet')[0]?.about).toBeUndefined();
   });
 
+  it('publishes a new Falcon rollout qualification and its withdrawal', () => {
+    setDocumentGuardians('testnet', [KODA]);
+    const qualified = { ...KODA, falconWalletKeyAckCommitment: `0x${'12'.repeat(32)}` };
+    const listener = jest.fn();
+    subscribeGuardians(listener);
+
+    setDocumentGuardians('testnet', [qualified]);
+    expect(getNetworkGuardians('testnet')).toEqual([qualified]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    setDocumentGuardians('testnet', [KODA]);
+    expect(getNetworkGuardians('testnet')).toEqual([KODA]);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('does nothing when a network with no document list is told it has none', () => {
     const listener = jest.fn();
     subscribeGuardians(listener);

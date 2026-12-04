@@ -219,6 +219,33 @@ describe('the SDK bound to an expected account', () => {
     expect(EpochIntentSDK).toHaveBeenCalledTimes(1);
   });
 
+  it('builds a fresh SDK for each scoped native expiry observer and preserves the ordinary cache', async () => {
+    jest.mocked(getEvmConnection).mockResolvedValue({ address: EVM_ADDRESS, chainId: 11155111, isNative: true });
+    const cached = await getEpochSdk();
+    const onNativeSendFailure = jest.fn();
+    const nextObserver = jest.fn();
+    const options = { chainId: 11155111, onNativeSendFailure };
+
+    const scoped = await getEpochSdk(options);
+    const nextOptions = { ...options, onNativeSendFailure: nextObserver };
+    const nextScoped = await getEpochSdk(nextOptions);
+
+    expect(scoped).not.toBe(cached);
+    expect(nextScoped).not.toBe(scoped);
+    expect(await getEpochSdk()).toBe(cached);
+    expect(buildEpochWalletClient).toHaveBeenCalledTimes(3);
+    expect(buildEpochWalletClient).toHaveBeenNthCalledWith(
+      2,
+      EVM_ADDRESS,
+      expect.objectContaining({ onNativeSendFailure })
+    );
+    expect(buildEpochWalletClient).toHaveBeenNthCalledWith(
+      3,
+      EVM_ADDRESS,
+      expect.objectContaining({ onNativeSendFailure: nextObserver })
+    );
+  });
+
   it('builds for the given account when the connected one differs only in letter case', async () => {
     jest.mocked(getEvmConnection).mockResolvedValue({
       address: EVM_ADDRESS.toLowerCase(),

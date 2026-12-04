@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { readMainnetJson } from './mainnet-read-json.mjs';
 
 // Verified scheduled nightly whose provider checkpoints are all final and whose legacy steps all succeeded; it
 // postdates every read-only legacy pin whose retained report expires. Never bootstrap past an unknown funded run.
-const BASELINE_RUN = 45946655415;
-const BASELINE_SHA = '28d93aefcfcd85f28737131898e02343efab9d06';
+const BASELINE_RUN = 47274871363;
+const BASELINE_SHA = 'd2b313292358c68d1192e255473cdbd4357eaea5';
 const LEGACY_SPENDING_STEPS = [
   'Run native mainnet round trip',
   'Run USDCx bridge loops',
@@ -429,12 +430,13 @@ export function swapStepAttempted(jobs, leg, provider = 'swap') {
   ]);
 }
 
-// Each entry pins one immutable run whose failed legacy step provably spent nothing, with the retained report that shows it.
+// Each entry pins a failed legacy step with a verified terminal outcome and its retained report.
 // shortcut: requires retained artifact metadata; archive the verified receipt before its retention expires.
-const READ_ONLY_LEGACY_FAILURES = [
+const RECONCILED_LEGACY_FAILURES = [
   {
     // Stops at the reviewed source's first indexer read, before its AggLayer deposit call.
     runId: 43562192705,
+    event: 'schedule',
     source: '46d7fcf8ac612ca48997753574b53b308e365070',
     step: 'Run the mainnet AggLayer loop',
     artifact: 'mainnet-agglayer-43562192705',
@@ -444,21 +446,33 @@ const READ_ONLY_LEGACY_FAILURES = [
   {
     // Failed while setting up the second wallet fixture, before the test body: no wallet recorded a settled prove.
     runId: 45762536645,
+    event: 'schedule',
     source: '1838f5af5b61314c7d54389f27eb11755a49f594',
     step: 'Run native mainnet round trip',
     artifact: 'wallet-e2e-v1-45762536645-1-mainnet',
     artifactId: 15090921188,
     digest: 'sha256:35eedd0ea6211a2032d96d4c567bd9bab4d3ed2733a91563562fbeaf1ee608aa'
+  },
+  {
+    // The finalized deposit reverted without moving principal or starting a withdrawal. The gas fee was spent.
+    runId: 46847058321,
+    event: 'workflow_dispatch',
+    source: '33437f36ff2f0ea9009d61cb8279920e7c211788',
+    step: 'Run the mainnet AggLayer loop',
+    artifact: 'mainnet-agglayer-46847058321',
+    artifactId: 15591820224,
+    digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
   }
 ];
 
-async function reconciledReadOnlyLegacyFailure(run, step, getArtifacts) {
-  const pin = READ_ONLY_LEGACY_FAILURES.find(entry => entry.runId === run.id);
+async function reconciledLegacyFailure(run, step, getArtifacts) {
+  const pin = RECONCILED_LEGACY_FAILURES.find(entry => entry.runId === run.id);
   if (
     !pin ||
     run.head_sha !== pin.source ||
     run.head_branch !== 'main' ||
-    run.event !== 'schedule' ||
+    run.event !== pin.event ||
+    run.run_attempt !== 1 ||
     step.name !== pin.step ||
     step.status !== 'completed' ||
     step.conclusion !== 'failure'
@@ -481,6 +495,46 @@ async function reconciledReadOnlyLegacyFailure(run, step, getArtifacts) {
   );
 }
 
+function verifiedAgglayerFailure(run, step, listing) {
+  if (
+    step.name !== 'Run the mainnet AggLayer loop' ||
+    step.status !== 'completed' ||
+    step.conclusion !== 'failure' ||
+    !Number.isSafeInteger(step.number) ||
+    step.number < 1 ||
+    run.repository?.id !== 853430876 ||
+    run.head_repository?.id !== 853430876 ||
+    run.workflow_id !== 391951744 ||
+    run.path !== '.github/workflows/e2e-mainnet-nightly.yml' ||
+    run.head_branch !== 'main' ||
+    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'failure' ||
+    listing.jobs.length !== listing.total_count
+  ) return false;
+
+  const jobs = listing.jobs.filter(job => job.name === 'Chrome mainnet AggLayer loop');
+  const [job] = jobs;
+  if (
+    jobs.length !== 1 ||
+    job.run_id !== run.id ||
+    job.run_attempt !== 1 ||
+    job.head_sha !== run.head_sha ||
+    job.status !== 'completed' ||
+    job.conclusion !== 'failure' ||
+    !Array.isArray(job.steps) ||
+    !job.steps.includes(step) ||
+    job.steps.filter(candidate => candidate.name === step.name).length !== 1
+  ) return false;
+
+  const matches = job.steps.filter(candidate => candidate.name === 'Verify original AggLayer failure is settled');
+  const [proof] = matches;
+  return matches.length === 1 && proof.status === 'completed' && proof.conclusion === 'success' &&
+    Number.isSafeInteger(proof.number) && proof.number > step.number;
+}
+
 export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline = BASELINE_RUN, provider = 'swap') {
   validateProvider(provider);
   const orderedRuns = [...runs].sort((a, b) => b.id - a.id);
@@ -497,7 +551,8 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
           step.conclusion !== 'skipped' &&
           !(step.status === 'completed' && step.conclusion === 'success')
         ) {
-          if (await reconciledReadOnlyLegacyFailure(run, step, getArtifacts)) continue;
+          if (verifiedAgglayerFailure(run, step, jobs) || await reconciledLegacyFailure(run, step, getArtifacts))
+            continue;
           throw new Error(`Unresolved legacy activity in run ${run.id}; reconcile original outcomes before spending`);
         }
       }
@@ -629,31 +684,18 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
   throw new Error('Swap checkpoint history did not reach the verified baseline; refusing to bootstrap');
 }
 
-// Every call is a read, so transient failures are safe to retry.
 export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000], withDate = false } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
-  for (let attempt = 0; ; attempt++) {
-    let response;
-    try {
-      response = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-        signal: AbortSignal.timeout(30_000)
-      });
-    } catch (error) {
-      if (attempt >= delays.length) throw error;
-    }
-    if (response?.ok && !withDate) return response.json();
-    if (response?.ok) {
-      const date = Date.parse(response.headers?.get('date') ?? '');
-      if (!Number.isSafeInteger(date)) throw new Error('Checkpoint GitHub API response has no server date');
-      return { body: await response.json(), date };
-    }
-    if (response && ((response.status !== 429 && response.status < 500) || attempt >= delays.length))
-      throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
-    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
-  }
+  return readMainnetJson(`https://api.github.com/repos/${repo}/${path}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+    label: 'Checkpoint GitHub API',
+    timeoutMs: 30_000,
+    fetchImpl,
+    delays,
+    withDate
+  });
 }
 
 function output(name, value) {
@@ -677,7 +719,7 @@ async function main() {
       const { body: run, date: serverNow } = await github(`actions/runs/${id}`, { withDate: true });
       const current = await github(`actions/runs/${process.env.GITHUB_RUN_ID}`);
       if (run.workflow_id !== current.workflow_id) throw new Error('Checkpoint source belongs to a different workflow');
-      const jobs = await github(`actions/runs/${id}/jobs?per_page=100`);
+      const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
         const verified = id === '45118679621' && knownUnspentScheduledSwap(
@@ -741,7 +783,7 @@ async function main() {
   const selected = await chooseSwapCheckpoint(
     runs,
     id => github(`actions/runs/${id}/artifacts?per_page=100`),
-    id => github(`actions/runs/${id}/jobs?per_page=100`),
+    id => github(`actions/runs/${id}/attempts/1/jobs?per_page=100`),
     BASELINE_RUN,
     provider
   );
