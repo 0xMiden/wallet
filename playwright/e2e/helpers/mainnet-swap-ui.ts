@@ -103,10 +103,13 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
   const message = 'Mainnet swap is not fully fillable at the exact authorized terms';
   if (
     !record(body) ||
+    amount <= 0n ||
+    minimum <= 0n ||
     body.offeredFaucet !== offer ||
     body.requestedFaucet !== request ||
     body.offeredAmount !== amount.toString() ||
     body.requestedAmount !== minimum.toString() ||
+    typeof body.settlementsRunning !== 'boolean' ||
     !integer(body.fillableOfferedAmount) ||
     !integer(body.fillableRequestedAmount)
   ) {
@@ -115,31 +118,29 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
   const fillableOffer = BigInt(body.fillableOfferedAmount);
   const fillableRequest = BigInt(body.fillableRequestedAmount);
   const noFill = body.fillStatus === 'none' && fillableOffer === 0n && fillableRequest === 0n;
+  const priced = body.priceBand === 'at_market' || body.priceBand === 'tolerated';
   const canFill = fillableOffer >= amount && fillableRequest >= minimum;
-  if (body.settlementsRunning === false) throw new QuoteRefusal(message, 'quote_settlement_paused');
-  if (body.settlementsRunning === true) {
-    if (noFill && body.reason === 'liquidity' && (body.priceBand === 'at_market' || body.priceBand === 'tolerated')) {
-      throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
-    }
-    if (
-      (body.priceBand === 'off_market' && noFill && body.reason === 'price') ||
-      (body.priceBand === 'tolerated' &&
-        body.reason === null &&
-        ((body.fillStatus === 'full' && canFill) ||
-          (body.fillStatus === 'partial' && !canFill && fillableOffer > 0n && fillableRequest > 0n)))
-    ) {
-      throw new QuoteRefusal(message, 'quote_price_out_of_band');
-    }
-  }
-  if (
-    body.settlementsRunning !== true ||
-    body.fillStatus !== 'full' ||
-    body.priceBand !== 'at_market' ||
-    body.reason !== null ||
-    !canFill
-  ) {
+  const fullFill = priced && body.fillStatus === 'full' && canFill && body.reason === null;
+  const partialFill =
+    priced &&
+    body.fillStatus === 'partial' &&
+    !canFill &&
+    fillableOffer > 0n &&
+    fillableRequest > 0n &&
+    body.reason === null;
+  const insufficientLiquidity = priced && noFill && body.reason === 'liquidity';
+  const offMarket = body.priceBand === 'off_market' && noFill && body.reason === 'price';
+  const missingMarket =
+    body.priceBand === null && noFill && (body.reason === 'no_market' || body.reason === 'no_price');
+  if (!(fullFill || partialFill || insufficientLiquidity || offMarket || missingMarket)) {
     throw new Error(message);
   }
+  if (!body.settlementsRunning) throw new QuoteRefusal(message, 'quote_settlement_paused');
+  if (insufficientLiquidity) throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
+  if (offMarket || (body.priceBand === 'tolerated' && (fullFill || partialFill))) {
+    throw new QuoteRefusal(message, 'quote_price_out_of_band');
+  }
+  if (!fullFill) throw new Error(message);
 }
 
 export function validateSwapReview(
@@ -393,10 +394,11 @@ export async function prepareMainnetSwapReview(
   if (!accepted) throw new Error('The wallet quote request failed');
   const quoted = await observedQuoteAvailability(observe, 'inicio_swap_eta', async () => {
     const verdict: unknown = await response.json();
-    if (!record(verdict) || !integer(verdict.requestedAmount))
-      throw new Error('The wallet quote has no requested amount');
-    validateSwapEta(verdict, offered.hex, requested.hex, amount, BigInt(verdict.requestedAmount));
-    return verdict.requestedAmount;
+    const requestedAmount = new URL(response.url()).searchParams.get('requested_amount');
+    if (!integer(requestedAmount)) throw new Error('The wallet quote request has no valid requested amount');
+    const quotedAmount = BigInt(requestedAmount);
+    validateSwapEta(verdict, offered.hex, requested.hex, amount, quotedAmount);
+    return quotedAmount;
   });
   await receive.waitFor({ state: 'visible' });
   // The response event can precede React's committed quote projection.
@@ -409,7 +411,7 @@ export async function prepareMainnetSwapReview(
       );
       return input?.value === value;
     },
-    { value: swapDisplayAmount(BigInt(quoted), requested.decimals), isCommand },
+    { value: swapDisplayAmount(quoted, requested.decimals), isCommand },
     { timeout: 30_000 }
   );
   const actualOffer = units(await pay.inputValue(), offered.decimals);

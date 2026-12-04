@@ -495,6 +495,46 @@ async function reconciledLegacyFailure(run, step, getArtifacts) {
   );
 }
 
+function verifiedAgglayerFailure(run, step, listing) {
+  if (
+    step.name !== 'Run the mainnet AggLayer loop' ||
+    step.status !== 'completed' ||
+    step.conclusion !== 'failure' ||
+    !Number.isSafeInteger(step.number) ||
+    step.number < 1 ||
+    run.repository?.id !== 853430876 ||
+    run.head_repository?.id !== 853430876 ||
+    run.workflow_id !== 391951744 ||
+    run.path !== '.github/workflows/e2e-mainnet-nightly.yml' ||
+    run.head_branch !== 'main' ||
+    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'failure' ||
+    listing.jobs.length !== listing.total_count
+  ) return false;
+
+  const jobs = listing.jobs.filter(job => job.name === 'Chrome mainnet AggLayer loop');
+  const [job] = jobs;
+  if (
+    jobs.length !== 1 ||
+    job.run_id !== run.id ||
+    job.run_attempt !== 1 ||
+    job.head_sha !== run.head_sha ||
+    job.status !== 'completed' ||
+    job.conclusion !== 'failure' ||
+    !Array.isArray(job.steps) ||
+    !job.steps.includes(step) ||
+    job.steps.filter(candidate => candidate.name === step.name).length !== 1
+  ) return false;
+
+  const matches = job.steps.filter(candidate => candidate.name === 'Verify original AggLayer failure is settled');
+  const [proof] = matches;
+  return matches.length === 1 && proof.status === 'completed' && proof.conclusion === 'success' &&
+    Number.isSafeInteger(proof.number) && proof.number > step.number;
+}
+
 export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline = BASELINE_RUN, provider = 'swap') {
   validateProvider(provider);
   const orderedRuns = [...runs].sort((a, b) => b.id - a.id);
@@ -511,7 +551,8 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
           step.conclusion !== 'skipped' &&
           !(step.status === 'completed' && step.conclusion === 'success')
         ) {
-          if (await reconciledLegacyFailure(run, step, getArtifacts)) continue;
+          if (verifiedAgglayerFailure(run, step, jobs) || await reconciledLegacyFailure(run, step, getArtifacts))
+            continue;
           throw new Error(`Unresolved legacy activity in run ${run.id}; reconcile original outcomes before spending`);
         }
       }
@@ -678,7 +719,7 @@ async function main() {
       const { body: run, date: serverNow } = await github(`actions/runs/${id}`, { withDate: true });
       const current = await github(`actions/runs/${process.env.GITHUB_RUN_ID}`);
       if (run.workflow_id !== current.workflow_id) throw new Error('Checkpoint source belongs to a different workflow');
-      const jobs = await github(`actions/runs/${id}/jobs?per_page=100`);
+      const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
         const verified = id === '45118679621' && knownUnspentScheduledSwap(
@@ -742,7 +783,7 @@ async function main() {
   const selected = await chooseSwapCheckpoint(
     runs,
     id => github(`actions/runs/${id}/artifacts?per_page=100`),
-    id => github(`actions/runs/${id}/jobs?per_page=100`),
+    id => github(`actions/runs/${id}/attempts/1/jobs?per_page=100`),
     BASELINE_RUN,
     provider
   );
