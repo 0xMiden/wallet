@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from 'node:fs';
+
 import type { Page } from '@playwright/test';
 
 import { expect, test, type GuardianAwareWalletPage } from '../fixtures/two-wallets';
@@ -318,6 +320,112 @@ test('returns both Wallet keys to ECDSA and spends after phrase recovery', async
       : faucet;
     await proveSpend(walletB, recipient, false);
   } finally {
+    await popup.close();
+  }
+});
+
+test('Testnet signature send benchmark', async ({ walletA, envConfig, midenCli }) => {
+  test.setTimeout(2_400_000);
+  expect(envConfig.name).toBe('testnet');
+  expect(envConfig.guardianUrl).toBe('https://guardian-testnet.openzeppelin.com');
+  await suspendScreenCapture(walletA.page);
+  await createWalletThroughUi(walletA.page, envConfig.guardianUrl);
+  const address = await walletA.getAccountAddress();
+  const faucet = await midenCli.createFaucet(TOKEN, DECIMALS);
+  walletA.trackGuardianCommitments();
+  await midenCli.mint(faucet, address, toBaseUnits('100', DECIMALS), 'public');
+  await walletA.claimAllNotes(180_000);
+  await walletA.waitForGuardianSettled();
+  await walletA.setDelegateProofEnabled(true);
+  const original = await walletA.getGuardianAuthInfo(address);
+  const sdk = await loadMidenSdk();
+  const recipient = faucet.startsWith('0x')
+    ? sdk.Address.fromAccountId(sdk.AccountId.fromHex(faucet), 'BasicWallet').toBech32(sdk.NetworkId.testnet())
+    : faucet;
+
+  const popup = await openPopup(walletA);
+  await suspendScreenCapture(popup);
+  let mnemonic = '';
+  try {
+    mnemonic = await readRecoveryPhrase(popup);
+    async function rotate(scheme: 'Falcon' | 'ECDSA') {
+      await openCryptography(popup);
+      await openPicker(popup);
+      await expect(popup.getByRole('radio', { name: scheme, exact: true })).toBeEnabled();
+      await popup.getByText(scheme, { exact: true }).click();
+      await popup.getByRole('button', { name: 'Review switch', exact: true }).click();
+      await popup.getByRole('button', { name: 'Confirm switch', exact: true }).click();
+      const success = popup.getByRole('heading', { name: 'Signature scheme switched', exact: true });
+      const firstSeedWord = popup.locator('#seed-phrase-input-0');
+      await expect(success.or(firstSeedWord)).toBeVisible({ timeout: 180_000 });
+      if (await firstSeedWord.isVisible()) {
+        await fillRecoveryPhraseFields(popup, mnemonic.split(' '));
+        await popup.getByTestId('import-seed-submit').click();
+      }
+      await expect(success).toBeVisible({ timeout: 180_000 });
+      await popup.getByRole('button', { name: 'Back to homepage', exact: true }).click();
+      await popup.getByRole('button', { name: 'Profile', exact: true }).click();
+    }
+
+    mkdirSync('test-results', { recursive: true });
+    let sent = 0;
+    for (const [scheme, count] of [
+      ['ecdsa', 5],
+      ['falcon', 10],
+      ['ecdsa', 5]
+    ] as const) {
+      if (sent > 0) await rotate(scheme === 'falcon' ? 'Falcon' : 'ECDSA');
+      await expect
+        .poll(() => walletA.getGuardianAuthInfo(address), { timeout: 120_000 })
+        .toMatchObject({
+          signerSchemes: [scheme, scheme],
+          guardianScheme: 'ecdsa',
+          guardianCommitment: original.guardianCommitment
+        });
+      expect(await walletA.getAccountAddress()).toBe(address);
+      for (let i = 0; i < count; i++) {
+        await walletA.prepareSendReview({
+          recipientAddress: recipient,
+          amount: '1',
+          tokenSymbol: TOKEN,
+          isPrivate: false
+        });
+        const before = new Set((await readTransactionRows(walletA.page)).map(row => row.id));
+        const markerStart = Date.now();
+        const start = performance.now();
+        await walletA.submitSendReview();
+        await walletA.waitForSendSubmissionAccepted();
+        const acceptedMs = Math.round(performance.now() - start);
+        await walletA.waitForGuardianSettled();
+        const settledMs = Math.round(performance.now() - start);
+        const fresh = (await readTransactionRows(walletA.page)).filter(
+          row => row.type === 'send' && !before.has(row.id)
+        );
+        expect(fresh).toHaveLength(1);
+        expect(fresh[0]).toMatchObject({ status: 2, delegateTransaction: true, transactionId: expect.any(String) });
+        await waitForVaultBalance(walletA.page, TOKEN, toBaseUnits(String(99 - sent), DECIMALS), {
+          decimals: DECIMALS,
+          timeoutMs: 120_000
+        });
+        const fallback = (await readRealmMarkers(walletA.page, 'offscreen')).some(
+          ({ ts, line }) =>
+            ts >= markerStart && line.startsWith(OFFSCREEN_PROVE_PREFIX + 'guardianPipeline delegated prove FAILED')
+        );
+        appendFileSync(
+          'test-results/falcon-send-benchmark.ndjson',
+          JSON.stringify({
+            sample: ++sent,
+            scheme,
+            acceptedMs,
+            settledMs,
+            fallback
+          }) + '\n'
+        );
+      }
+    }
+    expect(sent).toBe(20);
+  } finally {
+    mnemonic = '';
     await popup.close();
   }
 });

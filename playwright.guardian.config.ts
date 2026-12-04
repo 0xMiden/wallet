@@ -16,7 +16,7 @@ export default defineConfig({
   testIgnore: [
     ...(prSuite ? [/(-stress\.spec\.ts|guardian-fault\.smoke\.spec\.ts)$/] : []),
     // The Falcon journey checks both proof paths on the dedicated local stack.
-    ...(!isLocalnet ? ['**/guardian-signature-scheme.spec.ts'] : [])
+    ...(!isLocalnet && !process.env.MIDEN_E2E_FALCON_GUARDIAN_URL ? ['**/guardian-signature-scheme.spec.ts'] : [])
   ],
   testMatch: '**/guardian-*.spec.ts'
 });
