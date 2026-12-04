@@ -541,7 +541,11 @@ describe('AggLayer nightly deposit', () => {
     rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
   });
 
-  const deposit = (onVerifiedRevert?: ReturnType<typeof jest.fn>, verifiedRevertDeadlineAtMs?: number) => {
+  const deposit = (
+    onVerifiedRevert?: ReturnType<typeof jest.fn>,
+    verifiedRevertDeadlineAtMs?: number,
+    latestDepositAtMs = Date.now() + 60_000
+  ) => {
     const options = {
       key: `0x${'11'.repeat(32)}` as const,
       chain,
@@ -550,6 +554,7 @@ describe('AggLayer nightly deposit', () => {
       rollupId: 30,
       midenAddress: 'fixture',
       wei,
+      latestDepositAtMs,
       verifiedRevertDeadlineAtMs,
       onMined: recordMined,
       ...(onVerifiedRevert && { onVerifiedRevert })
@@ -637,6 +642,36 @@ describe('AggLayer nightly deposit', () => {
     expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
     expect(recordMined.mock.calls).toEqual([[CLAIM]]);
     expect(onVerifiedRevert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { timing: 'the deadline has already passed', start: 2_001, afterEstimate: 2_001 },
+    { timing: 'gas estimation reaches the deadline', start: 1_999, afterEstimate: 2_000 }
+  ])('sends no AggLayer deposit when $timing', async ({ start, afterEstimate }) => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      mockEstimateContractGas.mockImplementationOnce(async () => {
+        clock.mockReturnValue(afterEstimate);
+        return 189_389n;
+      });
+      const result = await deposit(undefined, undefined, 2_000).catch((error: unknown) => error);
+      expect(mockWriteContract.mock.calls).toHaveLength(0);
+      expect(mockWaitForReceipt).not.toHaveBeenCalled();
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(result).toBeInstanceOf(Error);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('sends one AggLayer deposit while the deadline is still open', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_999);
+    try {
+      await expect(deposit(undefined, undefined, 2_000)).resolves.toBe(CLAIM);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('accepts a padded gas limit equal to the reserved gas', async () => {

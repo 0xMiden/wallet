@@ -192,6 +192,16 @@ globalThis.fetch = async url => {
       /^  await fetchIndexedDeposits\(\s*AGGLAYER_INDEXER,\s*evm\.address(?:,|\))/m
     );
   });
+  it('reserves landing, bridge-out, exit and verification time before an AggLayer deposit', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../playwright/e2e/tests/mainnet/mainnet-agglayer-loop.spec.ts'),
+      'utf8'
+    );
+    const deposit = source.match(/bridgeEthToMiden\(\{[\s\S]*?\n  \);/)?.[0];
+    expect(deposit?.replace(/\s+/g, ' ')).toContain(
+      'latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS'
+    );
+  });
   it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
     const sdk = freshSwapStep('Upload swap SDK forward authority');
     const withArgs = object(sdk.with);
