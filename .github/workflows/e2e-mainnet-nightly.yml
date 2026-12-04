@@ -592,7 +592,7 @@ jobs:
         if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
         run: MAINNET_SWAP_MODE=prepare E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-swap-prepare bash scripts/wallet-e2e/run.sh swap-prepare xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload mainnet swap forward authorization
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-swap-forward-authorized-${{ github.run_id }}
@@ -601,7 +601,7 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet swap forward
         id: swap-forward-run
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         run: |
           umask 077
           source scripts/mainnet-loop-process.sh
@@ -610,7 +610,7 @@ jobs:
             E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-forward-results" \
             bash scripts/wallet-e2e/run.sh swap-forward xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK forward authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -619,7 +619,7 @@ jobs:
           process-id: ${{ runner.temp }}/swap-forward.pid
           snapshot-directory: ${{ runner.temp }}/swap-forward-auth
       - name: Upload swap SDK forward claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -629,13 +629,13 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/swap-forward-claim-auth
       - name: Wait for mainnet swap forward
         id: wallet-wait-swap-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         timeout-minutes: 31
         run: |
           source scripts/mainnet-loop-process.sh
           wait_mainnet_loop "$RUNNER_TEMP/swap-forward" || { echo 'Swap forward blocked; retain original authority.' >&2; exit 1; }
       - name: Upload mainnet swap reverse authorization
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-swap-reverse-authorized-${{ github.run_id }}
@@ -644,7 +644,7 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet swap reverse
         id: wallet-observe-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         run: |
           umask 077
           source scripts/mainnet-loop-process.sh
@@ -653,7 +653,7 @@ jobs:
             E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-reverse-results" \
             bash scripts/wallet-e2e/run.sh swap-reverse xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK reverse authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -662,7 +662,7 @@ jobs:
           process-id: ${{ runner.temp }}/swap-reverse.pid
           snapshot-directory: ${{ runner.temp }}/swap-reverse-auth
       - name: Upload swap SDK reverse claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -672,7 +672,7 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/swap-reverse-claim-auth
       - name: Wait for mainnet swap return
         id: wallet-wait-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         timeout-minutes: 31
         run: |
           source scripts/mainnet-loop-process.sh
@@ -1155,9 +1155,35 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: node scripts/wallet-e2e/job.cjs capture-build
+      - name: Check the AggLayer indexer before opening the wallet
+        id: agglayer-indexer-preflight
+        timeout-minutes: 2
+        run: |
+          yarn esbuild scripts/mainnet-agglayer-indexer-preflight.ts --bundle --packages=external --platform=node --format=cjs --outfile=node_modules/.cache/nightly-agglayer-indexer.cjs
+          node node_modules/.cache/nightly-agglayer-indexer.cjs
       - name: Run the mainnet AggLayer loop
         id: agglayer-run
-        run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts
+        env:
+          MAINNET_AGGLAYER_INDEXER_PREFLIGHT: ${{ steps.agglayer-indexer-preflight.outputs.indexed }}
+        run: |
+          export MAINNET_AGGLAYER_REVERT_RECEIPT="$RUNNER_TEMP/agglayer-revert-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts
+      - name: Verify original AggLayer failure is settled
+        if: failure() && steps.agglayer-run.outcome == 'failure' && github.run_attempt == 1
+        timeout-minutes: 1
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: source, RUNNER_TEMP: dir } = process.env;
+          let proof;
+          try { proof = JSON.parse(readFileSync(join(dir, `agglayer-revert-${run}-${attempt}.json`), 'utf8')); } catch {}
+          if (!proof || proof.run !== run || proof.attempt !== attempt || proof.source !== source ||
+              !/^0x[0-9a-f]{64}$/i.test(proof.hash) || !/^[1-9]\d{0,29}$/.test(proof.feeWei)) {
+            throw new Error('Original AggLayer failure has no verified settlement.');
+          }
+          console.log('The original first deposit reverted on finalized Ethereum. Its gas fee was spent.');
+          NODE
       - name: Publish the AggLayer summary
         if: always()
         run: |
@@ -1190,6 +1216,7 @@ jobs:
             ${{ steps.setup-install-xvfb.outcome }}
             ${{ steps.setup-install-playwright-browsers.outcome }}
             ${{ steps.setup-start-wallet-eligibility-fixture.outcome }}
+            ${{ steps.agglayer-indexer-preflight.outcome }}
           REPORT_BUILD_OUTCOME: ${{ steps.wallet-build.outcome }}
           REPORT_INVOCATION_AGGLAYER_ROUND_TRIP: ${{ steps.agglayer-run.outcome }}
         run: node scripts/wallet-e2e/job.cjs assemble

@@ -30,11 +30,11 @@ import {
   SELF_CLAIM_ATTEMPTS,
   shouldBroadcastClaim
 } from '../../helpers/mainnet-bridge-evm';
-import { agglayerShortfall, bridgeLoops, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { agglayerShortfall, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
 import {
   AGGLAYER_BRIDGE,
   AGGLAYER_INDEXER,
-  loadMainnetDocument,
+  isMainnetAgglayerConfigured,
   mainnetEvmKey,
   midenFeeProblem,
   openPlainAccount,
@@ -95,12 +95,13 @@ async function retried<T>(read: () => Promise<T>): Promise<T> {
 test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA }) => {
   const started = Date.now();
   test.setTimeout(TEST_MS);
-  const doc = await loadMainnetDocument();
-  const listed = bridgeLoops(Object.values(doc.supportedEvmChains)).some(loop => loop.kind === 'agglayer');
-  test.skip(!listed, 'the mainnet config lists no AggLayer bridge on Ethereum');
+  test.skip(!(await isMainnetAgglayerConfigured()), 'the mainnet config lists no AggLayer bridge on Ethereum');
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const chain = mainnetChain(1);
+  // An unavailable indexer cannot settle this loop. Run this before opening the wallet outside CI too.
+  if (process.env.MAINNET_AGGLAYER_INDEXER_PREFLIGHT !== 'true')
+    await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
   const { address } = await openPlainAccount(walletA);
 
   const problems: string[] = [];
@@ -114,7 +115,6 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     throw new Error(`refusing to bridge:\n${problems.join('\n')}`);
   }
 
-  // An indexer that cannot be read now could not settle tonight's exit either, so nothing is sent.
   const provider = 'AggLayer';
   const deposit = observeNightly(test.info(), {
     key: 'agglayer-deposit',
@@ -133,7 +133,6 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     destinationNetwork: 'Ethereum'
   });
   const target = { rollupId: CEDAR_ROLLUP_ID, address: evm.address };
-  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
   const ethBefore = await vaultBalance(walletA.page, 'ETH');
   await observedStage(
     deposit,
@@ -147,7 +146,22 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
         rollupId: CEDAR_ROLLUP_ID,
         midenAddress: address,
         wei: AGGLAYER_LOOP_WEI,
-        onMined: depositTx => record({ depositTx, depositAt: iso() })
+        onMined: depositTx => record({ depositTx, depositAt: iso() }),
+        verifiedRevertDeadlineAtMs: Math.min(started + TEST_MS - VERIFY_MS, Date.now() + 20 * 60_000),
+        onVerifiedRevert: ({ hash, feeWei }) => {
+          if (!process.env.MAINNET_AGGLAYER_REVERT_RECEIPT) return;
+          writeFileSync(
+            process.env.MAINNET_AGGLAYER_REVERT_RECEIPT,
+            JSON.stringify({
+              run: process.env.GITHUB_RUN_ID,
+              attempt: process.env.GITHUB_RUN_ATTEMPT,
+              source: process.env.GITHUB_SHA,
+              hash,
+              feeWei: feeWei.toString()
+            }),
+            { flag: 'wx', mode: 0o600 }
+          );
+        }
       })
   );
   // Sync and claim until the balance rises above what the account held before this night's deposit.

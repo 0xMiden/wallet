@@ -14,6 +14,7 @@ const integer = (value: unknown): value is string => typeof value === 'string' &
 const PRICE_MAX_AGE_MS = 60_000;
 const PRICE_MAX_CLOCK_SKEW_MS = 30_000;
 const QUOTE_REQUEST_TIMEOUT_MS = 15_000;
+const SWAP_REVIEW_DRIFT = 'Live swap review drifted outside its uploaded authorization';
 
 type QuoteEndpoint = 'inicio_pair_price' | 'inicio_swap_eta';
 type QuoteRefusalCode =
@@ -21,7 +22,8 @@ type QuoteRefusalCode =
   | 'quote_price_clock_skew'
   | 'quote_settlement_paused'
   | 'quote_liquidity_insufficient'
-  | 'quote_price_out_of_band';
+  | 'quote_price_out_of_band'
+  | 'quote_unavailable';
 
 class QuoteRefusal extends Error {
   constructor(
@@ -44,13 +46,15 @@ export function swapQuoteRefusal(error: unknown) {
 export function recordTerminalRouteRefusal(
   observe: ObserveNightly,
   attempted: number,
-  refusals: readonly NonNullable<ReturnType<typeof swapQuoteRefusal>>[]
-) {
+  refusals: readonly NonNullable<ReturnType<typeof swapQuoteRefusal>>[],
+  excludedByRouteLimits = 0
+): boolean {
   const [first] = refusals;
-  if (!first || refusals.length !== attempted || refusals.some(refusal => refusal.errorCode !== first.errorCode)) {
-    return;
+  if (first && refusals.length === attempted && refusals.every(refusal => refusal.errorCode === first.errorCode)) {
+    observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
   }
-  observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
+  return attempted > 0 && refusals.length + excludedByRouteLimits === attempted &&
+    refusals.every(refusal => refusal.endpoint === 'inicio_swap_eta');
 }
 
 export function quotedSwapMinimum(
@@ -140,8 +144,11 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
   if (offMarket || (body.priceBand === 'tolerated' && (fullFill || partialFill))) {
     throw new QuoteRefusal(message, 'quote_price_out_of_band');
   }
-  if (!fullFill) throw new Error(message);
+  if (partialFill) throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
+  if (missingMarket) throw new QuoteRefusal(message, 'quote_unavailable');
 }
+
+class SwapReviewBelowMinimum extends Error {}
 
 export function validateSwapReview(
   offer: bigint,
@@ -149,9 +156,8 @@ export function validateSwapReview(
   authorizedOffer: bigint,
   authorizedMinimum: bigint
 ): void {
-  if (offer !== authorizedOffer || minimum < authorizedMinimum || minimum <= 0n) {
-    throw new Error('Live swap review drifted outside its uploaded authorization');
-  }
+  if (offer <= 0n || offer !== authorizedOffer || minimum <= 0n) throw new Error(SWAP_REVIEW_DRIFT);
+  if (minimum < authorizedMinimum) throw new SwapReviewBelowMinimum(SWAP_REVIEW_DRIFT);
 }
 
 export function submitSwapOnce<T>(submit: () => Promise<T>): () => Promise<T> {
@@ -163,10 +169,26 @@ export function submitSwapOnce<T>(submit: () => Promise<T>): () => Promise<T> {
   };
 }
 
-export async function runPreparedSwap<T>(prepare: () => Promise<() => Promise<T>>, unspent: () => void): Promise<T> {
+export async function runPreparedSwap<T>(
+  prepare: () => Promise<() => Promise<T>>,
+  unspent: () => void,
+  reviewRetryDeadline?: number
+): Promise<T> {
   let submit: () => Promise<T>;
   try {
-    submit = await prepare();
+    try {
+      submit = await prepare();
+    } catch (error) {
+      if (
+        !(error instanceof SwapReviewBelowMinimum) ||
+        reviewRetryDeadline === undefined ||
+        !Number.isSafeInteger(reviewRetryDeadline) ||
+        Date.now() >= reviewRetryDeadline
+      ) {
+        throw error;
+      }
+      submit = await prepare();
+    }
   } catch (error) {
     unspent();
     throw error;
@@ -419,8 +441,10 @@ export async function prepareMainnetSwapReview(
     isCommand ? ((await receive.textContent()) ?? '') : await receive.inputValue(),
     requested.decimals
   );
+  if (actualOffer === amount && actualMinimum > 0n) {
+    await checkLiveSwapEta(service, offered, requested, actualOffer, actualMinimum, observe);
+  }
   validateSwapReview(actualOffer, actualMinimum, amount, minimum);
-  await checkLiveSwapEta(service, offered, requested, actualOffer, actualMinimum, observe);
   await page.getByTestId('swap-review-submit').click();
   await page.getByTestId('swap-submit').waitFor({ state: 'visible' });
   const autoConsume = page.getByTestId('swap-auto-consume');

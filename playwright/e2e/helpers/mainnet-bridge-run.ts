@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { createPublicClient, http, type Hex } from 'viem';
 
 import { vaultBalanceByFaucetId, walletDiscoveredBaseFee, walletDiscoveredNativeFaucetId } from './balance-truth';
-import { feePrecheckProblem, landedVaultSample, UNLANDED_VAULT_SAMPLE } from './mainnet-bridge-plan';
+import { bridgeLoops, feePrecheckProblem, landedVaultSample, UNLANDED_VAULT_SAMPLE } from './mainnet-bridge-plan';
 import { mainnetChain, mainnetRpc, type MainnetUsdcxDocument } from './mainnet-bridge-sources';
 import { accountHex } from './usdcx-miden';
 import type { GuardianAwareWalletPage } from '../fixtures/two-wallets';
@@ -31,6 +31,11 @@ export async function loadMainnetDocument(): Promise<MainnetUsdcxDocument> {
     if (!isFetchTimeout(error)) throw error;
     throw new Error('the mainnet config was not read within 15s', { cause: error });
   }
+}
+
+export async function isMainnetAgglayerConfigured(): Promise<boolean> {
+  const doc = await loadMainnetDocument();
+  return bridgeLoops(Object.values(doc.supportedEvmChains)).some(loop => loop.kind === 'agglayer');
 }
 
 export async function readEthereumFunds(address: `0x${string}`): Promise<{ wei: bigint; maxFeePerGas: bigint }> {
