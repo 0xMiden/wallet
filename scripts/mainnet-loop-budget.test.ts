@@ -138,6 +138,44 @@ describe('bridge-only same-run budget and account evidence', () => {
   });
 });
 
+describe('settled budget after selected solver market no-fit', () => {
+  const original = { ...process.env };
+  beforeEach(() => {
+    delete process.env.MAINNET_LOOP_BRIDGES_ONLY;
+    process.env.GITHUB_RUN_ID = '100';
+    process.env.GITHUB_RUN_ATTEMPT = '1';
+    process.env.MAINNET_LOOP_RECOVERY_CLEARED = 'true';
+    process.env.MAINNET_SWAP_NO_FIT_RUN_ID = '100';
+  });
+  afterEach(() => {
+    process.env = { ...original };
+  });
+
+  it('uses zero swap cost only for the current no-fit run and still deducts the Epoch cost', () => {
+    const swap = evidence('swap', '15', { sourceRunId: '99' });
+    expect(remainingMainnetLoopBudget('100', 'epoch', [swap])).toBe(2_000_000n);
+    expect(remainingMainnetLoopBudget('100', 'near', [swap, evidence('epoch', '500')])).toBe(1_999_500n);
+  });
+
+  it('blocks a no-fit marker from excusing unresolved or current-run swap authority', () => {
+    expect(() =>
+      remainingMainnetLoopBudget('100', 'epoch', [evidence('swap', '0', { sourceRunId: '99', phase: 'forward-authorized' })])
+    ).toThrow();
+    expect(() =>
+      remainingMainnetLoopBudget('100', 'epoch', [evidence('swap', '0', { sourceRunId: '99', authorizationRunId: '100' })])
+    ).toThrow();
+  });
+
+  it.each([
+    ['MAINNET_SWAP_NO_FIT_RUN_ID', '99'],
+    ['GITHUB_RUN_ATTEMPT', '2'],
+    ['MAINNET_LOOP_RECOVERY_CLEARED', 'false']
+  ])('rejects a no-fit disposition with %s=%s', (key, value) => {
+    process.env[key] = value;
+    expect(() => remainingMainnetLoopBudget('100', 'epoch', [{ provider: 'swap', checkpoint: undefined }])).toThrow();
+  });
+});
+
 describe('explicit remaining task allowance after original recovery', () => {
   const key = 'MAINNET_LOOP_LOSS_BUDGET_USD_MICROS';
   const original = process.env[key];
