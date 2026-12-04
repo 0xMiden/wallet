@@ -456,7 +456,7 @@ describe('mainnet swap recovery artifact discovery', () => {
 describe('the default history baseline', () => {
   // The 45762536645 pin's report expires 2026-12-26; the default walk must stop before that run.
   it('does not walk back to a legacy failure whose pinned report has expired', async () => {
-    const latest = 46112750047;
+    const latest = Number.MAX_SAFE_INTEGER;
     const jobs = (id: number) =>
       Promise.resolve(
         id === 45762536645 ? steps('Run native mainnet round trip', 'failure') : steps('Run native mainnet round trip')
