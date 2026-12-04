@@ -2,8 +2,8 @@ import React, { useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { ReactComponent as ChevronDownIcon } from 'app/icons/v2/chevron-down-lucide.svg';
 import { Icon, IconName } from 'app/icons/v2';
+import { ReactComponent as ChevronDownIcon } from 'app/icons/v2/chevron-down-lucide.svg';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkLogo } from 'components/NetworkChip';
 import { ListGroup } from 'components/ui/ListGroup';
