@@ -25,7 +25,9 @@ export const durations = {
   /** One pass of a looping shimmer (`presets.shimmer`) */
   shimmer: 1.2,
   /** One breath of a looping pulse — an unread indicator asking to be looked at (`presets.pulse`) */
-  pulse: 2.4
+  pulse: 2.4,
+  /** One lap of a slow decorative drift — a row of tiles sliding by half its length (the Finance hero's tile rows, run on the Web Animations API) */
+  drift: 30
 } as const;
 
 export type DurationName = keyof typeof durations;

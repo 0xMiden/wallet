@@ -20,12 +20,17 @@ import { exploreSectionVariant, useExploreMotion } from 'lib/animation';
 import { type ExploreItem, getFaviconUrl, type RecentDapp, type ResolvedExploreSection } from 'lib/dapp-browser';
 import { cn } from 'lib/ui/util';
 
+import { AppBanner } from './AppBanner';
 import { AppList, AppRow } from './AppRow';
 import { FeaturedCard } from './FeaturedCard';
 import { TileRow } from './TileRow';
 
+/** How a `list` section draws its apps: rows, or stacked brand banners (the Finance chip). */
+export type ExploreListStyle = 'rows' | 'banners';
+
 interface SectionBodyProps {
   resolved: ResolvedExploreSection;
+  listStyle: ExploreListStyle;
   recents: RecentDapp[];
   headlines: Record<string, string>;
   onOpen: (url: string) => void;
@@ -70,7 +75,7 @@ const FeaturedRow: FC<{ items: ExploreItem[]; headlines: Record<string, string>;
   );
 };
 
-const SectionBody: FC<SectionBodyProps> = ({ resolved, recents, headlines, onOpen }) => {
+const SectionBody: FC<SectionBodyProps> = ({ resolved, listStyle, recents, headlines, onOpen }) => {
   const { section, items } = resolved;
 
   switch (section.kind) {
@@ -84,6 +89,15 @@ const SectionBody: FC<SectionBodyProps> = ({ resolved, recents, headlines, onOpe
       }
       return <FeaturedRow items={items} headlines={headlines} onOpen={onOpen} />;
     case 'list':
+      if (listStyle === 'banners') {
+        return (
+          <div className="flex flex-col gap-4.5 px-4">
+            {items.map(item => (
+              <AppBanner key={item.id} item={item} onOpen={onOpen} />
+            ))}
+          </div>
+        );
+      }
       return (
         <div className="px-4">
           <AppList items={items} onOpen={onOpen} />
@@ -174,6 +188,8 @@ const ExploreComingSoon: FC<{ title: string; description?: string }> = ({ title,
 export interface ExploreSectionsProps {
   /** The sections the current chip shows, from `resolveExploreSections`. */
   sections: ResolvedExploreSection[];
+  /** How `list` sections draw their apps; rows unless a chip asks for banners. */
+  listStyle?: ExploreListStyle;
   recents: RecentDapp[];
   /** Featured cards' headlines by item id; a card without one shows its tagline. */
   headlines?: Record<string, string>;
@@ -190,6 +206,7 @@ export interface ExploreSectionsProps {
 
 export const ExploreSections: FC<ExploreSectionsProps> = ({
   sections,
+  listStyle = 'rows',
   recents,
   headlines = NO_HEADLINES,
   empty,
@@ -245,12 +262,23 @@ export const ExploreSections: FC<ExploreSectionsProps> = ({
                 // of the animation input and the two cannot drift.
                 data-reveal-index={motionProps.custom}
               >
+                {listStyle === 'banners' && (
+                  // Banners run tall, so a hairline marks where each section starts: the first one under
+                  // the Finance hero, which the banner style always follows.
+                  <div aria-hidden="true" className="mx-4 mb-5 h-px bg-hairline/50" />
+                )}
                 <div className="px-4">
                   <SectionHeader size="xl" className="px-0 pb-3">
                     {section.title}
                   </SectionHeader>
                 </div>
-                <SectionBody resolved={resolved} recents={recents} headlines={headlines} onOpen={onOpen} />
+                <SectionBody
+                  resolved={resolved}
+                  listStyle={listStyle}
+                  recents={recents}
+                  headlines={headlines}
+                  onOpen={onOpen}
+                />
               </motion.section>
             );
           })

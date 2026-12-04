@@ -119,7 +119,9 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
   // While searching, the sections collapse into one results list (or "No results").
   const sections = useMemo<ResolvedExploreSection[]>(() => {
     if (!searching) {
-      return resolveExploreSections(visibleCatalog, filter);
+      const resolved = resolveExploreSections(visibleCatalog, filter);
+      // Finance's hero already shows its apps, so a Featured section there would show them twice.
+      return filter === 'finance' ? resolved.filter(({ section }) => section.kind !== 'featured') : resolved;
     }
     if (results.length === 0) return [];
     const itemIds = results.map(item => item.id);
@@ -260,7 +262,7 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
             <>
               {filter === 'finance' && !searching && financeItems.length > 0 && (
                 <motion.div
-                  className="px-4 pb-5"
+                  className="pt-2 pb-5"
                   custom={0}
                   variants={motionTokens.section}
                   initial={exploreSectionVariant.hidden}
@@ -272,6 +274,7 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
               <ExploreSections
                 sections={sections}
                 recents={recents}
+                listStyle={filter === 'finance' && !searching ? 'banners' : 'rows'}
                 headlines={featuredHeadlines}
                 empty={empty}
                 onOpen={onOpen}

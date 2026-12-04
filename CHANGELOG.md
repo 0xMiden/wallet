@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.1 (TBD)
+
+- [CHANGE][all] Explore: the featured card fills with the app's brand color under its category and headline, with its name and Open on a dark bar; the Finance chip opens on a drifting cloud of app and action tiles over its headline, drops the Featured row its hero repeats, and lists its apps as stacked brand-color banners with each full tagline, sections split by a light divider.
+
 ## 1.18.4 (TBD)
 
 - [CHANGE][all] Transaction details: flat Nunito rows with grey dividers and no section headers, token logos beside amounts, a receive hero ("You received" over the amount), and the Guardian switch hero in the same style with status as the first row.

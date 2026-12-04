@@ -1,7 +1,8 @@
 /**
- * The featured app, as a store card: the app's brand color as the art with its logo cropped large in
- * the corner, its name and a headline over the foot of the art, then its icon and an Open pill. The
- * whole card is one tap target that opens the app.
+ * The featured app, as one full-bleed store card: the app's brand color as the art with its logo
+ * cropped large in the corner, its category and headline over the top of the art, and a frosted bar
+ * along the foot with its icon, name and an Open pill. The whole card is one tap target that opens
+ * the app.
  */
 
 import React, { type FC, useState } from 'react';
@@ -11,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useExploreMotion } from 'lib/animation';
 import { type ExploreItem } from 'lib/dapp-browser';
+import { EXPLORE_FILTERS, getExploreCategoryGroup } from 'lib/dapp-browser/explore-catalog';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
@@ -41,7 +43,8 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, cl
   const { press } = useExploreMotion();
   const [markBroken, setMarkBroken] = useState(false);
   const brand = item.brandColor ?? appTint(item.url);
-  const light = isLightColor(brand);
+  const group = getExploreCategoryGroup(item.category);
+  const categoryKey = EXPLORE_FILTERS.find(filter => filter.id === group)?.labelKey;
 
   return (
     <motion.button
@@ -55,44 +58,38 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, cl
       data-testid="explore-featured-card"
       data-dapp-url={item.url}
       className={cn(
-        'flex w-full flex-col overflow-hidden rounded-2xl bg-fill text-left outline-none',
+        'relative flex h-82 w-full flex-col overflow-hidden rounded-2xl text-left text-pure-white outline-none',
         'focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page',
         className
       )}
+      style={{ backgroundColor: brand }}
     >
-      <span
-        data-slot="featured-art"
-        className={cn(
-          'relative flex h-52 w-full flex-col justify-end overflow-hidden p-4',
-          light ? 'text-pure-black/75' : 'text-pure-white'
-        )}
-        style={{ backgroundColor: brand }}
-      >
-        {item.icon && !markBroken && (
-          <img
-            src={item.icon}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            onError={() => setMarkBroken(true)}
-            className="absolute -top-7 -right-9 h-52 w-52 -rotate-12 rounded-4xl object-cover shadow-raised"
-          />
-        )}
-        {/* A scrim from the foot of the art, so the text reads over the logo. */}
-        <span
+      {item.icon && !markBroken && (
+        <img
+          data-slot="featured-art"
+          src={item.icon}
+          alt=""
           aria-hidden="true"
-          className={cn(
-            'absolute inset-0 bg-linear-to-t to-transparent to-60%',
-            light ? 'from-pure-white/55' : 'from-pure-black/45'
-          )}
+          draggable={false}
+          onError={() => setMarkBroken(true)}
+          className="absolute -right-10 bottom-10 h-56 w-56 -rotate-12 rounded-4xl object-cover shadow-raised"
         />
-        <span className="relative rounded-lg bg-pure-black/90 px-2 py-1 text-pure-white">
-          <AppName className="text-caption-heading font-extrabold">{item.name}</AppName>
-          <span className="mt-0.5 line-clamp-2 max-w-60 text-title-page">{headline ?? item.tagline}</span>
+      )}
+      {/* A scrim from the top of the art, so the headline reads over the logo on any brand color. */}
+      <span aria-hidden="true" className="absolute inset-0 bg-linear-to-b from-pure-black/50 to-transparent to-55%" />
+      <span className="relative px-4.5 pt-4.5">
+        {categoryKey && (
+          <span className="block text-caption-heading font-extrabold tracking-wide uppercase opacity-85">
+            {t(categoryKey)}
+          </span>
+        )}
+        <span className="mt-1 line-clamp-4 block max-w-65 text-hero-name font-extrabold text-balance">
+          {headline ?? item.tagline}
         </span>
       </span>
-      <span className="flex w-full items-center gap-3 px-3.5 py-3">
+      <span className="relative mt-auto flex w-full items-center gap-2.5 bg-pure-black/55 px-3.5 py-3 backdrop-blur-lg">
         <AppIcon url={item.url} name={item.name} icon={item.icon} surface="fill" />
+        <AppName className="min-w-0 flex-1 truncate text-row-title font-extrabold">{item.name}</AppName>
         {/* The card is the tap target, so this reads as its action rather than a second button. */}
         <span className="flex h-8 shrink-0 items-center rounded-full bg-page px-3.5 text-action font-extrabold text-ink">
           {t('exploreOpen')}

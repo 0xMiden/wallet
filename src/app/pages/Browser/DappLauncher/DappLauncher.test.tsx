@@ -275,7 +275,7 @@ describe('DappLauncher', () => {
     const card = screen.getByTestId('explore-featured-card');
     expect(card.tagName).toBe('BUTTON');
     expect(card).toHaveAccessibleName('Faucet');
-    expect(card.querySelector('[data-slot="featured-art"]')).toHaveStyle({ backgroundColor: '#0EA5E9' });
+    expect(card).toHaveStyle({ backgroundColor: '#0EA5E9' });
     expect(within(card).getByText('Faucet')).toBeInTheDocument();
     expect(within(card).getByText('Get testnet MIDEN tokens')).toBeInTheDocument();
     expect(within(card).getByText('exploreOpen')).toBeInTheDocument();
@@ -370,7 +370,8 @@ describe('DappLauncher', () => {
     expect(sectionIds()).toEqual([]);
 
     fireEvent.click(screen.getByTestId('explore-chip-finance'));
-    await waitFor(() => expect(sectionIds()).toEqual(['featured', 'helper-tools']));
+    // Finance's hero already shows its apps, so the chip leaves Featured out.
+    await waitFor(() => expect(sectionIds()).toEqual(['helper-tools']));
   });
 
   it('shows "Coming soon to Bread" for a category with nothing in it yet', async () => {
