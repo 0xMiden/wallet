@@ -114,11 +114,13 @@ describe('funded nightly swap workflow', () => {
     expect(result.stderr).toContain('AggLayer indexer preflight failed before opening the wallet.');
   }, 20_000);
   it.each([
-    { probeStatus: 200, exit: 0, expectedOutput: 'indexed=true\n' },
-    { probeStatus: 404, exit: 1, expectedOutput: '' }
+    { fixture: 'empty history', probeStatus: 200, total: 0, malformed: false, exit: 0 },
+    { fixture: '21-page history', probeStatus: 200, total: 201, malformed: false, exit: 0 },
+    { fixture: 'malformed deposit', probeStatus: 200, total: 1, malformed: true, exit: 1 },
+    { fixture: 'HTTP 404', probeStatus: 404, total: 0, malformed: false, exit: 1 }
   ])(
-    'marks the AggLayer indexer ready only after a successful probe (HTTP $probeStatus)',
-    ({ probeStatus, exit, expectedOutput }) => {
+    'marks the AggLayer indexer ready only after a successful single-page probe ($fixture)',
+    ({ probeStatus, total, malformed, exit }) => {
       const directory = mkdtempSync(resolve(tmpdir(), 'nightly-agglayer-preflight-'));
       try {
         const output = resolve(directory, 'outputs');
@@ -126,7 +128,11 @@ describe('funded nightly swap workflow', () => {
         const preload = resolve(directory, 'fetch.cjs');
         const configUrl = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main/mainnet.json';
         const address = '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf';
-        const indexerUrl = `https://bridge-cedar-miden.eu-north-3.gateway.fm/api/bridges/${address}?limit=10&offset=0`;
+        const indexerUrls = Array.from(
+          { length: Math.max(1, Math.ceil(total / 10)) },
+          (_, page) =>
+            `https://bridge-cedar-miden.eu-north-3.gateway.fm/api/bridges/${address}?limit=10&offset=${page * 10}`
+        );
         const config = {
           supportedEvmChains: {
             ethereum: { chainId: 1, bridges: { agglayer: { contractAddress: `0x${'1'.repeat(40)}` } } }
@@ -140,10 +146,19 @@ describe('funded nightly swap workflow', () => {
 globalThis.fetch = async url => {
   appendFileSync(${JSON.stringify(calls)}, url + '\\n');
   if (url === ${JSON.stringify(configUrl)}) return Response.json(${JSON.stringify(config)});
-  if (url === ${JSON.stringify(indexerUrl)}) {
-    return Response.json({ deposits: [], total_cnt: 0 }, { status: ${probeStatus} });
-  }
-  throw new Error('Unexpected preflight request');
+  const page = ${JSON.stringify(indexerUrls)}.indexOf(url);
+  if (page === -1) throw new Error('Unexpected preflight request');
+  const offset = page * 10;
+  const deposits = Array.from({ length: Math.min(10, ${total} - offset) }, (_, index) => ({
+    network_id: 1,
+    dest_net: 0,
+    dest_addr: ${JSON.stringify(address)},
+    deposit_cnt: ${malformed} ? 'unreadable' : offset + index,
+    amount: '1',
+    global_index: String(offset + index),
+    ready_for_claim: false
+  }));
+  return Response.json({ deposits, total_cnt: ${total} }, { status: ${probeStatus} });
 };`
         );
         const result = runAgglayerPreflight({
@@ -152,15 +167,30 @@ globalThis.fetch = async url => {
           GITHUB_OUTPUT: output,
           NODE_OPTIONS: `--require ${JSON.stringify(preload)}`
         });
-        expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([configUrl, indexerUrl]);
         expect(result.status).toBe(exit);
-        expect(readFileSync(output, 'utf8')).toBe(expectedOutput);
+        expect(readFileSync(output, 'utf8')).toBe(exit === 0 ? 'indexed=true\n' : '');
+        expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([configUrl, indexerUrls[0]]);
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
     },
     20_000
   );
+  it('requires the complete AggLayer history before opening the wallet or depositing ETH', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../playwright/e2e/tests/mainnet/mainnet-agglayer-loop.spec.ts'),
+      'utf8'
+    );
+    const loop = source.indexOf("test('loops ETH from Ethereum to Miden and back over AggLayer'");
+    const openWallet = source.indexOf('await openPlainAccount(walletA)');
+    const deposit = source.indexOf('bridgeEthToMiden({');
+    expect(loop).toBeGreaterThanOrEqual(0);
+    expect(openWallet).toBeGreaterThan(loop);
+    expect(deposit).toBeGreaterThan(openWallet);
+    expect(source.slice(loop, openWallet)).toMatch(
+      /^  await fetchIndexedDeposits\(\s*AGGLAYER_INDEXER,\s*evm\.address(?:,|\))/m
+    );
+  });
   it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
     const sdk = freshSwapStep('Upload swap SDK forward authority');
     const withArgs = object(sdk.with);
