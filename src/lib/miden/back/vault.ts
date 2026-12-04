@@ -734,7 +734,7 @@ export class Vault {
       if (!updated) throw new PublicError(getMessage('recoveryActionUnavailable'));
       return { ...transaction, extraInputs };
     } catch (error) {
-      await this.releaseHotKeyBlobs(hot.publicKeyHex, 'stageSignatureSwitchKeys');
+      await this.releaseHotKeyBlobs(hot.publicKeyHex, 'stageSignatureSwitchKeys', hot.ciphertext);
       throw error;
     }
   }
@@ -2462,9 +2462,10 @@ export class Vault {
    * called AFTER the account pointer has moved off the key, so a crash here
    * orphans inert blobs and never breaks a pointer.
    */
-  private async releaseHotKeyBlobs(hotPubKey: string, caller: string): Promise<void> {
+  private async releaseHotKeyBlobs(hotPubKey: string, caller: string, generatedCiphertext?: string): Promise<void> {
     try {
-      const ciphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(hotPubKey), this.vaultKey);
+      const ciphertext =
+        generatedCiphertext ?? (await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(hotPubKey), this.vaultKey));
       await secureHotKey.deleteHotKey(ciphertext);
     } catch (e) {
       console.warn(`${caller}: failed to release old native key (non-fatal):`, e);
