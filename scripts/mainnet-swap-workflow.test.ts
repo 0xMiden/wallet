@@ -25,6 +25,20 @@ function step(name: string): Record<string, unknown> {
   return found;
 }
 
+function runAgglayerPreflight(env: NodeJS.ProcessEnv) {
+  const agglayer = object(jobs['mainnet-agglayer']);
+  const preflight = Array.isArray(agglayer.steps)
+    ? agglayer.steps.filter(record).find(entry => entry.id === 'agglayer-indexer-preflight')
+    : undefined;
+  if (typeof preflight?.run !== 'string') throw new Error('Missing AggLayer indexer preflight command');
+  return spawnSync('bash', ['-e', '-c', preflight.run], {
+    cwd: resolve(__dirname, '..'),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, ...env },
+    timeout: 15_000
+  });
+}
+
 const freshSwapSteps = [
   'Prepare mainnet solver swap',
   'Upload mainnet swap forward authorization',
@@ -95,20 +109,58 @@ describe('funded nightly swap workflow', () => {
       expect(enabled(step(name), inputs, 'true', '')).toBe(true);
   });
   it('starts the actual AggLayer preflight bundle without opening a wallet', () => {
-    const agglayer = object(jobs['mainnet-agglayer']);
-    const preflight = Array.isArray(agglayer.steps)
-      ? agglayer.steps.filter(record).find(entry => entry.id === 'agglayer-indexer-preflight')
-      : undefined;
-    expect(preflight?.run).toEqual(expect.any(String));
-    const result = spawnSync('bash', ['-e', '-c', String(preflight?.run)], {
-      cwd: resolve(__dirname, '..'),
-      encoding: 'utf8',
-      env: { ...process.env, E2E_NETWORK: 'testnet', E2E_MAINNET_EVM_KEY: '' },
-      timeout: 15_000
-    });
+    const result = runAgglayerPreflight({ E2E_NETWORK: 'testnet' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('AggLayer indexer preflight failed before opening the wallet.');
   }, 20_000);
+  it.each([
+    { probeStatus: 200, exit: 0, expectedOutput: 'indexed=true\n' },
+    { probeStatus: 404, exit: 1, expectedOutput: '' }
+  ])(
+    'marks the AggLayer indexer ready only after a successful probe (HTTP $probeStatus)',
+    ({ probeStatus, exit, expectedOutput }) => {
+      const directory = mkdtempSync(resolve(tmpdir(), 'nightly-agglayer-preflight-'));
+      try {
+        const output = resolve(directory, 'outputs');
+        const calls = resolve(directory, 'calls');
+        const preload = resolve(directory, 'fetch.cjs');
+        const configUrl = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main/mainnet.json';
+        const address = '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf';
+        const indexerUrl = `https://bridge-cedar-miden.eu-north-3.gateway.fm/api/bridges/${address}?limit=10&offset=0`;
+        const config = {
+          supportedEvmChains: {
+            ethereum: { chainId: 1, bridges: { agglayer: { contractAddress: `0x${'1'.repeat(40)}` } } }
+          }
+        };
+        writeFileSync(output, '');
+        writeFileSync(calls, '');
+        writeFileSync(
+          preload,
+          `const { appendFileSync } = require('node:fs');
+globalThis.fetch = async url => {
+  appendFileSync(${JSON.stringify(calls)}, url + '\\n');
+  if (url === ${JSON.stringify(configUrl)}) return Response.json(${JSON.stringify(config)});
+  if (url === ${JSON.stringify(indexerUrl)}) {
+    return Response.json({ deposits: [], total_cnt: 0 }, { status: ${probeStatus} });
+  }
+  throw new Error('Unexpected preflight request');
+};`
+        );
+        const result = runAgglayerPreflight({
+          E2E_NETWORK: 'mainnet',
+          E2E_MAINNET_EVM_KEY: '0x' + '1'.padStart(64, '0'),
+          GITHUB_OUTPUT: output,
+          NODE_OPTIONS: `--require ${JSON.stringify(preload)}`
+        });
+        expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([configUrl, indexerUrl]);
+        expect(result.status).toBe(exit);
+        expect(readFileSync(output, 'utf8')).toBe(expectedOutput);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
   it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
     const sdk = freshSwapStep('Upload swap SDK forward authority');
     const withArgs = object(sdk.with);
