@@ -1532,6 +1532,7 @@
   "copy": "コピー",
   "crossChain": "クロスチェーン",
   "evmWalletConnected": "EVMウォレットが接続されました",
+  "evmChainAddInvalidParams": "接続されたウォレットは、ネットワーク情報を拒否したため、$network$を追加できませんでした。",
   "evmChainNotApproved": "接続されたウォレットが$network$を承認しませんでした。ウォレットを再接続して承認してください。",
   "evmWalletSmartTransactionsFailed": "MetaMaskのスマートトランザクションでは、このトランザクションを送信できませんでした。MetaMaskの設定でスマートトランザクションをオフにして、もう一度お試しください。",
   "connectedWallet": "コネクテッド・ウォレット",

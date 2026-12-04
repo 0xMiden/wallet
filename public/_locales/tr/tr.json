@@ -1531,6 +1531,7 @@
   "copy": "Kopyala",
   "crossChain": "Zincirler arası",
   "evmWalletConnected": "EVM cüzdanı bağlandı",
+  "evmChainAddInvalidParams": "Bağlı cüzdan, ağ bilgilerini reddettiği için $network$ ağını ekleyemedi.",
   "evmChainNotApproved": "Bağlı cüzdan $network$'yi onaylamadı. Onaylamak için cüzdanı yeniden bağlayın.",
   "evmWalletSmartTransactionsFailed": "MetaMask Akıllı İşlemler bu işlemi gönderemedi. MetaMask ayarlarınızdan Akıllı İşlemler özelliğini kapatın ve tekrar deneyin.",
   "connectedWallet": "Bağlantılı cüzdan",

@@ -6950,6 +6950,15 @@
     "message": "EVMウォレットが接続されました",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "接続されたウォレットは、ネットワーク情報を拒否したため、$network$を追加できませんでした。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "接続されたウォレットが$network$を承認しませんでした。ウォレットを再接続して承認してください。",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",

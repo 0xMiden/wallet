@@ -6952,6 +6952,15 @@
     "message": "Підключено гаманець EVM",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "Підключений гаманець не зміг додати мережу $network$, оскільки відхилив її параметри.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "Підключений гаманець не затвердив $network$. Підключіть гаманець знову, щоб затвердити це.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",

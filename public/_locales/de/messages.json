@@ -6959,6 +6959,15 @@
     "message": "EVM-Wallet verbunden",
     "englishSource": "EVM wallet connected"
   },
+  "evmChainAddInvalidParams": {
+    "message": "Die verbundene Wallet konnte $network$ nicht hinzufügen, weil sie die Netzwerkdetails abgelehnt hat.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "evmChainNotApproved": {
     "message": "Die verbundene Wallet hat $network$ nicht genehmigt. Verbinden Sie die Wallet erneut, um dies zu genehmigen.",
     "englishSource": "The connected wallet did not approve $network$. Reconnect the wallet to approve it.",
