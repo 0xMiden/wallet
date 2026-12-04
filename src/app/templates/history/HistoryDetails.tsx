@@ -659,6 +659,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         : null,
     [bridgeConfig, derivedEntry, paybackState]
   );
+  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
+  // deposit page.
+  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const [transaction, setTransaction] = useState<ITransaction | undefined>();
   const transactionSummaryBadgeContent = useTransactionSummaryBadgeContent(transaction);
   const usdcxDestinationTxHash = useUsdcxDestinationTransaction(readFailed ? undefined : transaction);
@@ -953,9 +956,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     transaction?.accountId ?? account?.publicKey ?? '',
     transaction?.restoredFromBackup === true
   );
-  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
-  // deposit page.
-  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const { canCancel, canRetry, earnRetryKind, acknowledgement } = actions;
   const heldByGuardian = guardianHoldUntil !== undefined;
 
