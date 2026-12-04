@@ -1,5 +1,6 @@
 import { App } from '@capacitor/app';
 
+import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { isAndroid, isMobile } from 'lib/platform';
 
 /**
@@ -44,6 +45,9 @@ export async function initMobileBackHandler(): Promise<void> {
   initialized = true;
 
   await App.addListener('backButton', () => {
+    const android = isAndroid();
+    if (!android && backgroundLockPending.get()) return;
+
     // Overlays first, then pages; most recently registered first within each tier.
     for (const tier of [overlayHandlers, handlers]) {
       for (let i = tier.length - 1; i >= 0; i--) {
@@ -58,11 +62,10 @@ export async function initMobileBackHandler(): Promise<void> {
     }
 
     // No handler consumed the event
-    if (isAndroid()) {
+    if (android) {
       // On Android, minimize the app (go to home screen)
       App.minimizeApp();
     }
-    // On iOS, do nothing (swipe gesture already handled by system if we get here)
   });
 }
 
