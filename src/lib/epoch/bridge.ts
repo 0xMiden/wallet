@@ -13,7 +13,6 @@ import { formatUnits, parseUnits } from 'viem';
 import { EpochReviewChangedError } from 'lib/epoch/review-error';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { readReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { readCompactLockBalance, strandedDepositAmount } from './bridge-in-lock';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -321,11 +320,9 @@ export async function buildEVMToMidenIntent(
   // reads must work: without the read before, the lock can hold older funds, so no deposit is reported.
   const lockToken = params.isNative === true ? ZERO_ADDRESS : params.evmTokenAddress;
   const lockBefore = await readCompactLockBalance(sdk, params.evmSourceAddress, lockToken);
-  let solving = false;
 
   try {
     await beforeSolve?.();
-    solving = true;
     const solveResult = await sdk.solveIntent({
       isNative: params.isNative === true,
       sponsorAddress: params.evmSourceAddress as `0x${string}`,
@@ -334,7 +331,6 @@ export async function buildEVMToMidenIntent(
       quoteResult,
       collateralType: 'evm' as CollateralType
     });
-    solving = false;
 
     const compactExpires = solvedCompactExpires(solveResult);
     return {
@@ -345,14 +341,12 @@ export async function buildEVMToMidenIntent(
     };
   } catch (err) {
     if (!beforeSolve) console.error('[EpochBridge] EVM→Miden solveIntent failed:', err);
-    const nativeFailure = solving ? readReownNativeFailure(err) : undefined;
     const lockAfter = await readCompactLockBalance(sdk, params.evmSourceAddress, lockToken);
     const stranded = strandedDepositAmount(lockBefore, lockAfter);
     return {
       taskTypeString,
       intentData: intentData as Record<string, unknown>,
       error: err instanceof Error ? err.message : 'Failed to solve EVM→Miden intent',
-      ...(nativeFailure?.nativeOrigin === 'request_expired' ? { nativeFailure } : {}),
       ...(stranded !== undefined && lockAfter !== undefined
         ? { strandedDeposit: { lockId: lockAfter.lockId, amount: stranded.toString(), tokenAddress: lockToken } }
         : {})

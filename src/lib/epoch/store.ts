@@ -407,7 +407,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         if (!intent.error && !evmTxHash && !nonce) throw new Error('Bridge source outcome is uncertain');
       }
       const solveError = intent.error;
-      const nativeFailure = solveError ? (intent.nativeFailure ?? nativeSendFailure) : undefined;
+      const nativeFailure = solveError ? nativeSendFailure : undefined;
       const unconfirmed = nativeFailure?.nativeOrigin === 'request_expired';
       if (!tagged && !unconfirmed) console.log('[epoch] EVM→Miden intent', intent);
       if (solveError) {
