@@ -1,3 +1,5 @@
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
+
 import type { EVMToMidenQuote } from './bridge';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
 import { useEpochStore } from './store';
@@ -19,8 +21,12 @@ jest.mock('./client', () => ({
   getEvmConnection: () => mockConnection(),
   switchWebWalletChain: (...args: unknown[]) => mockSwitchWebWalletChain(...args)
 }));
-const mockGetEpochSdk = jest.fn(async (_opts?: { allocatorUrl?: string }) => ({}));
-jest.mock('./sdk', () => ({ getEpochSdk: (opts?: { allocatorUrl?: string }) => mockGetEpochSdk(opts) }));
+type MockSdkOptions = {
+  allocatorUrl?: string;
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+};
+const mockGetEpochSdk = jest.fn(async (_opts?: MockSdkOptions) => ({}));
+jest.mock('./sdk', () => ({ getEpochSdk: (opts?: MockSdkOptions) => mockGetEpochSdk(opts) }));
 let mockDocumentAllocator = 'https://allocator.document';
 jest.mock('lib/remote-config/values', () => ({ getEpochAllocatorUrl: () => mockDocumentAllocator }));
 jest.mock('./intent-status', () => ({ readEpochIntentStatus: async () => [] }));
@@ -190,6 +196,34 @@ it('stores the display ID for an unconfirmed wallet reply and keeps the provider
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     errorId: 'bridgeWalletReplyUnconfirmed',
     failure: expect.objectContaining({ step: 'epoch_solve', cause, requestClient: 'native_reown' })
+  });
+});
+
+it('uses scoped native expiry for the row when the Epoch SDK drops the original cause', async () => {
+  const error = 'The request failed';
+  const failure: ReownNativeFailure = {
+    nativeOrigin: 'request_expired',
+    requestAge: 'over_300s',
+    published: 'confirmed',
+    backgrounded: 'yes'
+  };
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    reportNativeSendFailure: () => opts?.onNativeSendFailure?.(failure)
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { reportNativeSendFailure: () => void }) => {
+    sdk.reportNativeSendFailure();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockBuildIntent).toHaveBeenCalledTimes(1);
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  expect(mockRegister).not.toHaveBeenCalled();
+  expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+    errorId: 'bridgeWalletReplyUnconfirmed',
+    failure: expect.objectContaining({ step: 'epoch_solve', cause: error, requestClient: 'native_reown' })
   });
 });
 
