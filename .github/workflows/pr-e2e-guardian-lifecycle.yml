@@ -1,5 +1,5 @@
-name: Public testnet Guardian Falcon admission proof
-run-name: Probe one disposable Falcon admission on OpenZeppelin testnet
+name: Mainnet Guardian Falcon admission proof
+run-name: Verify four disposable Mainnet Falcon admissions
 
 on:
   workflow_dispatch:
@@ -8,12 +8,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: isolated-falcon-public-testnet-admission-2533
+  group: isolated-falcon-mainnet-admission-2533
   cancel-in-progress: false
 
 jobs:
   probe:
-    if: github.ref == 'refs/heads/proof/falcon-public-testnet-admission-2533' && github.run_attempt == '1'
+    if: github.ref == 'refs/heads/proof/falcon-mainnet-admission-2533' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -25,5 +25,5 @@ jobs:
           node-version: 22
       - name: Install the locked Wallet SDK packages
         run: timeout 7m yarn install --frozen-lockfile --network-timeout 60000
-      - name: Verify one empty mixed registration and one Falcon state read
-        run: node scripts/ci/falcon-public-testnet-admission.mjs
+      - name: Verify one empty mixed registration per listed Mainnet Guardian
+        run: node scripts/ci/falcon-mainnet-admission.mjs
