@@ -12,6 +12,7 @@ import { initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runti
 import { getThemeSetting } from 'lib/settings/helpers';
 import { resolveTheme } from 'lib/settings/theme';
 import { followRelay, noteConnectModalOpen } from 'lib/telemetry/relay-diagnostics';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 import { getWalletConnectChains, prepareWalletConnectChains } from './chains';
 import { APP_METADATA, copyPlainData, EVM_CHAIN_DEFINITIONS, getChain, WC_PROJECT_ID } from './config';
@@ -21,6 +22,7 @@ export type AppKitInstance = ReturnType<typeof createAppKit>;
 type AppKitThemeMode = 'light' | 'dark';
 
 // Wagmi keeps the registry for saved transfers. AppKit offers only the document's chains.
+markSidebarStartup('appkit-module-start');
 const [firstChain, ...otherChains] = EVM_CHAIN_DEFINITIONS;
 function appKitNetwork(chain: (typeof EVM_CHAIN_DEFINITIONS)[number]): AppKitNetwork {
   return defineChain({
@@ -53,12 +55,14 @@ function getCurrentAppKitThemeMode(): AppKitThemeMode {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
+markSidebarStartup('appkit-adapter-start');
 export const wagmiAdapter = new WagmiAdapter({
   networks,
   projectId: WC_PROJECT_ID,
   ssr: true
 });
 
+markSidebarStartup('appkit-adapter-end');
 export const wagmiConfig = wagmiAdapter.wagmiConfig;
 
 const queryClient = new QueryClient();
@@ -85,6 +89,7 @@ export async function openConnectModal(): Promise<void> {
   if (extensionPage) RouterController.reset(EXTENSION_QR_VIEW);
 }
 
+markSidebarStartup('appkit-modal-start');
 export const modal = createAppKit({
   adapters: [wagmiAdapter],
   networks,
@@ -105,6 +110,7 @@ export const modal = createAppKit({
   features: { analytics: false, email: false, socials: false, connectMethodsOrder: ['wallet'] }
 });
 
+markSidebarStartup('appkit-modal-end');
 declare global {
   interface Window {
     __TEST_APPKIT_CONNECT_URI__?: () => Promise<string>;
