@@ -152,7 +152,25 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       await expect(popup.getByRole('radio', { name: 'Falcon', exact: true })).toBeChecked();
       const reviewButton = popup.getByRole('button', { name: 'Review switch', exact: true });
       await expect(reviewButton).toBeEnabled();
-      await popup.screenshot({ path: testInfo.outputPath('falcon-picker.png'), scale: 'css' });
+      const picker = popup.getByRole('group', { name: 'Signature scheme', exact: true });
+      const originalDark = await popup.locator('html').evaluate(root => root.classList.contains('dark'));
+      try {
+        for (const dark of [false, true]) {
+          await popup.locator('html').evaluate((root, enabled) => root.classList.toggle('dark', enabled), dark);
+          const [falconHeight, ecdsaHeight, sphincsHeight] = await picker
+            .locator('label')
+            .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
+          expect(ecdsaHeight).toBe(falconHeight);
+          expect(sphincsHeight).toBeGreaterThan(0);
+          expect(sphincsHeight).toBeLessThan(falconHeight);
+          await picker.screenshot({
+            path: testInfo.outputPath(`signature-picker-${dark ? 'dark' : 'light'}.png`),
+            scale: 'css'
+          });
+        }
+      } finally {
+        await popup.locator('html').evaluate((root, enabled) => root.classList.toggle('dark', enabled), originalDark);
+      }
       await reviewButton.click();
       const review = popup.getByTestId('signature-scheme-review');
       await expect(review).toContainText(address);
