@@ -1,5 +1,5 @@
 name: Public testnet Guardian Falcon admission proof
-run-name: Probe one disposable Falcon admission on LambdaClass Testnet
+run-name: Probe the remaining Testnet Guardian Falcon policies
 
 on:
   workflow_dispatch:
@@ -25,5 +25,5 @@ jobs:
           node-version: 22
       - name: Install the locked Wallet SDK packages
         run: timeout 7m yarn install --frozen-lockfile --network-timeout 60000
-      - name: Verify one empty mixed registration and one Falcon state read
+      - name: Verify one empty mixed registration per operator
         run: node scripts/ci/falcon-public-testnet-admission.mjs
