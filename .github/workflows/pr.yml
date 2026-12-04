@@ -17,4 +17,4 @@ jobs:
           node-version: 22
       - uses: ./.github/actions/yarn-install
       - name: Run reverse-switch unit regression cases (expected RED)
-        run: yarn jest --runInBand --runTestsByPath src/lib/miden/guardian/signature-switch.test.ts src/app/templates/CryptographySettings.test.tsx
+        run: yarn jest --runInBand --runTestsByPath src/lib/miden/back/vault.test.ts src/lib/miden/back/recovery-authorization.test.ts src/lib/miden/guardian/index.test.ts src/lib/miden/transaction/signature-switch.test.ts
