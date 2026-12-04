@@ -149,6 +149,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
     )
   },
   'bridged-receive': {
+    errorId: { literal: 'bridgeWalletReplyUnconfirmed' },
     oneClick,
     agglayerRoute,
     agglayerDelivery: fields({ originToken: 'string', faucetId: 'string', scale: 'number' }, ['originToken']),
