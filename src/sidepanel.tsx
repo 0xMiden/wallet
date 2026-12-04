@@ -9,7 +9,6 @@ import React from 'react';
 
 import { createRoot } from 'react-dom/client';
 
-import App, { preloadAppPresentation } from 'app/App';
 import { WindowType } from 'app/env';
 import { initTheme } from 'lib/settings/theme';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
@@ -19,7 +18,12 @@ initTheme();
 
 // Start the independent presentation work before the lock check finishes, so the first
 // wallet render can use it from cache instead of showing the root Suspense fallback.
-void Promise.all([import('lib/lock-up/run-checks'), preloadAppPresentation()]).then(() => {
+const app = import('app/App').then(async ({ default: App, preloadAppPresentation }) => {
+  markSidebarStartup('app-module-ready');
+  await preloadAppPresentation();
+  return App;
+});
+void Promise.all([import('lib/lock-up/run-checks'), app]).then(([, App]) => {
   markSidebarStartup('render-requested');
   const container = document.getElementById('root');
   const root = createRoot(container!);
