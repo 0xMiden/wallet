@@ -395,9 +395,9 @@
     "message": "Brûler uniquement",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que le solde USDC de la destination a augmenté. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que Circle signale le retrait comme confirmé. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Ce faucet de test brûle des USDCx sur Miden sans versement vers une destination. La note de destruction et l’adresse de destination sont publiques. Les notes de destruction publiées ne peuvent pas être récupérées.",
@@ -460,6 +460,15 @@
     "message": "Saisissez un montant positif en USDCx avec au maximum six décimales.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Unable to check the USDCx faucet minimum. Try again.",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Impossible de vérifier le montant en USDC que ce retrait va recevoir. Veuillez réessayer.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Envoyez au moins $amount$ en USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -493,9 +502,13 @@
     "message": "Retard de paiement",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle n’a pas encore effectué ce retrait. La transaction est réessayée automatiquement ; des frais supérieurs à la limite du service peuvent la retarder.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Échec du paiement",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Le portefeuille vérifie toujours le versement en USDC.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Reçu",
@@ -1298,6 +1311,10 @@
     "message": "Les termes du pont ont changé. Vérifiez l’activité avant de continuer.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Le portefeuille connecté n’a renvoyé aucun résultat. Vérifiez l’activité de votre portefeuille avant de réessayer.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Interrompu avant l’envoi",
     "englishSource": "Stopped before sending"
@@ -2088,6 +2105,10 @@
   "transactionStageSwitching": {
     "message": "Changement de guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Changement de schéma de signature",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "Échange de jetons",
@@ -4289,6 +4310,158 @@
   "keys": {
     "message": "Clés",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Cryptographie",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Schéma de signature",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Changer de schéma de signature",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Afficher la progression du changement de réseau",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Gérez la manière dont les clés de votre portefeuille signent les transactions Miden.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Choisissez la manière dont les clés de votre portefeuille signent les transactions Miden.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Signature post-quantique",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Conçu pour résister aux attaques des ordinateurs quantiques.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Vérification plus rapide sur Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(à venir)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Le Guardian valide les transactions via ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Vérification des clés de votre portefeuille…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Le changement à la même adresse est disponible pour les comptes Guardian éligibles.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Le changement de signature n’est pas disponible pour ce compte pour le moment.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Le changement de signature n’est pas disponible avec votre Guardian actuel.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Le portefeuille doit vérifier votre compte et votre clé de récupération avant de procéder au changement.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Cette option est disponible lorsque votre portefeuille dispose d’une clé de tous les jours.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Ajoutez MIDEN pour couvrir les frais de réseau, puis réessayez.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "La rotation de votre clé est en cours.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Vérifier le commutateur",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Passer à Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Passer à l’ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Approuvez une rotation de clés pour faire passer les clés de votre portefeuille à la signature post-quantique.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Approuvez une rotation de clés pour faire passer les deux clés du portefeuille au format ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Clé quotidienne",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Clé de récupération",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Accusé de réception du Guardian",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Frais de réseau maximaux",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Confirmer le changement",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "La rotation n’a pas pu démarrer. Retournez dans la section Cryptographie pour vérifier s’il y a des mises à jour.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "La révision a expiré. Retournez dans la section « Cryptographie » pour demander une nouvelle révision.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Changement de système de signature",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Les clés de votre portefeuille utilisent désormais Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Les clés de votre portefeuille utilisent désormais l’ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Retour à la page d’accueil",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Les clés de portefeuille utilisent Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Vos clés quotidiennes et de récupération utilisent la signature post-quantique. Le Guardian effectue la validation via ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Guardian personnalisées",
@@ -6797,6 +6970,15 @@
   "evmWalletConnected": {
     "message": "Portefeuille EVM connecté",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "Le portefeuille connecté n’a pas pu ajouter $network$, car il a rejeté les paramètres du réseau.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "Le portefeuille connecté n’a pas approuvé $network$. Reconnectez le portefeuille pour l’approuver.",
@@ -9327,6 +9509,21 @@
   "oneClickDepositAmount": {
     "message": "Montant du dépôt",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ sur $total$ $symbol$ déposés",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Résultat cité",

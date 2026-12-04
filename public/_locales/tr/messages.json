@@ -395,9 +395,9 @@
     "message": "Sadece yakma",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "\"Burn confirmed\" (yakma onaylandı), USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\" (onaylandı), hedef USDC bakiyesinin arttığı anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "\"Burn confirmed\", USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\", Circle'ın para çekme işlemini onaylanmış olarak bildirdiği anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Bu test faucet, Miden'de hedef bir ödeme adresi olmadan USDCx'i yakar. Yakma işlemi note ve hedef adres herkese açıktır. Yayınlanan yakma işlemi notes geri alınamaz.",
@@ -460,6 +460,14 @@
     "message": "En fazla altı ondalık basamaklı pozitif bir USDCx tutarı girin.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCx faucet minimum tutarını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Bu para çekme işleminin ne kadar USDC alacağını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "En az $amount$ USDCx gönderin.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -493,9 +501,13 @@
     "message": "Ödeme gecikti",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle bu para çekme işlemini henüz gerçekleştirmedi. İşlem otomatik olarak yeniden denenir; hizmet limitinin üzerindeki bir ücret, işlemi geciktirebilir.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Ödeme başarısız",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Cüzdan hâlâ USDC ödemesini kontrol ediyor.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Alındı",
@@ -1298,6 +1310,10 @@
     "message": "Köprü terimleri değişti. Devam etmeden önce Etkinlik bölümünü kontrol edin.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Bağlı cüzdan bir sonuç döndürmedi. Tekrar denemeden önce cüzdan hareketlerinizi kontrol edin.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Gönderilmeden önce durduruldu",
     "englishSource": "Stopped before sending"
@@ -2088,6 +2104,10 @@
   "transactionStageSwitching": {
     "message": "guardian'e geçiş",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "İmza şemasının değiştirilmesi",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "Jetonların takası",
@@ -4289,6 +4309,158 @@
   "keys": {
     "message": "Anahtarlar",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Kriptografi",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "İmza şeması",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "İmza şemasını değiştirme",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Anahtar geçiş sürecini görüntüle",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzaladığını yönetin.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzalayacağını seçin.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Kuantum sonrası imzalama",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Kuantum bilgisayarların saldırılarına karşı dayanıklı olacak şekilde tasarlanmıştır.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Miden'de daha hızlı doğrulama.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(yakında)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian, işlemleri ECDSA kullanarak onaylar.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Cüzdan anahtarlarınızı kontrol etme…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Aynı adreste hesap değiştirme işlemi, uygun Guardian hesapları için kullanılabilir.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Şu anda bu hesap için imza değişikliği yapılamaz.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Mevcut Guardian'ınızla imza değiştirme işlemi yapılamaz.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Wallet, geçiş yapmadan önce hesabınızı ve kurtarma anahtarınızı doğrulamalıdır.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Bu geçiş, cüzdanınızda bir günlük anahtar olduğunda kullanılabilir.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Ağ ücretini karşılamak için MIDEN ekleyin, ardından tekrar deneyin.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Anahtar rotasyonunuz devam ediyor.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Değiştirme düğmesini gözden geçirin",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Falcon'a geçin",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSA'ya geçin",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Cüzdan anahtarlarınızı kuantum sonrası imzalamaya geçirmek için bir anahtar rotasyonunu onaylayın.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Her iki Cüzdan anahtarını da ECDSA'ya geçirmek için anahtar rotasyonunu onaylayın.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Günlük anahtar",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Kurtarma anahtarı",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian onayı",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Maksimum ağ ücreti",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Onay düğmesi",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "Dönüşüm başlatılamadı. Güncellemeleri kontrol etmek için Kriptografi sayfasına geri dönün.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "İnceleme süresi dolmuştur. Yeni bir inceleme talep etmek için Kriptografi sayfasına geri dönün.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "İmza şeması değiştirildi",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Cüzdan anahtarlarınız artık Falcon'u kullanıyor.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Cüzdan anahtarlarınız artık ECDSA kullanmaktadır.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Ana sayfaya dön",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Cüzdan anahtarları Falcon kullanır",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Günlük ve kurtarma anahtarlarınız kuantum sonrası imzalamayı kullanır. Guardian, ECDSA ile onay verir.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Özel Guardian",
@@ -6794,6 +6966,15 @@
   "evmWalletConnected": {
     "message": "EVM cüzdanı bağlandı",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "Bağlı cüzdan, ağ bilgilerini reddettiği için $network$ ağını ekleyemedi.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "Bağlı cüzdan $network$'yi onaylamadı. Onaylamak için cüzdanı yeniden bağlayın.",
@@ -9324,6 +9505,21 @@
   "oneClickDepositAmount": {
     "message": "Para yatırma tutarı",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$'lik $total$'lik $symbol$ yatırıldı",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Alıntılanan çıktı",

@@ -1,10 +1,33 @@
 # Changelog
 
-## 1.18.4 (TBD)
+## 1.19.1 (TBD)
 
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
 - [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.
+- [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
+- [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
+- [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
+- [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
+- [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
+
+## 1.19.0 (TBD)
+
+- [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
+- [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
+- [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][mobile] Send valid WalletConnect network URLs on Android and explain when the connected wallet rejects the network details (#2525).
+- [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
+- [FIX][ios] Restore payout confirmation for USDCx withdrawals.
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
+- [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
+- [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
+- [FIX][all] An unpaid NEAR Intents deposit reads Waiting for deposit in Activity, reads Expired at its deadline as on the deposit page, and once expired shows no amount, no deposit address and no memo; an incomplete deposit shows the deposited part as a progress bar in its details (#2514).
 - [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
 - [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
 - [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
@@ -31,6 +54,7 @@
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
 - [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
 
+- [FEATURE][all] Track USDCx withdrawals through Miden and Circle. Activity shows Confirmed when Circle confirms the withdrawal and links to the transaction Circle reports. The wallet accepts burns from 1 USDCx when the faucet minimum and Circle fee allow it.
 - [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).
 - [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
 - [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
@@ -47,6 +71,7 @@
 - [CHANGE][ci] Build linked Web SDK packages once for the Android, desktop and iOS compile jobs.
 - [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
 - [FIX][all] Make Bread Command, its pickers, and its dialogs follow the wallet theme and network accent (#2480).
+- [ADD][ci] Publish wallet swap results from the mainnet nightly so the swap monitor can show which swaps ran and where they stopped.
 
 ## 1.18.3 (2026-11-29)
 

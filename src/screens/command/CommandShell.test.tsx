@@ -70,6 +70,9 @@ jest.mock('app/templates/history/HistoryItem', () => ({
     </div>
   )
 }));
+jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
+  useGuardianSignatureSchemeStatus: () => ({ status: undefined })
+}));
 jest.mock('lib/miden/front', () => ({
   ...jest.requireActual('lib/miden/front'),
   useAccount: () => ({ publicKey: 'account-a' })

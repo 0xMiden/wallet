@@ -5,26 +5,28 @@ import Security
 import os.log
 import P256K
 import CryptoSwift
+import NativeProverPlugin
 
 // Per-account Guardian "hot" signing key (3-key migration, Phase 4).
 // Split out of LocalBiometricPlugin so this plugin owns one concern: the SE-
-// wrapped secp256k1 hot key used for transaction signing. The Keychain /
+// wrapped hot key used for transaction signing. The Keychain /
 // hardware-key paths stay in LocalBiometric.
 //
 // SECURITY MODEL — hardware-WRAPPED at rest, not hardware-held signing (same
-// contract as the Android plugin). The k256 scalar is generated in app memory,
+// contract as the Android plugin). The signing secret is generated in app memory,
 // ECIES-wrapped to a Secure Enclave P-256 key, and decrypted back into app
-// memory for every sign/reveal (the SE cannot run secp256k1/Keccak itself).
-// The SE guarantee covers the P-256 wrapper key only; the plaintext scalar
+// memory for every sign/reveal. The SE guarantee covers the P-256 wrapper key
+// only; the plaintext signing secret
 // transiently exists in the app process and is zeroed best-effort. Signing is
 // silent (guardian autosync signs every ~3s); revealHotKey demands fresh
 // device-owner authentication (Face ID / Touch ID / passcode) before the
-// scalar is returned to JS.
+// secret is returned to JS.
 //
 // Storage layout:
 //   - Per-account SE-backed P-256 key tagged "com.miden.wallet.hot.<b64-suffix>"
 //   - Returned ciphertext is "<b64-suffix>:<b64-ECIES-payload>" so signWith /
-//     deleteWith can recover the tag from the blob alone.
+//     deleteWith can recover the tag from the blob alone. Falcon adds a scheme
+//     prefix and an independent tag namespace.
 
 private let logger = OSLog(subsystem: "com.miden.wallet", category: "HotKey")
 
@@ -40,6 +42,18 @@ private let kMaxCiphertextChars = 512
 private let kTagSuffixBytes = 16
 private let kMinPayloadBytes = 48
 private let kMaxPayloadBytes = 256
+
+private enum HotKeyScheme: String {
+    case ecdsa, falcon
+
+    var secretLength: Int { self == .falcon ? MidenFalconHotKey.secretLength : 32 }
+    var wirePrefix: String { self == .falcon ? "falcon:" : "" }
+    var tagPrefix: String { self == .falcon ? kHotKeyTagPrefix + "falcon." : kHotKeyTagPrefix }
+}
+
+private func hotKeyHex(_ bytes: Data) -> String {
+    bytes.map { String(format: "%02x", $0) }.joined()
+}
 
 private func normalizedPublicKeyHex(_ hex: String) -> String {
     let lower = hex.lowercased()
@@ -59,6 +73,18 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func generateHotKey(_ call: CAPPluginCall) {
         os_log("[HotKey] generateHotKey called", log: logger, type: .debug)
+        guard let scheme = HotKeyScheme(rawValue: call.getString("scheme") ?? "ecdsa") else {
+            call.reject("Unsupported hot-key scheme", "INVALID_INPUT")
+            return
+        }
+        if scheme == .falcon {
+            generateFalconHotKey(call)
+            return
+        }
+        guard call.getString("secretKeyHex") == nil else {
+            call.reject("Unsupported hot-key import", "INVALID_INPUT")
+            return
+        }
 
         // 1. Random k256 secret, rejection-sampled: P256K.Signing.PrivateKey
         //    validates 1 <= d < n, so resample the astronomically rare
@@ -82,7 +108,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             if let pk = try? P256K.Signing.PrivateKey(dataRepresentation: secretBytes) {
-                publicKeyHexOrNil = pk.publicKey.dataRepresentation.map { String(format: "%02x", $0) }.joined()
+                publicKeyHexOrNil = hotKeyHex(pk.publicKey.dataRepresentation)
                 break
             }
         }
@@ -92,6 +118,36 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        wrapHotKey(call, secretBytes: &secretBytes, publicKeyHex: publicKeyHex, scheme: .ecdsa)
+    }
+
+    private func generateFalconHotKey(_ call: CAPPluginCall) {
+        var secret: Data
+        if let input = call.getString("secretKeyHex") {
+            guard input.utf8.count == MidenFalconHotKey.secretLength * 2,
+                  input.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+            else {
+                call.reject("Invalid Falcon secret key", "INVALID_INPUT")
+                return
+            }
+            secret = Data(hex: input)
+        } else if let generated = MidenFalconHotKey.generateSecret() {
+            secret = generated
+        } else {
+            call.reject("Could not generate Falcon hot key")
+            return
+        }
+        guard let publicKey = MidenFalconHotKey.publicKey(for: secret) else {
+            zeroBytes(&secret)
+            call.reject("Invalid Falcon secret key", "INVALID_INPUT")
+            return
+        }
+        wrapHotKey(call, secretBytes: &secret, publicKeyHex: hotKeyHex(publicKey), scheme: .falcon)
+    }
+
+    private func wrapHotKey(
+        _ call: CAPPluginCall, secretBytes: inout Data, publicKeyHex: String, scheme: HotKeyScheme
+    ) {
         // 3. Random 16-byte tag suffix; full Keychain tag is prefix+suffix.
         var tagSuffix = Data(count: 16)
         let tagStatus = tagSuffix.withUnsafeMutableBytes { raw -> Int32 in
@@ -104,7 +160,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let tagSuffixB64 = tagSuffix.base64EncodedString()
-        let fullTag = kHotKeyTagPrefix + tagSuffixB64
+        let fullTag = scheme.tagPrefix + tagSuffixB64
         guard let fullTagData = fullTag.data(using: .utf8) else {
             zeroBytes(&secretBytes)
             call.reject("Failed to encode hot-key tag")
@@ -183,7 +239,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        // 5. ECIES-encrypt the k256 secret to the SE public key. Apple's
+        // 5. ECIES-encrypt the signing secret to the SE public key. Apple's
         //    eciesEncryptionStandardX963SHA256AESGCM produces a self-describing
         //    blob (ephem pubkey || iv || ct || tag), opaque to us.
         var encError: Unmanaged<CFError>?
@@ -228,7 +284,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
 
         // 7. Pack into "<base64-tag>:<b64-payload>" so signWithHotKey can
         //    recover the SE key tag from the ciphertext alone.
-        let packed = "\(tagSuffixB64):\(wrapped.base64EncodedString())"
+        let packed = "\(scheme.wirePrefix)\(tagSuffixB64):\(wrapped.base64EncodedString())"
         os_log("[HotKey] generateHotKey success", log: logger, type: .debug)
         call.resolve([
             "ciphertext": packed,
@@ -238,11 +294,8 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Unwrap the hot-key secret inside the SE (silent — the SE key carries
     /// only `.privateKeyUsage`, no per-use presence gate; guardian sync signs
-    /// every ~3s), Keccak-256 the supplied 32-byte word (digestHex is a
-    /// PREIMAGE — it is hashed again before ECDSA, matching the Android
-    /// plugin; do not pass an already-Keccak'd digest), ECDSA-sign
-    /// (recoverable) over secp256k1, and return r||s||v as 0x-prefixed hex
-    /// (65 bytes). The unwrapped secret is zeroed before returning.
+    /// every ~3s) and sign the Miden word with the stored scheme. ECDSA hashes the
+    /// word with Keccak first. The returned signature is untagged, 0x-prefixed hex.
     @objc func signWithHotKey(_ call: CAPPluginCall) {
         os_log("[HotKey] signWithHotKey called", log: logger, type: .debug)
 
@@ -253,7 +306,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         // 1. Split tag from payload (strict, bounded — see parseCiphertext).
-        guard let (fullTagData, payload) = parseCiphertext(ciphertext) else {
+        guard let (scheme, fullTagData, payload) = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
@@ -338,9 +391,20 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             return
         }
-        guard unwrapped.count == 32 else {
+        guard unwrapped.count == scheme.secretLength else {
             zeroBytes(&unwrapped)
             call.reject("Unwrapped hot-key has wrong length")
+            return
+        }
+
+        if scheme == .falcon {
+            let signature = MidenFalconHotKey.sign(secret: unwrapped, message: digestBytes)
+            zeroBytes(&unwrapped)
+            guard let signature else {
+                call.reject("Falcon hot-key signing failed", "INVALID_INPUT")
+                return
+            }
+            call.resolve(["signatureHex": "0x" + hotKeyHex(signature)])
             return
         }
 
@@ -399,7 +463,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        guard let (fullTagData, payload) = parseCiphertext(ciphertext) else {
+        guard let (scheme, fullTagData, payload) = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
@@ -412,7 +476,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Authentication expired. Try again.", "APPROVAL_EXPIRED")
                 return
             }
-            performReveal(call, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: publicKey)
+            performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: publicKey)
             return
         }
 
@@ -447,13 +511,13 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 return
             }
-            self.performReveal(call, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: nil)
+            self.performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: nil)
         }
     }
 
     /// Post-auth reveal body: SE key lookup, silent ECIES unwrap, resolve.
     private func performReveal(
-        _ call: CAPPluginCall, fullTagData: Data, payload: Data, approvedPublicKeyHex: String?
+        _ call: CAPPluginCall, scheme: HotKeyScheme, fullTagData: Data, payload: Data, approvedPublicKeyHex: String?
     ) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
@@ -509,22 +573,23 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             return
         }
-        guard unwrapped.count == 32 else {
+        guard unwrapped.count == scheme.secretLength else {
             zeroBytes(&unwrapped)
             call.reject("Unwrapped hot-key has wrong length")
             return
         }
         if let approved = approvedPublicKeyHex {
-            let publicKey = (try? P256K.Signing.PrivateKey(dataRepresentation: unwrapped))?
-                .publicKey.dataRepresentation.map { String(format: "%02x", $0) }.joined()
-            guard publicKey == normalizedPublicKeyHex(approved) else {
+            let publicKey = scheme == .falcon
+                ? MidenFalconHotKey.publicKey(for: unwrapped)
+                : (try? P256K.Signing.PrivateKey(dataRepresentation: unwrapped))?.publicKey.dataRepresentation
+            guard publicKey.map(hotKeyHex) == normalizedPublicKeyHex(approved) else {
                 zeroBytes(&unwrapped)
                 call.reject("This approval was for another key", "APPROVAL_MISMATCH")
                 return
             }
         }
 
-        let secretKeyHex = unwrapped.map { String(format: "%02x", $0) }.joined()
+        let secretKeyHex = hotKeyHex(unwrapped)
         zeroBytes(&unwrapped)
 
         os_log("[HotKey] revealHotKey success", log: logger, type: .debug)
@@ -546,7 +611,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
 
         // Same strict parse as sign/reveal — a malformed blob must not be
         // silently "deleted" as a success.
-        guard let (fullTagData, _) = parseCiphertext(ciphertext) else {
+        guard let (_, fullTagData, _) = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
@@ -566,20 +631,24 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Strict wire-format parse: "<24-char b64 of 16-byte tag>:<b64 ECIES
     /// payload within bounds>", bounded before any decode. Returns nil on
     /// anything else — callers reject with BAD_CIPHERTEXT.
-    private func parseCiphertext(_ ciphertext: String) -> (fullTagData: Data, payload: Data)? {
-        guard ciphertext.count <= kMaxCiphertextChars else { return nil }
-        let parts = ciphertext.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    private func parseCiphertext(_ ciphertext: String) -> (HotKeyScheme, Data, Data)? {
+        let scheme: HotKeyScheme = ciphertext.hasPrefix(HotKeyScheme.falcon.wirePrefix) ? .falcon : .ecdsa
+        let maxPayload = scheme == .falcon ? scheme.secretLength + kMaxPayloadBytes : kMaxPayloadBytes
+        let maxCiphertext = scheme == .falcon ? 2200 : kMaxCiphertextChars
+        guard ciphertext.utf8.count <= maxCiphertext else { return nil }
+        let parts = ciphertext.dropFirst(scheme.wirePrefix.count)
+            .split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2,
               let suffix = Data(base64Encoded: String(parts[0])),
               suffix.count == kTagSuffixBytes,
               let payload = Data(base64Encoded: String(parts[1])),
-              payload.count >= kMinPayloadBytes,
-              payload.count <= kMaxPayloadBytes,
-              let fullTagData = (kHotKeyTagPrefix + String(parts[0])).data(using: .utf8)
+              payload.count >= scheme.secretLength + kMinPayloadBytes - 32,
+              payload.count <= maxPayload,
+              let fullTagData = (scheme.tagPrefix + String(parts[0])).data(using: .utf8)
         else {
             return nil
         }
-        return (fullTagData, payload)
+        return (scheme, fullTagData, payload)
     }
 
     private func zeroBytes(_ data: inout Data) {

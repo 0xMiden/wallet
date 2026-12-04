@@ -321,22 +321,28 @@ function assemble(root, identity, env) {
     ? ['agglayer-round-trip']
     : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
   if (!agglayer && !job.loopsOnly) bridges.push('usdcx-round-trip');
+  const swapLegs = ['swap-forward', 'swap-reverse'];
+  const swapPrepare = dispositions.get('swap-prepare');
+  const freshSwapsStarted = freshSwapCount(
+    invocations.find(invocation => invocation.id === 'swap-forward'),
+    env.REPORT_INVOCATION_SWAP_FORWARD
+  );
+  const verifiedForwardSkip =
+    env.REPORT_SWAP_FORWARD_UNSPENT === 'true' &&
+    dispositions.get('swap-forward') === 'skipped' &&
+    !dispositions.has('swap-reverse') &&
+    freshSwapsStarted.value !== 1;
+  const swapExpected = verifiedForwardSkip
+    ? ['swap-forward']
+    : swapPrepare && swapPrepare !== 'passed' && swapLegs.every(id => !dispositions.has(id))
+      ? ['swap-prepare']
+      : swapLegs;
   const coverage = {
     swap: agglayer
       ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
-      : coverageFor(
-          !job.bridgesOnly && !job.approvalsOnly,
-          ['swap-forward', 'swap-reverse'],
-          dispositions,
-          observations.blocked
-        ),
+      : coverageFor(!job.bridgesOnly && !job.approvalsOnly, swapExpected, dispositions, observations.blocked),
     bridge: coverageFor(!job.swapsOnly && !job.approvalsOnly, bridges, dispositions, observations.blocked),
-    freshSwapsStarted: agglayer
-      ? unknown('not_applicable')
-      : freshSwapCount(
-          invocations.find(invocation => invocation.id === 'swap-forward'),
-          env.REPORT_INVOCATION_SWAP_FORWARD
-        )
+    freshSwapsStarted: agglayer ? unknown('not_applicable') : verifiedForwardSkip ? known(0) : freshSwapsStarted
   };
   const now = utcNow();
   const report = makeReport({

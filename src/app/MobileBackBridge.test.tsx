@@ -16,6 +16,14 @@ import { MobileBackBridge } from './MobileBackBridge';
 // close over it.)
 // ---------------------------------------------------------------------------
 const mockLocation = { pathname: '/', historyPosition: 0 };
+const mockWallet = { locked: false };
+let mockIOS = false;
+
+jest.mock('lib/platform', () => ({ isIOS: () => mockIOS }));
+jest.mock('lib/store', () => ({
+  selectIsLocked: (state: { locked: boolean }) => state.locked,
+  useWalletStore: { getState: () => mockWallet }
+}));
 
 // The bridge's whole behaviour lives inside the callback it hands to
 // `useMobileBackHandler`. We stub the hook to capture that callback (and its
@@ -69,6 +77,18 @@ describe('MobileBackBridge', () => {
     goBackMock.mockClear();
     mockBack.handler = null;
     mockBack.deps = null;
+    mockWallet.locked = false;
+    mockIOS = false;
+  });
+
+  it('consumes iOS back while Unlock covers a route with history', () => {
+    mockIOS = true;
+    const { handler } = renderAt('/settings/security', 2);
+    mockWallet.locked = true;
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('renders nothing (returns null)', () => {
