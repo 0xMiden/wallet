@@ -1,4 +1,5 @@
-import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
+import type { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
+import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import type { EVMToMidenQuote } from './bridge';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -34,9 +35,9 @@ jest.mock('lib/miden/activity/bridge-in', () => ({
   registerPendingBridgeIn: (...args: unknown[]) => mockRegister(...args),
   resolveBridgeInNoteId: jest.fn()
 }));
-const mockUpdatePhase = jest.fn(async (..._args: unknown[]) => undefined);
+const mockUpdatePhase = jest.fn(async (..._args: Parameters<typeof updateBridgedReceivePhase>) => undefined);
 jest.mock('lib/miden/transaction/complete', () => ({
-  updateBridgedReceivePhase: (...a: unknown[]) => mockUpdatePhase(...a)
+  updateBridgedReceivePhase: (...args: Parameters<typeof updateBridgedReceivePhase>) => mockUpdatePhase(...args)
 }));
 jest.mock('lib/miden/repo', () => ({ transactions: { get: (...args: unknown[]) => mockGetRow(...args) } }));
 
@@ -223,8 +224,11 @@ it('uses scoped native expiry for the row when the Epoch SDK drops the original 
   expect(mockRegister).not.toHaveBeenCalled();
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     errorId: 'bridgeWalletReplyUnconfirmed',
-    failure: expect.objectContaining({ step: 'epoch_solve', cause: error, requestClient: 'native_reown' })
+    failure: expect.objectContaining({ step: 'epoch_solve', requestClient: 'native_reown' })
   });
+  const diagnosticsCause = mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause;
+  expect(readReownNativeFailure(diagnosticsCause)).toEqual(failure);
+  expect(diagnosticsCause).toHaveProperty('message', error);
 });
 
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {
