@@ -7,9 +7,9 @@
  * Frontend-only callers (the guardian auto-detect probe) import this module
  * without the vault module graph; `vault.ts` imports it too.
  */
-import { deriveMidenAccountSeed, midenDerivationPath, mnemonicToSeed } from '@miden/hd-key';
 import { AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
 
+import { deriveMidenAccountSeed, midenDerivationPath, mnemonicToSeed } from '@miden/hd-key';
 import type { AuthScheme, KeyDerivation } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
