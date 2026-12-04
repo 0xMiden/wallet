@@ -83,6 +83,9 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
   // build defaults. The /lazy entries perform no top-level await, so a WASM
   // constructor reached before the module has initialized crashes the whole
   // tree with `__wbindgen_malloc` undefined.
+  const cachedSidebar = typeof document !== 'undefined' &&
+    document.documentElement.hasAttribute('data-sidebar-startup-probe');
+  const cachedReady = useWalletStore(s => s.isInitialized && s.status === WalletStatus.Ready && !!s.currentAccount);
   const [ready, setReady] = useState(false);
   const [overridesReady, setOverridesReady] = useState(false);
   // A failed start is thrown to the root error boundary, whose screen reports it once and offers Try Again; left
@@ -137,6 +140,10 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
         // The override can change the effective network, so the bridge config readers follow it.
         followEffectiveNetwork();
       }
+      if (cachedSidebar) {
+        markSidebarStartup('held-wasm-start');
+        await new Promise(resolve => setTimeout(resolve, 2_000));
+      }
       markSidebarStartup('wasm-start');
       await ensureSdkWasmReady();
       markSidebarStartup('wasm-end');
@@ -190,7 +197,7 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
 
   return (
     <WalletStoreProvider>
-      {ready && (
+      {(ready || (cachedSidebar && overridesReady && cachedReady)) && (
         <MidenContextProvider>
           {/* The wallet owns the write client: no SDK provider, which would build another client
               and run a startup sync. Prices are public and need no unlock. Fetched only once the
