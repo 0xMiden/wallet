@@ -220,6 +220,7 @@ import { compareAccountIds } from '../activity/utils';
 import { dispatchGuardianPipeline, midenClientProxy, type SubmitGate } from '../back/miden-client-proxy';
 import { isOperationAbortedError } from '../back/offscreen-codec';
 import { isOffscreenAvailable } from '../back/offscreen-prover';
+import { getRecoveryAction } from '../back/recovery-authorization';
 import {
   BridgedSendTransaction,
   ConsumeTransaction,
@@ -4986,14 +4987,17 @@ const generateGuardianTransaction = async (
       break;
     }
     case 'switch-signature-scheme': {
-      const terms = transaction.extraInputs;
-      if (!terms?.newHotCommitment || !terms?.newColdCommitment) throw new Error('Falcon keys are unavailable');
+      const action = getRecoveryAction(transaction);
+      if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || !action.newColdCommitment) {
+        throw new Error('Replacement Wallet keys are unavailable');
+      }
+      const { newHotCommitment } = action;
       service = await buildColdServiceForAccount(transaction.accountId, guardianProvider, { forProposal: true });
       await releaseUnabandonedCandidate(transaction, service);
       const sdkAccount = await withWasmClientLock(async () => midenClientProxy.getAccount(transaction.accountId));
       if (!sdkAccount) throw new Error('The account is unavailable');
       proposalResult = await withGuardianConflictRetry(() =>
-        service.createReplaceHotKeyProposal(sdkAccount, terms.newHotCommitment, terms)
+        service.createReplaceHotKeyProposal(sdkAccount, newHotCommitment, action)
       );
       break;
     }

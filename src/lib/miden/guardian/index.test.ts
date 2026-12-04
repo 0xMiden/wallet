@@ -15,6 +15,8 @@ import { Account, NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
@@ -4478,11 +4480,25 @@ describe('MultisigService', () => {
         guardianCommitment,
         threshold: 2
       });
-      mockRequestBoundBlockNum.mockReturnValueOnce(4242);
 
-      await expect(service.createReplaceHotKeyProposal(account, newHotCommitment, terms)).resolves.toMatchObject({
-        id: SUMMARY_COMMITMENT
-      });
+      const network = getEffectiveNetworkName();
+      setDocumentGuardians(network, [
+        {
+          id: 'test',
+          name: 'Test Guardian',
+          operatedBy: 'Test',
+          location: 'Test',
+          endpoint: terms.guardianEndpoint,
+          falconWalletKeyAckCommitment: guardianCommitment
+        }
+      ]);
+      try {
+        await expect(service.createReplaceHotKeyProposal(account, newHotCommitment, terms)).resolves.toMatchObject({
+          id: SUMMARY_COMMITMENT
+        });
+      } finally {
+        setDocumentGuardians(network, undefined);
+      }
       expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
         expect.anything(),
         2,

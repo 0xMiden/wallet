@@ -156,12 +156,18 @@ const NEW_ACCOUNT_KEY_DERIVATION: KeyDerivation = 'v1';
 const authSecretKeyFromSeed = (scheme: AuthScheme, seed: Uint8Array): AuthSecretKey =>
   scheme === 'ecdsa' ? AuthSecretKey.ecdsaWithRNG(seed) : AuthSecretKey.rpoFalconWithRNG(seed);
 
-async function deriveFalconRecoveryKey(mnemonic: string, hdIndex: number, challenge: string, saveSecret: boolean) {
-  const seed = makeColdSeedDeriver(mnemonic)(hdIndex, 'falcon');
+async function deriveSwitchRecoveryKey(
+  mnemonic: string,
+  hdIndex: number,
+  scheme: AuthScheme,
+  challenge: string,
+  saveSecret: boolean
+) {
+  const seed = makeColdSeedDeriver(mnemonic)(hdIndex, scheme);
   try {
     return await withWasmClientLock(
       async () =>
-        readWasmHandle(authSecretKeyFromSeed('falcon', seed), key =>
+        readWasmHandle(authSecretKeyFromSeed(scheme, seed), key =>
           readWasmHandle(key.publicKey(), publicKey =>
             readWasmHandle(Word.fromHex(challenge), word =>
               readWasmHandle(key.sign(word), signature => {
@@ -175,7 +181,7 @@ async function deriveFalconRecoveryKey(mnemonic: string, hdIndex: number, challe
             )
           )
         ),
-      { label: 'derive-falcon-recovery-key' }
+      { label: 'derive-signature-switch-recovery-key' }
     );
   } finally {
     seed.fill(0);
@@ -277,10 +283,7 @@ const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
 
-// Leading byte of a serialized SDK `Signature` for the ECDSA (secp256k1) scheme. Guardian hot
-// keys are always ECDSA, and `signHotDigest`/`signWord` strip this tag; signData re-prepends it so
-// `signBytes` returns a full serialized `Signature`. Verified against `@miden-sdk/miden-sdk` 0.15.2
-// (`AuthSecretKey.ecdsaWithRNG(...).sign(word).serialize()[0] === 0x01`).
+// The SDK prefixes serialized public keys and signatures with their scheme tag.
 const ECDSA_SIGNATURE_SCHEME_TAG = 0x01;
 const FALCON_SIGNATURE_SCHEME_TAG = 0x02;
 
@@ -686,9 +689,17 @@ export class Vault {
     }
     if (action.newHotCommitment && action.newColdCommitment) return transaction;
 
-    const cold = await deriveFalconRecoveryKey(mnemonic, account.hdIndex, action.initialCommitment, false);
-    const hot = await withWasmClientLock(async () => secureHotKey.generateHotKey('falcon'), {
-      label: 'generate-falcon-everyday-key'
+    const { targetScheme } = action;
+    const tag = targetScheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
+    const cold = await deriveSwitchRecoveryKey(
+      mnemonic,
+      account.hdIndex,
+      targetScheme,
+      action.initialCommitment,
+      false
+    );
+    const hot = await withWasmClientLock(async () => secureHotKey.generateHotKey(targetScheme), {
+      label: 'generate-signature-switch-everyday-key'
     });
     try {
       await withWasmClientLock(
@@ -697,13 +708,13 @@ export class Vault {
           assertWasmHoldCurrent(hold, 'signature switch: verify the new everyday key');
           const publicKey = Buffer.from(hot.publicKeyHex, 'hex');
           const raw = Buffer.from(rawSignature.replace(/^0x/, ''), 'hex');
-          const verified = readWasmHandle(PublicKey.deserialize(new Uint8Array([2, ...publicKey])), key =>
+          const verified = readWasmHandle(PublicKey.deserialize(new Uint8Array([tag, ...publicKey])), key =>
             readWasmHandle(
               key.toCommitment(),
               commitment =>
                 sameCommitment(commitment.toHex(), hot.commitmentHex) &&
                 readWasmHandle(Word.fromHex(action.initialCommitment), word =>
-                  readWasmHandle(Signature.deserialize(new Uint8Array([2, ...raw])), signature =>
+                  readWasmHandle(Signature.deserialize(new Uint8Array([tag, ...raw])), signature =>
                     key.verify(word, signature)
                   )
                 )
@@ -711,7 +722,7 @@ export class Vault {
           );
           if (!verified) throw new Error('The new everyday key could not be verified');
         },
-        { label: 'verify-falcon-everyday-key' }
+        { label: 'verify-signature-switch-everyday-key' }
       );
       await this.persistNewHotKey(hot.publicKeyHex, hot.ciphertext);
       const extraInputs = {
@@ -2128,8 +2139,11 @@ export class Vault {
     const pending = await Repo.transactions.get(transaction.id);
     if (!pending || !matches(pending)) throw new PublicError(getMessage('recoveryActionUnavailable'));
 
+    const { targetScheme } = action;
+    const oldScheme = targetScheme === 'falcon' ? 'ecdsa' : 'falcon';
+    const currentScheme = account.guardianWalletAuthScheme ?? 'ecdsa';
     const swapped =
-      account.guardianWalletAuthScheme === 'falcon' &&
+      currentScheme === targetScheme &&
       account.hotPublicKey === newHotPublicKey &&
       account.coldPublicKey === newColdPublicKey;
     const previous = pending.extraInputs?.previousWalletSigners;
@@ -2140,7 +2154,7 @@ export class Vault {
       typeof oldColdPublicKey !== 'string' ||
       (swapped
         ? !previous
-        : account.guardianWalletAuthScheme === 'falcon' ||
+        : currentScheme !== oldScheme ||
           account.hotPublicKey !== oldHotPublicKey ||
           account.coldPublicKey !== oldColdPublicKey)
     ) {
@@ -2149,9 +2163,9 @@ export class Vault {
 
     const oldColdCommitment = await withWasmClientLock(async hold => {
       this.assertRealmSinkIsMine();
-      const hot = await commitmentFromPublicKeyHex(oldHotPublicKey, 'ecdsa');
+      const hot = await commitmentFromPublicKeyHex(oldHotPublicKey, oldScheme);
       assertWasmHoldCurrent(hold, 'signature switch: verify the old everyday key');
-      const cold = await commitmentFromPublicKeyHex(oldColdPublicKey, 'ecdsa');
+      const cold = await commitmentFromPublicKeyHex(oldColdPublicKey, oldScheme);
       assertWasmHoldCurrent(hold, 'signature switch: verify the old recovery key');
       if (
         sameCommitment(hot, cold) ||
@@ -2165,7 +2179,13 @@ export class Vault {
 
     if (!swapped && (await this.fetchSeedPhraseStatus()) === 'stored') {
       const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
-      const key = await deriveFalconRecoveryKey(mnemonic, account.hdIndex, action.initialCommitment, true);
+      const key = await deriveSwitchRecoveryKey(
+        mnemonic,
+        account.hdIndex,
+        targetScheme,
+        action.initialCommitment,
+        true
+      );
       if (
         key.publicKey !== newColdPublicKey ||
         !sameCommitment(key.commitment, action.newColdCommitment) ||
@@ -2192,7 +2212,8 @@ export class Vault {
     this.assertRealmSinkIsMine();
     const result = await this.swapHotKey(account.publicKey, newHotPublicKey, account.hotPublicKey, {
       expectedColdPubKey: oldColdPublicKey,
-      newColdPubKey: newColdPublicKey
+      newColdPubKey: newColdPublicKey,
+      targetScheme
     });
     if (!hasWalletSignerReference(result.accounts, oldHotPublicKey)) {
       await this.releaseHotKeyBlobs(oldHotPublicKey, 'finalizeSignatureSwitch');
@@ -2249,7 +2270,7 @@ export class Vault {
     if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || typeof publicKey !== 'string') return;
     if (hasWalletSignerReference(await this.fetchAccounts(), publicKey)) return;
     const commitment = await withWasmClientLock(async hold => {
-      const derived = await commitmentFromPublicKeyHex(publicKey, 'falcon');
+      const derived = await commitmentFromPublicKeyHex(publicKey, action.targetScheme);
       assertWasmHoldCurrent(hold, 'signature switch: verify the unused everyday key');
       return derived;
     });
@@ -2374,7 +2395,7 @@ export class Vault {
     accountPublicKey: string,
     newHotPubKey: string,
     expectedHotPubKey?: string | null,
-    signatureSwitch?: { expectedColdPubKey: string; newColdPubKey: string }
+    signatureSwitch?: { expectedColdPubKey: string; newColdPubKey: string; targetScheme: AuthScheme }
   ) {
     return withError('Failed to swap hot key', async () => {
       const allAccounts = await this.fetchAccounts();
@@ -2385,7 +2406,7 @@ export class Vault {
       if (
         signatureSwitch &&
         account.type === WalletType.Guardian &&
-        account.guardianWalletAuthScheme === 'falcon' &&
+        (account.guardianWalletAuthScheme ?? 'ecdsa') === signatureSwitch.targetScheme &&
         account.hotPublicKey === newHotPubKey &&
         account.coldPublicKey === signatureSwitch.newColdPubKey
       ) {
@@ -2435,7 +2456,7 @@ export class Vault {
               hotPublicKey: newHotPubKey,
               ...(signatureSwitch && {
                 coldPublicKey: signatureSwitch.newColdPubKey,
-                guardianWalletAuthScheme: 'falcon' as const
+                guardianWalletAuthScheme: signatureSwitch.targetScheme
               }),
               requiresHotKeyRotation: false,
               hotKeyRotationRequest: undefined,

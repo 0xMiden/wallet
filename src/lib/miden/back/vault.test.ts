@@ -1935,7 +1935,11 @@ describe('Vault.finalizeSignatureSwitch custody retry', () => {
       failingKey: 'old cold',
       targetScheme: undefined
     },
-    { title: 'preserves shared ECDSA cold custody for a sibling account', failingKey: undefined, targetScheme: undefined },
+    {
+      title: 'preserves shared ECDSA cold custody for a sibling account',
+      failingKey: undefined,
+      targetScheme: undefined
+    },
     { title: 'resumes ECDSA custody cleanup after a restart', failingKey: 'old cold', targetScheme: 'ecdsa' as const }
   ])('$title', async ({ failingKey, targetScheme }) => {
     const reverse = targetScheme === 'ecdsa';
@@ -2186,7 +2190,11 @@ it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for th
     commitmentHex: '66'.repeat(32),
     ciphertext: 'fixture:opaque-ecdsa'
   };
-  const falconHot = { publicKeyHex: 'c3'.repeat(897), commitmentHex: '77'.repeat(32), ciphertext: 'fixture:opaque-falcon' };
+  const falconHot = {
+    publicKeyHex: 'c3'.repeat(897),
+    commitmentHex: '77'.repeat(32),
+    ciphertext: 'fixture:opaque-falcon'
+  };
   const ecdsaColdPublicKey = '03' + '32'.repeat(32);
   const ecdsaColdCommitment = '88'.repeat(32);
   const account: WalletAccount = {
@@ -2385,12 +2393,11 @@ describe('Vault.swapHotKey', () => {
     ]);
     const vaultKey = (vault as any).vaultKey as CryptoKey;
     const commit = () =>
-      Reflect.apply(vault.swapHotKey, vault, [
-        'guardian-acc-1',
-        newHotPublicKey,
-        'hot-pub-hex',
-        { expectedColdPubKey: 'cold-pub-hex', newColdPubKey: newColdPublicKey }
-      ]);
+      vault.swapHotKey('guardian-acc-1', newHotPublicKey, 'hot-pub-hex', {
+        expectedColdPubKey: 'cold-pub-hex',
+        newColdPubKey: newColdPublicKey,
+        targetScheme: 'falcon'
+      });
 
     await expect(commit()).rejects.toMatchObject({ code: HOT_KEY_NOT_STORED });
     expect(await vault.fetchAccounts()).toEqual([
