@@ -157,11 +157,11 @@ test('switches both Wallet keys to Falcon and spends after recovery', async ({
       try {
         for (const dark of [false, true]) {
           await popup.locator('html').evaluate((root, enabled) => root.classList.toggle('dark', enabled), dark);
+          await expect(picker.getByText('SPHINCS+', { exact: true })).toBeVisible();
           const [falconHeight, ecdsaHeight, sphincsHeight] = await picker
             .locator('label')
             .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
           expect(ecdsaHeight).toBe(falconHeight);
-          expect(sphincsHeight).toBeGreaterThan(0);
           expect(sphincsHeight).toBeLessThan(falconHeight);
           await picker.screenshot({
             path: testInfo.outputPath(`signature-picker-${dark ? 'dark' : 'light'}.png`),
