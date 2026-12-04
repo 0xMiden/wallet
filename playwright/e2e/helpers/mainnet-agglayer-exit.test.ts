@@ -751,6 +751,37 @@ describe('AggLayer nightly deposit', () => {
     }
   });
 
+  it('retries a failed parent block read from a fresh finalized head without another deposit write', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValueOnce(finalizedBlock).mockRejectedValueOnce(new Error('temporary RPC failure'));
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 30_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockGetBlock.mock.calls).toEqual([[{ blockTag: 'finalized' }], [{ blockHash: parentBlock.hash }]]);
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      await failure;
+
+      expect(onVerifiedRevert.mock.calls).toEqual([
+        [{ hash: CLAIM, feeWei: revertedReceipt.gasUsed * revertedReceipt.effectiveGasPrice }]
+      ]);
+      expect(mockGetBlock.mock.calls.slice(2)).toEqual([
+        [{ blockTag: 'finalized' }],
+        [{ blockHash: parentBlock.hash }],
+        [{ blockHash }]
+      ]);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps a deposit revert unresolved when its proof deadline expires', async () => {
     jest.useFakeTimers();
     try {
