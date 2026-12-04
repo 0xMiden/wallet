@@ -476,6 +476,16 @@ it('reports a proved no-fit solver preparation as selected and skipped with no f
   expect(report.coverage.freshSwapsStarted.value).toBe(0);
 });
 
+it('reports zero swap starts after a forward skip only with verified unspent evidence', async () => {
+  await replayAnnotations('swap-forward', 'skipped', []);
+  const unverified = await assembled();
+  expect(unverified.coverage.swap.status).toBe('unknown');
+  expect(unverified.coverage.freshSwapsStarted.value).toBeNull();
+  const verified = await assembled({ REPORT_SWAP_FORWARD_UNSPENT: 'true' });
+  expect(verified.coverage.swap.status).toBe('skipped');
+  expect(verified.coverage.freshSwapsStarted.value).toBe(0);
+});
+
 it.each([
   ['near-recover', 'near-recovery', 'NEAR', 'recovery_checkpoint_account_mismatch'],
   ['swap-recovery-grant', 'swap-recovery', 'solver', 'recovery_approval_missing']

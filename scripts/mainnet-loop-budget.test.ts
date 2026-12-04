@@ -176,6 +176,31 @@ describe('settled budget after selected solver market no-fit', () => {
   });
 });
 
+it('admits only a pristine current-run forward skip into the shared mainnet budget', () => {
+  const original = { ...process.env };
+  try {
+    process.env.GITHUB_RUN_ID = '100';
+    process.env.GITHUB_RUN_ATTEMPT = '1';
+    process.env.MAINNET_LOOP_RECOVERY_CLEARED = 'true';
+    process.env.MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID = '100';
+    const swap = evidence('swap', '0', {
+      network: 'mainnet',
+      authorizationRunId: '100',
+      phase: 'unspent',
+      paidFees: '0',
+      knownOrderIds: []
+    });
+    expect(remainingMainnetLoopBudget('100', 'epoch', [swap])).toBe(2_000_000n);
+    expect(remainingMainnetLoopBudget('100', 'near', [swap, evidence('epoch', '501')])).toBe(1_999_499n);
+    const used = { ...swap, checkpoint: { ...swap.checkpoint, forwardOrderId: 'unexpected-order' } };
+    expect(() => remainingMainnetLoopBudget('100', 'epoch', [used])).toThrow();
+    delete process.env.MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID;
+    expect(() => remainingMainnetLoopBudget('100', 'epoch', [swap])).toThrow();
+  } finally {
+    process.env = original;
+  }
+});
+
 describe('explicit remaining task allowance after original recovery', () => {
   const key = 'MAINNET_LOOP_LOSS_BUDGET_USD_MICROS';
   const original = process.env[key];

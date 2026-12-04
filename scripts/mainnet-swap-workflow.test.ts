@@ -1,8 +1,8 @@
 /** @jest-environment node */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
 
@@ -48,12 +48,18 @@ function enabled(
   entry: Record<string, unknown>,
   inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean },
   recovered = 'true',
-  swapAuthorized = 'true'
+  swapAuthorized = 'true',
+  swapForwardSkipped = ''
 ): boolean {
+  const forwardSdk = freshSwapStep('Upload swap SDK forward authority');
+  const skippedGate = swapForwardSkipped === 'true' ? object(forwardSdk.with)['alternative-gates'] : '';
   const condition = String(entry.if ?? 'true')
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
     .replaceAll('steps.recovery-barrier.outputs.recovery_cleared', JSON.stringify(recovered))
     .replaceAll('steps.wallet-observe-swap-prepare.outputs.authorized', JSON.stringify(swapAuthorized))
+    .replaceAll(`steps.${forwardSdk.id}.outputs.skipped`, JSON.stringify(swapForwardSkipped))
+    .replaceAll(`steps.${forwardSdk.id}.outputs.alternative-gate`, JSON.stringify(skippedGate))
+    .replaceAll('steps.wallet-wait-swap-forward.outputs.skipped', JSON.stringify(swapForwardSkipped))
     .replaceAll('always()', 'true')
     .replace(/hashFiles\('[^']+'\)/g, "'checkpoint-present'");
   return runInNewContext(condition, { inputs }) === true;
@@ -86,6 +92,71 @@ describe('funded nightly swap workflow', () => {
     for (const name of freshSwapSteps.slice(1)) expect(enabled(freshSwapStep(name), inputs, 'true', '')).toBe(false);
     for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
       expect(enabled(step(name), inputs, 'true', '')).toBe(true);
+  });
+  it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
+    const sdk = freshSwapStep('Upload swap SDK forward authority');
+    const withArgs = object(sdk.with);
+    const alternative = `${withArgs.gate}.unspent`;
+    expect(withArgs['alternative-gates']).toBe(alternative);
+
+    const wait = freshSwapStep('Wait for mainnet swap forward');
+    const waitScript = String(wait.run);
+    const fromSdk = '${{ steps.' + sdk.id + '.outputs.';
+    const waitEnv = object(wait.env);
+    expect(Object.values(waitEnv)).toContain(`${fromSdk}alternative-gate }}`);
+    expect(waitScript).toContain('skipped=true');
+    expect(waitScript).toContain('MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID');
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    for (const name of ['Upload swap SDK forward claim authority', ...freshSwapSteps.slice(6)]) {
+      expect({ name, enabled: enabled(freshSwapStep(name), inputs, 'true', 'true', 'true') }).toEqual({
+        name,
+        enabled: false
+      });
+    }
+    expect(enabled(wait, inputs, 'true', 'true', 'true')).toBe(true);
+    expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', 'true', 'true')).toBe(true);
+
+    const directory = mkdtempSync(resolve(tmpdir(), 'nightly-swap-unspent-'));
+    try {
+      const marker = resolve(directory, `${alternative}.ready`);
+      const output = resolve(directory, 'outputs');
+      const workflowEnv = resolve(directory, 'workflow-env');
+      mkdirSync(dirname(marker), { recursive: true });
+      symlinkSync(__dirname, resolve(directory, 'scripts'), 'dir');
+      writeFileSync(marker, `${'a'.repeat(64)}\n`);
+      writeFileSync(resolve(directory, 'swap-forward.exit'), '0\n');
+      writeFileSync(output, '');
+      writeFileSync(workflowEnv, '');
+      const sdkOutputs: Record<string, string> = {
+        [`${fromSdk}alternative-gate }}`]: alternative,
+        [`${fromSdk}skipped }}`]: 'true'
+      };
+      const stepEnv = Object.fromEntries(
+        Object.entries(waitEnv).map(([key, value]) => [key, sdkOutputs[String(value)] ?? String(value)])
+      );
+      expect(() =>
+        execFileSync('bash', ['-e', '-c', waitScript], {
+          cwd: directory,
+          env: {
+            ...process.env,
+            ...stepEnv,
+            GITHUB_RUN_ID: '200',
+            GITHUB_RUN_ATTEMPT: '1',
+            GITHUB_OUTPUT: output,
+            GITHUB_ENV: workflowEnv,
+            GITHUB_STEP_SUMMARY: resolve(directory, 'summary'),
+            MAINNET_LOOP_RECOVERY_CLEARED: 'true',
+            RUNNER_TEMP: directory
+          },
+          stdio: 'pipe',
+          timeout: 5_000
+        })
+      ).toThrow();
+      expect(readFileSync(output, 'utf8')).toBe('');
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
   it('blocks fresh groups until original all-provider recovery has cleared in bridge-only mode', () => {
     const inputs = { swaps_only: false, bridges_only: true, loops_only: false };

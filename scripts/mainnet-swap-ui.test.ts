@@ -233,12 +233,14 @@ describe('fresh forward swap review retry', () => {
     jest.restoreAllMocks();
   });
 
-  function fixture(...reviews: { offer: bigint; minimum: bigint }[]) {
+  function fixture(...reviews: ({ offer: bigint; minimum: bigint } | Error)[]) {
     const arm = jest.fn();
     const submit = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
     const unspent = jest.fn();
     const prepare = jest.fn(async () => {
-      const { offer, minimum } = reviews.shift() ?? { offer: authorizedOffer, minimum: authorizedMinimum };
+      const review = reviews.shift();
+      if (review instanceof Error) throw review;
+      const { offer, minimum } = review ?? { offer: authorizedOffer, minimum: authorizedMinimum };
       validateSwapReview(offer, minimum, authorizedOffer, authorizedMinimum);
       arm();
       return submit;
@@ -256,10 +258,39 @@ describe('fresh forward swap review retry', () => {
     expect(unspent).not.toHaveBeenCalled();
   });
 
-  it('keeps the original floor if the one fresh quote is also too low', async () => {
+  it('reports persistent verified floor drift only after the fresh review is also too low', async () => {
     const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
 
-    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toThrow();
+    const result = runForwardSwap(prepare, unspent, expiresAt);
+    await expect(result).rejects.toThrow();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+    await expect(result).rejects.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
+  });
+
+  it('keeps a failed refresh as its original preparation error', async () => {
+    const failure = new Error('quote transport lost');
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, failure);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not declare persistent floor drift when expiry elapses during the refresh', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
+    const readReview = jest.fn(async () => {
+      if (prepare.mock.calls.length === 1) jest.spyOn(Date, 'now').mockReturnValue(expiresAt);
+      return prepare();
+    });
+
+    await expect(runForwardSwap(readReview, unspent, expiresAt)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
     expect(prepare).toHaveBeenCalledTimes(2);
     expect(arm).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
@@ -273,7 +304,9 @@ describe('fresh forward swap review retry', () => {
   ])('does not refresh $name', async ({ review, deadline }) => {
     const { arm, submit, unspent, prepare } = fixture(review);
 
-    await expect(runForwardSwap(prepare, unspent, deadline)).rejects.toThrow();
+    await expect(runForwardSwap(prepare, unspent, deadline)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(arm).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
@@ -283,7 +316,7 @@ describe('fresh forward swap review retry', () => {
   it('leaves the refresh disabled for callers without an explicit deadline', async () => {
     const { arm, submit, unspent, prepare } = fixture(belowFloor);
 
-    await expect(runPreparedSwap(prepare, unspent)).rejects.toThrow();
+    await expect(runPreparedSwap(prepare, unspent)).rejects.not.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(arm).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
@@ -292,9 +325,10 @@ describe('fresh forward swap review retry', () => {
 
   it('never prepares or submits again after an ambiguous submission error', async () => {
     const { arm, submit, unspent, prepare } = fixture();
-    submit.mockRejectedValue(new Error('submission response lost'));
+    const failure = new Error('submission response lost');
+    submit.mockRejectedValue(failure);
 
-    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toThrow('submission response lost');
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(arm).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
