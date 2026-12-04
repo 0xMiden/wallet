@@ -534,6 +534,7 @@ describe('AggLayer nightly deposit', () => {
   const sender = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
   const wei = 1_000_000_000_000n;
   const recordMined = jest.fn();
+  const recordDeadlineExpired = jest.fn<void, []>();
   const chain = defineChain({
     id: 1,
     name: 'Ethereum',
@@ -557,6 +558,7 @@ describe('AggLayer nightly deposit', () => {
       latestDepositAtMs,
       verifiedRevertDeadlineAtMs,
       onMined: recordMined,
+      onDepositDeadlineExpired: recordDeadlineExpired,
       ...(onVerifiedRevert && { onVerifiedRevert })
     };
     return bridgeEthToMiden(options);
@@ -623,6 +625,7 @@ describe('AggLayer nightly deposit', () => {
         blockTag === 'finalized' ? finalizedBlock : requestedHash === parentBlock.hash ? parentBlock : canonicalBlock
       );
     recordMined.mockReset();
+    recordDeadlineExpired.mockReset();
   });
 
   it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
@@ -659,6 +662,11 @@ describe('AggLayer nightly deposit', () => {
       expect(mockWaitForReceipt).not.toHaveBeenCalled();
       expect(recordMined).not.toHaveBeenCalled();
       expect(result).toBeInstanceOf(Error);
+      expect(recordDeadlineExpired).toHaveBeenCalledTimes(1);
+      expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
+      expect(recordDeadlineExpired.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockEstimateContractGas.mock.invocationCallOrder[0] ?? Infinity
+      );
     } finally {
       clock.mockRestore();
     }
@@ -669,9 +677,16 @@ describe('AggLayer nightly deposit', () => {
     try {
       await expect(deposit(undefined, undefined, 2_000)).resolves.toBe(CLAIM);
       expect(mockWriteContract).toHaveBeenCalledTimes(1);
+      expect(recordDeadlineExpired).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('does not record an expired deadline when the cutoff itself is invalid', async () => {
+    await expect(deposit(undefined, undefined, Number.NaN)).rejects.toThrow();
+    expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
   });
 
   it('accepts a padded gas limit equal to the reserved gas', async () => {
@@ -695,8 +710,11 @@ describe('AggLayer nightly deposit', () => {
 
   it('refuses a deposit when gas estimation fails and keeps RPC details private', async () => {
     mockEstimateContractGas.mockRejectedValue(new Error('private RPC details'));
-    await expect(deposit()).rejects.toThrow(/^Could not estimate gas for the AggLayer deposit$/);
+    await expect(deposit(undefined, undefined, Date.now() - 1)).rejects.toThrow(
+      /^Could not estimate gas for the AggLayer deposit$/
+    );
     expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
   });
 
   it('rejects a mined revert before returning a deposit hash', async () => {
@@ -709,6 +727,7 @@ describe('AggLayer nightly deposit', () => {
     mockWriteContract.mockRejectedValue(new Error('private RPC details'));
     await expect(deposit()).rejects.toThrow(/^Could not submit the AggLayer deposit$/);
     expect(mockWaitForReceipt).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
   });
 
   it('records the original hash for a mined revert before rejecting', async () => {
@@ -924,8 +943,20 @@ describe('AggLayer nightly deposit', () => {
   );
 
   it('keeps RPC details private when the deposit receipt cannot be read', async () => {
-    mockWaitForReceipt.mockRejectedValue(new Error('private RPC details'));
-    await expect(deposit()).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
-    expect(recordMined).not.toHaveBeenCalled();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_999);
+    try {
+      mockWaitForReceipt.mockImplementationOnce(async () => {
+        clock.mockReturnValue(2_000);
+        throw new Error('private RPC details');
+      });
+      await expect(deposit(undefined, undefined, 2_000)).rejects.toThrow(
+        /^Could not confirm the AggLayer deposit on Ethereum$/
+      );
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(recordDeadlineExpired).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
