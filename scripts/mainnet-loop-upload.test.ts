@@ -82,6 +82,34 @@ function runAction(input: ReturnType<typeof fixture>, extra: NodeJS.ProcessEnv =
   });
   return { ...result, output };
 }
+
+function runActionWithReadyMarkerDuringExit(
+  input: ReturnType<typeof fixture>,
+  readyMarker: string,
+  alternativeGates = ''
+) {
+  rmSync(`${input.gate}.ready`);
+  const shellFixture = join(directory, 'probe-exit.bash');
+  writeFileSync(
+    shellFixture,
+    `kill() {
+  [[ "$1" == -0 && "$2" == "$FIXTURE_RUNNER_PID" ]] || return 2
+  printf '%s\\n' "$FIXTURE_READY_DIGEST" > "$FIXTURE_READY_MARKER"
+  return 1
+}
+`
+  );
+  const result = runAction(input, {
+    ALTERNATIVE_GATES: alternativeGates,
+    BASH_ENV: shellFixture,
+    FIXTURE_RUNNER_PID: String(process.pid),
+    FIXTURE_READY_DIGEST: createHash('sha256').update(readFileSync(input.checkpoint)).digest('hex'),
+    FIXTURE_READY_MARKER: readyMarker
+  });
+  expect(existsSync(readyMarker)).toBe(true);
+  return result;
+}
+
 it('executes the real composite snapshot script against the held request', () => {
   const input = fixture();
   const bytes = Buffer.from('{"transactions":[{"kind":"deposit"}]}');
@@ -113,6 +141,24 @@ it('skips an unused recovery branch when its other exact gate is ready', () => {
   const result = runAction(input, { ALTERNATIVE_GATES: alternate });
   expect(result.status).toBe(0);
   expect(readFileSync(result.output, 'utf8')).toBe(`skipped=true\nalternative_gate=${alternate}\n`);
+  expect(existsSync(input.gate)).toBe(false);
+});
+it('snapshots the exact primary gate when its ready marker appears as the process exits', () => {
+  const input = fixture();
+  const result = runActionWithReadyMarkerDuringExit(input, `${input.gate}.ready`);
+
+  expect(result.status).toBe(0);
+  expect(readFileSync(join(directory, 'action-snapshot/roundtrip.json'))).toEqual(readFileSync(input.checkpoint));
+  expect(existsSync(input.gate)).toBe(false);
+});
+it('skips the unused recovery path when its alternative ready marker appears as the process exits', () => {
+  const input = fixture();
+  const alternative = join(directory, 'recover.done');
+  const result = runActionWithReadyMarkerDuringExit(input, `${alternative}.ready`, alternative);
+
+  expect(result.status).toBe(0);
+  expect(readFileSync(result.output, 'utf8')).toBe(`skipped=true\nalternative_gate=${alternative}\n`);
+  expect(existsSync(join(directory, 'action-snapshot'))).toBe(false);
   expect(existsSync(input.gate)).toBe(false);
 });
 it('does not wait or release when the held request process is already gone', () => {

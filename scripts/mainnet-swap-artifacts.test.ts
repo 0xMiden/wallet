@@ -507,4 +507,30 @@ describe('GitHub API reads', () => {
     await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 404');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
+  it('retries a GitHub rate response only when a bounded wait is explicitly provided', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ...status(403), headers: new Headers({ 'retry-after': '0' }) })
+      .mockResolvedValueOnce(ok({ id: 1 }));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it('retries a successful response whose body read timed out', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ...ok({}), json: () => Promise.reject(new DOMException('aborted', 'TimeoutError')) })
+      .mockResolvedValueOnce(ok({ id: 1 }));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it('does not retry bad successful JSON or a forbidden request without a rate limit', async () => {
+    const invalidJson = jest
+      .fn()
+      .mockResolvedValue({ ...ok({}), json: () => Promise.reject(new SyntaxError('invalid JSON')) });
+    const permissionDenied = jest.fn().mockResolvedValue(status(403));
+    await expect(github('actions/runs/1', { fetchImpl: invalidJson, delays })).rejects.toThrow('invalid JSON');
+    await expect(github('actions/runs/1', { fetchImpl: permissionDenied, delays })).rejects.toThrow('HTTP 403');
+    expect(invalidJson).toHaveBeenCalledTimes(1);
+    expect(permissionDenied).toHaveBeenCalledTimes(1);
+  });
 });
