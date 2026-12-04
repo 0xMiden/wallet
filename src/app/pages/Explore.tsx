@@ -1,4 +1,4 @@
-import React, { FC, RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { FC, RefObject, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,7 @@ import { excludeAutoManagedNotes, selectAutoConsumeBatch } from 'lib/miden/front
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
+import { LocalSdkReadyContext } from 'lib/miden/front/local-sdk-ready';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import { useOwnedMidenName } from 'lib/miden/name/registrations';
@@ -77,6 +78,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   const feeFaucetId = useNativeFeeFaucetId();
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const { signTransaction } = useMidenContext();
+  const localSdkReady = useContext(LocalSdkReadyContext);
   const allTokensBaseMetadata = useAllTokensBaseMetadata();
   const {
     data: allTokenBalances = [],
@@ -227,10 +229,10 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   ]);
 
   useEffect(() => {
-    if (hasAutoConsumableNotes) {
+    if (localSdkReady && hasAutoConsumableNotes) {
       autoConsumeMidenNotes();
     }
-  }, [autoConsumeMidenNotes, hasAutoConsumableNotes]);
+  }, [autoConsumeMidenNotes, hasAutoConsumableNotes, localSdkReady]);
 
   useEffect(() => {
     if (isHexAddress(address)) {

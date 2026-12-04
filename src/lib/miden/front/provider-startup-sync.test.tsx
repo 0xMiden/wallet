@@ -176,10 +176,29 @@ it('shows the authenticated sidebar account while local WASM is still pending', 
     </MidenProvider>
   );
 
-  await waitFor(() => expect(startupStore.getState().isInitialized).toBe(true));
-  expect(screen.queryByTestId('boot-view')).toHaveTextContent('app:fixture-account:testnet');
+  const home = await screen.findByTestId('boot-view');
+  expect(home).toHaveTextContent('app:fixture-account:testnet');
+  expect(home.closest('[inert]')).toBeInTheDocument();
   expect(views).not.toContain('loading');
   await act(async () => finish());
+  expect(screen.getByTestId('boot-view')).toBe(home);
+  expect(home.closest('[inert]')).toBeNull();
+});
+
+it('removes the cached sidebar account when a lock arrives before WASM is ready', async () => {
+  const finish = holdLocalStartup();
+  startupIntercom.request.mockResolvedValue(stateResponse({ ...readyState, currentAccount: { publicKey: 'fixture' } }));
+  render(
+    <MidenProvider earlySidebarHome>
+      <WalletView />
+    </MidenProvider>
+  );
+
+  await screen.findByTestId('boot-view');
+  act(() => startupStore.setState({ status: WalletStatus.Locked }));
+  expect(screen.queryByTestId('boot-view')).toBeNull();
+  await act(async () => finish());
+  expect(screen.getByTestId('boot-view')).toHaveTextContent('unlock:');
 });
 
 it('restores the background settings mirror after setup wipes it without remounting the provider', async () => {
