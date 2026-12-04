@@ -121,7 +121,9 @@ export async function quoteGuardianSignatureSwitch(account: WalletAccount | unde
     if (scheme === 'ecdsa') throw error;
     return undefined;
   });
-  if (!quoteInputs) return unavailable('account-not-ready', scheme);
+  if (!quoteInputs) {
+    return { status: { scheme, pending: false, eligibility: { canSwitch: false }, quoteFailed: true } };
+  }
   const [ack, baseFee, faucetId, feeAsset] = quoteInputs;
   if (!sameCommitment(ack, policy.guardianCommitment)) return unavailable('guardian-unqualified', scheme);
   if (baseFee === null || !Number.isSafeInteger(baseFee) || baseFee <= 0)

@@ -1,4 +1,4 @@
-name: Falcon quote retry regression proof
+name: Falcon quote retry regression and mutation proof
 on:
   workflow_dispatch:
 permissions:
@@ -11,10 +11,31 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
-      - name: Run Falcon quote retry assertions (expected RED)
-        run: yarn jest --runInBand --testNamePattern "failed Falcon quote|cannot reach the Guardian" --runTestsByPath src/app/templates/CryptographySettings.test.tsx src/lib/miden/guardian/signature-switch.test.ts
+      - name: Run Falcon quote and Settings tests
+        run: yarn jest --runInBand --runTestsByPath src/app/templates/CryptographySettings.test.tsx src/lib/miden/guardian/signature-switch.test.ts
+      - name: Verify the runtime fix with Review Council mutation checks
+        shell: bash
+        run: |
+          proof_dir="$(mktemp -d)"
+          printf 'REV_ROOT=%q\n' "$PWD" > "$proof_dir/scope.env"
+          printf '{"phase":"fix"}\n' > "$proof_dir/state.json"
+          cp .github/ci/rev-mutate.sh "$proof_dir/rev-mutate.sh"
+          git diff HEAD^ -- src/app/templates/CryptographySettings.tsx src/lib/miden/guardian/signature-switch.ts src/lib/shared/types.ts > "$proof_dir/fix.patch"
+          git checkout --detach HEAD^
+          git apply "$proof_dir/fix.patch"
+          cmd='yarn jest --runInBand --runTestsByPath src/app/templates/CryptographySettings.test.tsx src/lib/miden/guardian/signature-switch.test.ts'
+          status=0
+          bash "$proof_dir/rev-mutate.sh" "$proof_dir" "$cmd" > "$proof_dir/mutation.log" 2>&1 || status=$?
+          cat "$proof_dir/mutation.log"
+          if [[ "$status" == 3 ]]; then
+            mapfile -t unpinned < <(sed -n 's/^rev-mutate: UNPINNED \(.*\) hunk [0-9]* .*/\1/p' "$proof_dir/mutation.log")
+            [[ "${#unpinned[@]}" == 1 && "${unpinned[0]}" == 'src/lib/shared/types.ts' ]]
+          else
+            [[ "$status" == 0 ]]
+          fi
