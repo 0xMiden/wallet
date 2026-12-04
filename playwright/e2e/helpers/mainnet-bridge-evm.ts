@@ -301,6 +301,7 @@ async function readVerifiedAgglayerRevertFee(args: {
     }
     if (!(await waitForNextRead())) return;
   }
+  return undefined;
 }
 
 function isFetchTimeout(error: unknown): error is Error {
