@@ -90,6 +90,31 @@ it('offers an illustrated choice and forwards the reviewed fee token through the
   expect(mockStartProcessor).toHaveBeenCalledTimes(1);
 });
 
+it('gives both available schemes the same card layout and uses theme ink for ECDSA', async () => {
+  render(<CryptographySettings />);
+  await openPicker();
+
+  const card = (name: string) => screen.getByRole('radio', { name }).closest('label');
+  const falcon = card('Falcon');
+  const ecdsa = card('ECDSA');
+
+  expect(ecdsa).toHaveClass('text-ink', 'min-h-44', 'items-start', 'rounded-3xl', 'px-4', 'py-5');
+  expect(falcon).toHaveClass('min-h-44', 'items-start', 'rounded-3xl', 'px-4', 'py-5');
+  const artworkLayout = [
+    'absolute',
+    '-right-2',
+    '-bottom-1.5',
+    'h-[101%]',
+    'w-[57%]',
+    'object-contain',
+    'object-right-bottom',
+    'min-[390px]:w-[62%]'
+  ];
+  expect(ecdsa?.querySelector('img')).toHaveClass(...artworkLayout);
+  expect(falcon?.querySelector('img')).toHaveClass(...artworkLayout);
+  expect(card('SPHINCS+ signatureSchemeComingSoon')).toHaveClass('min-h-16', 'bg-fill', 'text-muted');
+});
+
 it('reviews and queues a return to ECDSA when both current keys are Falcon', async () => {
   mockGetStatus.mockResolvedValue({ ...ecdsaStatus, scheme: 'falcon', reviewToken: 'reverse-token' });
   render(<CryptographySettings />);

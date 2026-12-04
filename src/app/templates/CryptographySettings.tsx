@@ -55,15 +55,21 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
   const currentId = useId();
   const { t } = useTranslation();
   const featured = value === 'falcon';
+  const illustrated = value !== 'sphincs';
   return (
     <label
       className={cn(
         'relative isolate flex min-w-0 items-center gap-2.5 overflow-hidden rounded-2xl border border-hairline',
         'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-tint-ink',
         disabled ? 'cursor-default' : 'cursor-pointer',
-        featured
-          ? 'min-h-44 items-start rounded-3xl border-[#392a49] bg-[radial-gradient(ellipse_at_78%_63%,#4d2e56,#281d39_67%)] px-4 py-5 text-[#fff8f6]'
-          : cn('min-h-16 bg-page px-3 py-3', value === 'sphincs' && 'bg-fill text-muted'),
+        illustrated
+          ? cn(
+              'min-h-44 items-start rounded-3xl px-4 py-5',
+              featured
+                ? 'border-[#392a49] bg-[radial-gradient(ellipse_at_78%_63%,#4d2e56,#281d39_67%)] text-[#fff8f6]'
+                : 'bg-page text-ink'
+            )
+          : 'min-h-16 bg-fill px-3 py-3 text-muted',
         checked && (featured ? 'ring-2 ring-inset ring-[#ffaf7f]' : 'ring-2 ring-inset ring-accent-primary')
       )}
     >
@@ -80,16 +86,12 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
       />
       {art && (
         <img
-          className={
-            featured
-              ? 'pointer-events-none absolute -right-2 -bottom-1.5 h-[101%] w-[57%] object-contain object-right-bottom min-[390px]:w-[62%]'
-              : 'h-12 w-12 shrink-0 object-contain'
-          }
+          className="pointer-events-none absolute -right-2 -bottom-1.5 h-[101%] w-[57%] object-contain object-right-bottom min-[390px]:w-[62%]"
           src={art}
           alt=""
         />
       )}
-      <span className={featured ? 'relative z-10 flex w-[57%] min-w-0 flex-col items-start gap-1' : 'min-w-0'}>
+      <span className={illustrated ? 'relative z-10 flex w-[57%] min-w-0 flex-col items-start gap-1' : 'min-w-0'}>
         {featured && (
           <span className="rounded-md bg-[#5b3b51] px-2 py-1 text-tag font-bold text-[#ffe1cf]">
             {t('signatureSchemePostQuantum')}
@@ -98,7 +100,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         <span
           className={cn(
             'flex flex-wrap items-center gap-1.5 font-extrabold',
-            featured ? 'font-heading text-4xl leading-none tracking-tight' : 'text-row-title'
+            illustrated ? 'font-heading text-4xl leading-none tracking-tight' : 'text-row-title'
           )}
         >
           <span id={labelId}>{label}</span>
@@ -132,7 +134,8 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         aria-hidden="true"
         className={cn(
           'grid size-5 shrink-0 place-items-center rounded-full border',
-          featured ? 'absolute top-3.5 right-3.5 border-[#f1e0ee]' : 'ml-auto border-muted',
+          illustrated ? 'absolute top-3.5 right-3.5' : 'ml-auto',
+          featured ? 'border-[#f1e0ee]' : 'border-muted',
           disabled && !checked && 'opacity-55'
         )}
       >
@@ -276,7 +279,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
         }
       >
         <p className="text-body text-muted">{t('signatureSchemePickerDescription')}</p>
-        <fieldset className="grid min-w-0 gap-2.5">
+        <fieldset className="grid min-w-0 grid-rows-[1fr_1fr_auto] gap-2.5">
           <legend className="sr-only">{t('signatureSchemeLabel')}</legend>
           <SchemeRadio
             value="falcon"
