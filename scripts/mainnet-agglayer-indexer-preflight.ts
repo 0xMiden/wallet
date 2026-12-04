@@ -1,8 +1,12 @@
 import { appendFileSync } from 'node:fs';
 import { privateKeyToAccount } from 'viem/accounts';
 
-import { fetchIndexedDeposits } from '../playwright/e2e/helpers/mainnet-agglayer-exit';
-import { AGGLAYER_INDEXER, isMainnetAgglayerConfigured, mainnetEvmKey } from '../playwright/e2e/helpers/mainnet-bridge-run';
+import {
+  AGGLAYER_INDEXER,
+  fetchIndexedDeposits,
+  isMainnetAgglayerConfigured,
+  mainnetEvmKey
+} from '../playwright/e2e/helpers/mainnet-bridge-read';
 import { readMainnetJson } from './mainnet-read-json.mjs';
 
 async function main() {
