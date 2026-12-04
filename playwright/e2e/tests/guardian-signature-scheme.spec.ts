@@ -282,8 +282,9 @@ test('returns both Wallet keys to ECDSA and spends after phrase recovery', async
         }
         await expect(success).toBeVisible({ timeout: 180_000 });
         await popup.getByRole('button', { name: 'Back to homepage', exact: true }).click();
-        if (scheme === 'Falcon') await expect(popup.getByTestId(BADGE)).toBeVisible({ timeout: 120_000 });
-        else await expect(popup.getByTestId(BADGE)).toHaveCount(0);
+        await expect
+          .poll(() => popup.getByTestId(BADGE).isVisible(), { timeout: 120_000 })
+          .toBe(scheme === 'Falcon');
         await popup.getByRole('button', { name: 'Profile', exact: true }).click();
       });
     }
