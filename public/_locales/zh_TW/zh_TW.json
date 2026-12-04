@@ -242,6 +242,7 @@
   "earnCollateralMismatch": "此審核是針對另一種存款代幣所準備的。請返回並重新輸入金額。",
   "epochCollateralNoteMismatch": "擔保note必須使用已審核的代幣、已審核的金額以及已設定的分配器。未傳送任何內容。請返回並重新嘗試。",
   "bridgeReviewChanged": "橋接術語已變更。請先查看「活動」再繼續。",
+  "bridgeWalletReplyUnconfirmed": "已連接的錢包未傳回結果。請先查看錢包的活動記錄，再試一次。",
   "bridgeStoppedBeforeSending": "發送前已中止",
   "earnTotalEarnedRewards": "總收益",
   "earnEarningBlendedApy": "賺取$apy$的綜合年化收益率（APY）",

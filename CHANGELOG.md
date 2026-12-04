@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.1 (TBD)
+
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
+
 ## 1.19.0 (TBD)
 
 - [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).

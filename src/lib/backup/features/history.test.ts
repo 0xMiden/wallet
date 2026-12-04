@@ -361,6 +361,26 @@ describe('history projection', () => {
     expect(restored.extraInputs?.usdcxBurn?.payout).toEqual(payout);
   });
 
+  it('restores a failed Epoch bridge reply receipt without the raw provider error', () => {
+    const error = 'opaque provider fixture';
+    const errorId = 'bridgeWalletReplyUnconfirmed';
+    const original = row('epoch-receive', {
+      type: 'bridged-receive',
+      status: ITransactionStatus.Failed,
+      transactionId: undefined,
+      extraInputs: { provider: 'epoch', phase: 'failed', error, errorId }
+    });
+    const bytes = JSON.stringify([projectTransaction(original)]);
+    expect(bytes).not.toContain(error);
+    const [stored] = parseHistoryChunk(bytes);
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs).toMatchObject({ provider: 'epoch', phase: 'failed', errorId });
+    expect(restored.extraInputs).not.toHaveProperty('error');
+  });
+
   it('preserves a terminal USDCx payout failure without Circle correlation fields', () => {
     const original = row('burn', {
       type: 'bridged-send',

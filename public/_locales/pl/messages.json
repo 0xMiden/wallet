@@ -1311,6 +1311,10 @@
     "message": "Zmieniły się terminy dotyczące mostu. Przed kontynuowaniem sprawdź aktywność.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Połączony portfel nie zwrócił wyniku. Sprawdź historię aktywności portfela przed ponowną próbą.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Zatrzymane przed wysłaniem",
     "englishSource": "Stopped before sending"

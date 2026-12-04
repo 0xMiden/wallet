@@ -712,6 +712,10 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const epochFlow = useEpochStore(s => s.flow);
   const epochQuote = useEpochStore(s => s.quote);
   const epochError = useEpochStore(s => s.error);
+  const epochWalletReply = useEpochStore(s => {
+    if (s.status !== 'failed' || s.intent?.nativeFailure?.nativeOrigin !== 'request_expired') return undefined;
+    return s.intent.strandedDeposit ? 'locked' : 'unconfirmed';
+  });
   const compactWatchClosed = useEpochStore(s => s.compactWatchClosed);
   const quoteEVMToMiden = useEpochStore(s => s.quoteEVMToMiden);
   const executeEVMToMiden = useEpochStore(s => s.executeEVMToMiden);
@@ -2414,11 +2418,16 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   }, [amount, token, usdcxAssetId, usdcxAvailable, usdcxQuotedFeeUnits, usdcxSource]);
   const usdcxQuotePending = canQuoteUsdcx && currentUsdcxQuote?.fee === undefined;
   const usdcxQuoteUnavailable = usdcxQuoteExpired || currentUsdcxQuote?.fee === 'unavailable';
-  const displayedError: DepositError | null =
+  const displayedError: { text: string; id: UserErrorId | null } | null =
     route === 'epoch' && epochFlow === 'evm-to-miden'
-      ? epochError == null
-        ? null
-        : { text: epochError, id: 'raw_bridge_deposit_failed' }
+      ? epochWalletReply !== undefined
+        ? {
+            text: t(epochWalletReply === 'locked' ? 'epochDepositLocked' : 'bridgeWalletReplyUnconfirmed'),
+            id: epochWalletReply === 'locked' ? null : 'bridgeWalletReplyUnconfirmed'
+          }
+        : epochError == null
+          ? null
+          : { text: epochError, id: 'raw_bridge_deposit_failed' }
       : slowError;
   const error = displayedError?.text;
   const errorId = displayedError?.id;

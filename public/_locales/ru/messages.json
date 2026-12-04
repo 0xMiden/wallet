@@ -1312,6 +1312,10 @@
     "message": "Терминология моста изменилась. Перед продолжением проверьте активность.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Подключённый кошелёк не вернул результат. Проверьте историю операций в кошельке, прежде чем повторить попытку.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Остановлено перед отправкой",
     "englishSource": "Stopped before sending"
