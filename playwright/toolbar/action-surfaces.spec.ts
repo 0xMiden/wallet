@@ -165,12 +165,13 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
-      if (theme === 'dark') {
-        expect(
-          frames.filter(frame => frame.bodyBackground === 'rgb(255, 255, 255)'),
-          'dark warm reopen never paints the white document background'
-        ).toEqual([]);
-      }
+      const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
+      const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
+      expect(documentFrames.length, 'warm reopen records the document background').toBeGreaterThan(0);
+      expect(
+        [...new Set(documentFrames.map(frame => frame.bodyBackground))],
+        'warm reopen paints the chosen theme throughout document startup'
+      ).toEqual([expectedBackground]);
     };
     const activate = () => {
       const value: unknown = JSON.parse(

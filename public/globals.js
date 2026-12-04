@@ -28,6 +28,8 @@ window.global = window.global || window;
     if (dark) {
       document.documentElement.classList.add('dark');
       document.documentElement.style.backgroundColor = '#191919';
+    } else if (s === 'light') {
+      document.documentElement.style.backgroundColor = '#FFFFFF';
     }
   } catch (e) {}
 })();
