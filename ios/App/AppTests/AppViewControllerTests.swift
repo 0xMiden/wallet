@@ -1,10 +1,25 @@
 import XCTest
+import UIKit
 import WebKit
 import Capacitor
 @testable import InappbrowserPlugin
 @testable import App
 
 final class AppViewControllerTests: XCTestCase {
+    @MainActor
+    func testMainWalletWebViewInstallsOneLeftEdgeBackGesture() throws {
+        let webView = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .compactMap { ($0.rootViewController as? AppViewController)?.webView }
+            .first)
+        let leftEdgeGestures = (webView.gestureRecognizers ?? []).compactMap {
+            $0 as? UIScreenEdgePanGestureRecognizer
+        }.filter { $0.edges == .left }
+
+        XCTAssertEqual(leftEdgeGestures.count, 1, "The wallet WebView must have exactly one left-edge back gesture")
+    }
+
     // capacitor.config.ts names the WebView error page for Android's outdated System WebView. Capacitor's iOS delegate
     // loads it after any failed navigation, a cancelled one included, so the app's bridge drops it on iOS (#1597).
     func testIOSLoadsNoWebViewErrorPage() {
