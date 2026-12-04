@@ -196,7 +196,7 @@ it('stores the display ID for an unconfirmed wallet reply and keeps the provider
   expect(mockRegister).not.toHaveBeenCalled();
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     errorId: 'bridgeWalletReplyUnconfirmed',
-    failure: expect.objectContaining({ step: 'epoch_solve', cause, requestClient: 'native_reown' })
+    failure: expect.objectContaining({ step: 'epoch_solve', cause: new Error(cause), requestClient: 'native_reown' })
   });
 });
 

@@ -17,7 +17,7 @@ import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
-import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
+import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
   type CrossChainQuote,
@@ -432,14 +432,19 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             intentData: intent.intentData,
             lockedAt: Math.floor(Date.now() / 1000)
           };
-          // The Epoch SDK's own text, viem's flattened answer, so its report reads it as the cause.
+          // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
+          let diagnosticCause: string | Error = solveError;
+          if (unconfirmed && nativeFailure) {
+            const marked = new Error(solveError);
+            if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
+          }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
             ...(unconfirmed ? { errorId } : { error: solveError }),
             ...(epochLockedDeposit ? { epochLockedDeposit, epochAllocatorUrl: allocatorUrl } : {}),
             failure: {
               step: 'epoch_solve',
               requestClient: connection.isNative ? 'native_reown' : 'wagmi',
-              cause: solveError
+              cause: diagnosticCause
             }
           });
         }
