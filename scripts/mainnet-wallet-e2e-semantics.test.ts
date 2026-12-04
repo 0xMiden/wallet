@@ -357,11 +357,84 @@ it('reports a consistent terminal route-search refusal before starting fresh swa
   expect(report.coverage.freshSwapsStarted.value).toBe(0);
 });
 
+it('proves a stock pair-price no-market refusal without losing the pair-price endpoint', async () => {
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({ error: 'no_market', message: 'no Binance market is configured for this pair' }, { status: 503 })
+  );
+  const refusal = await readLiveSwapLeg('https://solver.example', offered, requested, 1_010_000n).then(
+    () => {
+      throw new Error('Expected the quote reader to refuse a pair without a market');
+    },
+    swapQuoteRefusal
+  );
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    'https://solver.example/v2/pair-price?offered_faucet=a&requested_faucet=b'
+  ]);
+
+  env.E2E_WALLET_REPORT_INVOCATION = 'swap-prepare';
+  const annotations: TestInfo['annotations'] = [];
+  const observe = observeNightly({ annotations, timeout: 30_000 } as TestInfo, {
+    key: 'swap-forward',
+    kind: 'setup',
+    provider: 'solver'
+  });
+  expect(recordTerminalRouteRefusal(observe, 1, refusal ? [refusal] : [])).toBe(true);
+  expect(refusal).toMatchObject({ errorCode: 'quote_unavailable', endpoint: 'inicio_pair_price' });
+
+  await replayAnnotations('swap-prepare', 'failed', annotations);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' }, 'quote-route-selection-no-market');
+  expect(evidence(report.invocations[0]!).stages).toMatchObject([
+    { key: 'quote_availability', status: 'failed', endpoint: 'inicio_pair_price', error: { code: 'quote_unavailable' } }
+  ]);
+  expect(report.coverage.freshSwapsStarted.value).toBe(0);
+});
+
+it.each([
+  {
+    name: 'a rate-limited response',
+    response: () => Response.json({ error: 'no_market', message: 'rate limited' }, { status: 429 })
+  },
+  {
+    name: 'a solver overload',
+    response: () => Response.json({ error: 'overloaded', message: 'solver unavailable' }, { status: 503 })
+  },
+  {
+    name: 'a malformed 503 response',
+    response: () => new Response('{', { status: 503, headers: { 'Content-Type': 'application/json' } })
+  },
+  {
+    name: 'a missing live price',
+    response: () => Response.json({ error: 'no_price', message: 'no valid price' }, { status: 503 })
+  },
+  {
+    name: 'a stale price',
+    response: () =>
+      Response.json({
+        offeredFaucet: offered.hex,
+        requestedFaucet: requested.hex,
+        offeredDecimals: offered.decimals,
+        requestedDecimals: requested.decimals,
+        fillPrice: '0.99995',
+        asOf: Math.floor(Date.now() / 1000) - 61
+      })
+  }
+])('does not prove market closure from $name', async ({ response }) => {
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => response());
+  const refusal = await readLiveSwapLeg('https://solver.example', offered, requested, 1_010_000n).then(
+    () => {
+      throw new Error('Expected the quote reader to reject the unavailable price');
+    },
+    swapQuoteRefusal
+  );
+  expect(fetch).toHaveBeenCalled();
+  expect(recordTerminalRouteRefusal(jest.fn(), 1, refusal ? [refusal] : [])).toBe(false);
+});
+
 it('records the terminal route-search refusal from the production no-candidate branch', () => {
   const spec = readFileSync(join(__dirname, '../playwright/e2e/tests/mainnet/mainnet-swap-loop.spec.ts'), 'utf8');
-  const branch = spec.indexOf("recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals)");
+  const branch = spec.indexOf("recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)");
   expect(branch).toBeGreaterThan(0);
-  expect(branch).toBeLessThan(spec.indexOf('No funded two-way mainnet swap fits both'));
+  expect(branch).toBeLessThan(spec.indexOf('Could not qualify all mainnet swap candidates'));
 });
 
 it('keeps contradictory and mixed quote declines from explaining route selection', () => {
