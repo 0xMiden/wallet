@@ -89,6 +89,23 @@ it('offers an illustrated choice and forwards the reviewed fee token through the
   expect(mockStartProcessor).toHaveBeenCalledTimes(1);
 });
 
+it('reviews and queues a return to ECDSA when both current keys are Falcon', async () => {
+  mockGetStatus.mockResolvedValue({ ...ecdsaStatus, scheme: 'falcon', reviewToken: 'reverse-token' });
+  render(<CryptographySettings />);
+  await openPicker();
+
+  expect(screen.getByRole('radio', { name: 'Falcon' })).toBeChecked();
+  const ecdsa = screen.getByRole('radio', { name: 'ECDSA' });
+  expect(ecdsa).toBeEnabled();
+  fireEvent.click(ecdsa);
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+
+  expect(screen.getByRole('heading', { name: 'signatureSchemeReviewEcdsaTitle' })).toHaveFocus();
+  fireEvent.click(screen.getByTestId('signature-scheme-confirm'));
+  await waitFor(() => expect(mockSwitch).toHaveBeenCalledWith('account-ecdsa', 'reverse-token'));
+  expect(mockSwitch).toHaveBeenCalledTimes(1);
+});
+
 it('fails closed if eligibility arrives without a review token', async () => {
   mockGetStatus.mockResolvedValue({ ...ecdsaStatus, reviewToken: undefined });
   render(<CryptographySettings />);

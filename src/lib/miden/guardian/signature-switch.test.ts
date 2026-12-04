@@ -141,6 +141,28 @@ it('binds the Falcon quote to the account, canonical state, native fee and adver
   });
 });
 
+it('quotes a return to ECDSA on the same verified account and binds that target to the review', async () => {
+  mockInspector.mockReturnValue(
+    policy([
+      { commitment: HOT, scheme: 'falcon' },
+      { commitment: COLD, scheme: 'falcon' }
+    ])
+  );
+  const { status, terms } = await quoteGuardianSignatureSwitch({ ...ACCOUNT, authScheme: 'falcon' });
+
+  expect(status).toMatchObject({ scheme: 'falcon', eligibility: { canSwitch: true }, feeMaximum: '0.3 MIDEN' });
+  expect(terms).toMatchObject({
+    targetScheme: 'ecdsa',
+    guardianEndpoint: ENDPOINT,
+    guardianCommitment: ACK,
+    initialCommitment: CHAIN_STATE,
+    oldSignerCommitments: [HOT, COLD],
+    maxFee: '300000'
+  });
+  expect(mockGetPubkey).toHaveBeenCalledWith(ENDPOINT, 'ecdsa');
+  expect(JSON.parse(status.reviewToken!)).toEqual(['testnet', ACCOUNT_ID, FEE_ASSET, terms]);
+});
+
 it('matches the capability by network, endpoint and commitment and checks the live ECDSA ACK', async () => {
   expect(isQualifiedFalconGuardian(`${ENDPOINT}/`, ACK.toUpperCase().replace('0X', '0x'))).toBe(true);
   expect(isQualifiedFalconGuardian(DISTINCT_PATH, ACK)).toBe(false);
