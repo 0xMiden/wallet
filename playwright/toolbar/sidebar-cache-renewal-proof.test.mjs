@@ -4,11 +4,11 @@ import { registerSidebarHomeCache, SIDEBAR_HOME_PORT } from '../../src/lib/exten
 
 const origin = 'chrome-extension://fixture-wallet/';
 const url = origin + 'sidepanel.html';
-const original = { accountId: 'fixture-account', visual: { tag: 'main', attributes: {}, children: ['1.00 USD'] } };
+const original = { accountId: 'fixture-account', networkName: 'testnet', visual: { tag: 'main', attributes: {}, children: ['1.00 USD'] } };
 const refreshed = { ...original, visual: { ...original.visual, children: ['2.00 USD'] } };
 
 function fixture() {
-  let scope = { accountId: original.accountId, session: {}, network: 'testnet' };
+  let scope = { accountId: original.accountId, session: {}, network: 'testnet', networkName: 'testnet' };
   let connect;
   let invalidate;
   globalThis.chrome = {
