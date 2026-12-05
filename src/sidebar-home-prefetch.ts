@@ -1,3 +1,5 @@
+import './main.css';
+
 import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
@@ -109,4 +111,6 @@ async function prefetchHome() {
   port.postMessage('read');
 }
 
+markSidebarStartup('home-cache-bootstrap');
 void prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
+void import('./sidepanel');

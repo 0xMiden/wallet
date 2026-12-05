@@ -380,10 +380,12 @@ for (const theme of ['light', 'dark'] as const) {
           await verifyWarmReopen(clickedAt, settled);
           const { summary } = await sidebarSnapshot();
           const phaseMarks = summary?.timing.marks ?? [];
+          const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
+          const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
           expect.soft(
-            phaseMarks.some(mark => mark.name === 'sidebar-startup:home-cache-hit'),
-            'the reopened native sidebar receives the prior settled Home from the live wallet worker'
-          ).toBe(true);
+            cacheHit?.startTime ?? Number.POSITIVE_INFINITY,
+            'the reopened native sidebar receives the settled Home before the full app starts'
+          ).toBeLessThan(appEntry?.startTime ?? Number.NEGATIVE_INFINITY);
           const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
           const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
           expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
