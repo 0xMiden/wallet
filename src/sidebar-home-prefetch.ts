@@ -139,4 +139,22 @@ markSidebarStartup('home-cache-bootstrap');
 // Let the worker see the previous closure timestamp before the normal app updates it.
 void prefetchHome()
   .catch(() => markSidebarStartup('home-cache-read-refused'))
-  .then(() => import('./sidepanel'));
+  .then(() => {
+    if (!document.querySelector('[data-sidebar-cached-home]')) return;
+    // Give the cached view a frame before importing the live app.
+    return new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        resolve();
+      };
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(done);
+      });
+      const timer = window.setTimeout(done, 200);
+    });
+  })
+  .then(() => {
+    markSidebarStartup('live-app-import');
+    return import('./sidepanel');
+  });
