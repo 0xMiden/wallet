@@ -142,7 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
     };
-    const verifyWarmReopen = async (clickedAt: number, settled: SidebarState) => {
+    const verifyWarmReopen = async (clickedAt: number, settled: SidebarState, name = 'warm') => {
       let frames: SidebarState[] = [];
       let timeOrigin: number | undefined;
       let timing: SidebarTiming | undefined;
@@ -169,7 +169,7 @@ for (const theme of ['light', 'dark'] as const) {
       } finally {
         const elapsed = (frame: SidebarState | undefined) =>
           timeOrigin !== undefined && frame ? timeOrigin + frame.at - clickedAt : null;
-        await persistDiagnostic('warm-reopen-regression', {
+        await persistDiagnostic(`${name}-reopen-regression`, {
           timeOrigin,
           firstFrameMs: elapsed(frames[0]),
           firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
@@ -452,6 +452,30 @@ for (const theme of ['light', 'dark'] as const) {
         ).toEqual([]);
       });
       await capture('settled-warm-reopen');
+      await test.step('keeps the cached wallet visible during delayed background state', async () => {
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-delayed-refresh' }));
+        const clickedAt = activate();
+        await expect.poll(panelCount).toBe(1);
+        await verifyWarmReopen(clickedAt, settled, 'delayed-refresh');
+        const { summary } = await sidebarSnapshot();
+        const marks = summary?.timing.marks ?? [];
+        const held = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-held');
+        const forwarded = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-forwarded');
+        const received = marks.find(mark => mark.name === 'sidebar-startup:intercom-state-received');
+        expect(held, 'a real background state request entered the delay fixture').toBeDefined();
+        expect(forwarded!.startTime - held!.startTime).toBeGreaterThanOrEqual(490);
+        expect(received!.startTime).toBeGreaterThanOrEqual(forwarded!.startTime);
+        expect(summary?.frames.some(frame =>
+          frame.cachedHome && frame.fullHome && frame.at >= held!.startTime && frame.at < forwarded!.startTime
+        ), 'complete cached Home is visible while background state is delayed').toBe(true);
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
+        activate();
+        await expect.poll(panelCount).toBe(1);
+      });
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
         const readClosure = () => worker.evaluate(async key => (await chrome.storage.local.get(key))[key], closureKey);
