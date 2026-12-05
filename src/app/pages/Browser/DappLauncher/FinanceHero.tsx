@@ -110,7 +110,7 @@ export const FinanceHero: FC<FinanceHeroProps> = ({ items }) => {
   const apps = items.slice(0, MAX_APPS);
 
   return (
-    <div className="flex flex-col face-heading text-left" data-testid="explore-finance-hero">
+    <div className="@container flex flex-col face-heading text-left" data-testid="explore-finance-hero">
       <div aria-hidden="true" className="relative h-33 w-full overflow-hidden">
         <div className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 -rotate-10 flex-col gap-2.25">
           <BandRow
@@ -150,12 +150,13 @@ export const FinanceHero: FC<FinanceHeroProps> = ({ items }) => {
           />
         </div>
       </div>
-      {/* Both lines are sized from the screen width, so they keep their proportion to the page on any
-          phone; a string's own line break is kept. A longer translation wraps instead of overflowing. */}
-      <h2 className="mt-3 px-4 text-hero-name text-[length:calc(6.75vw-0.5px)] leading-[1.2] tracking-[-1px] whitespace-pre-line text-ink">
+      {/* Both lines are sized from the hero's own width (the wallet pane), so they keep their proportion
+          to the page on any phone and stop growing where the pane stops, on desktop and the full-page
+          extension; a string's own line break is kept. A longer translation wraps instead of overflowing. */}
+      <h2 className="mt-3 px-4 text-hero-name text-[length:calc(6.75cqw-0.5px)] leading-[1.2] tracking-[-1px] whitespace-pre-line text-ink">
         {t('exploreFinanceHeroTitle')}
       </h2>
-      <p className="mt-1 px-4 text-body-sm text-[length:calc(4.26vw-1.6px)] leading-[1.35] font-extrabold text-muted">
+      <p className="mt-1 px-4 text-body-sm text-[length:calc(4.26cqw-1.6px)] leading-[1.35] font-extrabold text-muted">
         {t('exploreFinanceHeroDescription')}
       </p>
     </div>

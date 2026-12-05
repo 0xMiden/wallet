@@ -428,6 +428,25 @@ describe('DappLauncher', () => {
     expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
   });
 
+  // The hero's two lines scale with the wallet pane, not the window: on desktop and the full-page
+  // extension the pane stops at 600px while the window keeps growing.
+  it('sizes the Finance hero text from its container, not the viewport', async () => {
+    render(<DappLauncher onOpen={jest.fn()} />);
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('explore-chip-finance'));
+    });
+
+    const hero = await screen.findByTestId('explore-finance-hero');
+    expect(hero).toHaveClass('@container');
+    const title = hero.querySelector('h2')!;
+    const description = title.nextElementSibling!;
+    for (const line of [title, description]) {
+      expect(line.className).toMatch(/text-\[length:calc\([\d.]+cqw/);
+      expect(line.className).not.toMatch(/\d+vw/);
+    }
+  });
+
   // A section entering because the user changed a chip on the same page is answering them, not being
   // introduced, even after an earlier chip swapped the page.
   it('drops the stagger for a chip that keeps the same page', async () => {
