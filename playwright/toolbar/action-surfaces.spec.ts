@@ -8,6 +8,8 @@ import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
+const nativeMacAction = process.env.TOOLBAR_MACOS_ACTION;
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
@@ -30,6 +32,9 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        executablePath: nativeMacAction
+          ? '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+          : undefined,
         colorScheme: theme,
         viewport: null,
         args: [
@@ -47,13 +52,21 @@ for (const theme of ['light', 'dark'] as const) {
         ]
       });
     let context = await launch();
+    const captureDesktop = (path: string) => {
+      if (nativeMacAction) {
+        execFileSync('screencapture', ['-x', path]);
+        execFileSync('sips', ['-Z', '1800', path]);
+      } else {
+        execFileSync('import', ['-window', 'root', path]);
+        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+      }
+    };
     const capture = async (name: string) => {
       await new Promise(resolve =>
         setTimeout(resolve, name.includes('onboarding') || name.includes('closed') ? 250 : 7000)
       );
       const path = testInfo.outputPath(`${theme}-${name}.png`);
-      execFileSync('import', ['-window', 'root', path]);
-      execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+      captureDesktop(path);
       await testInfo.attach(name, { path, contentType: 'image/png' });
     };
     type SidebarState = {
@@ -141,8 +154,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (let frame = 0; frame < 8; frame++) {
         samples.push({ frame, snapshot: await sidebarSnapshot() });
         const path = testInfo.outputPath(`${theme}-${name}-frame-${frame}.png`);
-        execFileSync('import', ['-window', 'root', path]);
-        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+        captureDesktop(path);
         await testInfo.attach(`${name}-frame-${frame}`, { path, contentType: 'image/png' });
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
@@ -222,6 +234,11 @@ for (const theme of ['light', 'dark'] as const) {
       ).toEqual([expectedBackground]);
     };
     const activate = () => {
+      if (nativeMacAction) {
+        const clickedAt = Date.now();
+        execFileSync(nativeMacAction, ['click'], { timeout: 10000 });
+        return clickedAt;
+      }
       const value: unknown = JSON.parse(
         execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
           timeout: 15000
@@ -366,12 +383,14 @@ for (const theme of ['light', 'dark'] as const) {
         )
       );
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const display = process.env.DISPLAY;
-        if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
-        const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
-          .trim()
-          .split(/\s+/)
-          .join('x');
+        const captureArgs = () => {
+          if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
+          const display = process.env.DISPLAY;
+          if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
+          const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
+            .trim().split(/\s+/).join('x');
+          return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
+        };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
         const recorder = spawn('ffmpeg', [
           '-loglevel',
@@ -380,14 +399,7 @@ for (const theme of ['light', 'dark'] as const) {
           'pipe:1',
           '-stats_period',
           '0.1',
-          '-f',
-          'x11grab',
-          '-framerate',
-          '60',
-          '-video_size',
-          dimensions,
-          '-i',
-          display,
+          ...captureArgs(),
           '-t',
           '30',
           '-c:v',
@@ -443,6 +455,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
+        if (nativeMacAction) return; // The X11 pixel geometry does not apply to this recording.
         const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
             encoding: 'utf8',
@@ -543,7 +556,8 @@ for (const theme of ['light', 'dark'] as const) {
       });
       activate();
       await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
+      if (nativeMacAction) execFileSync(nativeMacAction, ['escape'], { timeout: 10000 });
+      else execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
       await expect
         .poll(() =>
           worker.evaluate(

@@ -43,6 +43,12 @@ if !browser.isActive {
     _ = browser.activate()
     Thread.sleep(forTimeInterval: 0.15)
 }
+if CommandLine.arguments.contains("escape") {
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
+    }
+    exit(0)
+}
 let app = AXUIElementCreateApplication(browser.processIdentifier)
 guard let button = breadButton(in: app) else { throw NativeActionError.toolbarButtonMissing }
 guard let rawPoint: AXValue = attribute(button, kAXPositionAttribute),
