@@ -6,6 +6,8 @@ export interface SidebarHomeModel {
   accountLabel: string;
   balance: string;
   currency: string;
+  totalLabel: string;
+  cardColor: string;
 }
 
 interface SidebarHomeScope {
@@ -14,25 +16,29 @@ interface SidebarHomeScope {
   network: string;
 }
 
-function readModel(value: unknown): SidebarHomeModel | null {
+export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   if (!value || typeof value !== 'object') return null;
   const model = value as Record<keyof SidebarHomeModel, unknown>;
-  const { accountId, accountName, accountLabel, balance, currency } = model;
+  const { accountId, accountName, accountLabel, balance, currency, totalLabel, cardColor } = model;
   if (
     typeof accountId !== 'string' ||
     typeof accountName !== 'string' ||
     typeof accountLabel !== 'string' ||
     typeof balance !== 'string' ||
     typeof currency !== 'string' ||
+    typeof totalLabel !== 'string' ||
+    typeof cardColor !== 'string' ||
     !accountId ||
     !accountLabel ||
     !balance ||
-    !currency
+    !currency ||
+    !totalLabel ||
+    !/^(slate|orange|blue|green|purple)$/.test(cardColor)
   ) {
     return null;
   }
-  if ([accountId, accountName, accountLabel, balance, currency].some(field => field.length > 256)) return null;
-  return { accountId, accountName, accountLabel, balance, currency };
+  if ([accountId, accountName, accountLabel, balance, currency, totalLabel].some(field => field.length > 256)) return null;
+  return { accountId, accountName, accountLabel, balance, currency, totalLabel, cardColor };
 }
 
 export function registerSidebarHomeCache(
@@ -81,7 +87,7 @@ export function registerSidebarHomeCache(
         return;
       }
       const scope = getScope();
-      const model = readModel(message);
+      const model = readSidebarHomeModel(message);
       if (scope && model?.accountId === scope.accountId) cached = { scope, model };
     });
   });

@@ -6,7 +6,9 @@ const model = {
   accountName: 'Savings',
   accountLabel: 'mtst1...abc',
   balance: '12.34',
-  currency: 'USD'
+  currency: 'USD',
+  totalLabel: 'Total balance',
+  cardColor: 'purple'
 };
 
 function setup() {

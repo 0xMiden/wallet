@@ -49,6 +49,7 @@ import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { useCardColor } from 'lib/settings/card-color';
 import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
@@ -439,13 +440,25 @@ function SidebarHomePublisher({
   accountLabel: string;
   balance: string;
 }) {
+  const { t } = useTranslation();
+  const cardColor = useCardColor();
+  const totalLabel = t('balanceCardTotalBalance');
+
   useEffect(() => {
     if (!isExtension() || location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
     const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
     port.onDisconnect.addListener(() => void chrome.runtime.lastError);
-    port.postMessage({ accountId: account.publicKey, accountName: account.name, accountLabel, balance, currency: 'USD' });
+    port.postMessage({
+      accountId: account.publicKey,
+      accountName: account.name,
+      accountLabel,
+      balance,
+      currency: 'USD',
+      totalLabel,
+      cardColor
+    });
     return () => port.disconnect();
-  }, [account.publicKey, account.name, accountLabel, balance]);
+  }, [account.publicKey, account.name, accountLabel, balance, totalLabel, cardColor]);
 
   return null;
 }

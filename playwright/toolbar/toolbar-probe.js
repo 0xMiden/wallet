@@ -12,7 +12,7 @@ function inspect() {
     hidden: document.hidden,
     rootFallback: visible('.flex.items-center.justify-center.h-screen.bg-app-bg'),
     routeFallback: visible('[data-testid="wallet-route-loading"]'),
-    rootEmpty: !document.getElementById('root')?.childElementCount,
+    rootEmpty: !document.getElementById('root')?.childElementCount && !visible('[data-sidebar-cached-home]'),
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
     unlock: visible('#unlock-password, [data-testid="unlock-passcode"]'),
     wallet: visible('[data-testid="explore-page"], [data-testid="command-dashboard"]')
