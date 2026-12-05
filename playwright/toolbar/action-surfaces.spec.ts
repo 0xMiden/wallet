@@ -234,7 +234,9 @@ for (const theme of ['light', 'dark'] as const) {
         for (const [region, liveBounds] of Object.entries(live.layout)) {
           const cachedBounds = cached.layout[region];
           expect.soft(
-            cachedBounds ? Math.max(...liveBounds.map((value, index) => Math.abs(value - cachedBounds[index]))) : Infinity,
+            cachedBounds
+              ? Math.max(...liveBounds.map((value, index) => Math.abs(value - (cachedBounds[index] ?? Infinity))))
+              : Infinity,
             `${region} stays in place when live Home takes over`
           ).toBeLessThanOrEqual(1);
         }
@@ -529,7 +531,10 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(
           () =>
             worker.evaluate(
-              async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP', 'SIDE_PANEL'] })).length
+              async () =>
+                (await chrome.runtime.getContexts({})).filter(({ contextType }) =>
+                  ['TAB', 'POPUP', 'SIDE_PANEL'].includes(contextType)
+                ).length
             )
         ).toBe(0);
         const expiredClosure = String(Date.now() - 60 * 60 * 1000);

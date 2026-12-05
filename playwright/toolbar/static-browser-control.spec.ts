@@ -4,6 +4,12 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+type NativeSidePanel = typeof chrome.sidePanel & {
+  onOpened: { addListener(listener: () => void): void };
+  onClosed: { addListener(listener: () => void): void };
+  close(options: { windowId: number }): Promise<void>;
+};
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'static-toolbar-'));
@@ -84,16 +90,18 @@ for (const theme of ['light', 'dark'] as const) {
       preferences.extensions.pinned_extensions = [extensionId];
       writeFileSync(preferencesPath, JSON.stringify(preferences));
       context = await launch();
-      await context.pages()[0].setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
+      const control = context.pages()[0] ?? (await context.newPage());
+      await control.setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await worker.evaluate(async () => {
         await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
         Reflect.set(globalThis, 'sidePanelShown', false);
-        chrome.sidePanel.onOpened.addListener(() => Reflect.set(globalThis, 'sidePanelShown', true));
-        chrome.sidePanel.onClosed.addListener(() => Reflect.set(globalThis, 'sidePanelShown', false));
+        const sidePanel = chrome.sidePanel as NativeSidePanel;
+        sidePanel.onOpened.addListener(() => Reflect.set(globalThis, 'sidePanelShown', true));
+        sidePanel.onClosed.addListener(() => Reflect.set(globalThis, 'sidePanelShown', false));
       });
       const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
-      await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await context.pages()[0].evaluate(() => navigator.userAgent) });
+      await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await control.evaluate(() => navigator.userAgent) });
       await activate();
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -146,7 +154,7 @@ for (const theme of ['light', 'dark'] as const) {
           await worker.evaluate(async () => {
             const windowId = (await chrome.windows.getLastFocused()).id;
             if (windowId === undefined) throw new Error('Browser window unavailable');
-            await chrome.sidePanel.close({ windowId });
+            await (chrome.sidePanel as NativeSidePanel).close({ windowId });
           });
           await expect.poll(panelCount).toBe(0);
           await new Promise(resolve => setTimeout(resolve, 500));

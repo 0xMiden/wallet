@@ -83,6 +83,7 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
       if (name === 'style' && node instanceof HTMLElement) {
         for (const property of value.split(';')) {
           const [key, content] = property.split(':', 2);
+          if (key === undefined || content === undefined) continue;
           if (STYLES.includes(key) && /^[\w\s.,%#+()-]+$/.test(content)) node.style.setProperty(key, content);
         }
       }

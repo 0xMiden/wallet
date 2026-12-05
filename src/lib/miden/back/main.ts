@@ -195,7 +195,7 @@ export async function start() {
   // Cheap (one RPC round-trip on cache miss, no-op on hit).
   primeNativeAssetId();
 
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onConnect?.addListener) {
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
     registerSidebarHomeCache(
       () => {
         const state = store.getState();
