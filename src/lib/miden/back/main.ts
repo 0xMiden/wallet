@@ -2,6 +2,7 @@ import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
 import { registerSidebarHomeCache } from 'lib/extension/sidebar-home-cache';
+import { serializeSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
@@ -228,7 +229,17 @@ export async function start() {
       }
     );
     if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') {
-      Object.assign(globalThis, { __midenReadMockSidebarNavigation: readSidebarNavigation });
+      Object.assign(globalThis, {
+        __midenReadMockSidebarNavigation: async () => {
+          const read = await readSidebarNavigation();
+          return () => {
+            const model = read();
+            if (!model) return null;
+            const markup = serializeSidebarVisual(model.visual, chrome.runtime.getURL(''));
+            return markup === null ? null : { model, markup };
+          };
+        }
+      });
     }
   }
 

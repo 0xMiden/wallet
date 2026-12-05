@@ -88,3 +88,45 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
   }
   return render(visual, 0);
 }
+
+
+const escapeHtml = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function serializeSidebarVisual(visual: SidebarVisual, origin: string): string | null {
+  let elements = 0;
+  function serialize(source: SidebarVisual, depth: number): string | null {
+    if (depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) return null;
+    if (typeof source === 'string') return escapeHtml(source.slice(0, MAX_TEXT));
+    if (!source || !TAGS.has(source.tag) || !source.attributes || !Array.isArray(source.children)) return null;
+
+    const attributes = [];
+    for (const [name, value] of Object.entries(source.attributes)) {
+      if (typeof value !== 'string' || value.length > MAX_TEXT) continue;
+      if (name === 'style' && !SVG_TAGS.has(source.tag)) {
+        const styles = value.split(';').filter(property => {
+          const [key, content] = property.split(':', 2);
+          return STYLES.includes(key) && /^[\w\s.,%#+()-]+$/.test(content);
+        });
+        if (styles.length) attributes.push('style="' + escapeHtml(styles.join(';')) + '"');
+      } else if (
+        ATTRIBUTES.has(name) ||
+        (name === 'src' && source.tag === 'img' && isLocalImage(value, origin)) ||
+        (name === 'href' && source.tag === 'use' && isLocalImage(value, origin))
+      ) {
+        attributes.push(name + '="' + escapeHtml(value) + '"');
+      }
+    }
+    const opening = '<' + [source.tag, ...attributes].join(' ') + '>';
+    if (source.tag === 'img') return opening;
+
+    const children = [];
+    for (const child of source.children) {
+      const content = serialize(child, depth + 1);
+      if (content === null) return null;
+      children.push(content);
+    }
+    return opening + children.join('') + '</' + source.tag + '>';
+  }
+  return serialize(visual, 0);
+}

@@ -9,17 +9,21 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  const visual = renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
-  if (!visual) {
-    port.disconnect();
-    return;
+  const prepared = document.querySelector<HTMLElement>('[data-sidebar-navigation-home]');
+  const page = prepared ?? document.createElement('main');
+  if (!prepared) {
+    const visual = renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
+    if (!visual) {
+      port.disconnect();
+      return;
+    }
+    page.className = 'h-full bg-app-bg font-inter';
+    page.dataset.sidebarCachedHome = '';
+    page.inert = true;
+    page.appendChild(visual);
+  } else {
+    markSidebarStartup('worker-parsed-mock-home');
   }
-
-  const page = document.createElement('main');
-  page.className = 'h-full bg-app-bg font-inter';
-  page.dataset.sidebarCachedHome = '';
-  page.inert = true;
-  page.appendChild(visual);
 
   let timer: number;
   const remove = () => {
@@ -50,7 +54,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
 
   if (model.networkName) document.documentElement.dataset.network = model.networkName;
   root.hidden = true;
-  root.before(page);
+  if (!prepared) root.before(page);
   window.addEventListener('hashchange', remove, { once: true });
   // Fail open to the normal UI if its error or loading state has no transition marker.
   timer = window.setTimeout(() => {
@@ -96,6 +100,7 @@ async function prefetchHome() {
   const model = readSidebarHomeModel(response.model);
   markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
   if (!root || !model || (location.hash && location.hash !== '#/')) {
+    document.querySelector('[data-sidebar-navigation-home]')?.remove();
     response.port.disconnect();
     return;
   }

@@ -75,12 +75,20 @@ self.addEventListener('fetch', event => {
     ]);
     if (!response.ok || typeof self.__midenReadMockSidebarNavigation !== 'function') return response;
     const html = await response.text();
-    const model = readSnapshot?.();
+    const prepared = readSnapshot?.();
+    const model = prepared?.model;
     const marker = model ? ' data-sidebar-navigation-fresh' : '';
     let document = html.replace('<html', '<html data-sidebar-navigation-intercepted' + marker);
     if (model) {
       const json = JSON.stringify(model).replace(/</g, '\\u003c');
       document = document.replace('<head>', () => '<head><script type="application/json" id="mock-sidebar-navigation-home">' + json + '</script>');
+      if (url.search === '?toolbar-video-only') {
+        document = document.replace(
+          '<div id="root"',
+          () => '<main class="h-full bg-app-bg font-inter" inert data-sidebar-cached-home data-sidebar-navigation-home>' +
+            prepared.markup + '</main><div id="root"'
+        );
+      }
     }
     return new Response(document, {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
