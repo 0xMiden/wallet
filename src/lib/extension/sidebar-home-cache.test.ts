@@ -3,12 +3,7 @@ import { registerSidebarHomeCache, SIDEBAR_HOME_PORT } from './sidebar-home-cach
 const origin = 'chrome-extension://wallet';
 const model = {
   accountId: 'account-one',
-  accountName: 'Savings',
-  accountLabel: 'mtst1...abc',
-  balance: '12.34',
-  currency: 'USD',
-  totalLabel: 'Total balance',
-  cardColor: 'purple'
+  visual: { tag: 'main', attributes: {}, children: ['Savings', '12.34 USD'] }
 };
 
 function setup() {
@@ -75,6 +70,18 @@ it('serves only validated display fields to the extension sidebar', async () => 
   expect(outside.postMessage).not.toHaveBeenCalled();
 });
 
+it('keeps the complete Home when a hidden live view cannot produce a snapshot', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  const visual = { tag: 'main', attributes: {}, children: ['Settled Home'] };
+  await publisher.send({ ...model, visual });
+  await publisher.send({ ...model, visual: null });
+
+  const reader = fixture.port(`${origin}/sidepanel.html`);
+  await reader.send('read');
+
+  expect(reader.postMessage).toHaveBeenCalledWith({ ...model, visual });
+});
+
 it.each([
   { accountId: 'another-account' },
   { session: {} },
@@ -128,7 +135,7 @@ it('does not deliver a newer wallet snapshot to a reader that started before inv
   fixture.invalidate();
   fixture.replaceScope({ accountId: 'another-account' });
   const newPublisher = fixture.port(`${origin}/sidepanel.html`);
-  await newPublisher.send({ ...model, accountId: 'another-account', balance: '22.00' });
+  await newPublisher.send({ ...model, accountId: 'another-account', visual: { ...model.visual, children: ['22.00 USD'] } });
   reader.postMessage.mockClear();
   finishRead(true);
   await pending;
