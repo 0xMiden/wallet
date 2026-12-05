@@ -17,6 +17,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
 
   const page = document.createElement('main');
   page.className = 'h-full bg-app-bg font-inter';
+  page.style.contain = 'layout';
   page.dataset.sidebarCachedHome = '';
   page.inert = true;
   page.appendChild(visual);
