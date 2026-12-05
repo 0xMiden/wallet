@@ -19,6 +19,8 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
+    expect(sidebarSource).toMatch(/rel="preload" href="\/static\/media\/Inter-latin\.[^"]+" as="font"/);
+    expect(sidebarSource).toMatch(/rel="preload" href="\/static\/media\/Nunito-latin\.[^"]+" as="font"/);
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
