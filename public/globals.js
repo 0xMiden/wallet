@@ -70,17 +70,38 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
 {
   const sidebarEntry = document.currentScript?.dataset.sidebarEntry;
   if (sidebarEntry) {
-    // Let the native Chrome view finish its initial document load before fetching the live app.
+    const loadEntry = () => {
+      if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:sidebar-entry-after-load');
+      }
+      void import(sidebarEntry);
+    };
+    const waitForPaint = () => {
+      if (
+        !window.sidebarHomeReady ||
+        !document.querySelector('[data-sidebar-cached-home]') ||
+        document.hidden ||
+        typeof PerformanceObserver === 'undefined' ||
+        !PerformanceObserver.supportedEntryTypes.includes('paint') ||
+        performance.getEntriesByName('first-contentful-paint', 'paint').length
+      ) {
+        loadEntry();
+        return;
+      }
+      const finish = () => {
+        observer.disconnect();
+        clearTimeout(timeout);
+        loadEntry();
+      };
+      const observer = new PerformanceObserver(list => {
+        if (list.getEntriesByName('first-contentful-paint').length) finish();
+      });
+      const timeout = window.setTimeout(finish, 250);
+      observer.observe({ type: 'paint', buffered: true });
+    };
     window.addEventListener(
       'load',
-      () => {
-        window.setTimeout(() => {
-          if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
-            performance.mark('sidebar-startup:sidebar-entry-after-load');
-          }
-          void import(sidebarEntry);
-        }, 0);
-      },
+      () => window.setTimeout(() => Promise.resolve(window.sidebarHomeReady).then(waitForPaint), 0),
       { once: true }
     );
   }
