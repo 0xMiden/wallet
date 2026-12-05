@@ -59,10 +59,32 @@ function transformManifestKeys(manifest: any, vendor: string): any {
 
 // ── Copy public assets (ported from webpack.public.config.js) ───────────────
 
-function copyPublicAssets(outDir: string): Plugin {
+async function bundleSidebarPainter(outDir: string): Promise<void> {
+  const built = await build({
+    configFile: false,
+    publicDir: false,
+    logLevel: 'error',
+    resolve: { alias: { lib: resolve(__dirname, 'src/lib') } },
+    build: {
+      target: 'es2022',
+      write: false,
+      lib: {
+        entry: resolve(__dirname, 'src/sidebar-home-prefetch.ts'),
+        name: 'SidebarHomePrefetch',
+        formats: ['iife']
+      }
+    }
+  });
+  const bundled = Array.isArray(built) ? built[0] : built;
+  const painter = bundled && 'output' in bundled && bundled.output[0];
+  if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
+  appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+}
+
+function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
   return {
     name: 'copy-public-assets',
-    async closeBundle() {
+    closeBundle() {
       const publicDir = resolve(__dirname, 'public');
       const localesDir = join(publicDir, '_locales');
       const enDir = join(localesDir, 'en');
@@ -141,26 +163,6 @@ function copyPublicAssets(outDir: string): Plugin {
         }
       }
 
-      const built = await build({
-        configFile: false,
-        publicDir: false,
-        logLevel: 'error',
-        resolve: { alias: { lib: resolve(__dirname, 'src/lib') } },
-        build: {
-          target: 'es2022',
-          write: false,
-          lib: {
-            entry: resolve(__dirname, 'src/sidebar-home-prefetch.ts'),
-            name: 'SidebarHomePrefetch',
-            formats: ['iife']
-          }
-        }
-      });
-      const bundled = Array.isArray(built) ? built[0] : built;
-      const painter = bundled && 'output' in bundled && bundled.output[0];
-      if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
-      appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
-
       writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(transformed, null, 2));
 
       // Copy WASM to paths the SDK's classic Worker expects — but only when
@@ -192,6 +194,7 @@ function copyPublicAssets(outDir: string): Plugin {
           cpSync(sdkWasm, join(assetsDir, 'miden_client_web.wasm'));
         }
       }
+      return prepareSidebar?.(outDir);
     }
   };
 }
@@ -430,7 +433,7 @@ export default defineConfig({
         }
       }
     } satisfies Plugin,
-    copyPublicAssets(resolve(__dirname, OUTPUT_DIR))
+    copyPublicAssets(resolve(__dirname, OUTPUT_DIR), bundleSidebarPainter)
   ],
 
   // Disable Vite's built-in public dir handling -- our copyPublicAssets plugin

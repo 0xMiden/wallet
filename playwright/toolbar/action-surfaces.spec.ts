@@ -551,7 +551,10 @@ for (const theme of ['light', 'dark'] as const) {
         const locked = await sidebarSnapshot();
         const summary = locked.summary!;
         const opened = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
-        expect(opened.length, 'expired reopen samples visible native document frames').toBeGreaterThan(0);
+        expect(
+          opened.some(frame => frame.unlock),
+          'expired reopen shows Unlock in a visible native document frame'
+        ).toBe(true);
         expect(opened.filter(frame => frame.wallet || frame.account || frame.balance)).toEqual([]);
         expect(summary.timing.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(false);
 
