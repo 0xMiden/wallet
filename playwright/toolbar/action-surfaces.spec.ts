@@ -436,12 +436,9 @@ for (const theme of ['light', 'dark'] as const) {
           ...captureArgs(),
           '-t',
           '30',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-threads',
-          '2',
+          ...(nativeMacAction && testInfo.repeatEachIndex === 1
+            ? ['-c:v', 'h264_videotoolbox', '-b:v', '16M']
+            : ['-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2']),
           '-pix_fmt',
           'yuv420p',
           ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
