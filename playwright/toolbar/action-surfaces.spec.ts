@@ -406,7 +406,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const defaultPanelUrl = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+        const traceReopen = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
@@ -452,14 +452,40 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          if (!defaultPanelUrl) {
-            await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
-          }
-          writeFileSync(sidebarHtml, sidebarSource);
+          writeFileSync(
+            sidebarHtml,
+            traceReopen ? sidebarSource.replace('<html', '<html data-sidebar-startup-probe') : sidebarSource
+          );
           await persistDiagnostic('runner-before-native-reopen', nativeRunnerState());
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
-          await new Promise(resolve => setTimeout(resolve, 1200));
+          const events: unknown[] = [];
+          const trace = traceReopen
+            ? (await context.browser()?.newBrowserCDPSession()) ?? (await context.newCDPSession(context.pages()[0]))
+            : undefined;
+          if (trace) {
+            trace.on('Tracing.dataCollected', event => events.push(...event.value));
+            await trace.send('Tracing.start', {
+              transferMode: 'ReportEvents',
+              traceConfig: {
+                recordMode: 'recordUntilFull',
+                includedCategories: ['cc', 'viz', 'input', 'blink.user_timing', 'loading', 'devtools.timeline']
+              }
+            });
+          }
+          const actionPreparationStartedAtUs = Number(process.hrtime.bigint() / 1000n);
+          try {
+            activate();
+            await new Promise(resolve => setTimeout(resolve, 1200));
+          } finally {
+            if (trace) {
+              const done = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+              await trace.send('Tracing.end');
+              await done;
+              await trace.detach();
+              expect(events.length, 'native trace captured events').toBeGreaterThan(0);
+              await persistDiagnostic('recorded-reopen-chrome-trace', { actionPreparationStartedAtUs, events });
+            }
+          }
           const { present, summary } = await sidebarSnapshot();
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
@@ -480,7 +506,7 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}, default URL ${defaultPanelUrl}: ${blankFrames} blank frames`);
+        console.info(`Native sidebar ${theme}, compositor trace ${traceReopen}: ${blankFrames} blank frames`);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
