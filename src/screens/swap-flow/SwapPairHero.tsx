@@ -170,6 +170,11 @@ export function useSwapSides(transaction: ITransaction | undefined) {
     offeredAmount !== undefined && offered.decimals !== undefined
       ? `${formatAmountDisplay(offeredAmount, { decimals: offered.decimals, rounding: 'up' })} ${offeredLabel}`
       : undefined;
+  // The same amount as funds that may come back, so it rounds down.
+  const offeredReturnText =
+    offeredAmount !== undefined && offered.decimals !== undefined
+      ? `${formatAmountDisplay(offeredAmount, { decimals: offered.decimals, rounding: 'down' })} ${offeredLabel}`
+      : undefined;
   const requestedText =
     requestedAmount !== undefined && requested.decimals !== undefined
       ? `${formatAmountDisplay(requestedAmount, { decimals: requested.decimals, rounding: 'down' })} ${requestedLabel}`
@@ -181,6 +186,7 @@ export function useSwapSides(transaction: ITransaction | undefined) {
     offeredLabel,
     offeredAmount,
     offeredText,
+    offeredReturnText,
     requestedFaucetId,
     requestedText
   };

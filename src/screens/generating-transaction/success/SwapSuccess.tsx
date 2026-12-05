@@ -35,8 +35,16 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     titleRef.current?.focus();
   }, []);
 
-  const { nativeFaucetId, offered, offeredLabel, offeredAmount, offeredText, requestedFaucetId, requestedText } =
-    useSwapSides(transaction);
+  const {
+    nativeFaucetId,
+    offered,
+    offeredLabel,
+    offeredAmount,
+    offeredText,
+    offeredReturnText,
+    requestedFaucetId,
+    requestedText
+  } = useSwapSides(transaction);
 
   const placedAt =
     transaction?.initiatedAt !== undefined
@@ -132,11 +140,11 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           )}
         </div>
 
-        {offeredText && (
+        {offeredReturnText && (
           <p className="mt-2 flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
             <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
             <span>
-              {t('swapOrderReservedNote', { amount: offeredText })} {t('swapFillsInAbout')}
+              {t('swapOrderReservedNote', { amount: offeredReturnText })} {t('swapFillsInAbout')}
             </span>
           </p>
         )}

@@ -80,6 +80,14 @@ describe('SwapSuccess', () => {
     expect(screen.getByText(/swapOrderReservedNote:5 IMIDEN/)).toBeInTheDocument();
   });
 
+  it('rounds the offered amount up as the payment and down as the funds that may come back', () => {
+    const transaction = { ...swapTx(TEST_TOKEN_IMIDEN.faucetId), amount: 123456789n };
+    render(<SwapSuccess transaction={transaction} onDoneClick={jest.fn()} />);
+
+    expect(screen.getByText('swapPaying').parentElement).toHaveTextContent('1.24 IMIDEN');
+    expect(screen.getByText(/swapOrderReservedNote:1\.23 IMIDEN/)).toBeInTheDocument();
+  });
+
   it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
