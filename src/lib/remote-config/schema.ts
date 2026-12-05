@@ -271,7 +271,34 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  /**
+   * The Deposit UI that the wallet shows, and whether the user can change it. Only there when the document sets the
+   * section. Read it through `selectDepositModeConfig` / `getDepositModeConfig` (`values.ts`), which give
+   * `DEFAULT_DEPOSIT_MODE_CONFIG` without it.
+   */
+  deposit?: DepositModeConfig;
 }
+
+/**
+ * The two Deposit UIs: `connect-wallet` connects an external EVM wallet, and `deposit-address` shows a relay deposit
+ * address with no wallet connection.
+ */
+export type DepositMode = 'connect-wallet' | 'deposit-address';
+export const DEPOSIT_MODES: readonly DepositMode[] = ['connect-wallet', 'deposit-address'];
+
+/** The `deposit` section of the document. */
+export interface DepositModeConfig {
+  /** The Deposit UI for a user who did not select one. */
+  defaultMode: DepositMode;
+  /** Whether Advanced Settings shows the setting, and whether the user's choice applies. */
+  userSelectable: boolean;
+}
+
+/** The value of a document with no `deposit` section. */
+export const DEFAULT_DEPOSIT_MODE_CONFIG: DepositModeConfig = Object.freeze({
+  defaultMode: 'connect-wallet',
+  userSelectable: false
+});
 
 export interface BackupConfig {
   /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
@@ -670,6 +697,20 @@ function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefine
   };
 }
 
+function depositMode(value: ConfigValue): DepositMode {
+  return DEPOSIT_MODES.find(mode => mode === value) ?? invalid();
+}
+
+/**
+ * The Deposit UI (`deposit`): optional, and both fields are required when the section is there. `userSelectable` is
+ * a strict boolean. Unknown keys are ignored, as in the other sections. A bad section rejects the document.
+ */
+function readDeposit(value: ConfigValue): DepositModeConfig | undefined {
+  if (value === undefined) return undefined;
+  const deposit = record(value);
+  return { defaultMode: depositMode(deposit.defaultMode), userSelectable: requiredBoolean(deposit.userSelectable) };
+}
+
 function requiredBoolean(value: ConfigValue): boolean {
   return typeof value === 'boolean' ? value : invalid();
 }
@@ -1002,6 +1043,7 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const deposit = readDeposit(body.deposit);
   return {
     network,
     version,
@@ -1037,6 +1079,7 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(deposit === undefined ? {} : { deposit }),
     ...(geo === undefined ? {} : { geo })
   };
 }

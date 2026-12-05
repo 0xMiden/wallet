@@ -23,8 +23,8 @@ const input = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
   circleExecutor: false,
   circleFee: undefined,
   circleQuoteFailed: false,
+  epochQuoteFailed: false,
   epochReceive: null,
-  epochSend: null,
   loadingText: 'loading',
   relayReserve: { agglayer: 0n, epoch: 0n, usdcx: 0n },
   relayReserveUnavailable: false,
@@ -95,7 +95,7 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
     expect(view).toMatchObject({ sendUnits: null, received: undefined, noFit: true, fee: { kind: 'rate', text: '–' } });
   });
 
-  it('receives the Epoch search result and takes the rest of the amount as the fee', () => {
+  it('receives the Epoch quote result and takes the rest of the amount as the fee', () => {
     // 1 POL sent; 0.99949 POL arrives: the fee is 0.00051 POL.
     const receive = ONE - 510_000_000_000_000n;
     const view = relayRouteView('epoch', input({ epochReceive: { units: receive, decimals: 18 } }));
@@ -120,18 +120,22 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
     expect(view.fee).toEqual({ kind: 'amount', value: { amount: 5_000_000_000_000_000n, decimals: 18 } });
   });
 
-  it('waits for the Epoch search', () => {
-    expect(relayRouteView('epoch', input())).toMatchObject({ sendUnits: null, fee: { kind: 'rate', text: 'loading' } });
+  it('waits for the Epoch quote, and has no "no fit" of its own', () => {
+    expect(relayRouteView('epoch', input())).toMatchObject({
+      sendUnits: null,
+      noFit: false,
+      fee: { kind: 'rate', text: 'loading' }
+    });
   });
 
-  it('has no fit when no Epoch quote fits the typed amount', () => {
-    const view = relayRouteView('epoch', input({ epochSend: { send: '1', receiveUnits: null } }));
-
-    expect(view).toMatchObject({ sendUnits: null, noFit: true, fee: { kind: 'rate', text: '–' } });
-  });
-
-  it('reads no "no fit" of another amount', () => {
-    expect(relayRouteView('epoch', input({ epochSend: { send: '2', receiveUnits: null } })).noFit).toBe(false);
+  it('shows no fee and no wait when the Epoch quote failed', () => {
+    expect(relayRouteView('epoch', input({ epochQuoteFailed: true }))).toMatchObject({
+      sendUnits: null,
+      noFit: false,
+      fee: { kind: 'rate', text: '–' }
+    });
+    // Only the Epoch route reads it.
+    expect(relayRouteView('agglayer', input({ epochQuoteFailed: true })).fee).toEqual({ kind: 'none' });
   });
 
   it('has no numbers and no wait with no typed amount, and the rate of a 1:1 route', () => {
@@ -275,21 +279,17 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
 describe('epochReceiveOf', () => {
   const send = { send: '1', receiveUnits: 999n };
 
-  it('gives the search while Epoch is chosen and its quote is ready', () => {
+  it('gives the quote while Epoch is chosen and its quote is ready', () => {
     expect(epochReceiveOf('epoch', true, send, 18)).toEqual({ units: 999n, decimals: 18 });
   });
 
   it.each<[string, RelayRoute, boolean, typeof send | null, number | undefined]>([
     ['another route', 'agglayer', true, send, 18],
     ['a quote that is not ready', 'epoch', false, send, 18],
-    ['no search', 'epoch', true, null, 18],
+    ['no quote', 'epoch', true, null, 18],
     ['no Miden token', 'epoch', true, send, undefined]
-  ])('gives null for %s', (_name, route, ready, search, decimals) => {
-    expect(epochReceiveOf(route, ready, search, decimals)).toBeNull();
-  });
-
-  it('gives null for a search with no fit', () => {
-    expect(epochReceiveOf('epoch', true, { send: '1', receiveUnits: null }, 18)).toBeNull();
+  ])('gives null for %s', (_name, route, ready, quote, decimals) => {
+    expect(epochReceiveOf(route, ready, quote, decimals)).toBeNull();
   });
 });
 

@@ -7244,6 +7244,14 @@
     "message": "Bouton « Afficher en plein écran »",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Effectuer un dépôt sans connecter de portefeuille",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Envoyez plutôt des fonds vers une adresse de dépôt",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Évaluez les jetons non cotés à 1 $ (réseaux de test uniquement)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8462,6 +8470,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Ne connectez jamais un portefeuille contenant des fonds réels.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Dépôt depuis une autre chaîne",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Via NEAR Intents, sans avoir besoin de connecter un portefeuille.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Choisissez un itinéraire",

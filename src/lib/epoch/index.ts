@@ -44,6 +44,7 @@ export {
   formatQuoteTokenIn,
   getCrossChainQuote,
   getEVMToMidenQuote,
+  getEVMToMidenSendQuote,
   normalizeMidenIdToHex
 } from './bridge';
 export type { CrossChainQuote, EVMToMidenQuote } from './bridge';
@@ -52,6 +53,7 @@ export type {
   EpochReviewedQuote,
   EpochReviewedOutput,
   EVMToMidenIntentParams,
+  EVMToMidenSendParams,
   IntentResult,
   MidenAccount,
   MidenFaucetInfo,

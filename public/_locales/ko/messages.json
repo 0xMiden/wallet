@@ -7240,6 +7240,14 @@
     "message": "전체 화면 표시 버튼",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "지갑을 연결하지 않고 입금하기",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "대신 입금 주소로 자금을 보내십시오",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "따옴표로 묶이지 않은 토큰의 가치를 $1로 설정(테스트 네트워크에만 해당)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -8458,6 +8466,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "실제 자금이 들어 있는 지갑을 절대로 연결하지 마십시오.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "다른 체인에서 입금",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "NEAR 인텐트(Intents)를 통해, 연결할 지갑이 필요 없습니다.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "경로 선택",

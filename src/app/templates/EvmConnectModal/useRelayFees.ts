@@ -1,0 +1,251 @@
+import { useCallback, useMemo, useState } from 'react';
+
+import type { TFunction } from 'i18next';
+
+import { usePageActive } from 'app/layouts/page-active';
+import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
+import type { RelaySource } from 'lib/evm-relay/source';
+import type { RelayGasMode } from 'lib/evm-relay/types';
+import { useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
+import type { FeatureAvailability } from 'lib/remote-config/availability';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { EvmUsdc } from 'lib/remote-config/values';
+import type { WalletAccount } from 'lib/shared/types';
+import type { UsdcxSourceChain } from 'lib/usdcx/constant';
+import { BridgeRoute } from 'screens/send-flow/types';
+
+import { RELAY_ROUTES_BY_COST } from './deposit-routes';
+import { NATIVE_TOKEN_ADDRESS, sourceTokenDecimalsOf } from './deposit-screen-helpers';
+import type { DepositToken, OfferedErc20 } from './deposit-token';
+import { pricedFeesOf, type RelayArrivalPricing } from './relay-arrival-fee';
+import type { RelayRoute } from './relay-deposit-record';
+import { arrivalTargetOf, relayStepAsksEstimate, type RelayStep } from './relay-deposit-steps';
+import { relayEstimateCallsOf } from './relay-fee-estimate';
+import {
+  relayBridgeAmountsOf,
+  relayCountOf,
+  relayFeeHooks,
+  type RelayFeeTexts,
+  relayGasModeOf,
+  relayReservesOf,
+  relayReserveUnavailableOf
+} from './relay-fee-reserve';
+import { useCircleRelayEstimateCalls } from './useCircleRelayEstimateCalls';
+import { useEpochLockConfig } from './useEpochLockConfig';
+import { useRelayFeeReserve } from './useRelayFeeReserve';
+
+interface RelayFeesInput {
+  t: TFunction;
+  relay: boolean;
+  relaySource: RelaySource | undefined;
+  relayServedChains: readonly number[] | undefined;
+  relayGasMode: RelayGasMode | undefined;
+  relayStep: RelayStep;
+  midenAccount: WalletAccount;
+  bridgeConfig: BridgeConfigSnapshot;
+  route: BridgeRoute;
+  token: DepositToken;
+  amount: string;
+  sourceChainId: number;
+  slowAvailability: FeatureAvailability;
+  fastAvailability: FeatureAvailability;
+  circleOffered: boolean;
+  fastKey: string | null;
+  evmUsdc: EvmUsdc | null;
+  usdcDecimals: number;
+  erc20: OfferedErc20 | null;
+  usdcxSource: UsdcxSourceChain | undefined;
+  allocatorUrl: string | undefined;
+  agglayerRecovery: AgglayerRecoveryConfig | undefined;
+}
+
+/**
+ * The relay route, the pending deposit and the relay fees of the deposit (`relay-fee-reserve.ts`). Both screens run it:
+ * the route handlers read the reserves and the fee hooks for every source, and they are empty out of `deduct` mode.
+ */
+export function useRelayFees({
+  t,
+  relay,
+  relaySource,
+  relayServedChains,
+  relayGasMode,
+  relayStep,
+  midenAccount,
+  bridgeConfig,
+  route,
+  token,
+  amount,
+  sourceChainId,
+  slowAvailability,
+  fastAvailability,
+  circleOffered,
+  fastKey,
+  evmUsdc,
+  usdcDecimals,
+  erc20,
+  usdcxSource,
+  allocatorUrl,
+  agglayerRecovery
+}: RelayFeesInput) {
+  // The deposit-address flow of a relay source (mock-up bread-deposit-R.html, its default state "Relay built"): amount,
+  // review, the address that waits for the funds, then the bridge from that address with no further tap.
+  const relayRoute = ((): RelayRoute => {
+    switch (route) {
+      case 'epoch':
+        return 'epoch';
+      case 'usdcx':
+        return 'usdcx';
+      case 'agglayer':
+      case 'near-intents':
+      default:
+        return 'agglayer';
+    }
+  })();
+  const [pendingDeposit, setPendingDeposit] = useState<PendingRelayDeposit | null>(null);
+  // The exact relay fees of the pending deposit, which the start gets when the funds are at the address (`deduct` gas
+  // mode, `relay-arrival-fee.ts`). They take the place of the reserve of the record, so the route bridges all of the
+  // rest. The entry names its deposit: an entry of another deposit is not read.
+  const [arrivalPricing, setArrivalPricing] = useState<RelayArrivalPricing | null>(null);
+  // The balance at the address, read only while the address step is on screen (`GET /v1/account`), and not for a
+  // deposit on a chain that the relay service does not serve. Before the address step nothing reads the address: the
+  // flow that holds this screen read the served chains and the gas mode from the service (`GET /v1/chains`).
+  const relayArrival = useDepositArrival(arrivalTargetOf(relayStep, pendingDeposit, relayServedChains));
+  // `deduct` gas mode: each relay pays the relayer a fee in the source token, out of the typed amount
+  // (`relay-fee-reserve.ts`). The review keeps a reserve for each relay of the route: the relay estimate of the route
+  // with a margin when the relay gives one, else the fee limit. The route bridges the rest. A pending deposit uses the
+  // reserve of its record. In `sponsor` mode the reserve is 0.
+  const gasMode = relayGasModeOf(relay, relayArrival.mode, relayGasMode);
+  // Circle's USDC takes Circle xReserve, and Epoch where an Epoch token names the same contract; every other token takes
+  // Agglayer and Epoch.
+  const routeAvailable = (candidate: RelayRoute): boolean => {
+    switch (candidate) {
+      case 'agglayer':
+        return token !== 'CIRCLE_USDC' && slowAvailability.state === 'available';
+      case 'epoch':
+        return fastAvailability.state === 'available';
+      case 'usdcx':
+        return token === 'CIRCLE_USDC' && circleOffered;
+    }
+  };
+  const availableRelayRoutes = RELAY_ROUTES_BY_COST.filter(routeAvailable);
+  const pageActive = usePageActive();
+  // The deposited token's address on the source chain, which prices it and pays the relay fee.
+  const sourceTokenAddress = (() => {
+    if (fastKey !== null) return evmUsdc?.address;
+    if (typeof token !== 'string' && token.kind === 'erc20') return token.contractAddress;
+    switch (token) {
+      case 'ETH':
+        return NATIVE_TOKEN_ADDRESS;
+      case 'CIRCLE_USDC':
+        return usdcxSource?.usdc;
+      default:
+        return undefined;
+    }
+  })();
+  const feeTokenDecimals = sourceTokenDecimalsOf(fastKey, usdcDecimals, token, erc20);
+  // The relay estimate of each route with a tiny amount (`relay-fee-estimate.ts`): it does not change with the typed
+  // amount, so the hook asks for it once for each chain, token and route, and again each minute.
+  const availableRoutesKey = availableRelayRoutes.join(',');
+  // The Epoch estimate calls need the lock settings of the allocator: one read, only in `deduct` mode.
+  const epochLock = useEpochLockConfig(
+    allocatorUrl,
+    sourceChainId,
+    gasMode === 'deduct' && availableRelayRoutes.includes('epoch')
+  );
+  const estimateActive = pageActive && relayStepAsksEstimate(relayStep);
+  const circleEstimate = useCircleRelayEstimateCalls(
+    usdcxSource,
+    bridgeConfig.config?.relay?.executor,
+    midenAccount.publicKey,
+    estimateActive && gasMode === 'deduct' && availableRelayRoutes.includes('usdcx')
+  );
+  const relayEstimateCalls = useMemo(
+    () =>
+      relayEstimateCallsOf({
+        gasMode,
+        routes: RELAY_ROUTES_BY_COST.filter(candidate => availableRoutesKey.split(',').includes(candidate)),
+        token: sourceTokenAddress,
+        midenAccountId: midenAccount.publicKey,
+        agglayer: agglayerRecovery,
+        usdcxSource,
+        executorEstimateCalls: circleEstimate.calls,
+        epochLock: epochLock.config
+      }),
+    [
+      agglayerRecovery,
+      availableRoutesKey,
+      circleEstimate.calls,
+      epochLock.config,
+      gasMode,
+      midenAccount.publicKey,
+      sourceTokenAddress,
+      usdcxSource
+    ]
+  );
+  const feeReserve = useRelayFeeReserve({
+    gasMode,
+    chainId: sourceChainId,
+    token: sourceTokenAddress,
+    decimals: feeTokenDecimals,
+    source: relaySource?.address,
+    active: estimateActive,
+    estimateCalls: relayEstimateCalls,
+    pendingRoutes: circleEstimate.pending ? [...epochLock.pendingRoutes, 'usdcx'] : epochLock.pendingRoutes
+  });
+  const arrivalFees = pricedFeesOf(pendingDeposit, arrivalPricing);
+  const arrivalCircleBurn = arrivalFees?.circleBurn;
+  const relayReserves = useMemo(
+    () => relayReservesOf(feeReserve, sourceTokenAddress, pendingDeposit, arrivalFees),
+    [arrivalFees, feeReserve, sourceTokenAddress, pendingDeposit]
+  );
+  const relayReserveUnavailable = relayReserveUnavailableOf(feeReserve, pendingDeposit);
+  // What each route bridges: the typed amount less its reserve (the typed text itself in `sponsor` mode).
+  const bridgeAmounts = relayBridgeAmountsOf(amount, feeTokenDecimals, relayReserves);
+  const relayFeeTexts = useMemo<RelayFeeTexts>(
+    () => ({
+      'above-reserve': t('depositFlowRelayFeeAboveReserve'),
+      'price-unavailable': t('depositFlowRelayFeeUnavailable'),
+      'token-not-accepted': t('depositFlowRelayFeeTokenNotAccepted')
+    }),
+    [t]
+  );
+  // The fee hook of the relay sends of a route (`relayFeeHooks`): nothing in `sponsor` mode. With the exact fees of the
+  // pending deposit, the send of their route pays the prepared fee.
+  const relayFeeHooksOf = useCallback(
+    (source: RelaySource, feeRoute: RelayRoute, chainId: number) =>
+      relayFeeHooks({
+        gasMode,
+        source,
+        chainId,
+        feeToken: { address: sourceTokenAddress, decimals: feeTokenDecimals },
+        reserveUnits: relayReserves[feeRoute],
+        relays: relayCountOf(feeRoute, sourceTokenAddress),
+        texts: relayFeeTexts,
+        prepared: arrivalFees?.route === feeRoute ? arrivalFees.fee : undefined,
+        preparedAmountChangedText: feeRoute === 'usdcx' ? t('depositFlowTermsChanged') : undefined
+      }),
+    [arrivalFees, feeTokenDecimals, gasMode, relayFeeTexts, relayReserves, sourceTokenAddress, t]
+  );
+
+  return {
+    relayRoute,
+    pendingDeposit,
+    setPendingDeposit,
+    arrivalPricing,
+    setArrivalPricing,
+    relayArrival,
+    gasMode,
+    availableRelayRoutes,
+    sourceTokenAddress,
+    feeTokenDecimals,
+    epochLock,
+    feeReserve,
+    arrivalCircleBurn,
+    relayReserves,
+    relayReserveUnavailable,
+    bridgeAmounts,
+    relayFeeTexts,
+    relayFeeHooksOf
+  };
+}

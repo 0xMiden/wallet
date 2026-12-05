@@ -212,12 +212,13 @@ interface MockEpochState {
   status: string;
   flow: string | null;
   quote: {
-    params: { minTokenOut: string; sourceChainId?: number };
+    params: { minTokenOut: string; tokenInAmount?: string; sourceChainId?: number };
     quoteResult: { tokenIn: string; tokenOut: string };
   } | null;
   error: string | null;
   compactWatchClosed: boolean;
   quoteEVMToMiden: jest.Mock;
+  quoteEVMToMidenSend: jest.Mock;
   executeEVMToMiden: jest.Mock;
   poll: jest.Mock;
   reset: jest.Mock;
@@ -229,6 +230,7 @@ const mockEpochState: MockEpochState = {
   error: null,
   compactWatchClosed: false,
   quoteEVMToMiden: jest.fn(),
+  quoteEVMToMidenSend: jest.fn(),
   executeEVMToMiden: jest.fn(),
   poll: jest.fn(),
   reset: jest.fn()
@@ -245,20 +247,35 @@ jest.mock('lib/epoch', () => ({
     { getState: () => mockEpochState }
   )
 }));
+/** What the mock allocator answers when the fee takes all of the deposit. */
+const NO_QUOTE = "A quote isn't available for this intent";
 /**
- * The allocator's reverse quote: for `minTokenOut` out (6 decimals) the deposit is that amount at 18 decimals plus a
- * flat `fee`. Every quote is a new object with the params it was asked for.
+ * The allocator's forward quote: for a deposit of `tokenInAmount` (18 decimals) what arrives is that deposit less a flat
+ * `fee`, at 6 decimals, rounded down. Every quote is a new object with the params it was asked for, and its floor as
+ * `minTokenOut`. A fee that takes all of the deposit fails the quote, as the allocator refuses it.
  */
 const quoteWith = (fee: bigint) => {
-  mockEpochState.quoteEVMToMiden.mockImplementation(async (params: { minTokenOut: string; sourceChainId: number }) => {
-    const tokenIn = BigInt(params.minTokenOut) * 10n ** 12n + fee;
-    Object.assign(mockEpochState, {
-      status: 'quoted',
-      flow: 'evm-to-miden',
-      quote: { params, quoteResult: { tokenIn: tokenIn.toString(), tokenOut: params.minTokenOut } }
-    });
-    mockBump();
-  });
+  mockEpochState.quoteEVMToMidenSend.mockImplementation(
+    async (params: { tokenInAmount: string; sourceChainId: number }) => {
+      const out = (BigInt(params.tokenInAmount) - fee) / 10n ** 12n;
+      if (out <= 0n) {
+        Object.assign(mockEpochState, { status: 'failed', flow: 'evm-to-miden', quote: null, error: NO_QUOTE });
+        mockBump();
+        return;
+      }
+      const minTokenOut = out.toString();
+      Object.assign(mockEpochState, {
+        status: 'quoted',
+        flow: 'evm-to-miden',
+        error: null,
+        quote: {
+          params: { ...params, minTokenOut },
+          quoteResult: { tokenIn: params.tokenInAmount, tokenOut: minTokenOut }
+        }
+      });
+      mockBump();
+    }
+  );
 };
 
 jest.mock('lib/miden/activity', () => ({
@@ -948,11 +965,11 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.0015 USDC');
     // 1.5035 at the receipt's rounding.
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.5 USDC');
-    // The search asks for the typed amount out, then for it less the fee.
-    expect(mockEpochState.quoteEVMToMiden.mock.calls.map(([params]) => params.minTokenOut)).toEqual([
-      '1505000',
-      '1503500'
+    // One forward quote, of the typed amount as the deposit. The reverse quote of an external wallet is not used.
+    expect(mockEpochState.quoteEVMToMidenSend.mock.calls.map(([params]) => params.tokenInAmount)).toEqual([
+      USDC_DEPOSIT.toString()
     ]);
+    expect(mockEpochState.quoteEVMToMiden).not.toHaveBeenCalled();
     await toAddress();
     expect(mockPending[0]).toEqual(
       expect.objectContaining({
@@ -964,16 +981,21 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
       })
     );
     expect(screen.getByTestId('deposit-address-amount')).toHaveTextContent('1.505');
-    const quotesBefore = mockEpochState.quoteEVMToMiden.mock.calls.length;
+    const quotesBefore = mockEpochState.quoteEVMToMidenSend.mock.calls.length;
     await setRelayBalance(USDC_DEPOSIT);
     await settle();
 
-    // The arrival search: two quotes again, for the amount at the address.
-    expect(mockEpochState.quoteEVMToMiden.mock.calls.length).toBe(quotesBefore + 2);
-    expect(mockEpochState.quoteEVMToMiden).toHaveBeenLastCalledWith(
-      expect.objectContaining({ evmSourceAddress: RELAY, sourceChainId: CHAIN_ID, minTokenOut: '1503500' }),
+    // The arrival quote: one forward quote again, of the amount at the address.
+    expect(mockEpochState.quoteEVMToMidenSend.mock.calls.length).toBe(quotesBefore + 1);
+    expect(mockEpochState.quoteEVMToMidenSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        evmSourceAddress: RELAY,
+        sourceChainId: CHAIN_ID,
+        tokenInAmount: USDC_DEPOSIT.toString()
+      }),
       RELAY
     );
+    expect(mockEpochState.quoteEVMToMiden).not.toHaveBeenCalled();
     expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: 'epoch',
@@ -1019,13 +1041,14 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     expect(mockEpochState.executeEVMToMiden).not.toHaveBeenCalled();
   });
 
-  it('shows the no-quote state when the Epoch fee takes the whole amount', async () => {
+  it('shows the error of the quote when the Epoch fee takes the whole amount', async () => {
     await renderRelay();
     await pickUsdc();
     quoteWith(2n * USDC_DEPOSIT);
     await typeAmount('1.505');
 
-    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowAmountBelowFee');
+    // The allocator refuses a forward quote that gives nothing: the screen shows its error, and no fee.
+    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent(NO_QUOTE);
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('–');
     expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
   });
@@ -1220,10 +1243,9 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       await pickUsdc();
       await typeAmount('1.505');
 
-      // 1.505 less one reserve of 0.001: the search asks for 1.504 out, then for it less the Epoch fee.
-      expect(mockEpochState.quoteEVMToMiden.mock.calls.map(([params]) => params.minTokenOut)).toEqual([
-        '1504000',
-        '1502500'
+      // The reserve comes off first: one forward quote of 1.505 less one reserve of 0.001, a deposit of 1.504.
+      expect(mockEpochState.quoteEVMToMidenSend.mock.calls.map(([params]) => params.tokenInAmount)).toEqual([
+        (USDC_DEPOSIT - RELAY_RESERVE).toString()
       ]);
       // Two rows: the Epoch fee (0.0015), and the reserve of the one relay (0.001). 1.505 less both is the 1.5025 that
       // arrives.
@@ -1250,11 +1272,12 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
         USDC_DEPOSIT - RELAY_RESERVE
       ]);
 
-      // The Epoch search is for 1.505 less the one fee (0.0004): 1.5046 sent, 1.5031 out after the Epoch fee.
-      expect(mockEpochState.quoteEVMToMiden).toHaveBeenLastCalledWith(
-        expect.objectContaining({ evmSourceAddress: RELAY, minTokenOut: '1503100' }),
+      // The arrival quote is for 1.505 less the exact fee (0.0004): 1.5046 deposited, 1.5031 out after the Epoch fee.
+      expect(mockEpochState.quoteEVMToMidenSend).toHaveBeenLastCalledWith(
+        expect.objectContaining({ evmSourceAddress: RELAY, tokenInAmount: (USDC_DEPOSIT - DEPOSIT_FEE).toString() }),
         RELAY
       );
+      expect(mockEpochState.quote?.params.minTokenOut).toBe('1503100');
       expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
         expect.objectContaining({ provider: 'epoch', sourceAmount: '1.5046', amount: 1_503_100n })
       );
@@ -1305,10 +1328,11 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       quoteWith(EPOCH_FEE + 7_800_000_000_000_000n);
       await arrive();
 
-      expect(mockEpochState.quoteEVMToMiden).toHaveBeenLastCalledWith(
-        expect.objectContaining({ minTokenOut: '1495300' }),
+      expect(mockEpochState.quoteEVMToMidenSend).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tokenInAmount: (USDC_DEPOSIT - DEPOSIT_FEE).toString() }),
         RELAY
       );
+      expect(mockEpochState.quote?.params.minTokenOut).toBe('1495300');
       expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('depositFlowTermsChanged');
       expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
       expect(mockEpochState.executeEVMToMiden).not.toHaveBeenCalled();
@@ -1617,5 +1641,6 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
     expect(screen.queryByText(/retry/)).not.toBeInTheDocument();
     expect(mockEpochState.quoteEVMToMiden).not.toHaveBeenCalled();
+    expect(mockEpochState.quoteEVMToMidenSend).not.toHaveBeenCalled();
   });
 });

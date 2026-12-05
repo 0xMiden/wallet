@@ -1,0 +1,989 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { COMPACT_ADDRESS } from '@epoch-protocol/epoch-intents-sdk';
+import { formatUnits, getAddress, isAddress } from 'viem';
+
+import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
+import { PageHeader } from 'components/PageHeader';
+import { Spinner } from 'components/ui/Spinner';
+import { evmPaymentLinks } from 'lib/evm/payment-links';
+import {
+  createPendingRelayDepositId,
+  type PendingRelayDeposit,
+  readPendingRelayDeposits,
+  removePendingRelayDeposit,
+  savePendingRelayDeposit
+} from 'lib/evm-relay/pending-deposit';
+import type { RelaySource } from 'lib/evm-relay/source';
+import { hapticMedium } from 'lib/mobile/haptics';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { openWalletPayment } from 'lib/mobile/wallet-payments';
+import { isExtension } from 'lib/platform';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { USDCX_DECIMALS } from 'lib/usdcx/constant';
+import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import { buildExecutorBurnIntent, quoteExecutorBurn } from 'lib/usdcx/executor';
+import { executorSendSplit } from 'lib/usdcx/executor-send';
+import { type DepositAddressStatus, DepositAddressView } from 'screens/deposit-flow/DepositAddressView';
+import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
+import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
+import { DepositReviewView } from 'screens/deposit-flow/DepositReviewView';
+import { DepositRouteSheet } from 'screens/deposit-flow/DepositRouteSheet';
+import { DepositTokenSheet } from 'screens/deposit-flow/DepositTokenSheet';
+import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
+import { DepositNotice } from 'screens/deposit-flow/parts';
+import type { DepositFee, DepositLayout } from 'screens/deposit-flow/types';
+
+import { errorMessage } from './deposit-errors';
+import { depositSheetOf } from './deposit-handover';
+import { arrivalKeyOf, mergeRouteOptions } from './deposit-routes';
+import { lowerHexAddress, midenUsdcDecimalsOf, quoteFailedFor, sendReady } from './deposit-screen-helpers';
+import type { DepositError, EvmBridgeDepositScreenProps } from './deposit-screen-types';
+import {
+  amountValueText,
+  amountValueUsd,
+  epochReceiveOf,
+  type EpochSendQuote,
+  type RelayAmountsInput,
+  relayRouteRows,
+  relayRouteView,
+  unitsValue
+} from './relay-amounts';
+import { arrivalPricingDue, priceRelayArrival } from './relay-arrival-fee';
+import { arrivalTermsHold, reviewedReceiveUnits } from './relay-arrival-terms';
+import {
+  claimPendingRelayDeposit,
+  decodeRelayDepositForm,
+  encodeRelayDepositForm,
+  pendingRelayDepositOf,
+  relayRouteOf,
+  type RelayRoute
+} from './relay-deposit-record';
+import {
+  arrivalReceiveFloor,
+  pendingChainServed,
+  pendingDepositFee,
+  pendingDepositReceived,
+  relayArrivalEffects,
+  type RelayStartPhase,
+  startUnderWay,
+  ZERO_AMOUNT
+} from './relay-deposit-steps';
+import { feeReserveFieldOf, relayBridgeUnitsOrNull } from './relay-fee-reserve';
+import { relayTokenChoiceId, relayTokenChoices } from './relay-token-choices';
+import { RelayDepositProgress } from './RelayDepositProgress';
+import { useDepositCore, useDepositFormReport } from './useDepositCore';
+
+/**
+ * The deposit-address screen of a relay source: the amount, the review, the address that waits for the funds, then the
+ * bridge from that address with no further tap (the `RelayStep` machine).
+ */
+export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props => {
+  const {
+    evmAddress,
+    relaySource,
+    relayServedChains,
+    midenAccount,
+    onClose,
+    onExit = onClose,
+    pendingDepositId,
+    tokenSheet,
+    onOtherToken,
+    otherRoutes,
+    onOtherRoute,
+    onFormChange
+  } = props;
+  const core = useDepositCore(props);
+  const {
+    t,
+    goBack,
+    cardStack,
+    activeRoute,
+    epochStatus,
+    epochFlow,
+    epochError,
+    resetEpoch,
+    confirming,
+    setConfirmSettled,
+    relay,
+    relayStep,
+    setRelayStep,
+    setSlowStatus,
+    setSlowError,
+    bridgeTxId,
+    setBridgeTxId,
+    usdcxSubmissionPending,
+    debouncedAmount,
+    token,
+    selectToken,
+    tokenDrawerOpen,
+    setTokenDrawerOpen,
+    setRoute,
+    setPickedChainId,
+    bridgeConfig,
+    sourceNetworks,
+    sourceChainId,
+    usdcxSource,
+    usdcxExecutorRoute,
+    amount,
+    setAmount,
+    nativeUsdFaucetId,
+    agglayerRecovery,
+    tokenLabel,
+    arrivingName,
+    midenUsdc,
+    handleAmountChange,
+    handleTokenSelect,
+    handleOpenTokenDrawer,
+    handleRouteChange,
+    relayRoute,
+    pendingDeposit,
+    setPendingDeposit,
+    arrivalPricing,
+    setArrivalPricing,
+    relayArrival,
+    gasMode,
+    availableRelayRoutes,
+    sourceTokenAddress,
+    feeTokenDecimals,
+    epochLock,
+    feeReserve,
+    arrivalCircleBurn,
+    relayReserves,
+    relayReserveUnavailable,
+    bridgeAmounts,
+    relayFeeTexts,
+    epochSend,
+    requote,
+    quotedTokenIn,
+    arrivalFee,
+    setArrivalFee,
+    usdcxQuoteFailedFor,
+    usdcxQuotedFeeUnits,
+    setupToken,
+    typedUnits,
+    depositPrice,
+    capVerdict,
+    capHold,
+    capHoldError,
+    fastReady,
+    canConfirmRoute,
+    bridgeNetwork,
+    outputFaucetId,
+    networkName,
+    handleConfirm,
+    gateEpochWithdrawal
+  } = core;
+
+  const layout: DepositLayout = isExtension() ? 'extension' : 'mobile';
+  const sourceDecimals = setupToken.decimals;
+  // The record keeps its route as an id; a record with an id that this screen does not know is not shown.
+  const pendingRoute = relayRouteOf(pendingDeposit);
+  const [relayStartError, setRelayStartError] = useState<DepositError | null>(null);
+  const [startPhase, setStartPhase] = useState<RelayStartPhase>('idle');
+  const [routeSheetOpen, setRouteSheetOpen] = useState(false);
+  const [qrSheetOpen, setQrSheetOpen] = useState(false);
+  const [walletSheetOpen, setWalletSheetOpen] = useState(false);
+  const [slideResetKey, setSlideResetKey] = useState(0);
+  // The pending deposits whose start this mounted screen runs. The claim in storage guards every other page and mount.
+  const startedIds = useRef(new Set<string>());
+  // The Epoch quote answer when the start asked for a new one: only a newer answer can start the deposit.
+  const sendAtRequest = useRef<EpochSendQuote | null>(null);
+  // The pending deposit whose start asked for that quote.
+  const quoteRequestedFor = useRef<string | null>(null);
+
+  // The state setters and `confirming` that the shared core gives keep one identity for the life of the screen, so
+  // they are in the lists below only for the lint rule: they never run a hook again.
+
+  // `?pending=<id>`: open on the address step of that deposit with its form state. An unknown id opens the amount step.
+  const selectTokenRef = useRef(selectToken);
+  selectTokenRef.current = selectToken;
+  const relayAccountKey = relaySource?.accountPublicKey;
+  const relayAddress = relaySource?.address;
+  useEffect(() => {
+    if (relayAccountKey === undefined || relayAddress === undefined || pendingDepositId === undefined) return undefined;
+    let cancelled = false;
+    setRelayStep('restoring');
+    readPendingRelayDeposits(relayAccountKey)
+      .then(deposits => {
+        if (cancelled) return;
+        const deposit = deposits.find(entry => entry.id === pendingDepositId);
+        const form = deposit?.address === relayAddress ? decodeRelayDepositForm(deposit.form) : null;
+        if (deposit === undefined || form === null) {
+          setRelayStep('amount');
+          return;
+        }
+        setPickedChainId(form.chainId);
+        selectTokenRef.current(form.token);
+        setRoute(form.route);
+        setAmount(form.amount);
+        setRelayStartError(null);
+        setStartPhase('idle');
+        setPendingDeposit(deposit);
+        setRelayStep('address');
+      })
+      .catch(err => {
+        console.warn('[EvmBridgeDepositScreen] the pending deposit read failed', err);
+        if (!cancelled) setRelayStep('amount');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pendingDepositId,
+    relayAccountKey,
+    relayAddress,
+    setAmount,
+    setPendingDeposit,
+    setPickedChainId,
+    setRelayStep,
+    setRoute
+  ]);
+
+  // The relay serves the chain of the pending deposit: by the service list, and by the arrival read's answer.
+  const pendingServed = pendingChainServed(pendingDeposit, relayServedChains, relayArrival.error);
+
+  // What the address must hold: the amount that the user was asked to send (the typed amount).
+  const neededUnits = pendingDeposit === null ? null : BigInt(pendingDeposit.amountBaseUnits);
+
+  const routeNameOf = (value: RelayRoute): string => {
+    switch (value) {
+      case 'agglayer':
+        return t('depositFlowRouteAgglayer');
+      case 'epoch':
+        return t('depositFlowRouteEpoch');
+      case 'usdcx':
+        return t('depositFlowRouteCircle');
+    }
+  };
+  const arrivesInOf = (value: RelayRoute, chainId: number): string => t(arrivalKeyOf(value, chainId));
+
+  // The typed amount is what the user sends (the mock-up's `fees()`): each route's fee comes out of it, and "You receive"
+  // is the rest (`relay-amounts.ts`). Circle refused the display quote of this amount: its fee has no value to show.
+  const usdcxQuoteFailed = quoteFailedFor(usdcxExecutorRoute, usdcxQuoteFailedFor, bridgeAmounts.usdcx);
+  const relayAmountsInput: RelayAmountsInput = {
+    typedUnits,
+    typedText: amount.trim(),
+    sourceDecimals,
+    circleExecutor: usdcxExecutorRoute,
+    circleFee: usdcxQuotedFeeUnits,
+    circleQuoteFailed: usdcxQuoteFailed,
+    epochQuoteFailed: epochFlow === 'evm-to-miden' && epochStatus === 'failed',
+    epochReceive: epochReceiveOf(relayRoute, fastReady, epochSend, midenUsdcDecimalsOf(midenUsdc)),
+    loadingText: t('loading'),
+    relayReserve: relayReserves,
+    relayReserveUnavailable
+  };
+  const relayView = relayRouteView(relayRoute, relayAmountsInput);
+  // What the user sends: the typed amount, once the route's numbers are known (Review waits until then).
+  const relaySendUnits = relayView.sendUnits;
+  const relaySent = unitsValue(relaySendUnits, sourceDecimals);
+  const relayReceived = relayView.received;
+  // Two rows: the fee of the route, and the relay fee (`deduct` gas mode only; undefined in `sponsor` mode).
+  const relayBridgeFee = relayView.bridgeFee;
+  const relayGasFee = relayView.relayFee;
+  const circleRelayFeeLabel = relayRoute === 'usdcx' ? t('depositFlowRelayFeeLimit') : undefined;
+  const circleRelayFeeEstimate: DepositFee | undefined =
+    relayRoute === 'usdcx' && feeReserve.circleEstimate !== undefined
+      ? { kind: 'amount', value: { amount: feeReserve.circleEstimate, decimals: feeTokenDecimals } }
+      : undefined;
+  const relayFeeShare = relayView.feeShare;
+  const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
+  const relayReceivedUsd = amountValueUsd(relayReceived, depositPrice.priceUsd);
+  // The typed amount is in the source token, so it takes the source token's decimals on every route.
+  const relayInputDecimals = sourceDecimals;
+  const relaySourceToken = { symbol: tokenLabel, logoFaucetId: outputFaucetId };
+  const relayReceivedToken = { symbol: arrivingName, logoFaucetId: outputFaucetId };
+  // The name of what a pending deposit arrives as. The pending deposit opens with its own token, chain and route, so
+  // the name of that selection is its name, from the same source as its logo. The name that the record keeps is only
+  // for the time before the selection is read: a record from an earlier build can name the EVM token there.
+  const pendingArrivingName = arrivingName || (pendingDeposit?.outputSymbol ?? '');
+  const relayNetwork = { id: bridgeNetwork?.id ?? '', name: networkName };
+  // A quote that failed on the amount step is said under the receipt: Epoch's, or Circle's fee quote of the executor
+  // route.
+  const relayQuoteError = ((): DepositError | null => {
+    if (!relay || relayStep !== 'amount') return null;
+    // No quote fits the typed amount: the fee takes all of it. The receipt shows no number for it.
+    if (relayView.noFit) return { text: t('depositFlowAmountBelowFee'), id: 'raw_bridge_deposit_failed' };
+    // `deduct` mode: the wallet has no price of the token, so it cannot reserve the relay fee.
+    if (relayReserveUnavailable) return { text: t('depositFlowRelayFeeUnavailable'), id: 'raw_bridge_deposit_failed' };
+    switch (relayRoute) {
+      case 'epoch':
+        return epochFlow === 'evm-to-miden' && epochError
+          ? { text: epochError, id: 'raw_bridge_deposit_failed' }
+          : null;
+      case 'usdcx':
+        return usdcxQuoteFailed
+          ? { text: t('usdcxForwardQuoteUnavailable'), id: 'usdcxForwardQuoteUnavailable' }
+          : null;
+      case 'agglayer':
+        return null;
+    }
+  })();
+  useUserVisibleError(relayQuoteError === null ? null : relayQuoteError.id, 'notice');
+
+  // Each row receives what its route gives for the typed send amount, so the tags go by the real numbers: "Most
+  // received" is the row that receives most, "Fastest" the route with the shortest stated time (`rankRouteOptions`, the
+  // mock-up's `routeRowsV`). The Epoch numbers are known only while Epoch is the chosen route.
+  const relayRouteOptions = relayRouteRows({
+    routes: availableRelayRoutes,
+    selected: relayRoute,
+    chainId: sourceChainId,
+    amounts: relayAmountsInput,
+    nameOf: routeNameOf,
+    arrivesInOf
+  });
+  // The relay routes and the routes of another flow (NEAR Intents) for this pair, in one sheet.
+  const sheetRouteOptions = mergeRouteOptions(relayRouteOptions, otherRoutes, sourceChainId);
+
+  const relayChoices = useMemo(
+    () => (relay ? relayTokenChoices(bridgeConfig, sourceNetworks, nativeUsdFaucetId ?? undefined) : []),
+    [relay, bridgeConfig, sourceNetworks, nativeUsdFaucetId]
+  );
+  const relaySheetNetworks = sourceNetworks
+    .filter(network => relayChoices.some(choice => choice.chainId === network.chainId))
+    .map(network => ({ id: network.id, name: network.name }));
+  const relaySheet = depositSheetOf(tokenSheet, relaySheetNetworks, relayChoices);
+  const handleRelayTokenPick = useCallback(
+    (id: string) => {
+      if (confirming.current) return;
+      const choice = relayChoices.find(candidate => candidate.option.id === id);
+      if (choice === undefined) {
+        // A row that the relay does not serve belongs to another flow.
+        setTokenDrawerOpen(false);
+        onOtherToken?.(id);
+        return;
+      }
+      setPickedChainId(choice.chainId);
+      handleTokenSelect(choice.token);
+    },
+    [confirming, handleTokenSelect, onOtherToken, relayChoices, setPickedChainId, setTokenDrawerOpen]
+  );
+  useDepositFormReport(onFormChange, sourceChainId, token, amount, relayStep);
+
+  // Review needs the route's numbers for the typed amount: Epoch's quote, or Circle's fee on its executor route.
+  const relayReviewReady = sendReady(canConfirmRoute, relaySendUnits);
+  const handleRelayReview = useCallback(() => {
+    if (!relayReviewReady) return;
+    hapticMedium();
+    setSlideResetKey(count => count + 1);
+    setRelayStep('review');
+  }, [relayReviewReady, setRelayStep]);
+
+  // The slide on Review: the pending deposit is saved, then the address shows. The record keeps the typed amount as
+  // what the user sends (`amount`), what the review said arrives (`outputAmount`) and, in `deduct` mode, the relay fee
+  // reserve of the review (`feeReserveBaseUnits`).
+  const handleRelaySlide = useCallback(async () => {
+    const resetSlide = () => setSlideResetKey(count => count + 1);
+    if (relaySource === undefined || relaySendUnits === null || relayReceived === undefined || !canConfirmRoute) {
+      resetSlide();
+      return;
+    }
+    if (sourceTokenAddress === undefined || !isAddress(sourceTokenAddress)) {
+      resetSlide();
+      return;
+    }
+    const output = amountValueText(relayReceived);
+    const deposit = pendingRelayDepositOf({
+      id: createPendingRelayDepositId(),
+      accountPublicKey: relaySource.accountPublicKey,
+      address: relaySource.address,
+      chainId: sourceChainId,
+      route: relayRoute,
+      token: { address: lowerHexAddress(sourceTokenAddress), symbol: tokenLabel, decimals: sourceDecimals },
+      amount: formatUnits(relaySendUnits, sourceDecimals),
+      amountBaseUnits: relaySendUnits.toString(),
+      ...feeReserveFieldOf(relayReserves[relayRoute]),
+      outputAmount: output,
+      outputSymbol: arrivingName,
+      createdAt: Date.now(),
+      form: encodeRelayDepositForm({
+        token,
+        chainId: sourceChainId,
+        route: relayRoute,
+        amount: formatUnits(relaySendUnits, sourceDecimals)
+      })
+    });
+    // The record holds only what its parser takes, the route included.
+    if (deposit === null) {
+      console.error('[EvmBridgeDepositScreen] the pending deposit record cannot hold this deposit', relayRoute);
+      resetSlide();
+      return;
+    }
+    try {
+      await savePendingRelayDeposit(deposit);
+    } catch (err) {
+      console.error('[EvmBridgeDepositScreen] the pending deposit save failed', err);
+      resetSlide();
+      return;
+    }
+    setRelayStartError(null);
+    setArrivalFee(null);
+    setStartPhase('idle');
+    setPendingDeposit(deposit);
+    setRelayStep('address');
+  }, [
+    arrivingName,
+    canConfirmRoute,
+    relayReceived,
+    relayReserves,
+    relayRoute,
+    relaySendUnits,
+    relaySource,
+    setArrivalFee,
+    setPendingDeposit,
+    setRelayStep,
+    sourceChainId,
+    sourceDecimals,
+    sourceTokenAddress,
+    token,
+    tokenLabel
+  ]);
+
+  // Back on the address step: Review again, and the pending deposit is removed (the mock-up's `back`). Not while the
+  // bridge starts.
+  const leaveAddressStep = useCallback(() => {
+    if (startUnderWay(startPhase)) return;
+    if (pendingDeposit !== null) {
+      removePendingRelayDeposit(pendingDeposit.accountPublicKey, pendingDeposit.id).catch(err =>
+        console.error('[EvmBridgeDepositScreen] the pending deposit removal failed', err)
+      );
+    }
+    setPendingDeposit(null);
+    setRelayStartError(null);
+    setArrivalFee(null);
+    quoteRequestedFor.current = null;
+    setStartPhase('idle');
+    setSlideResetKey(count => count + 1);
+    setRelayStep('review');
+  }, [pendingDeposit, setArrivalFee, setPendingDeposit, setRelayStep, startPhase]);
+
+  // "Deposit X instead": Review again with what arrived as the typed amount. The typed amount is what the user sends on
+  // every route, so what arrived is the new amount with no route-specific rule; the review quotes it again.
+  const handleDepositReceived = useCallback(() => {
+    if (relayArrival.state !== 'partial' || pendingDeposit === null) return;
+    const next = formatUnits(relayArrival.balance, pendingDeposit.token.decimals);
+    leaveAddressStep();
+    setAmount(next);
+  }, [leaveAddressStep, pendingDeposit, relayArrival, setAmount]);
+
+  // The start of the bridge for a pending deposit. The record is claimed first, so only one page or mount runs it; no
+  // row: the record goes back, the failure shows, and the deposit can start again.
+  const startRelayDeposit = useCallback(
+    async (deposit: PendingRelayDeposit) => {
+      let claimed: PendingRelayDeposit | null;
+      try {
+        claimed = await claimPendingRelayDeposit(deposit.accountPublicKey, deposit.id);
+      } catch (err) {
+        console.error('[EvmBridgeDepositScreen] the pending deposit claim failed', err);
+        startedIds.current.delete(deposit.id);
+        setStartPhase('idle');
+        setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
+        return;
+      }
+      // Another page or mount started this deposit, or the user removed it: nothing starts here.
+      if (claimed === null) {
+        onExit();
+        return;
+      }
+      const result = await handleConfirm();
+      if (result.kind === 'started') {
+        setRelayStep('processing');
+        return;
+      }
+      await savePendingRelayDeposit(claimed).catch(err =>
+        console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err)
+      );
+      startedIds.current.delete(deposit.id);
+      quoteRequestedFor.current = null;
+      setStartPhase('idle');
+      setRelayStartError(
+        result.kind === 'failed'
+          ? result.error
+          : { text: t('depositFlowStartFailedBody'), id: 'raw_bridge_deposit_submit_failed' }
+      );
+    },
+    [handleConfirm, onExit, setRelayStep, t]
+  );
+
+  // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
+  // The pricing reads and quotes only: nothing is sent and no fee is paid before the deposit starts. A failure shows
+  // on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
+  const priceArrival = useCallback(
+    async (deposit: PendingRelayDeposit, source: RelaySource) => {
+      try {
+        const fees = await priceRelayArrival({
+          deposit,
+          route: relayRoute,
+          source,
+          chainId: sourceChainId,
+          token: { address: sourceTokenAddress, decimals: feeTokenDecimals },
+          midenAccountId: midenAccount.publicKey,
+          agglayer: agglayerRecovery,
+          epochLock: epochLock.config,
+          knownCompact: COMPACT_ADDRESS[sourceChainId],
+          usdcxSource,
+          texts: relayFeeTexts,
+          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
+        });
+        setArrivalPricing({ depositId: deposit.id, fees });
+      } catch (err) {
+        console.error('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be fixed', err);
+        setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_failed' });
+      }
+      quoteRequestedFor.current = null;
+      setStartPhase('idle');
+    },
+    [
+      agglayerRecovery,
+      epochLock.config,
+      feeTokenDecimals,
+      midenAccount.publicKey,
+      relayFeeTexts,
+      relayRoute,
+      setArrivalPricing,
+      sourceChainId,
+      sourceTokenAddress,
+      usdcxSource
+    ]
+  );
+
+  // Starts the bridge once when the funds are at the address: the balance of the token there is at least the amount
+  // that the user was asked to send. Epoch's and Circle's fees can move after the review, so those routes quote again
+  // for the amount that is there (the reviewed send amount) and start only when the user receives at least the
+  // reviewed amount less `RELAY_ARRIVAL_TOLERANCE_BPS` (`arrivalTermsHold`). Else the address step fails with its own
+  // text, the pending deposit stays, and nothing is signed for worse terms than the review.
+  //
+  // In `deduct` gas mode the deposit first gets its exact relay fee (`priceArrival`), which takes the place of the
+  // reserve of the review. The pricing sends nothing. The Epoch route then quotes for the larger amount, against a
+  // reviewed amount that grows by the same ratio (`arrivalReceiveFloor`). Circle uses the signed forwarding quote
+  // for the amount left after the relay fee.
+  useEffect(() => {
+    if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
+    if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
+    if (relayArrival.state !== 'arrived') return;
+    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
+    if (arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
+      if (startPhase !== 'idle' || capHold || (relayRoute === 'usdcx' && usdcxSource === undefined)) return;
+      setStartPhase('pricing');
+      priceArrival(pendingDeposit, relaySource);
+      return;
+    }
+    const termsChanged = () => {
+      quoteRequestedFor.current = null;
+      setStartPhase('idle');
+      setRelayStartError({ text: t('depositFlowTermsChanged'), id: 'raw_bridge_deposit_failed' });
+    };
+    if (relayRoute === 'epoch') {
+      switch (startPhase) {
+        case 'idle':
+          // A restored amount settles before its quote, or the quote asks for no amount.
+          if (debouncedAmount !== amount.trim()) return;
+          // The store can render again inside `requote`, before the phase changes: the ref blocks a second request.
+          if (quoteRequestedFor.current === pendingDeposit.id) return;
+          quoteRequestedFor.current = pendingDeposit.id;
+          sendAtRequest.current = epochSend;
+          setStartPhase('quoting');
+          if (requote() === undefined) {
+            quoteRequestedFor.current = null;
+            setStartPhase('idle');
+            setRelayStartError({ text: t('depositFlowStartFailedBody'), id: 'raw_bridge_deposit_failed' });
+          }
+          return;
+        case 'quoting': {
+          if (epochStatus === 'failed') {
+            quoteRequestedFor.current = null;
+            setStartPhase('idle');
+            setRelayStartError({
+              text: epochError ?? t('depositFlowStartFailedBody'),
+              id: 'raw_bridge_deposit_failed'
+            });
+            return;
+          }
+          // The quote for the amount at the address has not answered yet.
+          if (epochSend === null || epochSend === sendAtRequest.current || midenUsdc === null) return;
+          const reviewed = arrivalReceiveFloor(pendingDeposit, midenUsdc.decimals, relayReserves.epoch);
+          if (reviewed === null || !arrivalTermsHold(epochSend.receiveUnits, reviewed)) {
+            termsChanged();
+            return;
+          }
+          // The quote deposits exactly the bridged amount: the send amount less the relay fee, which the address holds.
+          if (!fastReady || quotedTokenIn === null || relayArrival.balance < quotedTokenIn) return;
+          break;
+        }
+        case 'pricing':
+        case 'starting':
+          return;
+      }
+    } else if (relayRoute === 'usdcx' && usdcxSource !== undefined && usdcxSource.route === 'cctp-executor') {
+      // A deduct deposit has a prepared burn. A sponsored deposit reads Circle's fee when the funds arrive.
+      switch (startPhase) {
+        case 'idle': {
+          if (arrivalCircleBurn !== undefined) {
+            const reviewed = reviewedReceiveUnits(pendingDeposit, USDCX_DECIMALS);
+            if (reviewed === null || !arrivalTermsHold(arrivalCircleBurn.intent.value, reviewed)) {
+              termsChanged();
+              return;
+            }
+            break;
+          }
+          if (quoteRequestedFor.current === pendingDeposit.id) return;
+          const id = pendingDeposit.id;
+          const source = usdcxSource;
+          const quotedAmount = bridgeAmounts.usdcx.trim();
+          quoteRequestedFor.current = id;
+          setArrivalFee(null);
+          setStartPhase('quoting');
+          (async () => {
+            if (!isAddress(evmAddress)) throw new Error(`Invalid EVM address: ${evmAddress}`);
+            const recipient = usdcxRemoteRecipientFor(midenAccount.publicKey);
+            const intent = buildExecutorBurnIntent(quotedAmount, source, recipient, evmAddress);
+            return (await quoteExecutorBurn(source, intent)).feeTotalAmount;
+          })()
+            .then(fee => {
+              if (quoteRequestedFor.current === id) setArrivalFee({ id, fee });
+            })
+            .catch(err => {
+              if (quoteRequestedFor.current !== id) return;
+              console.warn('[EvmBridgeDepositScreen] the USDCx fee quote at arrival failed', err);
+              quoteRequestedFor.current = null;
+              setStartPhase('idle');
+              setRelayStartError({ text: t('usdcxForwardQuoteUnavailable'), id: 'usdcxForwardQuoteUnavailable' });
+            });
+          return;
+        }
+        case 'quoting': {
+          const bridgedUnits = relayBridgeUnitsOrNull(typedUnits, relayReserves.usdcx);
+          if (arrivalFee === null || arrivalFee.id !== pendingDeposit.id || bridgedUnits === null) return;
+          const split = executorSendSplit(bridgedUnits, arrivalFee.fee);
+          const reviewed = reviewedReceiveUnits(pendingDeposit, USDCX_DECIMALS);
+          if (split === null || reviewed === null || !arrivalTermsHold(split.burnUnits, reviewed)) {
+            setArrivalFee(null);
+            termsChanged();
+            return;
+          }
+          break;
+        }
+        case 'starting':
+          return;
+      }
+    } else if (startPhase !== 'idle') {
+      return;
+    }
+    if (!canConfirmRoute) return;
+    startedIds.current.add(pendingDeposit.id);
+    setStartPhase('starting');
+    startRelayDeposit(pendingDeposit);
+  }, [
+    amount,
+    arrivalCircleBurn,
+    arrivalFee,
+    arrivalPricing,
+    bridgeAmounts.usdcx,
+    canConfirmRoute,
+    capHold,
+    debouncedAmount,
+    epochError,
+    epochSend,
+    epochStatus,
+    evmAddress,
+    fastReady,
+    gasMode,
+    midenAccount.publicKey,
+    midenUsdc,
+    pendingDeposit,
+    pendingServed,
+    priceArrival,
+    quotedTokenIn,
+    relayArrival.balance,
+    relayArrival.state,
+    relayReserves.epoch,
+    relayReserves.usdcx,
+    relayRoute,
+    relaySource,
+    relayStartError,
+    relayStep,
+    requote,
+    setArrivalFee,
+    startPhase,
+    startRelayDeposit,
+    t,
+    typedUnits,
+    usdcxSource
+  ]);
+
+  const relayAddressStatus = ((): DepositAddressStatus => {
+    const failed = (reason: string, errorId: UserErrorId): DepositAddressStatus => ({
+      kind: 'failed',
+      title: t('depositFlowStartFailedTitle'),
+      reason,
+      errorId
+    });
+    if (relayStartError !== null) return failed(relayStartError.text, relayStartError.id);
+    if (startUnderWay(startPhase)) return { kind: 'starting' };
+    // The relay service no longer serves the deposit's chain: the deposit cannot start, so the step does not wait.
+    if (!pendingServed) {
+      return failed(t('depositFlowChainNotServed', { network: relayNetwork.name }), 'raw_bridge_deposit_failed');
+    }
+    switch (relayArrival.state) {
+      case 'partial':
+        return {
+          kind: 'partial',
+          received: { amount: relayArrival.balance, decimals: pendingDeposit?.token.decimals ?? sourceDecimals }
+        };
+      case 'arrived':
+        // The cap can hold a deposit whose funds arrived (the wallet's holdings moved since the review).
+        return capHoldError === undefined ? { kind: 'starting' } : failed(capHoldError.text, capHoldError.id);
+      case 'waiting':
+      default:
+        return { kind: 'waiting' };
+    }
+  })();
+
+  // A new deposit on the amount step, from the success screen.
+  const handleDepositAgain = useCallback(() => {
+    confirming.current = false;
+    setBridgeTxId(null);
+    setPendingDeposit(null);
+    setRelayStartError(null);
+    setArrivalFee(null);
+    setStartPhase('idle');
+    setSlowStatus('idle');
+    setSlowError(null);
+    resetEpoch();
+    setAmount('');
+    setSlideResetKey(count => count + 1);
+    setConfirmSettled(count => count + 1);
+    setRelayStep('amount');
+  }, [
+    confirming,
+    resetEpoch,
+    setAmount,
+    setArrivalFee,
+    setBridgeTxId,
+    setConfirmSettled,
+    setPendingDeposit,
+    setRelayStep,
+    setSlowError,
+    setSlowStatus
+  ]);
+
+  // Back, from the header arrow or the hardware back: the step before, as the mock-up's `back` does.
+  const handleRelayBack = useCallback(() => {
+    switch (relayStep) {
+      case 'restoring':
+      case 'amount':
+        onClose();
+        return;
+      case 'review':
+        setRelayStep('amount');
+        return;
+      case 'address':
+        leaveAddressStep();
+        return;
+      case 'processing':
+        onExit();
+        return;
+    }
+  }, [leaveAddressStep, onClose, onExit, relayStep, setRelayStep]);
+
+  // The list is the one of the single screen before the split, so the handler registers again at the same times.
+  useMobileBackHandler(() => {
+    handleRelayBack();
+    return true;
+  }, [activeRoute?.name, cardStack.length, goBack, handleRelayBack, onClose, relay, usdcxSubmissionPending]);
+
+  const walletLinks = useMemo(
+    () =>
+      pendingDeposit === null || neededUnits === null
+        ? []
+        : evmPaymentLinks({
+            chainId: pendingDeposit.chainId,
+            token: pendingDeposit.token.address,
+            to: pendingDeposit.address,
+            amountBaseUnits: neededUnits,
+            decimals: pendingDeposit.token.decimals
+          }),
+    [neededUnits, pendingDeposit]
+  );
+
+  const relayHeader = ((): React.ReactNode => {
+    switch (relayStep) {
+      case 'restoring':
+      case 'amount':
+        return <PageHeader title={t('depositFlowTitle')} onBack={handleRelayBack} />;
+      case 'review':
+        return <PageHeader title={t('depositFlowReviewTitle')} onClose={handleRelayBack} />;
+      case 'address':
+        return (
+          <PageHeader
+            title={t('depositFlowDetailsTitle')}
+            onBack={startUnderWay(startPhase) ? undefined : handleRelayBack}
+            onClose={onExit}
+          />
+        );
+      case 'processing':
+        // The processing view draws its own header; the success view has none.
+        return null;
+    }
+  })();
+
+  const relayBody = ((): React.ReactNode => {
+    switch (relayStep) {
+      case 'restoring':
+        return (
+          <div className="flex justify-center pt-5" data-testid="deposit-restoring">
+            <Spinner />
+          </div>
+        );
+      case 'amount':
+        return (
+          <DepositAmountView
+            layout={layout}
+            amount={amount}
+            onAmountChange={handleAmountChange}
+            decimals={relayInputDecimals}
+            amountUsd={relayUsd}
+            sourceToken={relaySourceToken}
+            receivedToken={relayReceivedToken}
+            network={relayNetwork}
+            onSelectToken={handleOpenTokenDrawer}
+            // Every relay route takes its fee out of the amount sent, so the fee reads with a minus sign.
+            bridgeFee={relayBridgeFee}
+            // `deduct` mode: the relayer takes its gas out of the deposit, and the gas row shows that relay fee.
+            relayFee={relayGasFee}
+            relayFeeLabel={circleRelayFeeLabel}
+            relayFeeEstimate={circleRelayFeeEstimate}
+            routeName={routeNameOf(relayRoute)}
+            routeCount={sheetRouteOptions.length}
+            onChangeRoute={() => setRouteSheetOpen(true)}
+            // The mock-up states no arrival time for Circle and leaves the row out (`viewAmount`).
+            arrivesIn={relayRoute === 'usdcx' ? undefined : arrivesInOf(relayRoute, sourceChainId)}
+            received={relayReceived}
+            receivedUsd={relayReceivedUsd}
+            depositCapUsd={capVerdict.state === 'exceeded' ? capVerdict.capUsd : undefined}
+            depositCapUnpriced={capVerdict.state === 'unpriced' ? capHoldError?.text : undefined}
+            notice={
+              relayQuoteError ? (
+                <DepositNotice kind="negative" role="alert" data-testid="deposit-quote-failed">
+                  {relayQuoteError.text}
+                </DepositNotice>
+              ) : undefined
+            }
+            isValidAmount={relayReviewReady}
+            onReview={handleRelayReview}
+          />
+        );
+      case 'review':
+        return gateEpochWithdrawal(
+          <DepositReviewView
+            layout={layout}
+            received={relayReceived ?? ZERO_AMOUNT}
+            receivedUsd={relayReceivedUsd}
+            receivedToken={relayReceivedToken}
+            amount={relaySent ?? ZERO_AMOUNT}
+            sourceToken={relaySourceToken}
+            network={relayNetwork}
+            bridgeFee={relayBridgeFee}
+            relayFee={relayGasFee}
+            relayFeeLabel={circleRelayFeeLabel}
+            relayFeeEstimate={circleRelayFeeEstimate}
+            routeName={routeNameOf(relayRoute)}
+            arrivesIn={arrivesInOf(relayRoute, sourceChainId)}
+            feeShare={relayFeeShare}
+            onConfirm={handleRelaySlide}
+            confirmDisabled={relaySendUnits === null || !canConfirmRoute}
+            confirmResetKey={slideResetKey}
+          />
+        );
+      case 'address':
+        return pendingDeposit === null || pendingRoute === null || neededUnits === null ? null : (
+          <DepositAddressView
+            layout={layout}
+            address={getAddress(pendingDeposit.address)}
+            amount={{ amount: neededUnits, decimals: pendingDeposit.token.decimals }}
+            sourceToken={{ symbol: pendingDeposit.token.symbol, logoFaucetId: outputFaucetId }}
+            network={relayNetwork}
+            received={pendingDepositReceived(pendingDeposit)}
+            receivedToken={{ symbol: pendingArrivingName, logoFaucetId: outputFaucetId }}
+            bridgeFee={pendingDepositFee(pendingDeposit)}
+            routeName={routeNameOf(pendingRoute)}
+            arrivesIn={arrivesInOf(pendingRoute, pendingDeposit.chainId)}
+            status={relayAddressStatus}
+            onShowQr={() => setQrSheetOpen(true)}
+            onOpenWallet={
+              OPEN_WALLET_ACTION_ENABLED && walletLinks.length > 0 ? () => setWalletSheetOpen(true) : undefined
+            }
+            onDepositReceived={handleDepositReceived}
+          />
+        );
+      case 'processing':
+        return bridgeTxId === null || pendingDeposit === null || pendingRoute === null ? null : (
+          <RelayDepositProgress
+            txId={bridgeTxId}
+            sent={{
+              value: { amount: neededUnits ?? 0n, decimals: pendingDeposit.token.decimals },
+              symbol: pendingDeposit.token.symbol,
+              rounding: 'exact'
+            }}
+            received={{
+              value: pendingDeposit.outputAmount === undefined ? undefined : { amount: pendingDeposit.outputAmount },
+              symbol: pendingArrivingName,
+              rounding: 'down'
+            }}
+            networkName={relayNetwork.name}
+            routeName={routeNameOf(pendingRoute)}
+            bridgeFee={pendingDepositFee(pendingDeposit)}
+            feeSymbol={pendingDeposit.token.symbol}
+            slow={pendingRoute === 'agglayer'}
+            onDone={onExit}
+            onDepositAgain={handleDepositAgain}
+          />
+        );
+    }
+  })();
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-app-bg text-ink">
+      <NetworkModeBanner />
+      {relayHeader && <div className="shrink-0 px-4">{relayHeader}</div>}
+      <NetworkNamedByShell>
+        <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden" data-testid="deposit-relay-flow">
+          {relayBody}
+        </div>
+      </NetworkNamedByShell>
+      <DepositTokenSheet
+        open={tokenDrawerOpen}
+        onOpenChange={setTokenDrawerOpen}
+        networks={relaySheet.networks}
+        networkId={relayNetwork.id}
+        tokens={relaySheet.tokens}
+        selectedId={relayTokenChoiceId(sourceChainId, token)}
+        onSelect={handleRelayTokenPick}
+      />
+      <DepositRouteSheet
+        open={routeSheetOpen}
+        onOpenChange={setRouteSheetOpen}
+        routes={sheetRouteOptions}
+        receivedSymbol={arrivingName}
+        feeSymbol={tokenLabel}
+        onSelect={id => {
+          setRouteSheetOpen(false);
+          const picked = availableRelayRoutes.find(candidate => candidate === id);
+          if (picked !== undefined) handleRouteChange(picked);
+          else onOtherRoute?.(id);
+        }}
+      />
+      {pendingDeposit !== null && (
+        <DepositQrSheet open={qrSheetOpen} onOpenChange={setQrSheetOpen} value={getAddress(pendingDeposit.address)} />
+      )}
+      <OpenWalletSheet
+        open={walletSheetOpen}
+        onOpenChange={setWalletSheetOpen}
+        links={walletLinks}
+        onOpenWallet={link => openWalletPayment(link)}
+      />
+    </div>
+  );
+};

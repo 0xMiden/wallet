@@ -72,11 +72,25 @@ export interface EVMToMidenIntentParams {
   midenRecipientId: string;
   midenFaucetId: string;
   /**
-   * Miden-side output to receive, in faucet base units. EVM→Miden is reverse-quoted:
-   * task data pairs this with `tokenInAmount: "0"` and SIO derives the EVM `tokenIn`.
+   * Miden-side output to receive, in faucet base units. Without `tokenInAmount` the quote is a reverse quote: task data
+   * pairs this with `tokenInAmount: "0"` and SIO derives the EVM `tokenIn`. With `tokenInAmount` it is the floor of a
+   * forward quote: the allocator refuses a quote that gives less.
    */
   minTokenOut: string;
+  /**
+   * The fixed deposit of a forward quote, in base units of the source token. The allocator then quotes what arrives on
+   * Miden for this deposit. Absent means a reverse quote.
+   */
+  tokenInAmount?: string;
 }
+
+/**
+ * The input of a forward EVM→Miden quote (`getEVMToMidenSendQuote`): a fixed deposit and no floor. The floor is not
+ * known before the quote, so the quote finds it and puts it in the params that it returns.
+ */
+export type EVMToMidenSendParams = Omit<EVMToMidenIntentParams, 'minTokenOut' | 'tokenInAmount'> & {
+  tokenInAmount: string;
+};
 
 export interface IntentResult {
   taskTypeString: string;
