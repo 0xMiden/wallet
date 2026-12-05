@@ -377,11 +377,14 @@ export default defineConfig({
     {
       name: 'extension-html-fixes',
       enforce: 'post',
-      transformIndexHtml(html) {
+      transformIndexHtml(html, { path }) {
         let out = html
           .replace(/ crossorigin/g, '')
           // Inject process global via external script (inline scripts blocked by CSP)
           .replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+        if (path === '/sidepanel.html') {
+          out = out.replace('<script src="/globals.js">', '<link rel="modulepreload" href="/sidepanel.js">\n    <script src="/globals.js">');
+        }
         // Devnet builds: swap the tab favicon to the green devnet icon, mirroring
         // the manifest icon swap above, so a wallet tab is recognizable as devnet
         // instead of showing the orange production logo.
