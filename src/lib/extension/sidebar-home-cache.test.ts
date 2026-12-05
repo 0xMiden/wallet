@@ -94,19 +94,17 @@ it('keeps the complete Home when a hidden live view cannot produce a snapshot', 
   expect(reader.postMessage).toHaveBeenCalledWith({ ...model, visual });
 });
 
-it.each([
-  { accountId: 'another-account' },
-  { session: {} },
-  { network: 'mainnet' },
-  null
-])('refuses a previously cached balance after scope changes to %p', async scope => {
-  await fixture.port(`${origin}/sidepanel.html`).send(model);
-  fixture.replaceScope(scope);
+it.each([{ accountId: 'another-account' }, { session: {} }, { network: 'mainnet' }, null])(
+  'refuses a previously cached balance after scope changes to %p',
+  async scope => {
+    await fixture.port(`${origin}/sidepanel.html`).send(model);
+    fixture.replaceScope(scope);
 
-  const reader = read();
-  await reader.ready;
-  expect(reader.postMessage).toHaveBeenCalledWith(null);
-});
+    const reader = read();
+    await reader.ready;
+    expect(reader.postMessage).toHaveBeenCalledWith(null);
+  }
+);
 
 it('invalidates the cached model and notifies the connected sidebar', async () => {
   await fixture.port(`${origin}/sidepanel.html`).send(model);
@@ -152,7 +150,11 @@ it('does not deliver a newer wallet snapshot to a reader that started before inv
   fixture.invalidate();
   fixture.replaceScope({ accountId: 'another-account' });
   const newPublisher = fixture.port(`${origin}/sidepanel.html`);
-  await newPublisher.send({ ...model, accountId: 'another-account', visual: { ...model.visual, children: ['22.00 USD'] } });
+  await newPublisher.send({
+    ...model,
+    accountId: 'another-account',
+    visual: { ...model.visual, children: ['22.00 USD'] }
+  });
   reader.postMessage.mockClear();
   finishRead(true);
   await reader.ready;

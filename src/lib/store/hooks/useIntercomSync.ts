@@ -103,12 +103,24 @@ async function rehydrateBalancesFromStorage(accountPublicKey: string, isCurrent:
               'balances',
               updateBalancesFromSyncData(accountPublicKey, syncData.vaultAssets, syncData.balanceSnapshot, current)
             ),
-            traceBalancePrime('quotes', primeCachedDisplayQuotes(isCurrent).catch(() => undefined)),
-            traceBalancePrime('hidden', import('app/hooks/useHiddenTokens').then(({ primeHiddenTokens }) =>
-              primeHiddenTokens(network, accountPublicKey)
-            )),
-            traceBalancePrime('token-list', loadTokenPriceAssets(network).catch(() => undefined)),
-            traceBalancePrime('bridge-config', import('lib/remote-config/runtime').then(({ initBridgeConfig }) => initBridgeConfig()))
+            traceBalancePrime(
+              'quotes',
+              primeCachedDisplayQuotes(isCurrent).catch(() => undefined)
+            ),
+            traceBalancePrime(
+              'hidden',
+              import('app/hooks/useHiddenTokens').then(({ primeHiddenTokens }) =>
+                primeHiddenTokens(network, accountPublicKey)
+              )
+            ),
+            traceBalancePrime(
+              'token-list',
+              loadTokenPriceAssets(network).catch(() => undefined)
+            ),
+            traceBalancePrime(
+              'bridge-config',
+              import('lib/remote-config/runtime').then(({ initBridgeConfig }) => initBridgeConfig())
+            )
           ]).then(
             () => resolve(),
             error => {

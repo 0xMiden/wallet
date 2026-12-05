@@ -49,7 +49,11 @@ import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { beginStartupProbe } from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
-import { getEffectiveNetworkName, loadEndpointOverrides, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  loadEndpointOverrides,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
   captureNativeAssetSnapshot,

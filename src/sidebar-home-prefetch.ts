@@ -95,7 +95,8 @@ async function prefetchHome() {
   const root = response.model ? await sidebarRoot() : null;
   const model = readSidebarHomeModel(response.model);
   markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
-  if (!root || !model || (location.hash && location.hash !== '#/')) {
+  const { hash } = window.location;
+  if (!root || !model || (hash && hash !== '#/')) {
     response.port.disconnect();
     return;
   }

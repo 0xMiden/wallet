@@ -433,7 +433,7 @@ interface HomeOverviewProps {
 
 function SidebarHomePublisher({ accountId }: { accountId: string }) {
   useEffect(() => {
-    if (!isExtension() || location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
+    if (!isExtension() || window.location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
     const root = document.getElementById('root');
     const view = root?.querySelector('[data-sidebar-home-view]');
     if (!root || !view) return;
@@ -513,7 +513,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       <Balance>
         {(balance, change) => (
           <>
-            {balance !== null && totalReady && !balancesLoading && <SidebarHomePublisher accountId={account.publicKey} />}
+            {balance !== null && totalReady && !balancesLoading && (
+              <SidebarHomePublisher accountId={account.publicKey} />
+            )}
             <BalanceCard
               accountNumber={truncateAddress(address, false, 8)}
               accountId={address}

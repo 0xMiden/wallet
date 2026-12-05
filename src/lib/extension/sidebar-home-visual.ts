@@ -1,8 +1,16 @@
 export type SidebarVisual = string | { tag: string; attributes: Record<string, string>; children: SidebarVisual[] };
 
-const TAGS = new Set('div main section header footer nav span p h1 h2 h3 ul li button a time img svg g path use circle rect line polyline polygon'.split(' '));
+const TAGS = new Set(
+  'div main section header footer nav span p h1 h2 h3 ul li button a time img svg g path use circle rect line polyline polygon'.split(
+    ' '
+  )
+);
 const SVG_TAGS = new Set('svg g path use circle rect line polyline polygon'.split(' '));
-const ATTRIBUTES = new Set('class data-testid data-home-actions data-tab-layout data-tabbar-footer datetime width height alt viewBox fill stroke stroke-width stroke-linecap stroke-linejoin d x y x1 x2 y1 y2 cx cy r rx points opacity transform'.split(' '));
+const ATTRIBUTES = new Set(
+  'class data-testid data-home-actions data-tab-layout data-tabbar-footer datetime width height alt viewBox fill stroke stroke-width stroke-linecap stroke-linejoin d x y x1 x2 y1 y2 cx cy r rx points opacity transform'.split(
+    ' '
+  )
+);
 const STYLES = ['height', 'width', 'font-size', 'display', 'transform', 'opacity', 'max-width'];
 const MAX_ELEMENTS = 420;
 const MAX_DEPTH = 30;
