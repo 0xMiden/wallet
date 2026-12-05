@@ -19,9 +19,19 @@ for (const theme of ['light', 'dark'] as const) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
-    expect(sidebarSource).toContain('<div id="root"');
-    expect(sidebarSource).toMatch(/<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>[\s\S]*<link rel="stylesheet"/);
+    const packagedSidebar = readFileSync(sidebarHtml, 'utf8');
+    expect(packagedSidebar).toContain('<div id="root"');
+    const bootstrap = /<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>/;
+    const startup = bootstrap.exec(packagedSidebar);
+    expect(startup, 'packaged sidebar has its cache bootstrap').toBeTruthy();
+    const requestBeforeStyles = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+    const sidebarSource = requestBeforeStyles
+      ? packagedSidebar
+      : packagedSidebar
+          .replace(bootstrap, '')
+          .replace('<head>', '<head>\n    <link rel="preload" href="/globals.js" as="script">')
+          .replace('</body>', `${startup![0]}\n  </body>`);
+    expect(sidebarSource.indexOf(startup![0]) < sidebarSource.indexOf('<link rel="stylesheet"')).toBe(requestBeforeStyles);
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
@@ -496,6 +506,9 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
+        console.info(
+          `Native sidebar ${theme}, request before styles ${requestBeforeStyles}: ${compositor.firstContentFrame - compositor.firstOpenFrame} blank frames`
+        );
         if (nativeMacAction) {
           expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
           expect.soft(compositor.estimatedBlankMs!, 'blank time stays within the eight-frame ceiling at 60 Hz').toBeLessThanOrEqual(133.34);
