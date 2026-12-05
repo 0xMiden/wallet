@@ -59,6 +59,10 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   };
 }
 
+function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope | null): boolean {
+  return Boolean(a && b && a.session === b.session && a.accountId === b.accountId && a.network === b.network);
+}
+
 export function registerSidebarHomeCache(
   getScope: () => SidebarHomeScope | null,
   subscribeState: (invalidate: () => void) => void,
@@ -66,8 +70,10 @@ export function registerSidebarHomeCache(
 ) {
   let cached: { scope: SidebarHomeScope; model: SidebarHomeModel } | null = null;
   const readers = new Set<chrome.runtime.Port>();
+  let generation = 0;
 
   subscribeState(() => {
+    generation++;
     cached = null;
     for (const port of readers) {
       try {
@@ -88,25 +94,23 @@ export function registerSidebarHomeCache(
       return;
     }
 
+    const connectedGeneration = generation;
+    const connectedScope = getScope();
     readers.add(port);
     port.onDisconnect.addListener(() => readers.delete(port));
     port.onMessage.addListener(async (message: unknown) => {
       if (message === 'read') {
         const allowed = await canRead().catch(() => false);
         if (!readers.has(port)) return;
-        const scope = allowed ? getScope() : null;
-        const current = cached?.scope;
-        const matches =
-          scope &&
-          current?.session === scope.session &&
-          current.accountId === scope.accountId &&
-          current.network === scope.network;
+        const scope = allowed && generation === connectedGeneration ? getScope() : null;
+        const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
         port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
         return;
       }
-      const scope = getScope();
+      const scope = generation === connectedGeneration ? getScope() : null;
+      if (!scope || !sameScope(connectedScope, scope)) return;
       const model = readSidebarHomeModel(message);
-      if (scope && model?.accountId === scope.accountId) cached = { scope, model };
+      if (model?.accountId === scope.accountId) cached = { scope, model };
     });
   });
 }
