@@ -416,6 +416,15 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
+      await test.step('open the packaged sidebar before starting capture', async () => {
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        writeFileSync(sidebarHtml, sidebarSource);
+        activate();
+        await expect.poll(panelCount).toBe(1);
+        await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      });
       await test.step('record the warm native sidebar close and reopen', async () => {
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
@@ -459,7 +468,6 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
@@ -467,7 +475,6 @@ for (const theme of ['light', 'dark'] as const) {
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
         } finally {
-          writeFileSync(sidebarHtml, instrumentedSidebarSource);
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
@@ -478,6 +485,7 @@ for (const theme of ['light', 'dark'] as const) {
               execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', rawVideo, ...encodeVideo], { timeout: 30000 });
             }
           } finally {
+            writeFileSync(sidebarHtml, instrumentedSidebarSource);
             if (rawDirectory) rmSync(rawDirectory, { recursive: true, force: true });
           }
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
