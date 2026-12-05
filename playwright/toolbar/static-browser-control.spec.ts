@@ -31,7 +31,8 @@ for (const [theme, packagedStyles] of [
     );
     writeFileSync(
       join(extension, 'worker.js'),
-      'chrome.runtime.onInstalled.addListener(() => chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}));'
+      'chrome.runtime.onInstalled.addListener(() => chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}));' +
+        'chrome.runtime.onMessage.addListener(count => { globalThis.stylesheetRuleCount = count; });'
     );
     let styles = '';
     if (packagedStyles) {
@@ -39,16 +40,27 @@ for (const [theme, packagedStyles] of [
       const panel = readFileSync(join(built, 'sidepanel.html'), 'utf8');
       const stylesheetLinks = panel.match(/<link\b[^>]*\brel="stylesheet"[^>]*>/g);
       if (!stylesheetLinks?.length) throw new Error('The production sidebar has no packaged stylesheet');
-      cpSync(join(built, 'assets'), join(extension, 'assets'), { recursive: true });
+      cpSync(join(built, 'static/styles'), join(extension, 'static/styles'), { recursive: true });
+      cpSync(join(built, 'static/media'), join(extension, 'static/media'), { recursive: true });
       styles = stylesheetLinks.join('');
+      for (const link of stylesheetLinks) {
+        const href = link.match(/\bhref="([^"]+)"/)?.[1];
+        if (!href?.startsWith('/static/styles/') || !readFileSync(join(extension, href)).length) {
+          throw new Error('The control must include the production stylesheet referenced by the sidebar');
+        }
+      }
     }
+    writeFileSync(
+      join(extension, 'report-styles.js'),
+      'chrome.runtime.sendMessage(Array.from(document.styleSheets).reduce((count, sheet) => count + sheet.cssRules.length, 0));'
+    );
     writeFileSync(
       join(extension, 'panel.html'),
       '<!doctype html><html lang="en"><meta charset="utf-8"><title>Static panel</title>' +
         styles +
         '<body style="margin:0;height:100vh;color:white;background:' +
         'repeating-linear-gradient(135deg,#19337e 0 24px,#486e43 24px 48px)">' +
-        '<h1>Static sidebar content</h1></body></html>'
+        '<h1>Static sidebar content</h1><script defer src="/report-styles.js"></script></body></html>'
     );
     const profile = join(root, 'profile');
     const launch = () =>
@@ -107,6 +119,12 @@ for (const [theme, packagedStyles] of [
       await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await context.pages()[0].evaluate(() => navigator.userAgent) });
       await activate();
       await expect.poll(panelCount).toBe(1);
+      await expect
+        .poll(() => worker.evaluate(() => {
+          const count = Reflect.get(globalThis, 'stylesheetRuleCount');
+          return typeof count === 'number' ? count > 0 : undefined;
+        }))
+        .toBe(packagedStyles);
       await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
