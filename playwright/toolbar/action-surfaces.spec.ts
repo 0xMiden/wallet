@@ -504,6 +504,12 @@ for (const theme of ['light', 'dark'] as const) {
         });
       await expectStaticHome();
       await recordWarmReopen('static-wallet-home', expectStaticHome);
+
+      await ordinaryPage.bringToFront();
+      await expect(ordinaryPage.getByRole('heading', { name: 'Ordinary browser tab' })).toBeVisible();
+      if (!(await panelCount())) await openPanel();
+      await expectStaticHome();
+      await recordWarmReopen('static-home-beside-ordinary-tab', expectStaticHome);
       await closePanel();
       await setPanelPath('sidepanel.html');
       await openPanel();
