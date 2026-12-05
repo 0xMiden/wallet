@@ -70,17 +70,20 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
 {
   const sidebarEntry = document.currentScript?.dataset.sidebarEntry;
   if (sidebarEntry) {
-    // Let the native Chrome view finish its initial document load before fetching the live app.
+    const loadEntry = () => {
+      if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:sidebar-entry-after-load');
+      }
+      void import(sidebarEntry);
+    };
     window.addEventListener(
       'load',
-      () => {
-        window.setTimeout(() => {
-          if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
-            performance.mark('sidebar-startup:sidebar-entry-after-load');
-          }
-          void import(sidebarEntry);
-        }, 0);
-      },
+      () => window.setTimeout(() => {
+        void Promise.resolve(window.sidebarHomeReady).then(() => {
+          const cachedHome = document.querySelector('[data-sidebar-cached-home]');
+          window.setTimeout(loadEntry, cachedHome ? 500 : 0);
+        });
+      }, 0),
       { once: true }
     );
   }
