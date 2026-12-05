@@ -95,5 +95,10 @@ export function registerSidebarHomeCache(
     });
   });
 
-  return async () => Boolean(await readSnapshot(generation, getScope()));
+  return async () => {
+    const openedGeneration = generation;
+    const openedScope = getScope();
+    const model = await readSnapshot(openedGeneration, openedScope);
+    return () => (generation === openedGeneration && sameScope(openedScope, getScope()) ? model : null);
+  };
 }

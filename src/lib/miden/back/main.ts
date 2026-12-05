@@ -192,7 +192,7 @@ export async function start() {
   primeNativeAssetId();
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onConnect?.addListener) {
-    const canServeSidebarNavigation = registerSidebarHomeCache(
+    const readSidebarNavigation = registerSidebarHomeCache(
       () => {
         const state = store.getState();
         const config = getBridgeConfigSnapshot();
@@ -227,7 +227,9 @@ export async function start() {
         return Number.isFinite(age) && age >= 0 && age < WALLET_AUTOLOCK_TIME;
       }
     );
-    Object.assign(globalThis, { __midenCanServeSidebarNavigation: canServeSidebarNavigation });
+    if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') {
+      Object.assign(globalThis, { __midenReadMockSidebarNavigation: readSidebarNavigation });
+    }
   }
 
   frontStore = store.map(toFront);

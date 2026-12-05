@@ -69,14 +69,20 @@ self.addEventListener('fetch', event => {
     setTimeout(() => sidebarNavigationClients.delete(event.resultingClientId), 5000);
   }
   event.respondWith((async () => {
-    const [response, canRead] = await Promise.all([
+    const [response, readSnapshot] = await Promise.all([
       fetch(request),
-      self.__midenCanServeSidebarNavigation?.() ?? false
+      event.resultingClientId ? self.__midenReadMockSidebarNavigation?.() : undefined
     ]);
-    if (!response.ok) return response;
+    if (!response.ok || typeof self.__midenReadMockSidebarNavigation !== 'function') return response;
     const html = await response.text();
-    const marker = canRead ? ' data-sidebar-navigation-fresh' : '';
-    return new Response(html.replace('<html', '<html data-sidebar-navigation-intercepted' + marker), {
+    const model = readSnapshot?.();
+    const marker = model ? ' data-sidebar-navigation-fresh' : '';
+    let document = html.replace('<html', '<html data-sidebar-navigation-intercepted' + marker);
+    if (model) {
+      const json = JSON.stringify(model).replace(/</g, '\\u003c');
+      document = document.replace('<head>', () => '<head><script type="application/json" id="mock-sidebar-navigation-home">' + json + '</script>');
+    }
+    return new Response(document, {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
     });
   })());

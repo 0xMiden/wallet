@@ -76,6 +76,15 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       void chrome.runtime.lastError;
       finish(null);
     });
+    const earlyModel = document.getElementById('mock-sidebar-navigation-home');
+    if (earlyModel) {
+      response.model = JSON.parse(earlyModel.textContent);
+      earlyModel.remove();
+      if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:worker-delivered-mock-sidebar-model');
+      }
+      resolve(response);
+    }
   });
 }
 

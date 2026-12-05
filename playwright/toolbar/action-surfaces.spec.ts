@@ -450,6 +450,11 @@ for (const theme of ['light', 'dark'] as const) {
             phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-validated-sidebar-navigation'),
             'an actual warm Home passes the shared worker freshness guard during navigation'
           ).toBeDefined();
+          const deliveredModel = phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-delivered-mock-sidebar-model');
+          expect(deliveredModel, 'the worker delivers the guarded mock model with the document').toBeDefined();
+          const portReply = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-reply');
+          expect(portReply, 'the normal invalidation port is still established').toBeDefined();
+          expect(deliveredModel!.startTime).toBeLessThan(portReply!.startTime);
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
@@ -570,7 +575,10 @@ for (const theme of ['light', 'dark'] as const) {
         expect(opened.filter(frame => frame.wallet || frame.account || frame.balance)).toEqual([]);
         expect(summary.timing.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(false);
         expect(
-          summary.timing.marks.some(mark => mark.name === 'sidebar-startup:worker-validated-sidebar-navigation'),
+          summary.timing.marks.some(mark =>
+            ['sidebar-startup:worker-validated-sidebar-navigation', 'sidebar-startup:worker-delivered-mock-sidebar-model']
+              .includes(mark.name)
+          ),
           'expired navigation cannot pass the shared worker freshness guard'
         ).toBe(false);
 
