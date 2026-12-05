@@ -38,7 +38,10 @@ window.global = window.global || window;
 // Ask the worker for the sidebar snapshot while the page's styles and modules load.
 if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash === '#/') && window.chrome?.runtime?.id) {
   window.sidebarHomeRequest = new Promise(resolve => {
-    const port = chrome.runtime.connect({ name: 'sidebar-home' });
+    if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+      performance.mark('sidebar-startup:home-cache-read-request');
+    }
+    const port = chrome.runtime.connect({ name: 'sidebar-home-read' });
     const response = { port, model: null };
     const finish = model => {
       response.model = model;
@@ -61,9 +64,5 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       void chrome.runtime.lastError;
       finish(null);
     });
-    if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
-      performance.mark('sidebar-startup:home-cache-read-request');
-    }
-    port.postMessage('read');
   });
 }
