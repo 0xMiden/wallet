@@ -1,5 +1,27 @@
 document.documentElement.setAttribute('data-sidebar-startup-probe', '');
 const frames = [];
+const renderTiming = [];
+for (const type of ['longtask', 'long-animation-frame']) {
+  if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
+  new PerformanceObserver(list => {
+    for (const entry of list.getEntries()) {
+      renderTiming.push({
+        type,
+        startTime: entry.startTime,
+        duration: entry.duration,
+        renderStart: entry.renderStart,
+        styleAndLayoutStart: entry.styleAndLayoutStart,
+        blockingDuration: entry.blockingDuration,
+        scripts: entry.scripts?.map(script => ({
+          file: script.sourceURL?.split('/').pop(),
+          startTime: script.startTime,
+          duration: script.duration,
+          forcedStyleAndLayoutDuration: script.forcedStyleAndLayoutDuration
+        }))
+      });
+    }
+  }).observe({ type, buffered: true });
+}
 const homeLayout = new Map();
 const homeRegions = {
   actions: '[data-home-actions]',
@@ -53,6 +75,7 @@ function sample() {
 function readTiming() {
   const [navigation] = performance.getEntriesByType('navigation');
   return {
+    renderTiming,
     navigation: navigation && {
       responseEnd: navigation.responseEnd,
       domContentLoadedEventEnd: navigation.domContentLoadedEventEnd,
