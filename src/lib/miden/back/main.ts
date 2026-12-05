@@ -1,6 +1,7 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
+import { registerSidebarHomeCache } from 'lib/extension/sidebar-home-cache';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
 import { queueNoteImport } from 'lib/miden/activity';
@@ -57,7 +58,13 @@ import {
 import { isExtension } from 'lib/platform';
 import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { ReportTelemetryEventRequest, WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
+import {
+  ReportTelemetryEventRequest,
+  WalletMessageType,
+  WalletRequest,
+  WalletResponse,
+  WalletStatus
+} from 'lib/shared/types';
 import { logger } from 'shared/logger';
 
 import { TRANSACTION_STAGES, type ITransactionStage } from '../db/types';
@@ -179,6 +186,17 @@ export async function start() {
   // the first balance / metadata consumer after SW start already has it cached.
   // Cheap (one RPC round-trip on cache miss, no-op on hit).
   primeNativeAssetId();
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onConnect?.addListener) {
+    registerSidebarHomeCache(
+      () => {
+        const state = store.getState();
+        if (state.status !== WalletStatus.Ready || !state.vault || !state.currentAccount) return null;
+        return { accountId: state.currentAccount.publicKey, session: state.vault, network: cacheScope() };
+      },
+      invalidate => store.watch(invalidate)
+    );
+  }
 
   frontStore = store.map(toFront);
   frontStore.watch(() => {
