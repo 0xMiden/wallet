@@ -826,7 +826,7 @@ const requiredNameLiteralViolations = (file: string, text: string): Array<Litera
 const API_WRITER_ALLOWLIST = [
   {
     file: '.github/workflows/check-linked-web-sdk-pr.yml',
-    sha256: '0c799a091daf3cfbdfc36fa71051c9648dee174a0285cd5aa81e657e967cbc38'
+    sha256: '17bce38b43a88f494d10db2e47203dddf056d335b05b77d46bca9287c591d289'
   }
 ];
 
@@ -1470,6 +1470,56 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
+
+it('routes main PR edits through the trusted readiness evaluator', () => {
+  expect(YAML.parse(configSource(LINKED))).toMatchObject({
+    on: { pull_request_target: { branches: ['main'], types: expect.arrayContaining(['edited']) } },
+    concurrency: {
+      group: expect.stringContaining('github.event.pull_request.number || inputs.pr_number')
+    },
+    jobs: {
+      gate: {
+        if: expect.stringContaining("github.event_name == 'pull_request_target'"),
+        strategy: { matrix: { pr: expect.stringContaining('github.event.pull_request.number') } }
+      }
+    }
+  });
+});
+
+it('schedules linked PRs and unlinked heads missing readiness', () => {
+  const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
+  const linked = { number: 2, body: 'Web SDK PR: #698', statusCheckRollup: ready('SUCCESS') };
+  const openPrs = [
+    { number: 1, body: 'Ordinary PR', statusCheckRollup: [] },
+    linked,
+    { number: 3, body: 'Link removed', statusCheckRollup: ready('PENDING') },
+    { number: 4, body: 'Ordinary PR', statusCheckRollup: ready('SUCCESS') }
+  ];
+  const gh = `gh() {
+    local prs='${JSON.stringify(openPrs)}'
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --search) prs='[${JSON.stringify(linked)}]' ;;
+        --jq) jq -c "$2" <<< "$prs"; return ;;
+      esac
+      shift
+    done
+    return 1
+  }`;
+
+  const dir = mkdtempSync(join(tmpdir(), 'web-sdk-readiness-'));
+  const output = join(dir, 'output');
+  try {
+    const script = runBlockAfter(LINKED, 'scheduled-fanout:');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', `${gh}\n${script}`], {
+      env: { ...process.env, GITHUB_REPOSITORY: 'fixture/wallet', GITHUB_OUTPUT: output }
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe('prs=[1,2,3]\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /**
  * A case text: the real LINKED text, read when its case runs, with `from`, which must occur in
