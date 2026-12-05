@@ -41,6 +41,9 @@ jobs:
           E2E_FIXTURE_NETWORKS: testnet,mainnet
           E2E_FIXTURE_PRELAUNCH_TESTNET: 'false'
 
+      - name: Qualify sidebar cache scope
+        run: yarn test --runInBand --runTestsByPath src/lib/extension/sidebar-home-cache.test.ts
+
       - name: Build chrome
         uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
         with:
