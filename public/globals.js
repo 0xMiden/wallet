@@ -42,6 +42,12 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       performance.mark('sidebar-startup:home-cache-read-request');
       if (document.documentElement.hasAttribute('data-sidebar-navigation-intercepted')) {
         performance.mark('sidebar-startup:worker-served-sidebar-document');
+        navigator.serviceWorker.addEventListener('message', event => {
+          if (event.data === 'sidebar-navigation-client-matched') {
+            performance.mark('sidebar-startup:worker-matched-sidebar-client');
+          }
+        });
+        navigator.serviceWorker.controller?.postMessage('sidebar-navigation-probe');
       }
     }
     const port = chrome.runtime.connect({ name: 'sidebar-home-read' });

@@ -54,10 +54,20 @@ self.addEventListener('notificationclick', function (event) {
   );
 });
 
+const sidebarNavigationClients = new Set();
+self.addEventListener('message', event => {
+  if (event.data !== 'sidebar-navigation-probe' || !sidebarNavigationClients.delete(event.source?.id)) return;
+  event.source.postMessage('sidebar-navigation-client-matched');
+});
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname !== '/sidepanel.html' || request.mode !== 'navigate') return;
+  if (event.resultingClientId) {
+    sidebarNavigationClients.add(event.resultingClientId);
+    setTimeout(() => sidebarNavigationClients.delete(event.resultingClientId), 5000);
+  }
   event.respondWith((async () => {
     const response = await fetch(request);
     if (!response.ok) return response;

@@ -442,6 +442,10 @@ for (const theme of ['light', 'dark'] as const) {
             phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-served-sidebar-document'),
             'the active native sidebar navigation uses the extension worker response'
           ).toBeDefined();
+          expect(
+            phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-matched-sidebar-client'),
+            'the worker reaches the same client reserved by native sidebar navigation'
+          ).toBeDefined();
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
