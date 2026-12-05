@@ -117,3 +117,33 @@ it('will not publish a waiting response after the wallet changes accounts', asyn
   await pending;
   expect(postMessage).toHaveBeenCalledWith(null);
 });
+
+it('does not deliver a newer wallet snapshot to a reader that started before invalidation', async () => {
+  const reader = fixture.port(`${origin}/sidepanel.html`);
+  reader.send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+  const pending = reader.send('read');
+
+  fixture.invalidate();
+  fixture.replaceScope({ accountId: 'another-account' });
+  const newPublisher = fixture.port(`${origin}/sidepanel.html`);
+  await newPublisher.send({ ...model, accountId: 'another-account', balance: '22.00' });
+  reader.postMessage.mockClear();
+  finishRead(true);
+  await pending;
+
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('refuses a stale publisher after the same account opens in a new unlock session', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  fixture.invalidate();
+  fixture.replaceScope({ session: {} });
+  await publisher.send(model);
+
+  const reader = fixture.port(`${origin}/sidepanel.html`);
+  await reader.send('read');
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
