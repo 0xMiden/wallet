@@ -449,11 +449,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
-        const markStartup = Boolean(nativeMacAction) && testInfo.repeatEachIndex === 0;
-        writeFileSync(
-          sidebarHtml,
-          markStartup ? sidebarSource.replace('<html', '<html data-sidebar-startup-probe') : sidebarSource
-        );
+        writeFileSync(sidebarHtml, sidebarSource);
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
