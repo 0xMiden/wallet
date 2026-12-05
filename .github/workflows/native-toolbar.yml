@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check Out Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 4
 
       - name: Use Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -41,19 +43,6 @@ jobs:
           E2E_FIXTURE_NETWORKS: testnet,mainnet
           E2E_FIXTURE_PRELAUNCH_TESTNET: 'false'
 
-      - name: Build chrome
-        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
-        with:
-          cmd: build:chrome
-        env:
-          MODE_ENV: production
-          NODE_ENV: production
-          MIDEN_USE_MOCK_CLIENT: 'true'
-          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
-
-      - name: Verify the built extension manifest
-        run: node -e "const fs = require('node:fs'); const path = 'dist/chrome_unpacked/manifest.json'; if (!fs.statSync(path).isFile()) process.exit(1); JSON.parse(fs.readFileSync(path, 'utf8'));"
-
       - name: Drop apt repositories this repo never installs from
         uses: ./.github/actions/apt-drop-unused-repos
 
@@ -67,7 +56,12 @@ jobs:
         timeout-minutes: 12
         run: npx playwright install --with-deps chromium
 
-      - name: Run native toolbar regressions
+      - name: Compare native toolbar opens on the same runner
+        env:
+          MODE_ENV: production
+          NODE_ENV: production
+          MIDEN_USE_MOCK_CLIENT: 'true'
+          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8551/testnet.json > "$RUNNER_TEMP/toolbar-fixture-config.json"
           trap 'curl --fail --silent --show-error -X POST -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/toolbar-fixture-config.json" http://127.0.0.1:8551/_fixture/config' EXIT
@@ -89,13 +83,42 @@ jobs:
           const mainnet = await fetch('http://127.0.0.1:8551/mainnet.json');
           if (!mainnet.ok || (await mainnet.json()).network !== 'mainnet') throw new Error('Toolbar Mainnet policy unavailable');
           JS
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar'
+          variants="$RUNNER_TEMP/sidebar-builds"
+          mkdir -p "$variants" sidebar-paired
+          while read -r name sha; do
+            git restore --source="$sha" --worktree -- src
+            git diff --quiet "$sha" -- src
+            yarn build:chrome
+            node -e 'JSON.parse(require("node:fs").readFileSync("dist/chrome_unpacked/manifest.json", "utf8"))'
+            mv dist/chrome_unpacked "$variants/$name"
+          done <<'SOURCES'
+          preload-only f6fb9b59075253b88c61bf1b79cd2c77db037bb0
+          wasm-overlap 05f46a5796f1d8cb305500c58c915ea52e1fb45b
+          SOURCES
+
+          result=0
+          for trial in preload-only:1 wasm-overlap:1 wasm-overlap:2 preload-only:2; do
+            variant=${trial%:*}
+            attempt=${trial#*:}
+            cp -a "$variants/$variant" dist/chrome_unpacked
+            echo "::group::Native toolbar $variant attempt $attempt"
+            code=0
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar' || code=$?
+            echo "::endgroup::"
+            destination="sidebar-paired/$variant-$attempt"
+            mkdir -p "$destination"
+            printf '%s\n' "$code" > "$destination/exit-code.txt"
+            if test -d test-results; then mv test-results "$destination/"; fi
+            mv dist/chrome_unpacked "$RUNNER_TEMP/sidebar-$variant-$attempt"
+            if test "$code" != 0; then result=1; fi
+          done
+          exit "$result"
 
       - name: Upload native toolbar evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-toolbar-evidence
-          path: test-results/
+          path: sidebar-paired/
           retention-days: 7
           if-no-files-found: warn
