@@ -236,7 +236,11 @@ export async function start() {
             const model = read();
             if (!model) return null;
             const markup = serializeSidebarVisual(model.visual, chrome.runtime.getURL(''));
-            return markup === null ? null : { model, markup };
+            return markup === null ? null : {
+              model,
+              markup,
+              stillCurrent: () => Boolean(read())
+            };
           };
         }
       });

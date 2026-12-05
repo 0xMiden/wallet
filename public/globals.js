@@ -45,19 +45,38 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
         if (document.documentElement.hasAttribute('data-sidebar-navigation-fresh')) {
           performance.mark('sidebar-startup:worker-validated-sidebar-navigation');
         }
-        navigator.serviceWorker.addEventListener('message', event => {
-          if (event.data === 'sidebar-navigation-client-matched') {
-            performance.mark('sidebar-startup:worker-matched-sidebar-client');
-          }
-        });
-        navigator.serviceWorker.controller?.postMessage('sidebar-navigation-probe');
+        const controller = navigator.serviceWorker.controller;
+        if (location.search === '?toolbar-video-only') {
+          window.mockSidebarHomeRevealed = new Promise(resolveReveal => {
+            const receive = event => {
+              if (event.source !== controller) return;
+              if (event.data === 'sidebar-navigation-client-matched') {
+                performance.mark('sidebar-startup:worker-matched-sidebar-client');
+              }
+              if (event.data === 'mock-sidebar-home-reveal' || event.data === 'mock-sidebar-home-refuse') {
+                settle(event.data === 'mock-sidebar-home-reveal');
+              }
+            };
+            const settle = allowed => {
+              clearTimeout(revealTimeout);
+              navigator.serviceWorker.removeEventListener('message', receive);
+              resolveReveal(allowed);
+            };
+            const revealTimeout = window.setTimeout(() => settle(false), 200);
+            navigator.serviceWorker.addEventListener('message', receive);
+          });
+        }
+        controller?.postMessage('sidebar-navigation-probe');
       }
     }
     const port = chrome.runtime.connect({ name: 'sidebar-home-read' });
-    const response = { port, model: null };
+    let confirm;
+    const confirmed = new Promise(resolveConfirmed => { confirm = resolveConfirmed; });
+    const response = { port, model: null, confirmed };
     const finish = model => {
       response.model = model;
       clearTimeout(timeout);
+      confirm();
       resolve(response);
     };
     const timeout = window.setTimeout(() => {

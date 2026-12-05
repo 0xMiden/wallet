@@ -456,6 +456,10 @@ for (const theme of ['light', 'dark'] as const) {
             phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-parsed-mock-home'),
             'the early mock Home is parsed from the native document'
           ).toBeDefined();
+          expect(
+            phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-authorized-mock-home-reveal'),
+            'the bound worker authorizes the prepared Home before it appears'
+          ).toBeDefined();
           const portReply = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-reply');
           expect(portReply, 'the normal invalidation port is still established').toBeDefined();
           expect(deliveredModel!.startTime).toBeLessThan(portReply!.startTime);

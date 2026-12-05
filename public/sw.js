@@ -55,9 +55,15 @@ self.addEventListener('notificationclick', function (event) {
 });
 
 const sidebarNavigationClients = new Set();
+const pendingMockHome = new Map();
 self.addEventListener('message', event => {
   if (event.data !== 'sidebar-navigation-probe' || !sidebarNavigationClients.delete(event.source?.id)) return;
+  const grant = pendingMockHome.get(event.source.id);
+  pendingMockHome.delete(event.source.id);
   event.source.postMessage('sidebar-navigation-client-matched');
+  if (grant) {
+    event.source.postMessage(grant() ? 'mock-sidebar-home-reveal' : 'mock-sidebar-home-refuse');
+  }
 });
 
 self.addEventListener('fetch', event => {
@@ -66,7 +72,10 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin || url.pathname !== '/sidepanel.html' || request.mode !== 'navigate') return;
   if (event.resultingClientId) {
     sidebarNavigationClients.add(event.resultingClientId);
-    setTimeout(() => sidebarNavigationClients.delete(event.resultingClientId), 5000);
+    setTimeout(() => {
+      sidebarNavigationClients.delete(event.resultingClientId);
+      pendingMockHome.delete(event.resultingClientId);
+    }, 1000);
   }
   event.respondWith((async () => {
     const [response, readSnapshot] = await Promise.all([
@@ -83,9 +92,10 @@ self.addEventListener('fetch', event => {
       const json = JSON.stringify(model).replace(/</g, '\\u003c');
       document = document.replace('<head>', () => '<head><script type="application/json" id="mock-sidebar-navigation-home">' + json + '</script>');
       if (url.search === '?toolbar-video-only') {
+        pendingMockHome.set(event.resultingClientId, prepared.stillCurrent);
         document = document.replace(
           '<div id="root"',
-          () => '<main class="h-full bg-app-bg font-inter" inert data-sidebar-cached-home data-sidebar-navigation-home>' +
+          () => '<main class="h-full bg-app-bg font-inter" hidden inert data-sidebar-cached-home data-sidebar-navigation-home>' +
             prepared.markup + '</main><div id="root"'
         );
       }

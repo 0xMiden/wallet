@@ -55,6 +55,10 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   if (model.networkName) document.documentElement.dataset.network = model.networkName;
   root.hidden = true;
   if (!prepared) root.before(page);
+  else {
+    page.hidden = false;
+    markSidebarStartup('worker-authorized-mock-home-reveal');
+  }
   window.addEventListener('hashchange', remove, { once: true });
   // Fail open to the normal UI if its error or loading state has no transition marker.
   timer = window.setTimeout(() => {
@@ -66,8 +70,9 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
 
 declare global {
   interface Window {
-    sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
+    sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown; confirmed: Promise<void> }>;
     sidebarHomeReady?: Promise<void>;
+    mockSidebarHomeRevealed?: Promise<boolean>;
   }
 }
 
@@ -97,6 +102,11 @@ async function prefetchHome() {
 
   const response = await sidebarHomeRequest;
   const root = response.model ? await sidebarRoot() : null;
+  const prepared = document.querySelector('[data-sidebar-navigation-home]');
+  if (prepared && !(await window.mockSidebarHomeRevealed)) {
+    prepared.remove();
+    await response.confirmed;
+  }
   const model = readSidebarHomeModel(response.model);
   markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
   if (!root || !model || (location.hash && location.hash !== '#/')) {
