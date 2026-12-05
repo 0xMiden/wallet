@@ -395,6 +395,12 @@ for (const theme of ['light', 'dark'] as const) {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const blankHost = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+        if (blankHost) {
+          const ordinaryTab = await context.newPage();
+          await ordinaryTab.goto('about:blank');
+          await ordinaryTab.bringToFront();
+        }
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
@@ -464,7 +470,7 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}: ${blankFrames} blank frames`);
+        console.info(`Native sidebar ${theme}, blank host ${blankHost}: ${blankFrames} blank frames`);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
