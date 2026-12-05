@@ -1571,7 +1571,7 @@ body[data-home-band]::before {
     transparent 65%
   );
   transform: translateX(-100%);
-  animation: command-ai-silver-wave 7s ease-in-out infinite;
+  animation: command-ai-silver-wave 7s ease-in-out;
 }
 
 .command-ai-wave-busy::before {
