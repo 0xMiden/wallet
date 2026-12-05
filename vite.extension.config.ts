@@ -79,6 +79,25 @@ async function bundleSidebarPainter(outDir: string): Promise<void> {
   const painter = bundled && 'output' in bundled && bundled.output[0];
   if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
   appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+
+  if (TARGET_BROWSER === 'chrome') {
+    const sidebarPath = join(outDir, 'sidepanel.html');
+    const html = readFileSync(sidebarPath, 'utf8');
+    const styleLink = /<link\b[^>]*\srel="stylesheet"[^>]*\shref="(\/static\/styles\/main\.css)"[^>]*>/;
+    if (!styleLink.test(html)) throw new Error('Packaged sidebar stylesheet missing');
+    const inlined = html.replace(styleLink, (_, href: string) => {
+      const base = new URL(href, 'https://extension.invalid');
+      const css = readFileSync(join(outDir, href.slice(1)), 'utf8').replace(
+        /url\((["']?)(\.\.?\/[^)'"]+)\1\)/g,
+        (_url, quote: string, relative: string) => {
+          const path = new URL(relative, base).href.slice(base.origin.length);
+          return `url(${quote}${path}${quote})`;
+        }
+      );
+      return `<style data-sidebar-styles>${css.replace(/<\/style/gi, '<\\/style')}</style>`;
+    });
+    writeFileSync(sidebarPath, inlined);
+  }
 }
 
 function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
