@@ -54,6 +54,20 @@ self.addEventListener('notificationclick', function (event) {
   );
 });
 
+self.addEventListener('fetch', event => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.pathname !== '/sidepanel.html' || request.mode !== 'navigate') return;
+  event.respondWith((async () => {
+    const response = await fetch(request);
+    if (!response.ok) return response;
+    const html = await response.text();
+    return new Response(html.replace('<html', '<html data-sidebar-navigation-intercepted'), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+  })());
+});
+
 // Load the Vite-built background bundle as an ESM module.
 import('./background.js').catch(function (error) {
   if (typeof self.__midenPlatformStartupReject === 'function') self.__midenPlatformStartupReject(error);
