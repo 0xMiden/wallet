@@ -397,11 +397,16 @@ export default defineConfig({
     {
       name: 'extension-html-fixes',
       enforce: 'post',
-      transformIndexHtml(html) {
-        let out = html
-          .replace(/ crossorigin/g, '')
+      transformIndexHtml(html, { path }) {
+        let out = html.replace(/ crossorigin/g, '');
+        if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
+          const entry = /<script type="module" src="([^"]+)"><\/script>/;
+          if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
+          out = out.replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+        } else {
           // Inject process global via external script (inline scripts blocked by CSP)
-          .replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+          out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+        }
         // Devnet builds: swap the tab favicon to the green devnet icon, mirroring
         // the manifest icon swap above, so a wallet tab is recognizable as devnet
         // instead of showing the orange production logo.
