@@ -511,7 +511,14 @@ for (const theme of ['light', 'dark'] as const) {
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-delayed-refresh' }));
         const clickedAt = activate();
         await expect.poll(panelCount).toBe(1);
-        await verifyWarmReopen(clickedAt, settled, 'delayed-refresh');
+        try {
+          await verifyWarmReopen(clickedAt, settled, 'delayed-refresh');
+        } finally {
+          await persistDiagnostic('delayed-cache-worker-evidence', {
+            clickedAt,
+            events: await worker.evaluate(() => Reflect.get(globalThis, '__sidebarCacheEvidence'))
+          });
+        }
         const { summary } = await sidebarSnapshot();
         const marks = summary?.timing.marks ?? [];
         const held = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-held');

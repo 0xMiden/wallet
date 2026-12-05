@@ -74,15 +74,25 @@ function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope |
 
 export function registerSidebarHomeCache(
   getScope: () => SidebarHomeScope | null,
-  subscribeState: (invalidate: (revokePublishers?: boolean) => void) => void,
+  subscribeState: (invalidate: (revokePublishers?: boolean, reason?: string) => void) => void,
   canRead: (accountId: string, vaultKey: string) => Promise<boolean>
 ) {
   let cached: { scope: SidebarHomeScope; model: SidebarHomeModel; vaultKey: string } | null = null;
   const readers = new Set<chrome.runtime.Port>();
   const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
+  const evidence: { at: number; event: string }[] = [];
+  if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') {
+    Reflect.set(globalThis, '__sidebarCacheEvidence', evidence);
+  }
+  const trace = (event: string) => {
+    if (process.env.MIDEN_USE_MOCK_CLIENT !== 'true') return;
+    evidence.push({ at: Date.now(), event });
+    if (evidence.length > 100) evidence.shift();
+  };
 
-  subscribeState((revokePublishers = true) => {
+  subscribeState((revokePublishers = true, reason = 'lock-or-reset') => {
+    trace(`invalidate:${reason}:${cached ? 'had-snapshot' : 'empty'}`);
     generation++;
     cached = null;
     const scope = getScope();
@@ -128,6 +138,11 @@ export function registerSidebarHomeCache(
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
       const matches =
         snapshot?.vaultKey === cached?.vaultKey && sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
+      if (!snapshot) trace('read:empty');
+      else if (!allowed) trace('read:proof-rejected');
+      else if (generation !== connectedGeneration) trace('read:invalidated-in-flight');
+      else if (!matches) trace('read:scope-changed');
+      else trace('read:hit');
       port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
       return;
     }
@@ -141,7 +156,10 @@ export function registerSidebarHomeCache(
       const model = readSidebarHomeModel(message);
       if (!model || model.accountId !== scope.accountId) return;
       const { vaultKey } = message as { vaultKey?: unknown };
-      if (typeof vaultKey === 'string') cached = { scope, model, vaultKey };
+      if (typeof vaultKey === 'string') {
+        cached = { scope, model, vaultKey };
+        trace('publish');
+      }
     });
   });
 }

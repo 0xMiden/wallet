@@ -222,9 +222,9 @@ export async function start() {
       },
       invalidate => {
         sidebarHomeInvalidation = invalidate;
-        store.watch(() => invalidate(false));
-        subscribeEffectiveEndpoints(invalidate);
-        subscribeBridgeConfig(invalidate);
+        store.watch(() => invalidate(false, 'store'));
+        subscribeEffectiveEndpoints(() => invalidate(true, 'endpoints'));
+        subscribeBridgeConfig(() => invalidate(true, 'bridge-config'));
       },
       async (accountId, vaultKey) => {
         const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY]);
