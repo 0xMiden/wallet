@@ -48,6 +48,11 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: (amount: bigint, decimals: number) => String(Number(amount) / 10 ** decimals)
 }));
 
+jest.mock('lib/miden/name/config', () => ({
+  getMidenNameConfig: () => ({ paymentFaucetIdHex: 'mtst1miden' }),
+  MIDEN_NAME_PAYMENT_METADATA: { decimals: 6, symbol: 'USDCX' }
+}));
+
 const mockFetchMidenNameQuote = jest.fn<Promise<MidenNameQuote>, [string]>();
 jest.mock('lib/miden/name/reads', () => ({
   fetchMidenNameQuote: (label: string) => mockFetchMidenNameQuote(label)
@@ -82,6 +87,7 @@ jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: {} }));
 jest.mock('lib/settings/helpers', () => ({ isDelegateProofEnabled: () => true }));
 
 let mockNativeBalance = 100;
+let mockNativeFeeFaucetId = 'mtst1miden';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: 'mtst1account', name: 'Account 1' }),
   useAllTokensBaseMetadata: () => ({}),
@@ -93,7 +99,7 @@ jest.mock('lib/miden/front', () => ({
 jest.mock('lib/miden/front/client', () => ({
   useMidenContext: () => ({ signTransaction: jest.fn() })
 }));
-jest.mock('app/hooks/useMidenFaucetId', () => ({ __esModule: true, default: () => 'mtst1miden' }));
+jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => mockNativeFeeFaucetId }));
 jest.mock('app/hooks/useVerificationBaseFee', () => ({ __esModule: true, default: () => 100 }));
 jest.mock('app/hooks/useNetworkFeeEstimate', () => ({ useNetworkFeeEstimate: () => '0.003 USDCX' }));
 
@@ -159,6 +165,7 @@ describe('MidenNameClaim', () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockNativeBalance = 100;
+    mockNativeFeeFaucetId = 'mtst1miden';
     mockFetchMidenNameQuote.mockResolvedValue(quote('alice'));
     mockAssertPreconditions.mockResolvedValue(quote('alice'));
     mockBuildRequest.mockResolvedValue(REQUEST);
@@ -228,12 +235,24 @@ describe('MidenNameClaim', () => {
     expect(cta).toHaveTextContent('midenNameClaimName_alice.miden_20 USDCX');
   });
 
+  it('checks the payment balance separately when the network fee uses a different asset', async () => {
+    mockNativeFeeFaucetId = 'mtst1fee';
+    mockNativeBalance = 20;
+
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+
+    expect(screen.getByTestId('miden-name-price')).toHaveTextContent('20 USDCX');
+    expect(screen.queryByTestId('miden-name-total')).not.toBeInTheDocument();
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeEnabled();
+  });
+
   it('disables the CTA when the balance does not cover price + network fee + fee reserve', async () => {
     mockNativeBalance = 20;
     render(<MidenNameClaim />);
     await typeLabel('alice');
     expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
-    expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent('midenNameInsufficientBalance');
+    expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent('notEnoughCurrencyFunds_USDCX');
   });
 
   it('checks, builds, queues, starts processing and replaces the form with the status page', async () => {

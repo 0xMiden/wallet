@@ -4,6 +4,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
 
 import { MIDEN_NAME_REGISTER_SCRIPT_ROOT, MIDEN_NAME_SLOTS, getMidenNameConfig } from './config';
+import { setMidenNameDeployment } from './deployment';
 import { type Felts4, priceKeyFelts } from './encoding';
 import { MidenNameAbortedError, MidenNameRegistryMismatchError, MidenNameUnsupportedNetworkError } from './errors';
 import {
@@ -15,7 +16,9 @@ import {
   getChainTip,
   readRegistryStorage
 } from './reads';
+import { getMidenNameScope } from './scope';
 import { domainCommitment, statusKeyFeltsForLabel } from './sdk-words';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import {
   AccountId,
   AccountStorageRequirements,
@@ -160,6 +163,10 @@ beforeEach(() => {
   setEntry(MIDEN_NAME_SLOTS.prices, priceKeyFelts(3, TOKEN), [120_000_000n, 0n, 0n, 0n]);
   slotValues.set(MIDEN_NAME_SLOTS.registerDomainNoteRoot, [...ROOT]);
   setEntry(MIDEN_NAME_SLOTS.feeSchedule, ROOT, [210n, 0n, 0n, 1n]);
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('fetchMidenNameQuote', () => {
@@ -953,7 +960,11 @@ describe('rejection and microtask scope checks', () => {
     });
     await expect(
       readRegistryStorage(config, [{ slot: MIDEN_NAME_SLOTS.assetStatus, keys: [[1n, 2n, 0n, 0n]] }], 'reject-abort', {
-        scope: { network: MIDEN_NETWORK_NAME.TESTNET, rpcUrl: 'https://rpc-a.example' }
+        scope: {
+          network: MIDEN_NETWORK_NAME.TESTNET,
+          rpcUrl: 'https://rpc-a.example',
+          registryScope: getMidenNameScope()
+        }
       })
     ).rejects.toBeInstanceOf(MidenNameAbortedError);
 

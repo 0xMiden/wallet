@@ -2,11 +2,13 @@ import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
+import { setMidenNameDeployment } from './deployment';
 import {
   MidenNameInvalidLabelError,
   MidenNamePriceChangedError,
   MidenNameRegistrationExpiredError,
   MidenNameRegistrationInputError,
+  MidenNameRegistryMismatchError,
   MidenNameScriptMismatchError,
   MidenNameScriptNotAllowedError,
   MidenNameTakenError,
@@ -18,8 +20,12 @@ import {
   MIDEN_NAME_RECLAIM_SAFETY_BLOCKS
 } from './guard';
 import type { MidenNameQuote } from './reads';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: jest.fn() }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: jest.fn(),
+  getEffectiveRpcUrl: () => 'https://rpc-a.example'
+}));
 jest.mock('./reads', () => ({
   fetchMidenNameQuote: jest.fn(),
   getChainTip: jest.fn()
@@ -57,6 +63,8 @@ function registerRow(extraInputs: object): ITransaction {
     id: 'reg-1',
     type: 'register-name',
     accountId: 'acc-1',
+    secondaryAccountId: TESTNET_MIDEN_NAME_DEPLOYMENT.registryAccountIdHex,
+    faucetId: TESTNET_MIDEN_NAME_DEPLOYMENT.paymentFaucetIdHex,
     status: ITransactionStatus.GeneratingTransaction,
     initiatedAt: 1,
     displayIcon: 'SEND',
@@ -77,6 +85,10 @@ beforeEach(() => {
   reads.fetchMidenNameQuote.mockResolvedValue(quote());
   reads.getChainTip.mockResolvedValue(1000);
   mockLoadScript.mockResolvedValue({ free: scriptFree });
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('assertRegistrationPreconditions', () => {
@@ -121,6 +133,16 @@ describe('assertRegistrationPreconditions', () => {
 });
 
 describe('assertMidenNameRegistrationLive', () => {
+  it('refuses a queued request when the configured registry changes', async () => {
+    const row = registerRow(LIVE_INPUTS);
+    setMidenNameDeployment('testnet', {
+      ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+      registryAccountIdHex: '0x23a06079cc4393101e5b486cb78313'
+    });
+    await expect(assertMidenNameRegistrationLive(row)).rejects.toBeInstanceOf(MidenNameRegistryMismatchError);
+    expect(reads.fetchMidenNameQuote).not.toHaveBeenCalled();
+  });
+
   it('passes for a live registration', async () => {
     await expect(assertMidenNameRegistrationLive(registerRow(LIVE_INPUTS))).resolves.toBeUndefined();
     expect(reads.fetchMidenNameQuote).toHaveBeenCalledWith('alice', { fresh: true });

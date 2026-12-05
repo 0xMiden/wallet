@@ -1,3 +1,5 @@
+import { getMidenNameScope } from 'lib/miden/name/scope';
+
 import { initiateRegisterNameTransaction, tagConsumeAsMidenNameClaim } from './initiate';
 import { ITransaction, ITransactionStatus } from '../db/types';
 import { SpendingLimitAuthorization } from '../spending-limits/types';
@@ -45,7 +47,8 @@ const REQUEST = {
   requestBytes: new Uint8Array([1, 2, 3]),
   registrationNoteId: '0xnote',
   reclaimHeight: 1300,
-  builtAtBlock: 1000
+  builtAtBlock: 1000,
+  registryScope: getMidenNameScope()
 };
 
 beforeEach(() => {
