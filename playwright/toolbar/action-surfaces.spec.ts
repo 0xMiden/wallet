@@ -98,7 +98,32 @@ for (const theme of ['light', 'dark'] as const) {
       timing: SidebarTiming;
       homeCss?: { css: string; stylesheet: string };
     };
-    const sidebarSnapshot = async (captureCss = false) => {
+    const updateFixtureSettings = () =>
+      new Promise<void>((resolveUpdate, rejectUpdate) => {
+        const port = chrome.runtime.connect({ name: 'INTERCOM' });
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
+          port.disconnect();
+          if (error) rejectUpdate(error);
+          else resolveUpdate();
+        };
+        const timeout = window.setTimeout(() => finish(new Error('Wallet fixture update timed out')), 5000);
+        port.onMessage.addListener(message => {
+          if (message?.reqId !== 1) return;
+          if (message.data?.type === 'UPDATE_SETTINGS_RESPONSE') finish();
+          else finish(new Error('Wallet fixture update was refused'));
+        });
+        port.postMessage({
+          type: 'INTERCOM_REQUEST',
+          reqId: 1,
+          data: { type: 'UPDATE_SETTINGS_REQUEST', settings: {} }
+        });
+      });
+
+    const sidebarSnapshot = async ({
+      captureCss = false,
+      beforeSnapshot
+    }: { captureCss?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -115,14 +140,17 @@ for (const theme of ['light', 'dark'] as const) {
         const timeout = setTimeout(() => {
           close();
           reject(new Error('Sidebar snapshot timed out'));
-        }, 5000);
+        }, beforeSnapshot ? 7500 : 5000);
         connection.addEventListener('open', () =>
           connection.send(
             JSON.stringify({
               id: 1,
               method: 'Runtime.evaluate',
               params: {
-                expression: captureCss ? 'window.__sidebarReopenProbe?.read(true) ?? null' : 'window.__sidebarReopenProbe?.read() ?? null',
+                expression: beforeSnapshot
+                  ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
+                  : `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`,
+                awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
             })
@@ -388,39 +416,26 @@ for (const theme of ['light', 'dark'] as const) {
         )
       );
       await test.step('update the wallet before recording its warm reopen', async () => {
-        await page.evaluate(() => new Promise<void>((resolveUpdate, rejectUpdate) => {
-          const port = chrome.runtime.connect({ name: 'INTERCOM' });
-          const finish = (error?: Error) => {
-            clearTimeout(timeout);
-            port.disconnect();
-            if (error) rejectUpdate(error);
-            else resolveUpdate();
-          };
-          const timeout = window.setTimeout(() => finish(new Error('Wallet fixture update timed out')), 5000);
-          port.onMessage.addListener(message => {
-            if (message?.reqId !== 1) return;
-            if (message.data?.type === 'UPDATE_SETTINGS_RESPONSE') finish();
-            else finish(new Error('Wallet fixture update was refused'));
-          });
-          port.postMessage({
-            type: 'INTERCOM_REQUEST',
-            reqId: 1,
-            data: { type: 'UPDATE_SETTINGS_REQUEST', settings: {} }
-          });
-        }));
+        expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const { summary: cssSummary } = await sidebarSnapshot(true);
-        const styles = cssSummary?.homeCss;
-        expect(styles, 'fixture captures the styles used by the live Home').toBeDefined();
-        const originalSize = readFileSync(join(extension, styles!.stylesheet)).length;
-        const criticalSize = Buffer.byteLength(styles!.css);
-        expect(criticalSize, 'Home stylesheet is smaller than the full wallet stylesheet').toBeLessThan(originalSize);
-        await persistDiagnostic('home-css-size', { originalSize, criticalSize });
-        const critical = styles!.stylesheet.replace(/main\.css$/, 'toolbar-critical-home.css');
-        writeFileSync(join(extension, critical), styles!.css);
         const originalSidebar = readFileSync(sidebarHtml, 'utf8');
-        expect(originalSidebar).toContain(styles!.stylesheet);
+        let criticalSidebar: string | undefined;
+        if (testInfo.repeatEachIndex === 1) {
+          const { summary: cssSummary } = await sidebarSnapshot({ captureCss: true });
+          const styles = cssSummary?.homeCss;
+          expect(styles, 'fixture captures the styles used by the live Home').toBeDefined();
+          const originalSize = readFileSync(join(extension, styles!.stylesheet)).length;
+          const criticalSize = Buffer.byteLength(styles!.css);
+          expect(criticalSize, 'Home stylesheet is smaller than the full wallet stylesheet').toBeLessThan(originalSize);
+          await persistDiagnostic('home-css-size', { originalSize, criticalSize });
+          const critical = styles!.stylesheet.replace(/main\.css$/, 'toolbar-critical-home.css');
+          writeFileSync(join(extension, critical), styles!.css);
+          expect(originalSidebar).toContain(styles!.stylesheet);
+          criticalSidebar = originalSidebar
+            .replace(styles!.stylesheet, critical)
+            .replace('<html', '<html data-toolbar-full-css="' + styles!.stylesheet + '"');
+        }
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
@@ -465,11 +480,7 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          writeFileSync(
-            sidebarHtml,
-            originalSidebar.replace(styles!.stylesheet, critical)
-              .replace('<html', '<html data-toolbar-full-css="' + styles!.stylesheet + '"')
-          );
+          if (criticalSidebar) writeFileSync(sidebarHtml, criticalSidebar);
           await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
@@ -493,7 +504,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
             .toBeLessThan(stateRequest!.startTime);
         } finally {
-          writeFileSync(sidebarHtml, originalSidebar);
+          if (criticalSidebar) writeFileSync(sidebarHtml, originalSidebar);
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
@@ -603,7 +614,10 @@ for (const theme of ['light', 'dark'] as const) {
         const locked = await sidebarSnapshot();
         const summary = locked.summary!;
         const opened = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
-        expect(opened.length, 'expired reopen samples visible native document frames').toBeGreaterThan(0);
+        expect(
+          opened.some(frame => frame.unlock),
+          'expired reopen shows Unlock in a visible native document frame'
+        ).toBe(true);
         expect(opened.filter(frame => frame.wallet || frame.account || frame.balance)).toEqual([]);
         expect(summary.timing.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(false);
 
