@@ -98,7 +98,16 @@ describe('the fee rule', () => {
     expect(quotedFee(fee)).toBe(1n);
   });
 
+  it.each([true, false])('covers the largest admitted gas with the quoted fee (native=%s)', native => {
+    const feeInput = { ...example, native };
+    const reviewedFee = quotedFee(exactFee(feeInput));
+    const gas = maxGasForQuote(feeInput.gas);
+    const cost = exactFee({ ...feeInput, gas });
+    expect(cost.numerator).toBeLessThanOrEqual(reviewedFee * cost.denominator);
+  });
+
   it('rounds the signed gas allowance down', () => {
-    expect(maxGasForQuote(200_000n)).toBe(242_105n);
+    expect(maxGasForQuote(200_000n)).toBe(230_000n);
+    expect(maxGasForQuote(200_001n)).toBe(230_001n);
   });
 });

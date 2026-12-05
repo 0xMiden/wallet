@@ -6,6 +6,7 @@ import { decodeFunctionData, encodeFunctionData, erc20Abi, type Hex } from 'viem
 import { privateKeyToAccount } from 'viem/accounts';
 
 import {
+  BASE_URL,
   CALIBUR_ADDRESS,
   CALIBUR_PIN,
   FEE_RECIPIENT,
@@ -33,6 +34,7 @@ import {
 } from '../../../src/lib/evm-relay/batch';
 import { ChainIntegrityError, RpcUnavailableError, type RelayAuthorization } from '../src/chain';
 import { QUOTE_VALID_SECONDS, exactFee, quotedFee } from '../src/fee';
+import { handleRequest } from '../src/index';
 import { SELF_EXECUTE_ABI, encodeSelfExecution, quoteGasOf } from '../src/quote-gas';
 
 const NOW_MS = 1_800_000_000_000;
@@ -158,7 +160,8 @@ describe('POST /v1/quote', () => {
     ['the chain says the address delegates', {}, true, false],
     ['the chain says the address does not delegate', {}, false, true],
     ['the request says true', { authorization: true }, true, true],
-    ['the request says false', { authorization: false }, false, false]
+    ['the request says false and the address does not delegate', { authorization: false }, false, true],
+    ['the request says false and the address already delegates', { authorization: false }, true, false]
   ])('adds the authorization overhead when %s', async (_name, extra, delegated, authorization) => {
     const harness = harnessFor();
     harness.reader.quote = quoteState({ delegated });
@@ -269,6 +272,38 @@ describe('POST /v1/quote', () => {
 });
 
 describe('POST /v1/estimate', () => {
+  it('shares the default price refresh between overlapping estimates', async () => {
+    const harness = harnessFor();
+    let finish!: () => void;
+    const upstream = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const fetcher = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      await upstream;
+      return Response.json([{ symbol: 'ETHUSDT', price: '2000.5' }]);
+    });
+    const estimate = () =>
+      handleRequest(
+        new Request(`${BASE_URL}/v1/estimate`, {
+          method: 'POST',
+          headers: CALLER,
+          body: JSON.stringify(quoteBody())
+        }),
+        harness.env,
+        harness.reader,
+        harness.senders.directory
+      );
+    const first = estimate();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const second = estimate();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    finish();
+
+    const replies = await Promise.all([first, second]);
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   function postEstimate(harness: Harness, body: unknown, headers: Record<string, string> = CALLER) {
     return send(harness, '/v1/estimate', { method: 'POST', body: JSON.stringify(body), headers });
   }
@@ -331,7 +366,8 @@ describe('POST /v1/estimate', () => {
     ['the chain says the deposit address delegates', {}, true, false],
     ['the chain says the deposit address does not delegate', {}, false, true],
     ['the request says true', { authorization: true }, true, true],
-    ['the request says false', { authorization: false }, false, false]
+    ['the request says false and the address does not delegate', { authorization: false }, false, true],
+    ['the request says false and the address already delegates', { authorization: false }, true, false]
   ])('adds the authorization overhead when %s', async (_name, extra, delegated, authorization) => {
     const harness = harnessFor();
     // The code read is of the deposit address. The relayer's own code does not decide.

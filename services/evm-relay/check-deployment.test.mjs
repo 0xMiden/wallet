@@ -5,7 +5,7 @@ import { checkDeployment, validateEndpoint, validateOrigins } from './check-depl
 
 const endpoint = 'https://evm-relay.example';
 const origin = 'https://wallet.example';
-const options = { endpoint, origins: [origin], revision: 'release-sha' };
+const options = { endpoint, origins: [origin], revision: 'release-sha', gasMode: 'sponsor' };
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 const health = (body = { ok: true, revision: 'release-sha' }, status = 200) =>
@@ -118,28 +118,33 @@ test('passes a ready service that reports the revision, allows the wallet origin
 
 test('passes a deduct service whose quote route refuses the empty body', async () => {
   const { fetchImpl } = fixture({ quote: () => quoteRefused('invalid_request') });
-  assert.deepEqual(await checkDeployment({ ...options, fetchImpl }), { endpoint: 'https://evm-relay.example' });
+  assert.deepEqual(await checkDeployment({ ...options, gasMode: 'deduct', fetchImpl }), { endpoint });
 });
+
+for (const [gasMode, error] of [
+  ['sponsor', 'invalid_request'],
+  ['deduct', 'fee_not_needed']
+]) {
+  test(`rejects ${error} when the configured mode is ${gasMode}`, async () => {
+    const { fetchImpl } = fixture({ quote: () => quoteRefused(error) });
+    await assert.rejects(checkDeployment({ ...options, gasMode, fetchImpl }), /route a quote/);
+  });
+}
 
 for (const [name, answer] of [
   [
-    'answers 503 because the config does not parse',
+    'answers a non-400 status with the expected error',
     () =>
       Response.json(
-        { error: 'service_unavailable', message: 'The service is not configured.' },
+        { error: 'fee_not_needed' },
         { status: 503, headers: { ...noStore, 'Access-Control-Allow-Origin': origin } }
       )
   ],
-  [
-    'answers 404 because the route is missing',
-    () =>
-      Response.json(
-        { error: 'not_found', message: 'The route does not exist.' },
-        { status: 404, headers: { ...noStore, 'Access-Control-Allow-Origin': origin } }
-      )
-  ],
   ['answers 400 with another error code', () => quoteRefused('unsupported_chain')],
-  ['answers 400 with a body that is not JSON', () => new Response('bad', { status: 400, headers: { ...noStore } })],
+  [
+    'answers 400 with a body that is not JSON',
+    () => new Response('bad', { status: 400, headers: { ...noStore, 'Access-Control-Allow-Origin': origin } })
+  ],
   ['omits the allow-origin header', () => quoteRefused('fee_not_needed', { 'Access-Control-Allow-Origin': null })],
   ['is cacheable', () => quoteRefused('fee_not_needed', { 'Cache-Control': null })]
 ]) {

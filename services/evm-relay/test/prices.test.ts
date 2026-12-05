@@ -7,6 +7,7 @@ import { price } from './harness';
 import {
   PRICE_CACHE_SECONDS,
   PRICE_STALE_SECONDS,
+  PRICE_TIMEOUT_MS,
   PriceUnavailableError,
   createPriceSource,
   type PriceCache,
@@ -37,7 +38,7 @@ class FakeCache implements PriceCache {
   }
 }
 
-type Answer = Response | 'reject';
+type Answer = Response | 'reject' | Promise<Response>;
 
 /** A fake network: Binance and Kraken answer what the test sets, and every URL is recorded. */
 class FakeSources {
@@ -47,9 +48,20 @@ class FakeSources {
 
   readonly fetcher: PriceFetcher = async url => {
     this.urls.push(url);
-    const answer = url.startsWith('https://data-api.binance.vision/') ? this.binance() : this.kraken();
+    const answer = await (url.startsWith('https://data-api.binance.vision/') ? this.binance() : this.kraken());
     if (answer === 'reject') throw new Error(`connect failed: ${url}`);
     return answer;
+  };
+}
+
+function pendingTicker() {
+  let resolve!: (value: string) => void;
+  const value = new Promise<string>(settle => {
+    resolve = settle;
+  });
+  return {
+    resolve,
+    response: async () => Response.json([{ symbol: 'ETHUSDT', price: await value }])
   };
 }
 
@@ -115,6 +127,142 @@ describe('the price source', () => {
     });
     expect(cache.maxAges).toEqual([`max-age=${PRICE_STALE_SECONDS}`, `max-age=${PRICE_STALE_SECONDS}`]);
     expect(lines()).toEqual([]);
+  });
+
+  it('joins cold reads and keeps the original refresh timestamp with one cache write', async () => {
+    const { sources, cache, clock, memory, source } = setup();
+    const ticker = pendingTicker();
+    sources.binance = ticker.response;
+
+    const owner = source.usdPrices(['ETHUSDT']);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    clock.now += 1_000;
+    const follower = source.usdPrices(['ETHUSDT']);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    ticker.resolve('2000.50000000');
+
+    await expect(Promise.all([owner, follower])).resolves.toEqual([
+      new Map([['ETHUSDT', ETH]]),
+      new Map([['ETHUSDT', ETH]])
+    ]);
+    expect(sources.urls).toHaveLength(1);
+    expect(cache.maxAges).toEqual([`max-age=${PRICE_STALE_SECONDS}`]);
+    expect(memory.get('ETHUSDT')).toEqual({ price: ETH, at: NOW });
+    expect(JSON.parse(cache.bodies.get('https://evm-relay-prices.invalid/v1/ETHUSDT') ?? '')).toEqual({
+      price: '2000.50000000',
+      at: NOW
+    });
+  });
+
+  it.each([true, false])('does not let an expired owner write (it finishes first=%s)', async ownerFirst => {
+    const { sources, cache, clock, memory, source } = setup();
+    const oldTicker = pendingTicker();
+    const nextTicker = pendingTicker();
+    sources.binance = oldTicker.response;
+    const expired = source.usdPrices(['ETHUSDT']).catch(() => null);
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    clock.now += 2 * PRICE_TIMEOUT_MS + 1;
+    sources.binance = nextTicker.response;
+    const replacement = source.usdPrices(['ETHUSDT']);
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    if (ownerFirst) {
+      oldTicker.resolve('1900');
+      await expired;
+      expect(cache.maxAges).toHaveLength(0);
+    }
+
+    const follower = source.usdPrices(['ETHUSDT']);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    nextTicker.resolve('2100');
+    await expect(Promise.all([replacement, follower])).resolves.toEqual([
+      new Map([['ETHUSDT', price('2100')]]),
+      new Map([['ETHUSDT', price('2100')]])
+    ]);
+    oldTicker.resolve('1900');
+    await expired;
+
+    expect(sources.urls).toHaveLength(2);
+    expect(cache.maxAges).toHaveLength(1);
+    expect(memory.get('ETHUSDT')).toEqual({ price: price('2100'), at: clock.now });
+    expect(JSON.parse(cache.bodies.get('https://evm-relay-prices.invalid/v1/ETHUSDT') ?? '')).toEqual({
+      price: '2100',
+      at: clock.now
+    });
+  });
+
+  it('keeps price refreshes independent across sources', async () => {
+    const first = setup();
+    const second = setup();
+    const one = pendingTicker();
+    const two = pendingTicker();
+    first.sources.binance = one.response;
+    second.sources.binance = two.response;
+    const firstReads = [first.source.usdPrices(['ETHUSDT']), first.source.usdPrices(['ETHUSDT'])];
+    const secondReads = [second.source.usdPrices(['ETHUSDT']), second.source.usdPrices(['ETHUSDT'])];
+    await new Promise<void>(resolve => setImmediate(resolve));
+    one.resolve('1900');
+    two.resolve('2100');
+
+    for (const result of await Promise.all(firstReads)) expect(result.get('ETHUSDT')).toEqual(price('1900'));
+    for (const result of await Promise.all(secondReads)) expect(result.get('ETHUSDT')).toEqual(price('2100'));
+    expect(first.sources.urls).toHaveLength(1);
+    expect(second.sources.urls).toHaveLength(1);
+  });
+
+  it('shares the provider failure and allows a fresh attempt', async () => {
+    const { sources, source } = setup();
+    let fail!: (reason: Error) => void;
+    const unavailable = new Promise<Response>((_resolve, reject) => {
+      fail = reject;
+    });
+    sources.binance = () => unavailable;
+    sources.kraken = () => 'reject';
+
+    const owner = source.usdPrices(['ETHUSDT']);
+    const follower = source.usdPrices(['ETHUSDT']);
+    const results = Promise.allSettled([owner, follower]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    fail(new Error('provider unavailable'));
+
+    expect(await results).toEqual([
+      { status: 'rejected', reason: expect.any(PriceUnavailableError) },
+      { status: 'rejected', reason: expect.any(PriceUnavailableError) }
+    ]);
+    expect(sources.urls).toHaveLength(2);
+
+    sources.binance = () => Response.json([{ symbol: 'ETHUSDT', price: '2100' }]);
+    await expect(source.usdPrices(['ETHUSDT'])).resolves.toEqual(new Map([['ETHUSDT', price('2100')]]));
+    expect(sources.urls).toHaveLength(3);
+  });
+
+  it('settles joined calls by the deadline and refreshes on the next call', async () => {
+    jest.useFakeTimers();
+    try {
+      const { sources, clock, source } = setup();
+      const stuck = pendingTicker();
+      sources.binance = stuck.response;
+      const results: unknown[] = [];
+      const owner = source.usdPrices(['ETHUSDT']).catch(error => results.push(error));
+      const follower = source.usdPrices(['ETHUSDT']).catch(error => results.push(error));
+
+      await jest.advanceTimersByTimeAsync(0);
+      clock.now += 2 * PRICE_TIMEOUT_MS;
+      await jest.advanceTimersByTimeAsync(2 * PRICE_TIMEOUT_MS);
+
+      expect(results).toHaveLength(2);
+      expect(results[0]).toBeInstanceOf(PriceUnavailableError);
+      expect(results[1]).toBeInstanceOf(PriceUnavailableError);
+      await Promise.all([owner, follower]);
+      expect(sources.urls).toHaveLength(1);
+
+      sources.binance = () => Response.json([{ symbol: 'ETHUSDT', price: '2100' }]);
+      await expect(source.usdPrices(['ETHUSDT'])).resolves.toEqual(new Map([['ETHUSDT', price('2100')]]));
+      expect(sources.urls).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('makes no request while a kept price is not older than the cache time', async () => {
