@@ -2,7 +2,6 @@ import './main.css';
 
 import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
-import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 const CARD_SURFACES: Record<string, string> = {
@@ -101,28 +100,41 @@ async function prefetchHome() {
   const root = document.getElementById('root');
   if (!root || (location.hash && location.hash !== '#/')) return;
 
-  const stored = await chrome.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY);
-  const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
-  if (!Number.isFinite(age) || age < 0 || age >= WALLET_AUTOLOCK_TIME) return;
-
   markSidebarStartup('home-cache-read-request');
   const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
-  port.onDisconnect.addListener(() => void chrome.runtime.lastError);
-  const onRead = (message: unknown) => {
-    port.onMessage.removeListener(onRead);
-    const model = readSidebarHomeModel(message);
-    markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
-    if (!model) {
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      markSidebarStartup('home-cache-read-timeout');
+      port.onMessage.removeListener(onRead);
       port.disconnect();
-      return;
-    }
-
-    paintCachedHome(root, model, port);
-  };
-  port.onMessage.addListener(onRead);
-  port.postMessage('read');
+      resolve();
+    }, 100);
+    const onRead = (message: unknown) => {
+      clearTimeout(timer);
+      port.onMessage.removeListener(onRead);
+      const model = readSidebarHomeModel(message);
+      markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
+      try {
+        if (model) paintCachedHome(root, model, port);
+        else port.disconnect();
+        resolve();
+      } catch (error) {
+        port.disconnect();
+        reject(error);
+      }
+    };
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      clearTimeout(timer);
+      resolve();
+    });
+    port.onMessage.addListener(onRead);
+    port.postMessage('read');
+  });
 }
 
 markSidebarStartup('home-cache-bootstrap');
-void prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
-void import('./sidepanel');
+// Let the worker see the previous closure timestamp before the normal app updates it.
+void prefetchHome()
+  .catch(() => markSidebarStartup('home-cache-read-refused'))
+  .then(() => import('./sidepanel'));
