@@ -19,7 +19,7 @@ import {
   WalletPromptType
 } from 'lib/wallet-prompts';
 
-import VerifySeedPhraseFlow from './VerifySeedPhraseFlow';
+const VerifySeedPhraseFlow = React.lazy(() => import('./VerifySeedPhraseFlow'));
 
 export const SEED_BACKUP_REQUIRED_KEY = 'seed_backup_required_v1';
 

@@ -26,7 +26,6 @@ import RecoveryPhraseSettings from 'app/templates/RecoveryPhraseSettings';
 import RevealSecret from 'app/templates/RevealSecret';
 import RevealSeedPhraseFlow from 'app/templates/RevealSeedPhrase';
 import SpendingLimits from 'app/templates/SpendingLimits';
-import VerifySeedPhraseFlow from 'app/templates/VerifySeedPhraseFlow';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
 import { Pill } from 'components/ui/Pill';
@@ -54,6 +53,8 @@ import RecoverLockedFunds from './RecoverLockedFunds';
 import { SettingsSelectors } from './Settings.selectors';
 import pkg from '../../../package.json';
 import { FEEDBACK_URL, PRIVACY_POLICY_URL, SUPPORT_URL, TERMS_OF_USE_URL } from '../constants';
+
+const VerifySeedPhraseFlow = React.lazy(() => import('app/templates/VerifySeedPhraseFlow'));
 
 type SettingsProps = {
   tabSlug?: string | null;
