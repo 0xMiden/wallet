@@ -12,6 +12,7 @@ type NativeSidePanel = typeof chrome.sidePanel & {
 
 for (const theme of ['light', 'dark'] as const) {
   test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
+    const darkBrowserChrome = theme === 'dark' && testInfo.repeatEachIndex === 1;
     const root = mkdtempSync(join(tmpdir(), 'static-toolbar-'));
     const extension = join(root, 'extension');
     mkdirSync(extension);
@@ -50,6 +51,7 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
+          ...(darkBrowserChrome ? ['--force-dark-mode'] : []),
           '--force-renderer-accessibility'
         ],
         ignoreDefaultArgs: [

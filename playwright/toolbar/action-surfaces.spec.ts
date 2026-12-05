@@ -10,6 +10,7 @@ import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
+    const darkBrowserChrome = theme === 'dark' && testInfo.repeatEachIndex === 1;
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
     cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
@@ -35,6 +36,7 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
+          ...(darkBrowserChrome ? ['--force-dark-mode'] : []),
           '--force-renderer-accessibility',
           '--remote-debugging-port=0'
         ],
@@ -395,7 +397,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const blankHost = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+        const blankHost = theme === 'dark';
         if (blankHost) {
           const ordinaryTab = await context.newPage();
           await ordinaryTab.goto('about:blank');
@@ -470,7 +472,7 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}, blank host ${blankHost}: ${blankFrames} blank frames`);
+        console.info(`Native sidebar ${theme}, dark browser chrome ${darkBrowserChrome}: ${blankFrames} blank frames`);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
