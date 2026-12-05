@@ -1,4 +1,23 @@
 document.documentElement.setAttribute('data-sidebar-startup-probe', '');
+if (location.search === '?toolbar-delayed-refresh') {
+  const connect = chrome.runtime.connect.bind(chrome.runtime);
+  chrome.runtime.connect = (...args) => {
+    const port = connect(...args);
+    if (port.name !== 'INTERCOM') return port;
+    const post = port.postMessage.bind(port);
+    port.postMessage = message => {
+      if (message?.type !== 'INTERCOM_REQUEST' || message.data?.type !== 'GET_STATE_REQUEST') {
+        return post(message);
+      }
+      performance.mark('sidebar-startup:toolbar-state-held');
+      setTimeout(() => {
+        performance.mark('sidebar-startup:toolbar-state-forwarded');
+        post(message);
+      }, 500);
+    };
+    return port;
+  };
+}
 const frames = [];
 const renderTiming = [];
 for (const type of ['longtask', 'long-animation-frame']) {
