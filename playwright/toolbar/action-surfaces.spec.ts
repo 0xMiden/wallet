@@ -403,6 +403,15 @@ for (const theme of ['light', 'dark'] as const) {
         await new Promise(resolve => setTimeout(resolve, 1500));
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const pausePeerMotion = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+        const extensionOrigin = worker.url().slice(0, worker.url().lastIndexOf('/') + 1);
+        const peers = context.pages().filter(item => item.url().startsWith(`${extensionOrigin}fullpage.html`));
+        expect(peers).toHaveLength(2);
+        const peerAnimations = await Promise.all(
+          peers.map(item => item.evaluateHandle(() => document.getAnimations().filter(animation =>
+            animation.playState === 'running' && animation.effect?.getTiming().iterations === Infinity
+          )))
+        );
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
@@ -444,6 +453,21 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
         try {
+          await Promise.all(
+            peerAnimations.map(handle => handle.evaluate(async (animations, pause) => {
+              if (pause) {
+                animations.forEach(animation => animation.pause());
+                await Promise.all(animations.map(animation => animation.ready));
+              }
+            }, pausePeerMotion))
+          );
+          const peerStates = await Promise.all(peerAnimations.map(handle => handle.evaluate(animations => ({
+            visible: !document.hidden,
+            running: animations.filter(animation => animation.playState === 'running').length,
+            paused: animations.filter(animation => animation.playState === 'paused').length
+          }))));
+          expect(peerStates.every(state => state.visible && (pausePeerMotion ? state.paused > 0 && state.running === 0 : state.running > 0))).toBe(true);
+          await persistDiagnostic('native-peer-motion-control', { pausePeerMotion, peerStates });
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
           await expect.poll(panelCount).toBe(0);
@@ -460,6 +484,10 @@ for (const theme of ['light', 'dark'] as const) {
             recorder.stdin.end('q');
           }
           const status = await exited;
+          await Promise.all(peerAnimations.map(async handle => {
+            if (pausePeerMotion) await handle.evaluate(animations => animations.forEach(animation => animation.play()));
+            await handle.dispose();
+          }));
           writeFileSync(sidebarHtml, instrumentedSidebarSource);
           expect(status, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
