@@ -360,6 +360,23 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.on('error', error => (errors += error.message));
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
+        const profiler = await context.newCDPSession(context.pages()[0]);
+        const profileEvents: unknown[] = [];
+        profiler.on('Tracing.dataCollected', event => profileEvents.push(...event.value));
+        const traceFinished = new Promise<void>(resolve => profiler.once('Tracing.tracingComplete', () => resolve()));
+        await profiler.send('Tracing.start', {
+          transferMode: 'ReportEvents',
+          traceConfig: {
+            recordMode: 'recordUntilFull',
+            includedCategories: [
+              'devtools.timeline',
+              'v8',
+              'disabled-by-default-v8.compile',
+              'disabled-by-default-v8.cpu_profiler',
+              'blink.user_timing'
+            ]
+          }
+        });
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
@@ -378,6 +395,10 @@ for (const theme of ['light', 'dark'] as const) {
           expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
             .toBeLessThan(stateRequest!.startTime);
         } finally {
+          await profiler.send('Tracing.end');
+          await traceFinished;
+          await persistDiagnostic('sidebar-production-profile', profileEvents);
+          await profiler.detach();
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');

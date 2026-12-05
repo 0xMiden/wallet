@@ -416,7 +416,7 @@ export default defineConfig({
   build: {
     outDir: OUTPUT_DIR,
     emptyOutDir: false, // background build puts files here first
-    sourcemap: process.env.MODE_ENV !== 'production',
+    sourcemap: process.env.MODE_ENV === 'production' ? 'hidden' : true,
     target: 'es2022',
     minify: process.env.MODE_ENV === 'production',
     // `false`, not just `{ polyfill: false }`: the polyfill flag only drops the
