@@ -369,6 +369,14 @@ for (const theme of ['light', 'dark'] as const) {
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
           await verifyWarmReopen(clickedAt);
+          const { summary } = await sidebarSnapshot();
+          const phaseMarks = summary?.timing.marks ?? [];
+          const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
+          const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
+          expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
+          expect(stateRequest, 'warm native toolbar test records the backend state request').toBeDefined();
+          expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
+            .toBeLessThan(stateRequest!.startTime);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));

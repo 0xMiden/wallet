@@ -1,6 +1,7 @@
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { fetchBoundedJson, readTimestampedEntry } from 'lib/remote-json';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 import { parseTokenList } from './parse';
 import { bundledTokenList } from './snapshot';
@@ -133,6 +134,7 @@ function startRefresh(network: string): void {
 async function load(network: string): Promise<LoadedList> {
   let pending = loaded.get(network);
   if (!pending) {
+    markSidebarStartup('token-list-cache-start');
     pending = readList(network);
     loaded.set(network, pending);
   }
