@@ -217,7 +217,7 @@ export async function start() {
       },
       invalidate => {
         sidebarHomeInvalidation = invalidate;
-        store.watch(invalidate);
+        store.watch(() => invalidate(false));
         subscribeEffectiveEndpoints(invalidate);
         subscribeBridgeConfig(invalidate);
       },
