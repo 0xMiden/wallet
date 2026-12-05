@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { SwapEta, SwapQuote } from 'lib/miden/swap/quote';
 import { TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
+import { isMobile } from 'lib/platform';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { ReviewSwap, ReviewSwapProps } from './ReviewSwap';
@@ -21,6 +22,14 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getTestNetworkNameKey: () => 'testnet'
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
+
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isMobile: jest.fn(() => false)
+}));
+afterEach(() => {
+  jest.mocked(isMobile).mockReturnValue(false);
+});
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -174,29 +183,30 @@ const renderComponent = (overrides: Partial<ReviewSwapProps> = {}) => {
 };
 
 describe('ReviewSwap', () => {
-  it('labels the Command receive amount as an estimate without changing the compact review', () => {
-    const props: ReviewSwapProps = {
-      offerToken: OFFER_TOKEN,
-      offerAmount: '1.5',
-      requestToken: REQUEST_TOKEN,
-      requestAmount: '3',
-      requestEdited: false,
-      expirySeconds: '120',
-      slippageBps: 20,
-      autoConsume: true,
-      onExpirySecondsChange: jest.fn(),
-      onSlippageBpsChange: jest.fn(),
-      onAutoConsumeChange: jest.fn(),
-      onGoBack: jest.fn(),
-      onSubmit: jest.fn()
-    };
+  it('keeps the plain Swap button under the Command presentation, even on a phone', () => {
+    jest.mocked(isMobile).mockReturnValue(true);
     render(
       <FlowPresentationProvider value="command">
-        <ReviewSwap {...props} />
+        <ReviewSwap
+          offerToken={OFFER_TOKEN}
+          offerAmount="1.5"
+          requestToken={REQUEST_TOKEN}
+          requestAmount="3"
+          requestEdited={false}
+          expirySeconds="120"
+          slippageBps={20}
+          autoConsume
+          onExpirySecondsChange={jest.fn()}
+          onSlippageBpsChange={jest.fn()}
+          onAutoConsumeChange={jest.fn()}
+          onGoBack={jest.fn()}
+          onSubmit={jest.fn()}
+        />
       </FlowPresentationProvider>
     );
-    // "for about" in the headline already says the receive amount is an estimate.
-    expect(screen.getByText('swapReviewHeadline_1.5 IMIDEN_3 IETH')).toBeInTheDocument();
+
+    expect(screen.getByTestId('swap-submit')).toHaveTextContent('swap');
+    expect(screen.queryByRole('button', { name: 'swipeToSwap' })).not.toBeInTheDocument();
   });
   describe('hero', () => {
     it('states the swap as one headline, with the offer/request logos', () => {
@@ -239,9 +249,20 @@ describe('ReviewSwap', () => {
       expect(screen.queryByTestId('swap-token-info-button')).not.toBeInTheDocument();
     });
 
-    it('renders the swap-arrows glyph (an svg) between the two amounts', () => {
-      const { container } = renderComponent();
-      expect(container.querySelector('svg')).not.toBeNull();
+    it.each([
+      ['a quoted', false],
+      ['a typed', true]
+    ])('states %s receive amount exactly, as it is signed', (_kind, requestEdited) => {
+      renderComponent({ requestAmount: '1.23456789', requestEdited });
+
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('1.23456789 IETH');
+    });
+
+    it('draws the arrow between the two USD values under the headline', () => {
+      renderComponent();
+
+      const arrow = screen.getByRole('heading', { level: 2 }).nextElementSibling?.querySelector('svg');
+      expect(arrow?.querySelector('path')).toHaveAttribute('d', 'M5 12h13M13.5 7l5 5-5 5');
     });
 
     it('owns its own dividers, so ReviewLayout adds neither the orange hero bar nor an outer row-list divide-y', () => {
@@ -661,5 +682,29 @@ describe('user-visible review reports', () => {
     renderComponent({ submitError: null });
     act(() => jest.advanceTimersByTime(1000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
+  });
+});
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    jest.mocked(isMobile).mockReturnValue(true);
+  });
+
+  it('confirms the swap with a swipe in place of the button: a keyboard press submits, a tap does not', () => {
+    const { props } = renderComponent();
+    const swipe = screen.getByRole('button', { name: 'swipeToSwap' });
+
+    fireEvent.click(swipe, { detail: 1 });
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(swipe, { detail: 0 });
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables the swipe while the slippage is out of range', () => {
+    renderComponent();
+    openSetting('swap-slippage-row');
+    fireEvent.change(screen.getByTestId('swap-slippage-percent'), { target: { value: '1.5' } });
+
+    expect(screen.getByRole('button', { name: 'swipeToSwap' })).toBeDisabled();
   });
 });

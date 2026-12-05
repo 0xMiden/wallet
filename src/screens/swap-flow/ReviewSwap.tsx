@@ -182,11 +182,11 @@ const SettingRow: React.FC<{
 );
 
 /**
- * Swap review screen: a two-amount hero (You Send / You Receive) with a swap
- * glyph between them, then the Rate row. When a rate is available the receive
- * amount is quote-derived and already has the solver margin baked in, so a
- * short note discloses that fee to reconcile "amount × rate" with the shown
- * receive amount. No fabricated fill-time / network-fee rows are rendered.
+ * Swap review screen: the two token logos over one headline ("Swap X for about Y") and the USD
+ * value of each side, then the quote's rows (rate, fill status, network fee, fill time) and the
+ * order settings, each a row showing its value that opens its editor in place. When a rate is
+ * available the receive amount is quote-derived and already has the solver margin in it, so the
+ * rate's (i) discloses that fee. On a phone the swap is confirmed with a swipe.
  */
 export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   offerToken,
@@ -264,9 +264,9 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   };
 
   // The headline's amounts: the pay side as typed (an estimate when the receive side drove the
-  // quote), the receive side at the adaptive display precision.
+  // quote), the receive side exactly as the order asks for it (CLAUDE.md, "Amount displays").
   const payShown = requestEdited ? t('swapApproxAmount', { amount: swapPayEstimate(offerAmount) }) : offerAmount;
-  const receiveShown = formatAmountDisplay(requestAmount);
+  const receiveShown = formatAmountDisplay(requestAmount, { formatting: 'exact' });
   const payLogoRef = useRef<HTMLSpanElement>(null);
   const receiveLogoRef = useRef<HTMLSpanElement>(null);
   // The order settings open in place, one at a time: their rows show what they are set to.
@@ -292,7 +292,7 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
           <TokenLogo faucetId={requestToken.faucetId} size="xl" className="size-12!" />
         </span>
       </div>
-      <h2 className="mt-3.5 text-title-tab text-ink">
+      <h2 className="mt-3.5 text-title-tab text-ink [overflow-wrap:anywhere]">
         {t('swapReviewHeadline', { offer: `${payShown} ${offerLabel}`, request: `${receiveShown} ${requestLabel}` })}
         <SwapTokenInfoButton faucetId={offerToken.faucetId} label={offerLabel} />
         <SwapTokenInfoButton faucetId={requestToken.faucetId} label={requestLabel} />
