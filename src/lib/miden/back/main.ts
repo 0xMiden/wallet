@@ -1,7 +1,7 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
-import { registerSidebarHomeCache, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import { registerSidebarHomeCache, SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from 'lib/extension/sidebar-home-cache';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
@@ -227,19 +227,22 @@ export async function start() {
         subscribeBridgeConfig(invalidate);
       },
       async (accountId, vaultKey) => {
-        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, 'miden_sync_data']);
+        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY]);
+        // Older stores have no compact proof until the next successful sync write.
+        const proof: ReturnType<typeof sidebarVaultProof> =
+          stored[SIDEBAR_SYNC_VAULT_KEY] === undefined
+            ? sidebarVaultProof(
+                (await chrome.storage.local.get('miden_sync_data')).miden_sync_data as SyncData | undefined
+              )
+            : stored[SIDEBAR_SYNC_VAULT_KEY];
         const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
-        const sync = stored.miden_sync_data as SyncData | undefined;
-        const snapshot = sync?.balanceSnapshot;
         return (
           Number.isFinite(age) &&
           age >= 0 &&
           age < WALLET_AUTOLOCK_TIME &&
-          sync?.accountPublicKey === accountId &&
-          snapshot?.network !== 'changed' &&
-          `${snapshot?.rpcUrl}|${snapshot?.effectiveNetwork}` === cacheScope() &&
-          Array.isArray(sync.vaultAssets) &&
-          sidebarVaultKey(sync.vaultAssets.map(asset => [asset.faucetId, asset.amountBaseUnits])) === vaultKey
+          proof?.accountId === accountId &&
+          `${proof.rpcUrl}|${proof.effectiveNetwork}` === cacheScope() &&
+          proof.vaultKey === vaultKey
         );
       }
     );

@@ -7,6 +7,7 @@ import {
   TEST_TOKEN_IMIDEN,
   TEST_TOKEN_IUSDT
 } from '../../src/lib/miden/swap/testing/registry';
+import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
 import type { SyncData } from '../../src/lib/shared/types';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
 import { expect, test } from '../fixtures/extension';
@@ -216,6 +217,7 @@ test.describe('Balance on every frame', () => {
       const fixture: SyncData = { ...(await readSnapshot()), vaultAssets: [...vault] };
       await worker.evaluate(values => chrome.storage.local.set(values), {
         miden_sync_data: fixture,
+        [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(fixture),
         [`token_list_cache_v2:${network}`]: {
           fetchedAt: Date.now(),
           body: {

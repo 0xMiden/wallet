@@ -1,7 +1,10 @@
+import type { SyncData } from 'lib/shared/types';
+
 import type { SidebarVisual } from './sidebar-home-visual';
 
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
 export const SIDEBAR_HOME_REFRESH = 'refresh';
+export const SIDEBAR_SYNC_VAULT_KEY = 'sidebar_sync_vault';
 const SIDEBAR_HOME_READER_PORT = 'sidebar-home-read';
 
 export interface SidebarHomeModel {
@@ -41,6 +44,28 @@ export function sidebarVaultKey(assets: readonly (readonly [string, string | und
     if (units !== '0') holdings.push(JSON.stringify([id, units]));
   }
   return holdings.sort().join(',');
+}
+
+export function sidebarVaultProof(sync: SyncData | undefined) {
+  const snapshot = sync?.balanceSnapshot;
+  if (
+    !sync?.accountPublicKey ||
+    !snapshot?.rpcUrl ||
+    !snapshot.effectiveNetwork ||
+    snapshot.network === 'changed' ||
+    !Array.isArray(sync.vaultAssets)
+  ) {
+    return null;
+  }
+  const vaultKey = sidebarVaultKey(sync.vaultAssets.map(asset => [asset.faucetId, asset.amountBaseUnits]));
+  return vaultKey === null
+    ? null
+    : {
+        accountId: sync.accountPublicKey,
+        rpcUrl: snapshot.rpcUrl,
+        effectiveNetwork: snapshot.effectiveNetwork,
+        vaultKey
+      };
 }
 
 function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope | null): boolean {
