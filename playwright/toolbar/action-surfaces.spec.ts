@@ -448,6 +448,23 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(panelCount).toBe(1);
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('ordinary-tab');
+
+      await page.bringToFront();
+      if (!(await panelCount())) activate();
+      await expect.poll(panelCount).toBe(1);
+      await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
+      await recordWarmReopen('wallet-tab-return');
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.reload();
+      await expect(page.getByTestId('command-ai-input')).toHaveAttribute(
+        'placeholder',
+        'Send, swap, bridge, earn, or ask about your wallet...'
+      );
+      if (!(await panelCount())) activate();
+      await expect.poll(panelCount).toBe(1);
+      await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
+      await recordWarmReopen('wallet-tab-reduced-motion');
       await capture('settled-warm-reopen');
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
