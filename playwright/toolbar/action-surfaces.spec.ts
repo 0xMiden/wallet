@@ -478,14 +478,23 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
-        if (nativeMacAction) return; // The X11 pixel geometry does not apply to this recording.
-        const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
-          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
+        const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
+        const compositor: {
+          firstOpenFrame: number;
+          firstContentFrame: number;
+          blankFrames: number[];
+          estimatedBlankMs?: number;
+        } = JSON.parse(
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar', analyzer), videoPath], {
             encoding: 'utf8',
             timeout: 15000
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
+        if (nativeMacAction) {
+          expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
+          expect.soft(compositor.estimatedBlankMs!, 'blank time is at most seven 60 Hz frames').toBeLessThanOrEqual(116.67);
+        }
         expect.soft(
           compositor.firstContentFrame - compositor.firstOpenFrame,
           'native sidebar paints wallet content within the browser minimum of seven frames'
