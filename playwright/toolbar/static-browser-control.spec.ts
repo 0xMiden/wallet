@@ -105,6 +105,8 @@ for (const theme of ['light', 'dark'] as const) {
           .split(/\s+/)
           .join('x');
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const rawDirectory = mkdtempSync('/dev/shm/sidebar-video-');
+        const rawVideo = join(rawDirectory, 'capture.nut');
         const recorder = spawn('ffmpeg', [
           '-loglevel',
           'error',
@@ -122,17 +124,13 @@ for (const theme of ['light', 'dark'] as const) {
           display,
           '-t',
           '30',
+          '-fs',
+          '4294967296',
           '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-threads',
-          '2',
-          '-pix_fmt',
-          'yuv420p',
-          '-movflags',
-          '+faststart',
-          videoPath
+          'copy',
+          '-f',
+          'nut',
+          rawVideo
         ]);
         let progress = '';
         let errors = '';
@@ -157,7 +155,16 @@ for (const theme of ['light', 'dark'] as const) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
           }
-          expect(await exited, errors || 'native recording finalized').toBe(0);
+          try {
+            expect(await exited, errors || 'native recording finalized').toBe(0);
+            execFileSync('ffmpeg', [
+              '-nostdin', '-v', 'error', '-i', rawVideo, '-c:v', 'libx264',
+              '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p',
+              '-movflags', '+faststart', videoPath
+            ], { timeout: 30000 });
+          } finally {
+            rmSync(rawDirectory, { recursive: true, force: true });
+          }
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
         const compositor: { firstContentFrame: number; firstOpenFrame: number; blankFrames: number[] } = JSON.parse(
