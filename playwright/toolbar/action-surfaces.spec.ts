@@ -417,7 +417,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      const traceReopen = Boolean(nativeMacAction) && theme === 'light' && testInfo.repeatEachIndex === 0;
+      const traceReopen = Boolean(nativeMacAction) && theme === 'light';
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
@@ -428,7 +428,24 @@ for (const theme of ['light', 'dark'] as const) {
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
-        await new Promise(resolve => setTimeout(resolve, 1500));
+        await expect
+          .poll(() => sidebarSnapshot({
+            beforeSnapshot: () => new Promise<void>(resolve => {
+              const check = () => {
+                const balance = document.querySelector('#root [data-testid="balance-card-currency"]');
+                if (
+                  balance?.checkVisibility() &&
+                  performance.getEntriesByName('first-contentful-paint', 'paint').length
+                ) {
+                  resolve();
+                } else {
+                  requestAnimationFrame(check);
+                }
+              };
+              check();
+            })
+          }), { message: 'live Home painted before the recorder starts' })
+          .toMatchObject({ present: true, summary: undefined });
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
         const captureArgs = () => {
