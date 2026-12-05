@@ -121,8 +121,9 @@ for (const theme of ['light', 'dark'] as const) {
 
     const sidebarSnapshot = async ({
       captureCss = false,
+      captureNativeTiming = false,
       beforeSnapshot
-    }: { captureCss?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
+    }: { captureCss?: boolean; captureNativeTiming?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -130,7 +131,22 @@ for (const theme of ['light', 'dark'] as const) {
       const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
-      const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
+      const summaryExpression = `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`;
+      const nativeTimingExpression = `({
+        timeOrigin: performance.timeOrigin,
+        navigation: performance.getEntriesByType('navigation')[0]?.toJSON(),
+        paints: performance.getEntriesByType('paint').map(entry => entry.toJSON()),
+        resources: performance.getEntriesByType('resource').map(entry => ({
+          path: new URL(entry.name).pathname,
+          startTime: entry.startTime,
+          responseEnd: entry.responseEnd
+        }))
+      })`;
+      const snapshotExpression = `({
+        summary: ${summaryExpression},
+        nativeTiming: ${captureNativeTiming ? nativeTimingExpression : 'undefined'}
+      })`;
+      const snapshot = await new Promise<{ summary?: SidebarSummary | null; nativeTiming?: unknown }>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
         const close = () => {
           clearTimeout(timeout);
@@ -147,8 +163,8 @@ for (const theme of ['light', 'dark'] as const) {
               method: 'Runtime.evaluate',
               params: {
                 expression: beforeSnapshot
-                  ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
-                  : `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`,
+                  ? `(${beforeSnapshot.toString()})().then(() => ${snapshotExpression})`
+                  : snapshotExpression,
                 awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
@@ -163,14 +179,19 @@ for (const theme of ['light', 'dark'] as const) {
             reject(new Error('Sidebar evaluation failed'));
             return;
           }
-          resolveSnapshot(message.result?.result?.value ?? undefined);
+          resolveSnapshot(message.result?.result?.value ?? {});
         });
         connection.addEventListener('error', () => {
           close();
           reject(new Error('Sidebar debugging connection failed'));
         });
       });
-      return { present: true, targetId: target.id, summary };
+      return {
+        present: true,
+        targetId: target.id,
+        summary: snapshot.summary ?? undefined,
+        nativeTiming: snapshot.nativeTiming
+      };
     };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
@@ -489,9 +510,11 @@ for (const theme of ['light', 'dark'] as const) {
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
-          const { present, summary } = await sidebarSnapshot();
+          const { present, summary, nativeTiming } = await sidebarSnapshot({ captureNativeTiming: true });
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
+          expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
+          await persistDiagnostic('warm-native-timing', nativeTiming);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
