@@ -36,7 +36,6 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility',
           '--remote-debugging-port=0'
         ],
         ignoreDefaultArgs: [
@@ -250,7 +249,7 @@ for (const theme of ['light', 'dark'] as const) {
     };
     const activate = () => {
       const value: unknown = JSON.parse(
-        execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
+        execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-toolbar-pixels.py')], {
           timeout: 15000
         }).toString()
       );

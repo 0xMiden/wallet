@@ -50,7 +50,6 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility'
         ],
         ignoreDefaultArgs: [
           '--disable-extensions',
@@ -68,14 +67,14 @@ for (const theme of ['light', 'dark'] as const) {
     const activate = async () => {
       let coordinates: [number, number] | undefined;
       await expect.poll(() => {
-        const result = spawnSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
+        const result = spawnSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-toolbar-pixels.py')], {
           encoding: 'utf8',
           timeout: 6000
         });
         if (result.status !== 0) return false;
         coordinates = JSON.parse(result.stdout);
         return true;
-      }, { message: 'native toolbar button is visible to accessibility' }).toBe(true);
+      }, { message: 'the pinned native toolbar icon is visible' }).toBe(true);
       if (!coordinates) throw new Error('Native toolbar coordinates unavailable');
       const [x, y] = coordinates;
       execFileSync('xdotool', ['mousemove', String(x), String(y), 'click', '1']);
