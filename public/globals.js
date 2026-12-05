@@ -56,6 +56,12 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
     port.onMessage.addListener(model => {
       if (firstReply && document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
         performance.mark('sidebar-startup:home-cache-reply');
+        for (const [name, at] of Object.entries(model?.cacheTiming ?? {})) {
+          const startTime = at - performance.timeOrigin;
+          if (Number.isFinite(startTime) && startTime >= 0) {
+            performance.mark('sidebar-startup:home-cache-' + name, { startTime });
+          }
+        }
       }
       firstReply = false;
       finish(model);

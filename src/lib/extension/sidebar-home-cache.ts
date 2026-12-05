@@ -68,16 +68,27 @@ export function registerSidebarHomeCache(
       return;
     }
 
+    const workerReceivedAt = performance.timeOrigin + performance.now();
     const connectedGeneration = generation;
     const connectedScope = getScope();
     if (reading) {
       readers.add(port);
       port.onDisconnect.addListener(() => readers.delete(port));
+      const guardStartedAt = performance.timeOrigin + performance.now();
       const allowed = await canRead().catch(() => false);
+      const guardEndedAt = performance.timeOrigin + performance.now();
       if (!readers.has(port)) return;
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
       const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
-      port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      port.postMessage(
+        matches && cached
+          ? {
+              ...cached.model,
+              networkName: scope?.networkName,
+              cacheTiming: { workerReceivedAt, guardStartedAt, guardEndedAt, workerSentAt: performance.timeOrigin + performance.now() }
+            }
+          : null
+      );
       return;
     }
 
