@@ -447,6 +447,25 @@ describe('DappLauncher', () => {
     }
   });
 
+  // A swap is judged against the page shown just before it: Explore opened on Finance still rises when
+  // the user comes back to Finance from the list page.
+  it('reveals Finance again when it returns to it from the list page it opened away from', async () => {
+    const { rerender } = render(<DappLauncher onOpen={jest.fn()} requestedFilter="finance" />);
+    await act(async () => {});
+    rerender(<DappLauncher onOpen={jest.fn()} />);
+    await act(async () => {});
+
+    for (const chip of ['all', 'others', 'finance']) {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`explore-chip-${chip}`));
+      });
+    }
+
+    await waitFor(() => expect(screen.getAllByTestId('explore-finance-hero')).toHaveLength(1));
+    expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '1');
+    expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
+  });
+
   // A section entering because the user changed a chip on the same page is answering them, not being
   // introduced, even after an earlier chip swapped the page.
   it('drops the stagger for a chip that keeps the same page', async () => {

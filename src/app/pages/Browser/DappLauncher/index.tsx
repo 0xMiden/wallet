@@ -14,7 +14,7 @@
  * `<DappActive>`. On its first mount the page reveals itself top to bottom (`useExploreMotion`).
  */
 
-import React, { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -193,17 +193,22 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
   // never morph into banners mid-move.
   const financePage = filter === 'finance' && !searching;
   const pageKey = financePage ? 'finance' : 'list';
-  const firstPageKey = useRef(pageKey);
-  const [pageSwapped, setPageSwapped] = useState(false);
-  useEffect(() => {
-    if (pageKey !== firstPageKey.current) setPageSwapped(true);
-  }, [pageKey]);
+  // Judged against the page shown just before, and during render, so the entering page's sections know it
+  // is a swap on the render that mounts them.
+  const [pageSwap, setPageSwap] = useState({ key: pageKey, swapped: false });
+  let pageSwapped = pageSwap.swapped;
+  if (pageSwap.key !== pageKey) {
+    setPageSwap({ key: pageKey, swapped: true });
+    pageSwapped = true;
+  }
   const pageRises = reveal || (pageSwapped && motionTokens.reveal);
 
   const chooseFilter = (next: ExploreFilter) => {
     setSettled(true);
     // A chip that keeps the same page answers the user, so what it brings in comes without the stagger.
-    if ((next === 'finance' && !searching ? 'finance' : 'list') === pageKey) setPageSwapped(false);
+    if ((next === 'finance' && !searching ? 'finance' : 'list') === pageKey) {
+      setPageSwap(swap => ({ ...swap, swapped: false }));
+    }
     setFilter(next);
     onChooseFilter?.(next);
   };
