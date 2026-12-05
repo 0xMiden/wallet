@@ -32,8 +32,11 @@ jobs:
       - name: Run Install
         uses: ./.github/actions/yarn-install
 
-      - name: Install Chrome
-        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
+      - name: Verify the installed Chrome sandbox
+        run: |
+          profile=$(mktemp -d)
+          /usr/bin/google-chrome --version
+          timeout 20s /usr/bin/google-chrome --headless=new --disable-gpu --user-data-dir="$profile" --dump-dom about:blank
 
       - name: Start ordinary wallet eligibility fixture
         uses: ./.github/actions/start-eligibility-fixture
