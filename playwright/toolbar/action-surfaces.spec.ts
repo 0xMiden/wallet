@@ -403,6 +403,12 @@ for (const theme of ['light', 'dark'] as const) {
         await new Promise(resolve => setTimeout(resolve, 1500));
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const pausePeerScripts = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+        const extensionOrigin = worker.url().slice(0, worker.url().lastIndexOf('/') + 1);
+        const peerTabs = context.pages().filter(item => item.url().startsWith(`${extensionOrigin}fullpage.html`));
+        expect(peerTabs).toHaveLength(2);
+        const peerSessions = await Promise.all(peerTabs.map(item => context.newCDPSession(item)));
+        await persistDiagnostic('native-peer-script-control', { pausePeerScripts, peerTabs: peerTabs.length });
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
@@ -444,6 +450,9 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
         try {
+          await Promise.all(peerSessions.map(session =>
+            session.send('Emulation.setScriptExecutionDisabled', { value: pausePeerScripts })
+          ));
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
           await expect.poll(panelCount).toBe(0);
@@ -460,6 +469,10 @@ for (const theme of ['light', 'dark'] as const) {
             recorder.stdin.end('q');
           }
           const status = await exited;
+          await Promise.all(peerSessions.map(async session => {
+            await session.send('Emulation.setScriptExecutionDisabled', { value: false });
+            await session.detach();
+          }));
           writeFileSync(sidebarHtml, instrumentedSidebarSource);
           expect(status, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
