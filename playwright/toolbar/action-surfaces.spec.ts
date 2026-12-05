@@ -509,6 +509,7 @@ for (const theme of ['light', 'dark'] as const) {
         activate();
         await expect.poll(panelCount).toBe(0);
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-delayed-refresh' }));
+        await test.step('save unchanged wallet settings while Home is closed', () => page.evaluate(updateFixtureSettings));
         const clickedAt = activate();
         await expect.poll(panelCount).toBe(1);
         try {
