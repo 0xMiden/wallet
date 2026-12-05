@@ -44,6 +44,7 @@ jobs:
       - name: Qualify sidebar cache scope
         run: >-
           yarn test --runInBand --runTestsByPath
+          src/lib/lock-up/checks.test.ts
           src/lib/extension/sidebar-home-cache.test.ts
           src/lib/extension/sidebar-home-visual.test.ts
 

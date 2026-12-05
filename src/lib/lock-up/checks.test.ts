@@ -114,6 +114,15 @@ describe('runLockUpChecks', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it('locks an expired wallet when only the sidebar and the offscreen prover are present', async () => {
+    mockGetViews.mockReturnValue([window, { location: { pathname: '/offscreen.html' } }]);
+    mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: String(NOW - WALLET_AUTOLOCK_TIME) });
+
+    await runLockUpChecks();
+
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+  });
+
   it('does not lock within the auto-lock time, or with another page open', async () => {
     mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: String(NOW - 1) });
     await runLockUpChecks();
