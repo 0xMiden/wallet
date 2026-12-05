@@ -426,6 +426,17 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.on('error', error => (errors += error.message));
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
+        const trace = await context.newCDPSession(context.pages()[0]);
+        const events: unknown[] = [];
+        trace.on('Tracing.dataCollected', event => events.push(...event.value));
+        const traceFinished = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+        await trace.send('Tracing.start', {
+          transferMode: 'ReportEvents',
+          traceConfig: {
+            recordMode: 'recordUntilFull',
+            includedCategories: ['cc', 'viz', 'blink.user_timing', 'loading', 'devtools.timeline', 'renderer.scheduler']
+          }
+        });
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
@@ -460,6 +471,10 @@ for (const theme of ['light', 'dark'] as const) {
           }
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
+          await trace.send('Tracing.end');
+          await traceFinished;
+          await persistDiagnostic('warm-native-chrome-compositor-trace', events);
+          await trace.detach();
         }
         const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
         const compositor: {
