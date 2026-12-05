@@ -112,8 +112,36 @@ function readTiming() {
   };
 }
 
+function captureHomeCss() {
+  const home = document.querySelector('[data-sidebar-home-view]');
+  const main = [...document.styleSheets].find(sheet => sheet.href && new URL(sheet.href).pathname.endsWith('/main.css'));
+  if (!home || !main) return null;
+  const elements = [...home.querySelectorAll('*')];
+  for (let element = home; element; element = element.parentElement) elements.push(element);
+  const filterRules = rules => [...rules].flatMap(rule => {
+    if (rule instanceof CSSStyleRule) {
+      const selector = rule.selectorText.replace(/::[\w-]+(?:\([^)]*\))?/g, '');
+      try {
+        return elements.some(element => element.matches(selector)) ? [rule.cssText] : [];
+      } catch {
+        return [rule.cssText];
+      }
+    }
+    if (rule instanceof CSSGroupingRule && !(rule instanceof CSSKeyframesRule)) {
+      const retained = filterRules(rule.cssRules);
+      return retained.length ? [rule.cssText.slice(0, rule.cssText.indexOf('{')) + '{' + retained.join('') + '}'] : [];
+    }
+    return [rule.cssText];
+  });
+  const css = filterRules(main.cssRules).join('\n');
+  return { css, stylesheet: new URL(main.href).pathname };
+}
+
 window.__sidebarReopenProbe = {
-  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
+  read: captureCss => ({
+    timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming(),
+    ...(captureCss ? { homeCss: captureHomeCss() } : {})
+  })
 };
 if (location.search === '?toolbar-video-only') {
   addEventListener('load', () => setTimeout(() => requestAnimationFrame(sample), 450), { once: true });

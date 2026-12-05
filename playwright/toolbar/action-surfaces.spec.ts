@@ -96,8 +96,9 @@ for (const theme of ['light', 'dark'] as const) {
       current: SidebarState;
       frames: SidebarState[];
       timing: SidebarTiming;
+      homeCss?: { css: string; stylesheet: string };
     };
-    const sidebarSnapshot = async () => {
+    const sidebarSnapshot = async (captureCss = false) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -121,7 +122,7 @@ for (const theme of ['light', 'dark'] as const) {
               id: 1,
               method: 'Runtime.evaluate',
               params: {
-                expression: 'window.__sidebarReopenProbe?.read() ?? null',
+                expression: captureCss ? 'window.__sidebarReopenProbe?.read(true) ?? null' : 'window.__sidebarReopenProbe?.read() ?? null',
                 returnByValue: true
               }
             })
@@ -409,6 +410,17 @@ for (const theme of ['light', 'dark'] as const) {
         }));
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const { summary: cssSummary } = await sidebarSnapshot(true);
+        const styles = cssSummary?.homeCss;
+        expect(styles, 'fixture captures the styles used by the live Home').toBeDefined();
+        const originalSize = readFileSync(join(extension, styles!.stylesheet)).length;
+        const criticalSize = Buffer.byteLength(styles!.css);
+        expect(criticalSize, 'Home stylesheet is smaller than the full wallet stylesheet').toBeLessThan(originalSize);
+        await persistDiagnostic('home-css-size', { originalSize, criticalSize });
+        const critical = styles!.stylesheet.replace(/main\.css$/, 'toolbar-critical-home.css');
+        writeFileSync(join(extension, critical), styles!.css);
+        const originalSidebar = readFileSync(sidebarHtml, 'utf8');
+        expect(originalSidebar).toContain(styles!.stylesheet);
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
@@ -453,6 +465,11 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
+          writeFileSync(
+            sidebarHtml,
+            originalSidebar.replace(styles!.stylesheet, critical)
+              .replace('<html', '<html data-toolbar-full-css="' + styles!.stylesheet + '"')
+          );
           await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
@@ -476,6 +493,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
             .toBeLessThan(stateRequest!.startTime);
         } finally {
+          writeFileSync(sidebarHtml, originalSidebar);
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');

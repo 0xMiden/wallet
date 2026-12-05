@@ -78,7 +78,25 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
           if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
             performance.mark('sidebar-startup:sidebar-entry-after-load');
           }
-          void import(sidebarEntry);
+          const fullCss = document.documentElement.dataset.toolbarFullCss;
+          if (!fullCss) {
+            void import(sidebarEntry);
+            return;
+          }
+          const loadFull = () => {
+            observer.disconnect();
+            clearTimeout(timeout);
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = fullCss;
+            link.onload = link.onerror = () => { void import(sidebarEntry); };
+            document.head.append(link);
+          };
+          const observer = new PerformanceObserver(items => {
+            if (items.getEntriesByName('first-contentful-paint').length) loadFull();
+          });
+          const timeout = window.setTimeout(loadFull, 300);
+          observer.observe({ type: 'paint', buffered: true });
         }, 0);
       },
       { once: true }
