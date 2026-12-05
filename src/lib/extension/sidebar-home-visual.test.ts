@@ -10,11 +10,11 @@ beforeEach(() => {
 it('preserves the display structure and asset markers of the original Home', () => {
   const root = document.createElement('div');
   root.innerHTML =
-    '<div data-home-actions="true">Home</div><section data-testid="asset-list"><span>USDCX</span></section>';
+    '<time>01:02:03</time><div data-home-actions="true">Home</div><section data-testid="asset-list"><span>USDCX</span></section>';
   const visual = captureSidebarVisual(root, origin);
   expect(visual).not.toBeNull();
   const rendered = renderSidebarVisual(visual!, origin);
-  expect(rendered?.textContent).toBe('HomeUSDCX');
+  expect(rendered?.textContent).toBe('01:02:03HomeUSDCX');
   expect((rendered as Element).querySelector('[data-testid="asset-list"]')?.textContent).toBe('USDCX');
 });
 

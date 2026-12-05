@@ -85,6 +85,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   });
   port.onDisconnect.addListener(remove);
 
+  if (model.networkName) document.documentElement.dataset.network = model.networkName;
   root.hidden = true;
   root.before(page);
   window.addEventListener('hashchange', remove, { once: true });

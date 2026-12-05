@@ -49,7 +49,7 @@ import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { beginStartupProbe } from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
-import { loadEndpointOverrides, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, loadEndpointOverrides, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
   captureNativeAssetSnapshot,
@@ -208,7 +208,12 @@ export async function start() {
         ) {
           return null;
         }
-        return { accountId: state.currentAccount.publicKey, session: state.vault, network: cacheScope() };
+        return {
+          accountId: state.currentAccount.publicKey,
+          session: state.vault,
+          network: cacheScope(),
+          networkName: getEffectiveNetworkName()
+        };
       },
       invalidate => {
         sidebarHomeInvalidation = invalidate;

@@ -11,12 +11,14 @@ export interface SidebarHomeModel {
   totalLabel: string;
   cardColor: string;
   visual?: SidebarVisual;
+  networkName?: string;
 }
 
 interface SidebarHomeScope {
   accountId: string;
   session: object;
   network: string;
+  networkName?: string;
 }
 
 export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
@@ -50,6 +52,9 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
     currency,
     totalLabel,
     cardColor,
+    ...(typeof model.networkName === 'string' && /^(mainnet|testnet|devnet|localnet)$/.test(model.networkName)
+      ? { networkName: model.networkName }
+      : {}),
     ...(visual && typeof visual === 'object' ? { visual: visual as SidebarVisual } : {})
   };
 }
@@ -96,7 +101,7 @@ export function registerSidebarHomeCache(
           current?.session === scope.session &&
           current.accountId === scope.accountId &&
           current.network === scope.network;
-        port.postMessage(matches ? cached?.model : null);
+        port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
         return;
       }
       const scope = getScope();
