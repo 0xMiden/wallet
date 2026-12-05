@@ -404,10 +404,14 @@ export default defineConfig({
         let out = html.replace(/ crossorigin/g, '');
         if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
           const entry = /<script type="module" src="([^"]+)"><\/script>/;
-          if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
+          const sidebarEntry = entry.exec(out)?.[1];
+          if (!sidebarEntry) throw new Error('Chrome sidebar entry script missing');
           out = out
-            .replace('<head>', '<head>\n    <link rel="preload" href="/globals.js" as="script">')
-            .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+            .replace(entry, '')
+            .replace(
+              /<link rel="stylesheet"|<\/head>/,
+              `<script src="/globals.js" data-sidebar-entry="${sidebarEntry}"></script>\n    $&`
+            );
         } else {
           // Inject process global via external script (inline scripts blocked by CSP)
           out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
