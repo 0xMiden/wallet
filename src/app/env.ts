@@ -75,13 +75,16 @@ export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
 
 async function prepareChromeSidebarClose() {
   const panel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;
-  if (typeof panel?.close !== 'function') return;
+  if (!panel || !('close' in panel) || typeof panel.close !== 'function') return undefined;
+  const close = panel.close as (options: { windowId: number }) => Promise<void>;
+
   try {
     // Tab activation can change focus, so identify this panel's window before it.
     const { id } = await chrome.windows.getCurrent();
-    if (id !== undefined) return () => panel.close({ windowId: id });
+    return id === undefined ? undefined : () => close.call(panel, { windowId: id });
   } catch {
     // Without an initiating window, do not target a different panel.
+    return undefined;
   }
 }
 
