@@ -2,6 +2,7 @@ import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
 import { registerSidebarHomeCache } from 'lib/extension/sidebar-home-cache';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
 import { queueNoteImport } from 'lib/miden/activity';
@@ -48,7 +49,7 @@ import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { beginStartupProbe } from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
-import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
+import { loadEndpointOverrides, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
   captureNativeAssetSnapshot,
@@ -57,7 +58,7 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
 import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
-import { initBridgeConfig } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import {
   ReportTelemetryEventRequest,
   WalletMessageType,
@@ -65,6 +66,7 @@ import {
   WalletResponse,
   WalletStatus
 } from 'lib/shared/types';
+import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
 import { logger } from 'shared/logger';
 
 import { TRANSACTION_STAGES, type ITransactionStage } from '../db/types';
@@ -85,6 +87,8 @@ let frontStore: ReturnType<typeof store.map> | null = null;
 // Settles once start() has hydrated the endpoint override and the bridge config, which handlers read synchronously.
 let startupHydration: Promise<void> = Promise.resolve();
 let startupHydrated = false;
+let sidebarHomeInvalidation: (() => void) | undefined;
+let locksPending = 0;
 
 function afterInitialStartup(action: () => void) {
   if (startupHydrated) action();
@@ -191,10 +195,32 @@ export async function start() {
     registerSidebarHomeCache(
       () => {
         const state = store.getState();
-        if (state.status !== WalletStatus.Ready || !state.vault || !state.currentAccount) return null;
+        const config = getBridgeConfigSnapshot();
+        if (
+          locksPending ||
+          state.status !== WalletStatus.Ready ||
+          !state.vault ||
+          !state.currentAccount ||
+          !config.hydrated ||
+          !config.config ||
+          (config.geo?.state === 'ready' && !config.geo.allowed.wallet) ||
+          evaluateHardUpdateBreakpoint(getCurrentWalletVersion(), config.config.updates?.hardBreakpoints)
+        ) {
+          return null;
+        }
         return { accountId: state.currentAccount.publicKey, session: state.vault, network: cacheScope() };
       },
-      invalidate => store.watch(invalidate)
+      invalidate => {
+        sidebarHomeInvalidation = invalidate;
+        store.watch(invalidate);
+        subscribeEffectiveEndpoints(invalidate);
+        subscribeBridgeConfig(invalidate);
+      },
+      async () => {
+        const stored = await chrome.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY);
+        const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
+        return Number.isFinite(age) && age >= 0 && age < WALLET_AUTOLOCK_TIME;
+      }
     );
   }
 
@@ -727,8 +753,14 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
       return { type: WalletMessageType.UnlockResponse };
     case WalletMessageType.LockRequest:
-      await Actions.lock();
-      return { type: WalletMessageType.LockResponse };
+      locksPending++;
+      sidebarHomeInvalidation?.();
+      try {
+        await Actions.lock();
+        return { type: WalletMessageType.LockResponse };
+      } finally {
+        locksPending--;
+      }
     case WalletMessageType.CreateAccountRequest:
       await Actions.createHDAccount(req.walletType, req.name);
       return { type: WalletMessageType.CreateAccountResponse };

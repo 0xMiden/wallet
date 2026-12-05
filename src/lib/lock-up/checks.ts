@@ -1,12 +1,10 @@
 import browser from 'webextension-polyfill';
 
-import { CHECK_PAGES_EXIST, WALLET_AUTOLOCK_TIME } from 'lib/fixed-times';
+import { CHECK_PAGES_EXIST, WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { hasExtensionRuntime, reloadInPlace } from 'lib/platform';
 
 import { getIsLockUpEnabled } from './index';
 import { requestLock } from './lock-request';
-
-const CLOSURE_STORAGE_KEY = 'last-page-closure-timestamp';
 
 const isSinglePageOpened = () => getOpenedMidenPagesN() === 1;
 
@@ -100,7 +98,7 @@ function getOpenedMidenPagesN() {
 }
 
 async function getLastClosedTimeOrNow(): Promise<number> {
-  const stored: unknown = (await browser.storage.local.get(CLOSURE_STORAGE_KEY))[CLOSURE_STORAGE_KEY];
+  const stored: unknown = (await browser.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY))[WALLET_LAST_PAGE_CLOSURE_KEY];
   // A missing key is a fresh install, which never locks.
   if (stored === undefined || stored === null) return Date.now();
   const lastClosedTime = Number(stored);
@@ -113,7 +111,7 @@ async function getLastClosedTimeOrNow(): Promise<number> {
 
 async function updateClosureTimestamp() {
   try {
-    await browser.storage.local.set({ [CLOSURE_STORAGE_KEY]: Date.now().toString() });
+    await browser.storage.local.set({ [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString() });
   } catch {
     // the next tick writes it again
   }

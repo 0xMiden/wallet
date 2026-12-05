@@ -10,6 +10,7 @@ const model = {
 };
 
 function setup() {
+  const canRead = jest.fn().mockResolvedValue(true);
   let connect!: (port: chrome.runtime.Port) => void;
   let invalidate!: () => void;
   let scope: { accountId: string; session: object; network: string } | null = {
@@ -27,12 +28,14 @@ function setup() {
   globalThis.chrome = { runtime } as unknown as typeof chrome;
   registerSidebarHomeCache(
     () => scope,
-    listener => (invalidate = listener)
+    listener => (invalidate = listener),
+    canRead
   );
 
   return {
+    canRead,
     port(url: string, id = runtime.id) {
-      let onMessage: ((message: unknown) => void) | undefined;
+      let onMessage: ((message: unknown) => Promise<void>) | undefined;
       const postMessage = jest.fn();
       connect({
         name: SIDEBAR_HOME_PORT,
@@ -59,14 +62,14 @@ beforeEach(() => {
 });
 afterEach(() => fixture.restore());
 
-it('serves only validated display fields to the extension sidebar', () => {
+it('serves only validated display fields to the extension sidebar', async () => {
   const sender = fixture.port(`${origin}/sidepanel.html`);
   sender.send({ ...model, ignored: 'extra data' });
   const reader = fixture.port(`${origin}/sidepanel.html`);
-  reader.send('read');
+  await reader.send('read');
   expect(reader.postMessage).toHaveBeenCalledWith(model);
   const outside = fixture.port('https://example.test/sidepanel.html');
-  outside.send('read');
+  await outside.send('read');
   expect(outside.postMessage).not.toHaveBeenCalled();
 });
 
@@ -75,20 +78,40 @@ it.each([
   { session: {} },
   { network: 'mainnet' },
   null
-])('refuses a previously cached balance after scope changes to %p', scope => {
+])('refuses a previously cached balance after scope changes to %p', async scope => {
   const { send, postMessage } = fixture.port(`${origin}/sidepanel.html`);
   send(model);
   fixture.replaceScope(scope);
-  send('read');
+  await send('read');
   expect(postMessage).toHaveBeenCalledWith(null);
 });
 
-it('invalidates the cached model and notifies the connected sidebar', () => {
+it('invalidates the cached model and notifies the connected sidebar', async () => {
   const { send, postMessage } = fixture.port(`${origin}/sidepanel.html`);
   send(model);
   fixture.invalidate();
   expect(postMessage).toHaveBeenCalledWith(null);
   postMessage.mockClear();
-  send('read');
+  await send('read');
+  expect(postMessage).toHaveBeenCalledWith(null);
+});
+
+it('refuses an expired sidebar read while the worker still has an unlocked model', async () => {
+  const { send, postMessage } = fixture.port(`${origin}/sidepanel.html`);
+  send(model);
+  fixture.canRead.mockResolvedValue(false);
+  await send('read');
+  expect(postMessage).toHaveBeenCalledWith(null);
+});
+
+it('will not publish a waiting response after the wallet changes accounts', async () => {
+  const { send, postMessage } = fixture.port(`${origin}/sidepanel.html`);
+  send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+  const pending = send('read');
+  fixture.replaceScope({ accountId: 'another-account' });
+  finishRead(true);
+  await pending;
   expect(postMessage).toHaveBeenCalledWith(null);
 });

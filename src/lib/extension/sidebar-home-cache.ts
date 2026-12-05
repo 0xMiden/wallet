@@ -37,7 +37,8 @@ function readModel(value: unknown): SidebarHomeModel | null {
 
 export function registerSidebarHomeCache(
   getScope: () => SidebarHomeScope | null,
-  subscribeState: (invalidate: () => void) => void
+  subscribeState: (invalidate: () => void) => void,
+  canRead: () => Promise<boolean>
 ) {
   let cached: { scope: SidebarHomeScope; model: SidebarHomeModel } | null = null;
   const readers = new Set<chrome.runtime.Port>();
@@ -65,9 +66,11 @@ export function registerSidebarHomeCache(
 
     readers.add(port);
     port.onDisconnect.addListener(() => readers.delete(port));
-    port.onMessage.addListener((message: unknown) => {
-      const scope = getScope();
+    port.onMessage.addListener(async (message: unknown) => {
       if (message === 'read') {
+        const allowed = await canRead().catch(() => false);
+        if (!readers.has(port)) return;
+        const scope = allowed ? getScope() : null;
         const current = cached?.scope;
         const matches =
           scope &&
@@ -77,6 +80,7 @@ export function registerSidebarHomeCache(
         port.postMessage(matches ? cached?.model : null);
         return;
       }
+      const scope = getScope();
       const model = readModel(message);
       if (scope && model?.accountId === scope.accountId) cached = { scope, model };
     });

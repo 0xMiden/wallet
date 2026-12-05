@@ -1,12 +1,10 @@
 import { SIDEBAR_HOME_PORT } from 'lib/extension/sidebar-home-cache';
-import { WALLET_AUTOLOCK_TIME } from 'lib/fixed-times';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
-const CLOSURE_STORAGE_KEY = 'last-page-closure-timestamp';
-
 async function measureHomeCache() {
-  const stored = await chrome.storage.local.get(CLOSURE_STORAGE_KEY);
-  const age = Date.now() - Number(stored[CLOSURE_STORAGE_KEY]);
+  const stored = await chrome.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY);
+  const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
   if (!Number.isFinite(age) || age < 0 || age >= WALLET_AUTOLOCK_TIME) return;
 
   markSidebarStartup('home-cache-read-request');
