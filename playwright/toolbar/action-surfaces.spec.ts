@@ -25,14 +25,15 @@ for (const theme of ['light', 'dark'] as const) {
     writeFileSync(sidebarHtml, instrumentedSidebarSource);
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
-    const launch = () =>
-      chromium.launchPersistentContext(profile, {
+    const launch = async () => {
+      const testContext = await chromium.launchPersistentContext(profile, {
         headless: false,
+        chromiumSandbox: true,
+        executablePath: '/usr/bin/google-chrome',
         colorScheme: theme,
         viewport: null,
         args: [
-          `--disable-extensions-except=${extension}`,
-          `--load-extension=${extension}`,
+          '--enable-unsafe-extension-debugging',
           '--window-size=1400,1000',
           '--force-renderer-accessibility',
           '--remote-debugging-port=0'
@@ -44,6 +45,16 @@ for (const theme of ['light', 'dark'] as const) {
           '--disable-renderer-backgrounding'
         ]
       });
+      try {
+        const session = await testContext.browser()!.newBrowserCDPSession();
+        await session.send('Extensions.loadUnpacked', { path: extension });
+        await session.detach();
+        return testContext;
+      } catch (error) {
+        await testContext.close();
+        throw error;
+      }
+    };
     let context = await launch();
     const capture = async (name: string) => {
       await new Promise(resolve =>
