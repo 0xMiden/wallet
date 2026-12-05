@@ -391,7 +391,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         <HeaderRule className="mx-4" />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
-        <HomePanes />
+        <HomePanes deferInactive={sidePanel} />
       </div>
     </>
   ) : (

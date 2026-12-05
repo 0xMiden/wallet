@@ -98,7 +98,7 @@ const Pane = memo(function Pane({ id, active, inert, node }: PaneProps) {
   );
 });
 
-const HomePanes: FC = () => {
+const HomePanes: FC<{ deferInactive?: boolean }> = ({ deferInactive = false }) => {
   const { pathname } = useLocation();
   const rootRef = useRef<HTMLDivElement>(null);
   const shieldRef = useRef<HTMLDivElement>(null);
@@ -120,6 +120,13 @@ const HomePanes: FC = () => {
   const lastHomeIdxRef = useRef(0);
   const shownAgain = useTabShownAgain();
   const activeIdx = onHome ? routeIdx : lastHomeIdxRef.current;
+  const visited = useRef(new Set<string>());
+
+  useLayoutEffect(() => {
+    if (!deferInactive) return;
+    const page = pages[activeIdx];
+    if (page) visited.current.add(page.id);
+  }, [activeIdx, deferInactive, pages]);
   // Every page stays mounted, so only the selected one, on a shown and uncovered tab, is on screen;
   // the others pause their display-only work as a hidden tab's pages do.
   const parentActive = usePageActive();
@@ -289,7 +296,7 @@ const HomePanes: FC = () => {
           id={page.id}
           active={parentActive && index === activeIdx}
           inert={index !== activeIdx}
-          node={page.node}
+          node={!deferInactive || index === activeIdx || visited.current.has(page.id) ? page.node : null}
         />
       ))}
       <div ref={shieldRef} data-home-panes-shield className="absolute inset-0" hidden />
