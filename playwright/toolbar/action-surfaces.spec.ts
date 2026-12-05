@@ -475,7 +475,9 @@ for (const theme of ['light', 'dark'] as const) {
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
           const events: unknown[] = [];
-          const trace = traceReopen ? await context.newCDPSession(page) : undefined;
+          const trace = traceReopen
+            ? (await context.browser()?.newBrowserCDPSession()) ?? (await context.newCDPSession(context.pages()[0]))
+            : undefined;
           if (trace) {
             trace.on('Tracing.dataCollected', event => {
               for (const item of event.value) events.push(item);
