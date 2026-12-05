@@ -437,12 +437,26 @@ for (const theme of ['light', 'dark'] as const) {
         recorder.on('error', error => (errors += error.message));
         recorder.stdin.on('error', error => (errors += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
+        const trace =
+          (await context.browser()?.newBrowserCDPSession()) ?? (await context.newCDPSession(context.pages()[0]));
+        const events: unknown[] = [];
+        trace.on('Tracing.dataCollected', event => events.push(...event.value));
+        const traceFinished = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+        let tracing = false;
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
+          await trace.send('Tracing.start', {
+            transferMode: 'ReportEvents',
+            traceConfig: {
+              recordMode: 'recordUntilFull',
+              includedCategories: ['cc', 'viz', 'blink.user_timing', 'loading', 'devtools.timeline', 'renderer.scheduler']
+            }
+          });
+          tracing = true;
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
           await verifyWarmReopen(clickedAt, settled);
@@ -470,6 +484,19 @@ for (const theme of ['light', 'dark'] as const) {
           }
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
+          if (tracing) {
+            await trace.send('Tracing.end');
+            await traceFinished;
+            await persistDiagnostic('warm-native-chrome-compositor-trace', events);
+            expect.soft(
+              events.some(event =>
+                typeof event === 'object' && event !== null && 'name' in event &&
+                event.name === 'sidebar-startup:cached-home-inserted'
+              ),
+              'the compositor trace includes the new sidebar renderer'
+            ).toBe(true);
+          }
+          await trace.detach();
         }
         const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
