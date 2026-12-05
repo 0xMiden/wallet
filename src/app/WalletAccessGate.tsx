@@ -49,7 +49,10 @@ export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: b
       )
       .then(overrideFailure => {
         markSidebarStartup('access-overrides-end');
-        if (mounted && !overrideFailure && preloadDisplayMetadata) preloadTokenList(getEffectiveNetworkName());
+        if (mounted && !overrideFailure && preloadDisplayMetadata) {
+          markSidebarStartup('token-list-cache-start');
+          preloadTokenList(getEffectiveNetworkName());
+        }
         markSidebarStartup('eligibility-start');
         // The executor runs now, so the lookup starts before the wallet mounts; a synchronous throw still settles.
         const decision = new Promise<GeoLookup>(resolve => resolve(initFeatureEligibility())).catch(

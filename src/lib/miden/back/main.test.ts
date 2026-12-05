@@ -41,6 +41,8 @@ jest.mock('lib/miden/back/defaults', () => ({
 
 jest.mock('lib/miden/back/store', () => ({
   store: {
+    getState: () => ({ vault: null, currentAccount: null }),
+    watch: jest.fn(),
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
   },
   toFront: jest.fn()
@@ -148,6 +150,7 @@ jest.mock('../sdk/miden-client', () => ({
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
+  subscribeEffectiveEndpoints: jest.fn(),
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
   isNoteTransportConfigured: () => true
 }));
