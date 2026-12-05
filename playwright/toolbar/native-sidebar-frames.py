@@ -9,6 +9,7 @@ import sys
 WIDTH = 332
 HEIGHT = 300
 FRAME_BYTES = WIDTH * HEIGHT * 3
+EDGE_START = 316
 
 
 def pixel(frame, x, y):
@@ -32,7 +33,7 @@ def panel_badge(frame):
 def right_edge(frame):
     return tuple(
         tuple(pixel(frame, x, y) for y in range(25, 275, 10))
-        for x in range(316, 326)
+        for x in range(EDGE_START, 326)
     )
 
 
@@ -97,6 +98,12 @@ def analyze(video):
             break
         first_open -= 1
         content_by_frame[first_open] = has_edge_content(columns)
+    # The badge can enter while the body is still narrower than the sampling area.
+    for index in range(first_badge, len(frames)):
+        badge, edge, has_body = frames[index]
+        if badge is None or badge < EDGE_START:
+            break
+        content_by_frame[index] = has_body or has_edge_content(changed_columns(baseline, edge))
     return {
         'firstOpenFrame': first_open,
         'firstBadgeFrame': first_badge,

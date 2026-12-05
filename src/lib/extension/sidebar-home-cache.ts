@@ -1,6 +1,7 @@
 import type { SidebarVisual } from './sidebar-home-visual';
 
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
+const SIDEBAR_HOME_READER_PORT = 'sidebar-home-read';
 
 export interface SidebarHomeModel {
   accountId: string;
@@ -56,9 +57,10 @@ export function registerSidebarHomeCache(
     }
   });
 
-  chrome.runtime.onConnect.addListener(port => {
+  chrome.runtime.onConnect.addListener(async port => {
+    const reading = port.name === SIDEBAR_HOME_READER_PORT;
     if (
-      port.name !== SIDEBAR_HOME_PORT ||
+      (!reading && port.name !== SIDEBAR_HOME_PORT) ||
       !chrome.runtime.id ||
       port.sender?.id !== chrome.runtime.id ||
       port.sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL('sidepanel.html')
@@ -68,17 +70,18 @@ export function registerSidebarHomeCache(
 
     const connectedGeneration = generation;
     const connectedScope = getScope();
-    readers.add(port);
-    port.onDisconnect.addListener(() => readers.delete(port));
-    port.onMessage.addListener(async (message: unknown) => {
-      if (message === 'read') {
-        const allowed = await canRead().catch(() => false);
-        if (!readers.has(port)) return;
-        const scope = allowed && generation === connectedGeneration ? getScope() : null;
-        const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
-        port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
-        return;
-      }
+    if (reading) {
+      readers.add(port);
+      port.onDisconnect.addListener(() => readers.delete(port));
+      const allowed = await canRead().catch(() => false);
+      if (!readers.has(port)) return;
+      const scope = allowed && generation === connectedGeneration ? getScope() : null;
+      const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
+      port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      return;
+    }
+
+    port.onMessage.addListener((message: unknown) => {
       const scope = generation === connectedGeneration ? getScope() : null;
       if (!scope || !sameScope(connectedScope, scope)) return;
       const model = readSidebarHomeModel(message);

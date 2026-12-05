@@ -21,7 +21,9 @@ for (const theme of ['light', 'dark'] as const) {
     expect(sidebarSource).toContain('<div id="root"');
     writeFileSync(
       sidebarHtml,
-      sidebarSource.replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
+      sidebarSource
+        .replace('<html', '<html data-sidebar-startup-probe')
+        .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>')
     );
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
@@ -347,6 +349,17 @@ for (const theme of ['light', 'dark'] as const) {
       const settled = readySidebar.summary!.current;
       expect(settled.account, 'settled Home has the account address').toBeTruthy();
       expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
+      await persistDiagnostic(
+        'fullpage-wallet-motion',
+        await Promise.all(
+          context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html')).map(item =>
+            item.evaluate(() => ({
+              visible: !document.hidden,
+              decorativeAnimation: Boolean(document.querySelector('.command-ai-wave'))
+            }))
+          )
+        )
+      );
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');

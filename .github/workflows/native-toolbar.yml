@@ -47,6 +47,7 @@ jobs:
           src/lib/lock-up/checks.test.ts
           src/lib/extension/sidebar-home-cache.test.ts
           src/lib/extension/sidebar-home-visual.test.ts
+          src/screens/command/CommandAiBar.test.tsx
 
       - name: Build chrome
         uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4

@@ -475,9 +475,16 @@ export function CommandAiBar({
   const activePlan = state.kind === 'idle' ? planCtx?.plan : null;
   const answer = helpAnswer === 'topics' ? null : helpAnswer;
   const help = answer ? COMMAND_HELP_TOPICS[answer.topic] : null;
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const updateVisibility = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, []);
+
   const animatedPlaceholder = useTypingPlaceholder(
     samplePrompts,
-    input.length === 0 && !busy && !focused && state.kind === 'idle' && helpAnswer === null,
+    visible && input.length === 0 && !busy && !focused && state.kind === 'idle' && helpAnswer === null,
     t('commandAiPlaceholder')
   );
   const effectivePlaceholder = focused ? '' : animatedPlaceholder;
@@ -487,7 +494,7 @@ export function CommandAiBar({
       <form
         onSubmit={handleSubmit}
         aria-busy={busy}
-        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-tint-ink focus-within:ring-2 focus-within:ring-accent-tint-ink dark:focus-within:border-accent-primary/60 dark:focus-within:ring-accent-primary/20 command-ai-wave${busy ? ' command-ai-wave-busy' : ''}`}
+        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-tint-ink focus-within:ring-2 focus-within:ring-accent-tint-ink dark:focus-within:border-accent-primary/60 dark:focus-within:ring-accent-primary/20 ${visible ? (busy ? 'command-ai-wave command-ai-wave-busy' : 'command-ai-wave') : ''}`}
       >
         {expanded && turns.length > 0 && (
           <div

@@ -1,6 +1,4 @@
-import './main.css';
-
-import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
+import { readSidebarHomeModel, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
@@ -62,45 +60,54 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   markSidebarStartup('cached-home-inserted');
 }
 
-async function prefetchHome() {
-  const root = document.getElementById('root');
-  if (!root || (location.hash && location.hash !== '#/')) return;
+declare global {
+  interface Window {
+    sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
+    sidebarHomeReady?: Promise<void>;
+  }
+}
 
-  markSidebarStartup('home-cache-read-request');
-  const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
-  await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      markSidebarStartup('home-cache-read-timeout');
-      port.onMessage.removeListener(onRead);
-      port.disconnect();
-      resolve();
-    }, 100);
-    const onRead = (message: unknown) => {
-      clearTimeout(timer);
-      port.onMessage.removeListener(onRead);
-      const model = readSidebarHomeModel(message);
-      markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
-      try {
-        if (model) paintCachedHome(root, model, port);
-        else port.disconnect();
-        resolve();
-      } catch (error) {
-        port.disconnect();
-        reject(error);
-      }
+function sidebarRoot() {
+  const root = document.getElementById('root');
+  if (root || document.readyState !== 'loading') return Promise.resolve(root);
+  return new Promise<HTMLElement | null>(resolve => {
+    const finish = (element: HTMLElement | null) => {
+      observer.disconnect();
+      document.removeEventListener('DOMContentLoaded', afterParsing);
+      resolve(element);
     };
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      clearTimeout(timer);
-      resolve();
+    const afterParsing = () => finish(document.getElementById('root'));
+    const observer = new MutationObserver(() => {
+      const element = document.getElementById('root');
+      if (element) finish(element);
     });
-    port.onMessage.addListener(onRead);
-    port.postMessage('read');
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', afterParsing, { once: true });
   });
 }
 
-markSidebarStartup('home-cache-bootstrap');
-// Let the worker see the previous closure timestamp before the normal app updates it.
-void prefetchHome()
-  .catch(() => markSidebarStartup('home-cache-read-refused'))
-  .then(() => import('./sidepanel'));
+async function prefetchHome() {
+  const { sidebarHomeRequest } = window;
+  delete window.sidebarHomeRequest;
+  if (!sidebarHomeRequest) return;
+
+  const response = await sidebarHomeRequest;
+  const root = response.model ? await sidebarRoot() : null;
+  const model = readSidebarHomeModel(response.model);
+  markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
+  if (!root || !model || (location.hash && location.hash !== '#/')) {
+    response.port.disconnect();
+    return;
+  }
+  try {
+    paintCachedHome(root, model, response.port);
+  } catch (error) {
+    response.port.disconnect();
+    throw error;
+  }
+}
+
+if (window.sidebarHomeRequest) {
+  markSidebarStartup('home-cache-bootstrap');
+  window.sidebarHomeReady = prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
+}
