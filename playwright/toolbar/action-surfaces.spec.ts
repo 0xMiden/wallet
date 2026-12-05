@@ -75,6 +75,7 @@ for (const theme of ['light', 'dark'] as const) {
     };
     type SidebarSummary = {
       timeOrigin: number;
+      capturedHome?: { markup: string; network?: string };
       current: SidebarState;
       frames: SidebarState[];
       timing: SidebarTiming;
@@ -84,7 +85,8 @@ for (const theme of ['light', 'dark'] as const) {
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
       if (!Array.isArray(targets)) throw new Error('Chrome target inventory unavailable');
-      const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
+      const target = targets.find(item => typeof item?.url === 'string' &&
+        /\/(?:sidepanel|static-home-control)\.html(?:[?#]|$)/.test(item.url));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
       const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
@@ -349,7 +351,7 @@ for (const theme of ['light', 'dark'] as const) {
       const settled = readySidebar.summary!.current;
       expect(settled.account, 'settled Home has the account address').toBeTruthy();
       expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
-      const recordWarmReopen = (surface: string) => test.step(`record a warm native sidebar reopen beside ${surface}`, async () => {
+      const recordWarmReopen = (surface: string, verify = verifyWarmReopen) => test.step(`record a warm native sidebar reopen beside ${surface}`, async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
@@ -401,21 +403,23 @@ for (const theme of ['light', 'dark'] as const) {
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt, settled, surface);
-          const { summary } = await sidebarSnapshot();
-          const phaseMarks = summary?.timing.marks ?? [];
-          const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
-          const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
-          expect.soft(
-            cacheHit?.startTime ?? Number.POSITIVE_INFINITY,
-            'the reopened native sidebar receives the settled Home before the full app starts'
-          ).toBeLessThan(appEntry?.startTime ?? Number.NEGATIVE_INFINITY);
-          const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
-          const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
-          expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
-          expect(stateRequest, 'warm native toolbar test records the backend state request').toBeDefined();
-          expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
-            .toBeLessThan(stateRequest!.startTime);
+          await verify(clickedAt, settled, surface);
+          if (verify === verifyWarmReopen) {
+            const { summary } = await sidebarSnapshot();
+            const phaseMarks = summary?.timing.marks ?? [];
+            const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
+            const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
+            expect.soft(
+              cacheHit?.startTime ?? Number.POSITIVE_INFINITY,
+              'the reopened native sidebar receives the settled Home before the full app starts'
+            ).toBeLessThan(appEntry?.startTime ?? Number.NEGATIVE_INFINITY);
+            const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
+            const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
+            expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
+            expect(stateRequest, 'warm native toolbar test records the backend state request').toBeDefined();
+            expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
+              .toBeLessThan(stateRequest!.startTime);
+          }
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
@@ -459,16 +463,50 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('wallet-tab-return');
 
-      await walletTab.emulateMedia({ reducedMotion: 'reduce' });
-      await walletTab.reload();
-      await expect(walletTab.getByTestId('command-ai-input')).toHaveAttribute(
-        'placeholder',
-        'Send, swap, bridge, earn, or ask about your wallet...'
+      // Replay the allowlisted cache from the synthetic fixture in the same native panel.
+      const setPanelPath = (path: string) => worker.evaluate(value => chrome.sidePanel.setOptions({ path: value }), path);
+      const closePanel = async () => {
+        activate();
+        await expect.poll(panelCount).toBe(0);
+      };
+      const openPanel = async () => {
+        activate();
+        await expect.poll(panelCount).toBe(1);
+      };
+      await closePanel();
+      await setPanelPath('sidepanel.html?capture-static-home');
+      await openPanel();
+      await expect.poll(async () => (await sidebarSnapshot()).summary?.capturedHome?.markup).toBeTruthy();
+      const snapshot = (await sidebarSnapshot()).summary!.capturedHome!;
+      const controlHtml = sidebarSource
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '')
+        .replace(/<div\s+id="root"[^>]*>\s*<\/div>/, () => snapshot.markup)
+        .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
+      expect(controlHtml).toContain('data-sidebar-cached-home');
+      if (snapshot.network) expect(snapshot.network).toMatch(/^[a-zA-Z0-9-]+$/);
+      const network = snapshot.network ? ` data-network="${snapshot.network}"` : '';
+      const background = theme === 'dark' ? '#191919' : '#ffffff';
+      writeFileSync(
+        join(extension, 'static-home-control.html'),
+        controlHtml.replace('<html', `<html${network}`)
+          .replace('background-color: light-dark(#ffffff, #191919)', `background-color: ${background}; color-scheme: ${theme}`)
+          .replace('class="no-scrollbar"', theme === 'dark' ? 'class="no-scrollbar dark"' : 'class="no-scrollbar"')
       );
-      if (!(await panelCount())) activate();
-      await expect.poll(panelCount).toBe(1);
+      await closePanel();
+      await setPanelPath('static-home-control.html');
+      await openPanel();
+      await recordWarmReopen('static-wallet-home', async () => {
+        await expect.poll(async () => (await sidebarSnapshot()).summary?.current).toMatchObject({
+          cachedHome: true,
+          fullHome: true,
+          account: settled.account,
+          balance: settled.balance
+        });
+      });
+      await closePanel();
+      await setPanelPath('sidepanel.html');
+      await openPanel();
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
-      await recordWarmReopen('wallet-tab-reduced-motion');
       await capture('settled-warm-reopen');
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';

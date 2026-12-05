@@ -1,5 +1,6 @@
 document.documentElement.setAttribute('data-sidebar-startup-probe', '');
 const frames = [];
+let capturedHome;
 const renderTiming = [];
 for (const type of ['longtask', 'long-animation-frame']) {
   if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
@@ -67,6 +68,12 @@ function inspect() {
 }
 
 function sample() {
+  if (location.search === '?capture-static-home' && !capturedHome) {
+    const home = document.querySelector('[data-sidebar-cached-home]');
+    if (home) {
+      capturedHome = { markup: home.outerHTML, network: document.documentElement.dataset.network };
+    }
+  }
   frames.push(inspect());
   if (frames.length > 1800) frames.shift();
   requestAnimationFrame(sample);
@@ -94,6 +101,6 @@ function readTiming() {
 }
 
 window.__sidebarReopenProbe = {
-  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
+  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming(), capturedHome })
 };
 requestAnimationFrame(sample);
