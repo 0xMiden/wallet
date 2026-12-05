@@ -74,7 +74,8 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
       '#unlock-password, [data-testid="unlock-passcode"], [data-testid="wallet-access-gate"], ' +
         '[data-testid="force-update-gate"], [role="alertdialog"]'
     );
-    if (balance || blocked) {
+    const promptsReady = !visual || root.querySelector('[data-sidebar-home-prompts-ready]');
+    if (blocked || (balance && promptsReady)) {
       remove();
       port.disconnect();
     }
