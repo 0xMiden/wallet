@@ -1,6 +1,6 @@
 import { chromium, expect, test } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -29,8 +29,21 @@ for (const theme of ['light', 'dark'] as const) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
-    expect(sidebarSource).toContain('<div id="root"');
+    const packagedSidebar = readFileSync(sidebarHtml, 'utf8');
+    expect(packagedSidebar).toContain('<div id="root"');
+    const preloadFonts = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
+    let sidebarSource = packagedSidebar;
+    if (preloadFonts) {
+      const fonts = readdirSync(join(extension, 'static', 'media')).filter(name =>
+        /^(Inter|Nunito)-latin\.[\w-]+\.woff2$/.test(name)
+      );
+      expect(fonts).toHaveLength(2);
+      const preloads = fonts
+        .map(name => `<link rel="preload" href="/static/media/${name}" as="font" type="font/woff2" crossorigin>`)
+        .join('');
+      sidebarSource = packagedSidebar.replace('</title>', `</title>${preloads}`);
+      expect(sidebarSource).not.toBe(packagedSidebar);
+    }
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
@@ -477,7 +490,7 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}: ${blankFrames} blank frames`);
+        console.info(`Native sidebar ${theme}, font preload ${preloadFonts}: ${blankFrames} blank frames`);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),

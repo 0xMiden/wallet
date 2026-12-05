@@ -113,7 +113,7 @@ function readTiming() {
       .filter(({ name }) => name.startsWith('sidebar-startup:'))
       .map(({ name, startTime }) => ({ name, startTime })),
     resources: performance.getEntriesByType('resource').flatMap(({ name, startTime, responseEnd }) => {
-      const type = name.startsWith('chrome-extension:') && /\.(js|css|wasm)$/.exec(name)?.[1];
+      const type = name.startsWith('chrome-extension:') && /\.(js|css|wasm|woff2)$/.exec(name)?.[1];
       return type ? [{ type, startTime, responseEnd }] : [];
     })
   };
