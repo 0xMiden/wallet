@@ -21,7 +21,7 @@ import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT } from 'lib/extension/sidebar-home-cache';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
-import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import {
   initiateConsumeNotesTransaction,
@@ -50,7 +50,6 @@ import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { useCardColor } from 'lib/settings/card-color';
 import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
@@ -432,49 +431,33 @@ interface HomeOverviewProps {
   fundingNotes: readonly PendingNoteValue[] | undefined;
 }
 
-function SidebarHomePublisher({
-  account,
-  accountLabel,
-  balance
-}: {
-  account: WalletAccount;
-  accountLabel: string;
-  balance: string;
-}) {
-  const { t } = useTranslation();
-  const cardColor = useCardColor();
-  const totalLabel = t('balanceCardTotalBalance');
-
+function SidebarHomePublisher({ accountId }: { accountId: string }) {
   useEffect(() => {
     if (!isExtension() || location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
+    const root = document.getElementById('root');
+    const view = root?.querySelector('[data-sidebar-home-view]');
+    if (!root || !view) return;
+
     const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
     port.onDisconnect.addListener(() => void chrome.runtime.lastError);
-    const view = document.querySelector('[data-sidebar-home-view]');
     const publish = () => {
-      const visual = view && captureSidebarVisual(view, chrome.runtime.getURL(''));
-      port.postMessage({
-        accountId: account.publicKey,
-        accountName: account.name,
-        accountLabel,
-        balance,
-        currency: 'USD',
-        totalLabel,
-        cardColor,
-        visual
-      });
+      if (!view.querySelector('[data-sidebar-home-prompts-ready]')) return;
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      if (visual) port.postMessage({ accountId, visual });
     };
     let frame = requestAnimationFrame(publish);
     const observer = new MutationObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
     });
-    if (view) observer.observe(view, { childList: true, subtree: true, characterData: true });
+    observer.observe(view, { childList: true, subtree: true, characterData: true });
+    observer.observe(root, { attributeFilter: ['hidden'] });
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
       port.disconnect();
     };
-  }, [account.publicKey, account.name, accountLabel, balance, totalLabel, cardColor]);
+  }, [accountId]);
 
   return null;
 }
@@ -526,17 +509,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       <Balance>
         {(balance, change) => (
           <>
-            {balance !== null && totalReady && !balancesLoading && (
-              <SidebarHomePublisher
-                account={account}
-                accountLabel={truncateAddress(address, false, 8)}
-                balance={formatAmountDisplay(balance.toNumber(), {
-                  grouping: true,
-                  trimTrailingZeros: false,
-                  separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                })}
-              />
-            )}
+            {balance !== null && totalReady && !balancesLoading && <SidebarHomePublisher accountId={account.publicKey} />}
             <BalanceCard
               accountNumber={truncateAddress(address, false, 8)}
               accountId={address}

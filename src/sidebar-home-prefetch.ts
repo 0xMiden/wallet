@@ -4,22 +4,6 @@ import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from '
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
-const CARD_SURFACES: Record<string, string> = {
-  slate: 'bg-card-slate dark:bg-card-slate/50',
-  orange: 'bg-card-orange dark:bg-card-orange/50',
-  blue: 'bg-card-blue dark:bg-card-blue/50',
-  green: 'bg-card-green dark:bg-card-green/50',
-  purple: 'bg-card-purple dark:bg-card-purple/50'
-};
-
-function element(tag: string, className: string, text?: string, testId?: string) {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  if (testId) node.dataset.testid = testId;
-  return node;
-}
-
 function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrome.runtime.Port) {
   // A settled render owns the screen if it won the race against the cache.
   if (root.childElementCount) {
@@ -27,37 +11,17 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  const visual = model.visual && renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
-  const page = element('main', 'h-full bg-app-bg font-inter', undefined, visual ? undefined : 'explore-page');
-  page.dataset.sidebarCachedHome = '';
-  if (visual) {
-    page.appendChild(visual);
-    page.inert = true;
-  } else {
-    page.classList.add('px-4', 'pt-3');
-    const card = element(
-      'div',
-      'w-full overflow-hidden rounded-lg-token text-surface-balance-fg ' + CARD_SURFACES[model.cardColor]
-    );
-    const body = element('div', 'px-5 pt-6 pb-5');
-    const total = element('div', 'min-w-0 text-value', model.totalLabel);
-    const amount = element('div', 'mt-2 flex items-baseline gap-1.5 leading-none');
-    amount.append(
-      element('span', 'text-display whitespace-nowrap', model.balance),
-      element('span', 'shrink-0 text-entry-unit', model.currency, 'balance-card-currency')
-    );
-    const footer = element(
-      'div',
-      'flex min-h-11 items-center justify-between gap-3 bg-surface-balance-footer px-5'
-    );
-    footer.append(
-      element('span', 'min-w-0 truncate text-caption-heading font-bold', model.accountName),
-      element('span', 'text-caption-heading', model.accountLabel, 'balance-card-copy-address')
-    );
-    body.append(total, amount);
-    card.append(body, footer);
-    page.append(card);
+  const visual = renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
+  if (!visual) {
+    port.disconnect();
+    return;
   }
+
+  const page = document.createElement('main');
+  page.className = 'h-full bg-app-bg font-inter';
+  page.dataset.sidebarCachedHome = '';
+  page.inert = true;
+  page.appendChild(visual);
 
   let timer: number;
   const remove = () => {
@@ -74,7 +38,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
       '#unlock-password, [data-testid="unlock-passcode"], [data-testid="wallet-access-gate"], ' +
         '[data-testid="force-update-gate"], [role="alertdialog"]'
     );
-    const promptsReady = !visual || root.querySelector('[data-sidebar-home-prompts-ready]');
+    const promptsReady = root.querySelector('[data-sidebar-home-prompts-ready]');
     if (blocked || (balance && promptsReady)) {
       remove();
       port.disconnect();

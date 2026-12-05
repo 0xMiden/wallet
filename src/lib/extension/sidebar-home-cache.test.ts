@@ -3,12 +3,7 @@ import { registerSidebarHomeCache, SIDEBAR_HOME_PORT } from './sidebar-home-cach
 const origin = 'chrome-extension://wallet';
 const model = {
   accountId: 'account-one',
-  accountName: 'Savings',
-  accountLabel: 'mtst1...abc',
-  balance: '12.34',
-  currency: 'USD',
-  totalLabel: 'Total balance',
-  cardColor: 'purple'
+  visual: { tag: 'main', attributes: {}, children: ['Savings', '12.34 USD'] }
 };
 
 function setup() {
@@ -140,7 +135,7 @@ it('does not deliver a newer wallet snapshot to a reader that started before inv
   fixture.invalidate();
   fixture.replaceScope({ accountId: 'another-account' });
   const newPublisher = fixture.port(`${origin}/sidepanel.html`);
-  await newPublisher.send({ ...model, accountId: 'another-account', balance: '22.00' });
+  await newPublisher.send({ ...model, accountId: 'another-account', visual: { ...model.visual, children: ['22.00 USD'] } });
   reader.postMessage.mockClear();
   finishRead(true);
   await pending;

@@ -4,13 +4,7 @@ export const SIDEBAR_HOME_PORT = 'sidebar-home';
 
 export interface SidebarHomeModel {
   accountId: string;
-  accountName: string;
-  accountLabel: string;
-  balance: string;
-  currency: string;
-  totalLabel: string;
-  cardColor: string;
-  visual?: SidebarVisual;
+  visual: SidebarVisual;
   networkName?: string;
 }
 
@@ -24,38 +18,16 @@ interface SidebarHomeScope {
 export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   if (!value || typeof value !== 'object') return null;
   const model = value as Record<keyof SidebarHomeModel, unknown>;
-  const { accountId, accountName, accountLabel, balance, currency, totalLabel, cardColor } = model;
-  if (
-    typeof accountId !== 'string' ||
-    typeof accountName !== 'string' ||
-    typeof accountLabel !== 'string' ||
-    typeof balance !== 'string' ||
-    typeof currency !== 'string' ||
-    typeof totalLabel !== 'string' ||
-    typeof cardColor !== 'string' ||
-    !accountId ||
-    !accountLabel ||
-    !balance ||
-    !currency ||
-    !totalLabel ||
-    !/^(slate|orange|blue|green|purple)$/.test(cardColor)
-  ) {
+  const { accountId, visual } = model;
+  if (typeof accountId !== 'string' || !accountId || accountId.length > 256 || !visual || typeof visual !== 'object') {
     return null;
   }
-  if ([accountId, accountName, accountLabel, balance, currency, totalLabel].some(field => field.length > 256)) return null;
-  const visual = model.visual;
   return {
     accountId,
-    accountName,
-    accountLabel,
-    balance,
-    currency,
-    totalLabel,
-    cardColor,
+    visual: visual as SidebarVisual,
     ...(typeof model.networkName === 'string' && /^(mainnet|testnet|devnet|localnet)$/.test(model.networkName)
       ? { networkName: model.networkName }
-      : {}),
-    ...(visual && typeof visual === 'object' ? { visual: visual as SidebarVisual } : {})
+      : {})
   };
 }
 
