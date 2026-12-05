@@ -99,6 +99,10 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
 }
 
 async function prefetchHome() {
+  if (document.readyState === 'loading' && !document.getElementById('root')) {
+    await new Promise<void>(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }));
+  }
+
   const root = document.getElementById('root');
   if (!root || (location.hash && location.hash !== '#/')) return;
 
