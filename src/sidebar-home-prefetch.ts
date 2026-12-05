@@ -89,7 +89,19 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   markSidebarStartup('cached-home-inserted');
 }
 
-async function prefetchHome() {
+function loadSidebarStyles() {
+  return Promise.all(
+    Array.from(document.querySelectorAll<HTMLLinkElement>('link[data-sidebar-style]'), link =>
+      new Promise<void>((resolve, reject) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => reject(new Error('Could not load sidebar styles')), { once: true });
+        link.rel = 'stylesheet';
+      })
+    )
+  );
+}
+
+async function prefetchHome(styles: Promise<unknown>) {
   const root = document.getElementById('root');
   if (!root || (location.hash && location.hash !== '#/')) return;
 
@@ -104,13 +116,32 @@ async function prefetchHome() {
     port.onMessage.removeListener(onRead);
     const model = readSidebarHomeModel(message);
     markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
-    if (model) paintCachedHome(root, model, port);
-    else port.disconnect();
+    if (!model) {
+      port.disconnect();
+      return;
+    }
+
+    let invalidated = false;
+    port.onDisconnect.addListener(() => {
+      invalidated = true;
+    });
+    port.onMessage.addListener(response => {
+      if (response === null) invalidated = true;
+    });
+    void styles.then(
+      () => {
+        if (!invalidated) paintCachedHome(root, model, port);
+        else port.disconnect();
+      },
+      () => port.disconnect()
+    );
   };
   port.onMessage.addListener(onRead);
   port.postMessage('read');
 }
 
 markSidebarStartup('home-cache-bootstrap');
-void prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
+const styles = loadSidebarStyles();
+void styles.catch(() => markSidebarStartup('sidebar-styles-error'));
+void prefetchHome(styles).catch(() => markSidebarStartup('home-cache-read-refused'));
 void import('./sidepanel');
