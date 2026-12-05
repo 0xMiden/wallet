@@ -417,10 +417,14 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
+      const traceReopen = Boolean(nativeMacAction) && theme === 'light' && testInfo.repeatEachIndex === 0;
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
-        writeFileSync(sidebarHtml, sidebarSource);
+        writeFileSync(
+          sidebarHtml,
+          traceReopen ? sidebarSource.replace('<html', '<html data-sidebar-startup-probe') : sidebarSource
+        );
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
@@ -470,8 +474,34 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
-          await new Promise(resolve => setTimeout(resolve, 1200));
+          const events: unknown[] = [];
+          const trace = traceReopen ? await context.newCDPSession(page) : undefined;
+          if (trace) {
+            trace.on('Tracing.dataCollected', event => {
+              for (const item of event.value) events.push(item);
+            });
+            await trace.send('Tracing.start', {
+              transferMode: 'ReportEvents',
+              traceConfig: {
+                recordMode: 'recordUntilFull',
+                includedCategories: ['cc', 'viz', 'input', 'blink.user_timing', 'loading', 'devtools.timeline']
+              }
+            });
+          }
+          const actionPreparationStartedAtUs = Number(process.hrtime.bigint() / 1000n);
+          try {
+            activate();
+            await new Promise(resolve => setTimeout(resolve, 1200));
+          } finally {
+            if (trace) {
+              const done = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+              await trace.send('Tracing.end');
+              await done;
+              await trace.detach();
+              expect(events.length, 'native trace captured events').toBeGreaterThan(0);
+              await persistDiagnostic('recorded-reopen-chrome-trace', { actionPreparationStartedAtUs, events });
+            }
+          }
           const { present, summary } = await sidebarSnapshot();
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
