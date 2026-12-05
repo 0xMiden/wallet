@@ -18,8 +18,21 @@ import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 markSidebarStartup('entry');
 initTheme();
 
-// Presentation and the lock check can progress while the application module loads.
-void Promise.all([preloadAppPresentation(), import('lib/lock-up/run-checks'), import('app/App')]).then(
+// Compile the local SDK once the lock check completes. The provider still owns
+// endpoint selection, readiness and startup errors.
+const lockChecked = import('lib/lock-up/run-checks');
+const sdk = import('lib/miden-chain/constants');
+void Promise.all([lockChecked, sdk])
+  .then(async ([, { ensureSdkWasmReady }]) => {
+    markSidebarStartup('wasm-prewarm-start');
+    await ensureSdkWasmReady();
+    markSidebarStartup('wasm-prewarm-end');
+  })
+  .catch(() => {
+    markSidebarStartup('wasm-prewarm-failed');
+  });
+
+void Promise.all([preloadAppPresentation(), lockChecked, import('app/App')]).then(
   ([, , { default: App }]) => {
     markSidebarStartup('render-requested');
     const container = document.getElementById('root');

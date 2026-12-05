@@ -30,6 +30,7 @@ const mockInitTheme = jest.fn();
 const mockRender = jest.fn();
 const mockCreateRoot = jest.fn<{ render: typeof mockRender }, unknown[]>(() => ({ render: mockRender }));
 const mockRunChecks = jest.fn();
+const mockEnsureSdkWasmReady = jest.fn();
 const mockPreloadAppPresentation = jest.fn<Promise<void>, []>();
 
 // Side-effect-only CSS import — empty module so swc doesn't parse the stylesheet
@@ -42,6 +43,10 @@ jest.mock('lib/lock-up/run-checks', () => {
   mockRunChecks();
   return {};
 });
+
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
 
 // `initTheme()` runs at module scope; keep it a no-op probe.
 jest.mock('lib/settings/theme', () => ({
@@ -131,6 +136,8 @@ describe('src/sidepanel.tsx', () => {
     loadModule();
 
     await waitFor(() => expect(mockRunChecks).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1));
+    expect(mockRunChecks.mock.invocationCallOrder[0]).toBeLessThan(mockEnsureSdkWasmReady.mock.invocationCallOrder[0]!);
     expect(mockPreloadAppPresentation).toHaveBeenCalledTimes(1);
     expect(mockRender).not.toHaveBeenCalled();
     finishPresentation();
