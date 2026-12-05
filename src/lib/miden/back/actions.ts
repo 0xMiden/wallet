@@ -881,6 +881,7 @@ export function importWatchOnlyAccount(_viewKey: string) {}
 
 export async function updateSettings(settings: Partial<WalletSettings>) {
   await withUnlocked(async ({ vault }) => {
+    if (Object.keys(settings).length === 0) return;
     const updatedSettings = await vault.updateSettings(settings);
     // createCustomNetworksSnapshot(updatedSettings);
     settingsUpdated(updatedSettings);
