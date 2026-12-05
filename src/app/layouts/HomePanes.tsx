@@ -1,19 +1,20 @@
-import React, { FC, memo, ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { FC, lazy, memo, ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useReducedMotion } from 'framer-motion';
 
 import CommandLauncher from 'app/layouts/CommandLauncher';
 import { PageActiveContext, usePageActive, useTabShownAgain } from 'app/layouts/page-active';
-import Earn from 'app/pages/Earn';
 import Explore from 'app/pages/Explore';
-import { Receive } from 'app/pages/Receive';
 import { cancelSpring, pagerMotion, playKeyframes } from 'lib/animation';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { boostRefreshRate } from 'lib/mobile/high-refresh-rate';
 import { beginInteraction } from 'lib/ui/interaction-priority';
 import { useLocation } from 'lib/woozie';
-import { SendFlow } from 'screens/send-flow/SendManager';
-import { SwapFlow } from 'screens/swap-flow/SwapManager';
+
+const Earn = lazy(() => import('app/pages/Earn'));
+const Receive = lazy(() => import('app/pages/Receive').then(({ Receive }) => ({ default: Receive })));
+const SendFlow = lazy(() => import('screens/send-flow/SendManager').then(({ SendFlow }) => ({ default: SendFlow })));
+const SwapFlow = lazy(() => import('screens/swap-flow/SwapManager').then(({ SwapFlow }) => ({ default: SwapFlow })));
 
 /**
  * The home-group pages (Overview / Send / Receive / Earn / Swap), stacked in one place and all kept
@@ -296,7 +297,11 @@ const HomePanes: FC<{ deferInactive?: boolean }> = ({ deferInactive = false }) =
           id={page.id}
           active={parentActive && index === activeIdx}
           inert={index !== activeIdx}
-          node={!deferInactive || index === activeIdx || visited.current.has(page.id) ? page.node : null}
+          node={
+            !deferInactive || index === activeIdx || visited.current.has(page.id) ? (
+              <Suspense fallback={null}>{page.node}</Suspense>
+            ) : null
+          }
         />
       ))}
       <div ref={shieldRef} data-home-panes-shield className="absolute inset-0" hidden />
