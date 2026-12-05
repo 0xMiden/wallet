@@ -113,8 +113,16 @@ do {
         throw NativeActionError.toolbarButtonMissing
     }
     if CommandLine.arguments.contains("click") {
-        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.03)
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.setIntegerValueField(.mouseEventClickState, value: 1)
+            event?.post(tap: .cghidEventTap)
+            if type == .leftMouseDown {
+                Thread.sleep(forTimeInterval: 0.04)
+            }
         }
     }
     print("[\(Int(point.x)),\(Int(point.y))]")
