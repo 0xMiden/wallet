@@ -115,4 +115,8 @@ function readTiming() {
 window.__sidebarReopenProbe = {
   read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
 };
-requestAnimationFrame(sample);
+if (location.search === '?toolbar-video-only') {
+  addEventListener('load', () => setTimeout(() => requestAnimationFrame(sample), 450), { once: true });
+} else {
+  requestAnimationFrame(sample);
+}
