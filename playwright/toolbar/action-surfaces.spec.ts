@@ -417,7 +417,8 @@ for (const theme of ['light', 'dark'] as const) {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const captureLeft = !nativeMacAction && testInfo.repeatEachIndex === 1 ? 600 : 0;
+        const captureLeft = nativeMacAction ? 0 : 600;
+        const deferredEncoding = !nativeMacAction && testInfo.repeatEachIndex === 1;
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
@@ -431,6 +432,13 @@ for (const theme of ['light', 'dark'] as const) {
           ];
         };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const rawDirectory = deferredEncoding ? mkdtempSync('/dev/shm/sidebar-video-') : undefined;
+        const rawVideo = rawDirectory ? join(rawDirectory, 'capture.nut') : undefined;
+        const liveEncoding = [
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p',
+          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
+          '-movflags', '+faststart', videoPath
+        ];
         const recorder = spawn('ffmpeg', [
           '-loglevel',
           'error',
@@ -441,18 +449,7 @@ for (const theme of ['light', 'dark'] as const) {
           ...captureArgs(),
           '-t',
           '30',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-threads',
-          '2',
-          '-pix_fmt',
-          'yuv420p',
-          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
-          '-movflags',
-          '+faststart',
-          videoPath
+          ...(rawVideo ? ['-fs', '2147483648', '-c:v', 'copy', '-f', 'nut', rawVideo] : liveEncoding)
         ]);
         let progress = '';
         let errors = '';
@@ -480,7 +477,16 @@ for (const theme of ['light', 'dark'] as const) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
           }
-          expect(await exited, errors || 'native recording finalized').toBe(0);
+          try {
+            expect(await exited, errors || 'native recording finalized').toBe(0);
+            if (rawVideo) {
+              execFileSync('ffmpeg', [
+                '-nostdin', '-v', 'error', '-threads', '1', '-i', rawVideo, ...liveEncoding
+              ], { timeout: 30000 });
+            }
+          } finally {
+            if (rawDirectory) rmSync(rawDirectory, { recursive: true, force: true });
+          }
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
         const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
