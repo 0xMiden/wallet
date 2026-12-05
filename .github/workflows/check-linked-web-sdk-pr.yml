@@ -46,6 +46,9 @@ name: Linked web-sdk PR ready
 
 on:
   # Run from main. The evaluator reads PR metadata without checking out the PR.
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -66,7 +69,7 @@ permissions:
   checks: write
 
 concurrency:
-  group: linked-web-sdk-pr-ready @ ${{ inputs.pr_number || github.ref }}
+  group: linked-web-sdk-pr-ready @ ${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -92,13 +95,13 @@ jobs:
     if: |
       always() &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'schedule' && needs.scheduled-fanout.outputs.prs != '[]'))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        pr: ${{ github.event_name == 'schedule' && fromJSON(needs.scheduled-fanout.outputs.prs) || fromJSON(format('[{0}]', inputs.pr_number)) }}
+        pr: ${{ github.event_name == 'schedule' && fromJSON(needs.scheduled-fanout.outputs.prs) || fromJSON(format('[{0}]', github.event.pull_request.number || inputs.pr_number)) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 

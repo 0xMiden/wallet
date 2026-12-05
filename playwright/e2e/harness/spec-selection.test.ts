@@ -826,7 +826,7 @@ const requiredNameLiteralViolations = (file: string, text: string): Array<Litera
 const API_WRITER_ALLOWLIST = [
   {
     file: '.github/workflows/check-linked-web-sdk-pr.yml',
-    sha256: 'cd076e9bade2f870c8a0cb1036a371c820c19d10d4d6481be9ae2b22492f9407'
+    sha256: '17bce38b43a88f494d10db2e47203dddf056d335b05b77d46bca9287c591d289'
   }
 ];
 
@@ -1470,6 +1470,21 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
+
+it('routes main PR edits through the trusted readiness evaluator', () => {
+  expect(YAML.parse(configSource(LINKED))).toMatchObject({
+    on: { pull_request_target: { branches: ['main'], types: expect.arrayContaining(['edited']) } },
+    concurrency: {
+      group: expect.stringContaining('github.event.pull_request.number || inputs.pr_number')
+    },
+    jobs: {
+      gate: {
+        if: expect.stringContaining("github.event_name == 'pull_request_target'"),
+        strategy: { matrix: { pr: expect.stringContaining('github.event.pull_request.number') } }
+      }
+    }
+  });
+});
 
 it('schedules linked PRs and unlinked heads missing readiness', () => {
   const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
