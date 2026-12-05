@@ -149,6 +149,7 @@ jest.mock('../sdk/miden-client', () => ({
 }));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
   subscribeEffectiveEndpoints: jest.fn(),
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
