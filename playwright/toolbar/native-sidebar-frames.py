@@ -91,6 +91,12 @@ def analyze(video):
     # The pane begins entering at the right edge before its badge becomes visible.
     first_open = first_badge
     content_by_frame = [frame[2] for frame in frames]
+    # The badge can appear while only the panel's left edge is exposed.
+    # At that width, the right-edge samples can see content the body scan misses.
+    for i in range(first_badge, len(frames)):
+        badge, edge, body_content = frames[i]
+        if badge is not None and badge >= WIDTH - 32 and not body_content:
+            content_by_frame[i] = has_edge_content(changed_columns(baseline, edge))
     while first_open > first_closed:
         columns = changed_columns(baseline, frames[first_open - 1][1])
         if not columns:
