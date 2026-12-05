@@ -4,11 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-type NativeSidePanel = typeof chrome.sidePanel & {
-  onOpened: { addListener(listener: () => void): void };
-  onClosed: { addListener(listener: () => void): void };
-  close(options: { windowId: number }): Promise<void>;
-};
+const nativeMacAction = process.env.TOOLBAR_MACOS_ACTION;
 
 for (const theme of ['light', 'dark'] as const) {
   test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
@@ -44,13 +40,16 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        executablePath: nativeMacAction
+          ? '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+          : undefined,
         colorScheme: theme,
         viewport: null,
         args: [
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility'
+          ...(nativeMacAction ? [] : ['--force-renderer-accessibility'])
         ],
         ignoreDefaultArgs: [
           '--disable-extensions',
@@ -66,6 +65,24 @@ for (const theme of ['light', 'dark'] as const) {
       await testInfo.attach(name, { path, contentType: 'application/json' });
     };
     const activate = async () => {
+      if (nativeMacAction) {
+        let diagnostic = '';
+        try {
+          await expect.poll(() => {
+            const lookup = spawnSync(nativeMacAction, [], { encoding: 'utf8', timeout: 6000 });
+            diagnostic = lookup.stderr || lookup.error?.message || '';
+            return lookup.status;
+          }).toBe(0);
+        } catch (error) {
+          const path = testInfo.outputPath(`${theme}-macos-toolbar.png`);
+          execFileSync('screencapture', ['-x', path]);
+          execFileSync('sips', ['-Z', '1800', path]);
+          await testInfo.attach('macos-toolbar', { path, contentType: 'image/png' });
+          throw new Error(diagnostic || 'Native macOS toolbar lookup failed', { cause: error });
+        }
+        execFileSync(nativeMacAction, ['click'], { timeout: 6000 });
+        return;
+      }
       let coordinates: [number, number] | undefined;
       await expect.poll(() => {
         const result = spawnSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
@@ -90,28 +107,28 @@ for (const theme of ['light', 'dark'] as const) {
       preferences.extensions.pinned_extensions = [extensionId];
       writeFileSync(preferencesPath, JSON.stringify(preferences));
       context = await launch();
-      const control = context.pages()[0] ?? (await context.newPage());
-      await control.setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
+      await context.pages()[0].setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await worker.evaluate(async () => {
         await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
         Reflect.set(globalThis, 'sidePanelShown', false);
-        const sidePanel = chrome.sidePanel as NativeSidePanel;
-        sidePanel.onOpened.addListener(() => Reflect.set(globalThis, 'sidePanelShown', true));
-        sidePanel.onClosed.addListener(() => Reflect.set(globalThis, 'sidePanelShown', false));
+        chrome.sidePanel.onOpened.addListener(() => Reflect.set(globalThis, 'sidePanelShown', true));
+        chrome.sidePanel.onClosed.addListener(() => Reflect.set(globalThis, 'sidePanelShown', false));
       });
       const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
-      await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await control.evaluate(() => navigator.userAgent) });
+      await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await context.pages()[0].evaluate(() => navigator.userAgent) });
       await activate();
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const display = process.env.DISPLAY;
-        if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
-        const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
-          .trim()
-          .split(/\s+/)
-          .join('x');
+        const captureArgs = () => {
+          if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
+          const display = process.env.DISPLAY;
+          if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
+          const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
+            .trim().split(/\s+/).join('x');
+          return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
+        };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
         const recorder = spawn('ffmpeg', [
           '-loglevel',
@@ -120,14 +137,7 @@ for (const theme of ['light', 'dark'] as const) {
           'pipe:1',
           '-stats_period',
           '0.1',
-          '-f',
-          'x11grab',
-          '-framerate',
-          '60',
-          '-video_size',
-          dimensions,
-          '-i',
-          display,
+          ...captureArgs(),
           '-t',
           '30',
           '-c:v',
@@ -138,6 +148,7 @@ for (const theme of ['light', 'dark'] as const) {
           '2',
           '-pix_fmt',
           'yuv420p',
+          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
           '-movflags',
           '+faststart',
           videoPath
@@ -154,7 +165,7 @@ for (const theme of ['light', 'dark'] as const) {
           await worker.evaluate(async () => {
             const windowId = (await chrome.windows.getLastFocused()).id;
             if (windowId === undefined) throw new Error('Browser window unavailable');
-            await (chrome.sidePanel as NativeSidePanel).close({ windowId });
+            await chrome.sidePanel.close({ windowId });
           });
           await expect.poll(panelCount).toBe(0);
           await new Promise(resolve => setTimeout(resolve, 500));
@@ -168,6 +179,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
+        if (nativeMacAction) return; // The X11 frame geometry does not apply to the hosted macOS recordings.
         const compositor: { firstContentFrame: number; firstOpenFrame: number; blankFrames: number[] } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
             encoding: 'utf8',

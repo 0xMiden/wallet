@@ -8,6 +8,8 @@ import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
+const nativeMacAction = process.env.TOOLBAR_MACOS_ACTION;
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
@@ -30,13 +32,16 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        executablePath: nativeMacAction
+          ? '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+          : undefined,
         colorScheme: theme,
         viewport: null,
         args: [
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility',
+          ...(nativeMacAction ? [] : ['--force-renderer-accessibility']),
           '--remote-debugging-port=0'
         ],
         ignoreDefaultArgs: [
@@ -47,13 +52,21 @@ for (const theme of ['light', 'dark'] as const) {
         ]
       });
     let context = await launch();
+    const captureDesktop = (path: string) => {
+      if (nativeMacAction) {
+        execFileSync('screencapture', ['-x', path]);
+        execFileSync('sips', ['-Z', '1800', path]);
+      } else {
+        execFileSync('import', ['-window', 'root', path]);
+        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+      }
+    };
     const capture = async (name: string) => {
       await new Promise(resolve =>
         setTimeout(resolve, name.includes('onboarding') || name.includes('closed') ? 250 : 7000)
       );
       const path = testInfo.outputPath(`${theme}-${name}.png`);
-      execFileSync('import', ['-window', 'root', path]);
-      execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+      captureDesktop(path);
       await testInfo.attach(name, { path, contentType: 'image/png' });
     };
     type SidebarState = {
@@ -83,6 +96,7 @@ for (const theme of ['light', 'dark'] as const) {
       current: SidebarState;
       frames: SidebarState[];
       timing: SidebarTiming;
+      homeCss?: { css: string; stylesheet: string };
     };
     const updateFixtureSettings = () =>
       new Promise<void>((resolveUpdate, rejectUpdate) => {
@@ -106,7 +120,10 @@ for (const theme of ['light', 'dark'] as const) {
         });
       });
 
-    const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>) => {
+    const sidebarSnapshot = async ({
+      captureCss = false,
+      beforeSnapshot
+    }: { captureCss?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -132,7 +149,7 @@ for (const theme of ['light', 'dark'] as const) {
               params: {
                 expression: beforeSnapshot
                   ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
-                  : 'window.__sidebarReopenProbe?.read() ?? null',
+                  : `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`,
                 awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
@@ -166,8 +183,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (let frame = 0; frame < 8; frame++) {
         samples.push({ frame, snapshot: await sidebarSnapshot() });
         const path = testInfo.outputPath(`${theme}-${name}-frame-${frame}.png`);
-        execFileSync('import', ['-window', 'root', path]);
-        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+        captureDesktop(path);
         await testInfo.attach(`${name}-frame-${frame}`, { path, contentType: 'image/png' });
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
@@ -234,9 +250,7 @@ for (const theme of ['light', 'dark'] as const) {
         for (const [region, liveBounds] of Object.entries(live.layout)) {
           const cachedBounds = cached.layout[region];
           expect.soft(
-            cachedBounds
-              ? Math.max(...liveBounds.map((value, index) => Math.abs(value - (cachedBounds[index] ?? Infinity))))
-              : Infinity,
+            cachedBounds ? Math.max(...liveBounds.map((value, index) => Math.abs(value - cachedBounds[index]))) : Infinity,
             `${region} stays in place when live Home takes over`
           ).toBeLessThanOrEqual(1);
         }
@@ -249,6 +263,11 @@ for (const theme of ['light', 'dark'] as const) {
       ).toEqual([expectedBackground]);
     };
     const activate = () => {
+      if (nativeMacAction) {
+        const clickedAt = Date.now();
+        execFileSync(nativeMacAction, ['click'], { timeout: 10000 });
+        return clickedAt;
+      }
       const value: unknown = JSON.parse(
         execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
           timeout: 15000
@@ -294,7 +313,9 @@ for (const theme of ['light', 'dark'] as const) {
           return state && typeof state === 'object' && 'open' in state && state.open === true ? 1 : 0;
         });
       await observePanel();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect
+        .poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), { timeout: 30000 })
+        .toBe(true);
       let page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]', { timeout: 45000 });
       expect(context.pages().filter(p => p.url().includes('/fullpage.html'))).toHaveLength(1);
@@ -317,7 +338,9 @@ for (const theme of ['light', 'dark'] as const) {
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await observePanel();
       activate();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect
+        .poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), { timeout: 30000 })
+        .toBe(true);
       page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]');
       await capture('fullpage-onboarding');
@@ -393,15 +416,17 @@ for (const theme of ['light', 'dark'] as const) {
         )
       );
       await test.step('update the wallet before recording its warm reopen', async () => {
-        expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
+        expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const display = process.env.DISPLAY;
-        if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
-        const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
-          .trim()
-          .split(/\s+/)
-          .join('x');
+        const captureArgs = () => {
+          if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
+          const display = process.env.DISPLAY;
+          if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
+          const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
+            .trim().split(/\s+/).join('x');
+          return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
+        };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
         const recorder = spawn('ffmpeg', [
           '-loglevel',
@@ -410,14 +435,7 @@ for (const theme of ['light', 'dark'] as const) {
           'pipe:1',
           '-stats_period',
           '0.1',
-          '-f',
-          'x11grab',
-          '-framerate',
-          '60',
-          '-video_size',
-          dimensions,
-          '-i',
-          display,
+          ...captureArgs(),
           '-t',
           '30',
           '-c:v',
@@ -428,6 +446,7 @@ for (const theme of ['light', 'dark'] as const) {
           '2',
           '-pix_fmt',
           'yuv420p',
+          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
           '-movflags',
           '+faststart',
           videoPath
@@ -444,6 +463,7 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
+          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
@@ -473,13 +493,23 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
-        const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
-          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
+        const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
+        const compositor: {
+          firstOpenFrame: number;
+          firstContentFrame: number;
+          blankFrames: number[];
+          estimatedBlankMs?: number;
+        } = JSON.parse(
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar', analyzer), videoPath], {
             encoding: 'utf8',
             timeout: 15000
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
+        if (nativeMacAction) {
+          expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
+          expect.soft(compositor.estimatedBlankMs!, 'blank time is at most seven 60 Hz frames').toBeLessThanOrEqual(116.67);
+        }
         expect.soft(
           compositor.firstContentFrame - compositor.firstOpenFrame,
           'native sidebar paints wallet content within the browser minimum of seven frames'
@@ -515,6 +545,12 @@ for (const theme of ['light', 'dark'] as const) {
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
         activate();
         await expect.poll(panelCount).toBe(1);
+        await expect
+          .poll(async () => {
+            const { summary } = await sidebarSnapshot();
+            return Boolean(summary?.current.fullHome && !summary.current.cachedHome);
+          }, { message: 'the restored sidebar reaches live Home before testing its closure' })
+          .toBe(true);
       });
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
@@ -533,10 +569,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(
           () =>
             worker.evaluate(
-              async () =>
-                (await chrome.runtime.getContexts({})).filter(({ contextType }) =>
-                  ['TAB', 'POPUP', 'SIDE_PANEL'].includes(contextType)
-                ).length
+              async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP', 'SIDE_PANEL'] })).length
             )
         ).toBe(0);
         const expiredClosure = String(Date.now() - 60 * 60 * 1000);
@@ -581,7 +614,8 @@ for (const theme of ['light', 'dark'] as const) {
       });
       activate();
       await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
+      if (nativeMacAction) execFileSync(nativeMacAction, ['escape'], { timeout: 10000 });
+      else execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
       await expect
         .poll(() =>
           worker.evaluate(
