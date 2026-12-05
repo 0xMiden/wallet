@@ -79,6 +79,18 @@ async function bundleSidebarPainter(outDir: string): Promise<void> {
   const painter = bundled && 'output' in bundled && bundled.output[0];
   if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
   appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+
+  if (TARGET_BROWSER === 'chrome') {
+    const fonts = readdirSync(join(outDir, 'static', 'media'))
+      .filter(name => /^(Inter|Nunito)-latin\.[\w-]+\.woff2$/.test(name))
+      .sort();
+    const links = fonts
+      .map(name => `<link rel="preload" href="/static/media/${name}" as="font" type="font/woff2" crossorigin>`)
+      .join('\n    ');
+    const sidebarPath = join(outDir, 'sidepanel.html');
+    const html = readFileSync(sidebarPath, 'utf8');
+    writeFileSync(sidebarPath, html.replace('</title>', `</title>\n    ${links}`));
+  }
 }
 
 function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
