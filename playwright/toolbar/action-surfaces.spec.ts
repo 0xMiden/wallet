@@ -418,8 +418,10 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      const recordNativeReopen = (staticControl = false) => test.step('record a warm native sidebar reopen', async () => {
-        const recording = staticControl ? 'static-home-control' : 'warm-native';
+      const recordNativeReopen = (
+        recording: 'warm-native' | 'static-home-linked' | 'static-home-inline' = 'warm-native'
+      ) => test.step('record a warm native sidebar reopen', async () => {
+        const staticControl = recording !== 'warm-native';
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
@@ -546,17 +548,32 @@ for (const theme of ['light', 'dark'] as const) {
           .replace('background-color: light-dark(#ffffff, #191919)', `background-color: ${background}; color-scheme: ${theme}`)
           .replace('class="no-scrollbar"', theme === 'dark' ? 'class="no-scrollbar dark"' : 'class="no-scrollbar"');
         expect(control).toContain('data-sidebar-cached-home');
-        writeFileSync(join(extension, 'static-home-control.html'), control);
-
+        const styleLink = /<link\b[^>]*\srel="stylesheet"[^>]*\shref="(\/static\/styles\/main\.css)"[^>]*>/;
+        expect(control).toMatch(styleLink);
+        const inline = control.replace(styleLink, (_, href: string) => {
+          const css = readFileSync(join(extension, href.slice(1)), 'utf8').replace(
+            /url\((["']?)(\.\.?\/[^)'"]+)\1\)/g,
+            (_url, quote: string, relative: string) => {
+              const path = new URL(relative, `https://extension.invalid${href}`).pathname;
+              return `url(${quote}${path}${quote})`;
+            }
+          );
+          return `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`;
+        });
+        const variants = ['static-home-linked', 'static-home-inline'] as const;
+        const order = (testInfo.repeatEachIndex + Number(theme === 'dark')) % 2 ? [...variants].reverse() : variants;
         activate();
         await expect.poll(panelCount).toBe(0);
-        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'static-home-control.html' }));
-        activate();
-        await expect.poll(panelCount).toBe(1);
-        await capture('ready-static-home-control');
-        await recordNativeReopen(true);
-        activate();
-        await expect.poll(panelCount).toBe(0);
+        for (const variant of order) {
+          writeFileSync(join(extension, 'static-home-control.html'), variant === 'static-home-inline' ? inline : control);
+          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'static-home-control.html' }));
+          activate();
+          await expect.poll(panelCount).toBe(1);
+          await capture(`ready-${variant}`);
+          await recordNativeReopen(variant);
+          activate();
+          await expect.poll(panelCount).toBe(0);
+        }
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
         activate();
         await expect.poll(panelCount).toBe(1);
