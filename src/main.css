@@ -1574,6 +1574,10 @@ body[data-home-band]::before {
   animation: command-ai-silver-wave 7s ease-in-out infinite;
 }
 
+body[data-wallet-fullpage] .command-ai-wave:not(.command-ai-wave-busy)::before {
+  animation-iteration-count: 1;
+}
+
 .command-ai-wave-busy::before {
   background: linear-gradient(
     110deg,
