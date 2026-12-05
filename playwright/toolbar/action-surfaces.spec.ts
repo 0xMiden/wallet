@@ -142,7 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
     };
-    const verifyWarmReopen = async (clickedAt: number, settled: SidebarState) => {
+    const verifyWarmReopen = async (clickedAt: number, settled: SidebarState, surface: string) => {
       let frames: SidebarState[] = [];
       let timeOrigin: number | undefined;
       let timing: SidebarTiming | undefined;
@@ -169,7 +169,7 @@ for (const theme of ['light', 'dark'] as const) {
       } finally {
         const elapsed = (frame: SidebarState | undefined) =>
           timeOrigin !== undefined && frame ? timeOrigin + frame.at - clickedAt : null;
-        await persistDiagnostic('warm-reopen-regression', {
+        await persistDiagnostic(`${surface}-warm-reopen-regression`, {
           timeOrigin,
           firstFrameMs: elapsed(frames[0]),
           firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
@@ -349,14 +349,14 @@ for (const theme of ['light', 'dark'] as const) {
       const settled = readySidebar.summary!.current;
       expect(settled.account, 'settled Home has the account address').toBeTruthy();
       expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
-      await test.step('record the warm native sidebar close and reopen', async () => {
+      const recordWarmReopen = (surface: string) => test.step(`record a warm native sidebar reopen beside ${surface}`, async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
           .trim()
           .split(/\s+/)
           .join('x');
-        const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const videoPath = testInfo.outputPath(`${theme}-${surface}-warm-native-sidebar.mp4`);
         const recorder = spawn('ffmpeg', [
           '-loglevel',
           'error',
@@ -397,11 +397,11 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
           activate();
           await expect.poll(panelCount).toBe(0);
-          await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
+          await persistDiagnostic(`${surface}-warm-sidebar-closed`, await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt, settled);
+          await verifyWarmReopen(clickedAt, settled, surface);
           const { summary } = await sidebarSnapshot();
           const phaseMarks = summary?.timing.marks ?? [];
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
@@ -422,7 +422,7 @@ for (const theme of ['light', 'dark'] as const) {
             recorder.stdin.end('q');
           }
           expect(await exited, errors || 'native recording finalized').toBe(0);
-          await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
+          await testInfo.attach(`${surface}-warm-native-sidebar`, { path: videoPath, contentType: 'video/mp4' });
         }
         const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
@@ -430,7 +430,7 @@ for (const theme of ['light', 'dark'] as const) {
             timeout: 15000
           })
         );
-        await persistDiagnostic('warm-native-compositor', compositor);
+        await persistDiagnostic(`${surface}-warm-native-compositor`, compositor);
         expect.soft(
           compositor.firstContentFrame - compositor.firstOpenFrame,
           'native sidebar paints wallet content within the browser minimum of seven frames'
@@ -440,6 +440,14 @@ for (const theme of ['light', 'dark'] as const) {
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
+      await recordWarmReopen('wallet-tab');
+      const ordinaryPage = context.pages().find(item => item.url() === 'about:blank') ?? (await context.newPage());
+      await ordinaryPage.setContent('<title>Ordinary browser tab</title><h1>Ordinary browser tab</h1>');
+      await ordinaryPage.bringToFront();
+      if (!(await panelCount())) activate();
+      await expect.poll(panelCount).toBe(1);
+      await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
+      await recordWarmReopen('ordinary-tab');
       await capture('settled-warm-reopen');
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
