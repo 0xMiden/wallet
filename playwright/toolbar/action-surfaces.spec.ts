@@ -20,6 +20,7 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
     expect(sidebarSource).toContain('<style data-sidebar-styles>');
+    expect(sidebarSource).toMatch(/<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>\s*<style data-sidebar-styles>/);
     expect(sidebarSource).not.toMatch(/<link[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
