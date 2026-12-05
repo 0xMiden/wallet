@@ -2,18 +2,19 @@ name: PR Tests
 on: workflow_dispatch
 permissions:
   contents: read
+  pull-requests: read
+  checks: read
 jobs:
-  readiness-regression:
-    name: Readiness edit-trigger regression
-    runs-on: warp-ubuntu-2404-x64-16x
-    timeout-minutes: 12
+  readiness-scope:
+    name: Readiness fanout token scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-          cache: yarn
-      - run: yarn install --frozen-lockfile
-      - run: >-
-          yarn test --runInBand playwright/e2e/harness/spec-selection.test.ts
-          --testNamePattern='routes main PR edits through the trusted readiness evaluator'
+      - name: Read PR readiness on a read-only Actions token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json number,body,statusCheckRollup \
+            --jq '[.[] | select((.body | ascii_downcase | contains("web sdk pr:")) or
+              ((.statusCheckRollup // []) | any(.[]; .name == "linked-web-sdk-pr-ready" and .conclusion == "SUCCESS") | not)) | .number]'
