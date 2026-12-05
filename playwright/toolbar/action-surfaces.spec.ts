@@ -19,7 +19,6 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
-    expect(sidebarSource).toContain('rel="preload" as="style" data-sidebar-style');
     writeFileSync(
       sidebarHtml,
       sidebarSource.replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
@@ -443,10 +442,16 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
         const readClosure = () => worker.evaluate(async key => (await chrome.storage.local.get(key))[key], closureKey);
+        const previousClosure = await readClosure();
         activate();
         await expect.poll(panelCount).toBe(0);
-        const previousClosure = await readClosure();
-        await page.goto('about:blank');
+        const origin = worker.url().slice(0, worker.url().lastIndexOf('/') + 1);
+        const normalPage = context.pages().find(item => !item.url().startsWith(origin)) ?? (await context.newPage());
+        await normalPage.goto('about:blank');
+        await normalPage.bringToFront();
+        for (const extensionPage of context.pages().filter(item => item.url().startsWith(origin))) {
+          await extensionPage.close();
+        }
         await expect.poll(readClosure).not.toBe(previousClosure);
         await expect.poll(
           () =>

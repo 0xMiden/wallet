@@ -405,16 +405,6 @@ export default defineConfig({
         }
       }
     } satisfies Plugin,
-    {
-      name: 'sidebar-styles-preload',
-      transformIndexHtml: {
-        order: 'post',
-        handler(html, { path }) {
-          if (!path.endsWith('/sidepanel.html')) return html;
-          return html.replace(/<link rel="stylesheet"([^>]+)>/g, '<link rel="preload" as="style" data-sidebar-style$1>');
-        }
-      }
-    } satisfies Plugin,
     copyPublicAssets(resolve(__dirname, OUTPUT_DIR))
   ],
 
