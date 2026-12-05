@@ -393,6 +393,21 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
+      const isolateSidebar = (testInfo.repeatEachIndex + Number(theme === 'dark')) % 2 === 1;
+      if (isolateSidebar) {
+        const origin = new URL(worker.url()).origin;
+        const ordinary = context.pages().find(item => !item.url().startsWith(origin)) ?? (await context.newPage());
+        await ordinary.goto('about:blank');
+        await ordinary.bringToFront();
+        for (const walletPage of context.pages().filter(item => item.url().startsWith(origin))) {
+          await walletPage.close();
+        }
+        await expect.poll(() => context.pages().filter(item => item.url().startsWith(origin))).toHaveLength(0);
+      }
+      await persistDiagnostic('native-host-wallet-peer-count', {
+        isolateSidebar,
+        peers: context.pages().filter(item => item.url().includes('/fullpage.html')).length
+      });
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
