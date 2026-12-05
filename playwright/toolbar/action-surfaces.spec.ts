@@ -603,7 +603,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       activate();
       await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      if (nativeMacAction) execFileSync(nativeMacAction, ['escape'], { timeout: 10000 });
+      if (nativeMacAction) execFileSync(nativeMacAction, ['dismiss-popup'], { timeout: 10000 });
       else execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
       await expect
         .poll(() =>

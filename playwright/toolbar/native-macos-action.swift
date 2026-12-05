@@ -36,9 +36,9 @@ func breadButton(in root: AXUIElement) -> AXUIElement? {
     return nil
 }
 
-func pointForButton(_ button: AXUIElement) -> CGPoint? {
-    guard let rawPoint: AXValue = attribute(button, kAXPositionAttribute),
-          let rawSize: AXValue = attribute(button, kAXSizeAttribute) else {
+func pointInside(_ element: AXUIElement, horizontalFraction: CGFloat = 0.5) -> CGPoint? {
+    guard let rawPoint: AXValue = attribute(element, kAXPositionAttribute),
+          let rawSize: AXValue = attribute(element, kAXSizeAttribute) else {
         return nil
     }
     var origin = CGPoint.zero
@@ -46,7 +46,7 @@ func pointForButton(_ button: AXUIElement) -> CGPoint? {
     guard AXValueGetValue(rawPoint, .cgPoint, &origin), AXValueGetValue(rawSize, .cgSize, &size) else {
         return nil
     }
-    return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+    return CGPoint(x: origin.x + size.width * horizontalFraction, y: origin.y + size.height / 2)
 }
 
 func pointForPinnedIcon() throws -> CGPoint? {
@@ -84,7 +84,7 @@ func pointForPinnedIcon() throws -> CGPoint? {
 }
 
 enum NativeActionError: Error {
-    case browserMissing, toolbarButtonMissing
+    case browserMissing, browserWindowMissing, toolbarButtonMissing
 }
 
 do {
@@ -101,18 +101,23 @@ do {
         _ = browser.activate()
         Thread.sleep(forTimeInterval: 0.15)
     }
-    if CommandLine.arguments.contains("escape") {
-        for down in [true, false] {
-            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
-        }
-        exit(0)
-    }
     let app = AXUIElementCreateApplication(browser.processIdentifier)
-    let accessibilityPoint = breadButton(in: app).flatMap(pointForButton)
-    guard let point = try accessibilityPoint ?? pointForPinnedIcon() else {
-        throw NativeActionError.toolbarButtonMissing
+    let dismissPopup = CommandLine.arguments.contains("dismiss-popup")
+    let point: CGPoint
+    if dismissPopup {
+        guard let window: AXUIElement = attribute(app, kAXMainWindowAttribute),
+              let target = pointInside(window, horizontalFraction: 0.25) else {
+            throw NativeActionError.browserWindowMissing
+        }
+        point = target
+    } else {
+        let accessibilityPoint = breadButton(in: app).flatMap { pointInside($0) }
+        guard let target = try accessibilityPoint ?? pointForPinnedIcon() else {
+            throw NativeActionError.toolbarButtonMissing
+        }
+        point = target
     }
-    if CommandLine.arguments.contains("click") {
+    if dismissPopup || CommandLine.arguments.contains("click") {
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
             .post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.03)
