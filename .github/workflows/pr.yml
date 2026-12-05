@@ -17,6 +17,11 @@ jobs:
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
+      - name: Start ordinary wallet eligibility fixture
+        uses: ./.github/actions/start-eligibility-fixture
+        env:
+          E2E_FIXTURE_NETWORKS: testnet,mainnet
+          E2E_FIXTURE_PRELAUNCH_TESTNET: 'false'
       - name: Build the isolated Chrome wallet
         run: yarn build:chrome
         env:
