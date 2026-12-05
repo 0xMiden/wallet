@@ -45,6 +45,7 @@ jobs:
         run: >-
           yarn test --runInBand --runTestsByPath
           src/lib/lock-up/checks.test.ts
+          src/lib/miden/back/actions.test.ts
           src/lib/extension/sidebar-home-cache.test.ts
           src/lib/extension/sidebar-home-visual.test.ts
           src/screens/command/CommandAiBar.test.tsx
