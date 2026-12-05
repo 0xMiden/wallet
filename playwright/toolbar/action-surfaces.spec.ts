@@ -393,6 +393,15 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
+      await test.step('open the packaged sidebar before starting capture', async () => {
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        writeFileSync(sidebarHtml, sidebarSource);
+        activate();
+        await expect.poll(panelCount).toBe(1);
+        await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      });
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
@@ -439,7 +448,6 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
@@ -447,12 +455,13 @@ for (const theme of ['light', 'dark'] as const) {
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
         } finally {
-          writeFileSync(sidebarHtml, instrumentedSidebarSource);
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
           }
-          expect(await exited, errors || 'native recording finalized').toBe(0);
+          const status = await exited;
+          writeFileSync(sidebarHtml, instrumentedSidebarSource);
+          expect(status, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
         const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
