@@ -84,7 +84,29 @@ for (const theme of ['light', 'dark'] as const) {
       frames: SidebarState[];
       timing: SidebarTiming;
     };
-    const sidebarSnapshot = async () => {
+    const updateFixtureSettings = () =>
+      new Promise<void>((resolveUpdate, rejectUpdate) => {
+        const port = chrome.runtime.connect({ name: 'INTERCOM' });
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
+          port.disconnect();
+          if (error) rejectUpdate(error);
+          else resolveUpdate();
+        };
+        const timeout = window.setTimeout(() => finish(new Error('Wallet fixture update timed out')), 5000);
+        port.onMessage.addListener(message => {
+          if (message?.reqId !== 1) return;
+          if (message.data?.type === 'UPDATE_SETTINGS_RESPONSE') finish();
+          else finish(new Error('Wallet fixture update was refused'));
+        });
+        port.postMessage({
+          type: 'INTERCOM_REQUEST',
+          reqId: 1,
+          data: { type: 'UPDATE_SETTINGS_REQUEST', settings: {} }
+        });
+      });
+
+    const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -101,14 +123,17 @@ for (const theme of ['light', 'dark'] as const) {
         const timeout = setTimeout(() => {
           close();
           reject(new Error('Sidebar snapshot timed out'));
-        }, 5000);
+        }, beforeSnapshot ? 7500 : 5000);
         connection.addEventListener('open', () =>
           connection.send(
             JSON.stringify({
               id: 1,
               method: 'Runtime.evaluate',
               params: {
-                expression: 'window.__sidebarReopenProbe?.read() ?? null',
+                expression: beforeSnapshot
+                  ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
+                  : 'window.__sidebarReopenProbe?.read() ?? null',
+                awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
             })
@@ -366,26 +391,7 @@ for (const theme of ['light', 'dark'] as const) {
         )
       );
       await test.step('update the wallet before recording its warm reopen', async () => {
-        await page.evaluate(() => new Promise<void>((resolveUpdate, rejectUpdate) => {
-          const port = chrome.runtime.connect({ name: 'INTERCOM' });
-          const finish = (error?: Error) => {
-            clearTimeout(timeout);
-            port.disconnect();
-            if (error) rejectUpdate(error);
-            else resolveUpdate();
-          };
-          const timeout = window.setTimeout(() => finish(new Error('Wallet fixture update timed out')), 5000);
-          port.onMessage.addListener(message => {
-            if (message?.reqId !== 1) return;
-            if (message.data?.type === 'UPDATE_SETTINGS_RESPONSE') finish();
-            else finish(new Error('Wallet fixture update was refused'));
-          });
-          port.postMessage({
-            type: 'INTERCOM_REQUEST',
-            reqId: 1,
-            data: { type: 'UPDATE_SETTINGS_REQUEST', settings: {} }
-          });
-        }));
+        expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
