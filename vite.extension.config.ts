@@ -109,6 +109,7 @@ function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) =
         const dest = join(outDir, entry);
         if (entry.endsWith('.html')) continue;
         if (entry === 'manifest.v2.json') continue;
+        if (entry === 'sidebar-cache-start.js' && TARGET_BROWSER !== 'chrome') continue;
         // sw.js IS needed -- it registers onInstalled before importing background.js
         if (entry === '_locales') {
           // Only copy EN locale
@@ -406,7 +407,12 @@ export default defineConfig({
           const entry = /<script type="module" src="([^"]+)"><\/script>/;
           if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
           out = out
-            .replace('<head>', '<head>\n    <link rel="preload" href="/globals.js" as="script">')
+            .replace(
+              '<head>',
+              '<head>\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
+                '\n    <link rel="preload" href="/globals.js" as="script">' +
+                '\n    <script src="/sidebar-cache-start.js"></script>'
+            )
             .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
         } else {
           // Inject process global via external script (inline scripts blocked by CSP)
