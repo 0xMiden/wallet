@@ -395,7 +395,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       const isolateSidebar = (testInfo.repeatEachIndex + Number(theme === 'dark')) % 2 === 1;
       if (isolateSidebar) {
-        const origin = new URL(worker.url()).origin;
+        const origin = worker.url().slice(0, worker.url().lastIndexOf('/') + 1);
         const ordinary = context.pages().find(item => !item.url().startsWith(origin)) ?? (await context.newPage());
         await ordinary.goto('about:blank');
         await ordinary.bringToFront();
