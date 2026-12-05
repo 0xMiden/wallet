@@ -46,7 +46,12 @@ for (const theme of ['light', 'dark'] as const) {
           '--window-size=1400,1000',
           '--force-renderer-accessibility'
         ],
-        ignoreDefaultArgs: ['--disable-extensions']
+        ignoreDefaultArgs: [
+          '--disable-extensions',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding'
+        ]
       });
     let context = await launch();
     const persistDiagnostic = async (name: string, value: unknown) => {
