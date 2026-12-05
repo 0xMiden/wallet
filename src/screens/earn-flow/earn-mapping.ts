@@ -2,10 +2,10 @@ import {
   EARN_LENDER_FAMILY_NAMES,
   earnLenderFamily,
   type EarnLenderFamily,
-  type EarnPosition as LibEarnPosition,
   type EarnVaultInfo,
   earnVaultTakesDeposits
-} from 'lib/epoch';
+} from 'lib/epoch/pools-read';
+import type { EarnPosition as LibEarnPosition } from 'lib/epoch/positions';
 import { formatUsd } from 'lib/i18n/numbers';
 import type { EarnVaultConfig } from 'lib/remote-config/schema';
 

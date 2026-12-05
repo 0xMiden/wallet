@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 
-import { quoteEpochSendOutput } from 'lib/epoch';
+import { quoteEpochSendOutput } from 'lib/epoch/epoch-send';
 import type { Probe, TokenMetadata } from 'lib/remote-config/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { type EpochToken, selectEpochOutputToken, selectEvmChainId } from 'lib/remote-config/values';
@@ -15,7 +15,7 @@ jest.mock('use-debounce', () => ({
     return [mockDebouncedValue];
   }
 }));
-jest.mock('lib/epoch', () => ({ quoteEpochSendOutput: jest.fn() }));
+jest.mock('lib/epoch/epoch-send', () => ({ quoteEpochSendOutput: jest.fn() }));
 jest.mock('lib/epoch/bridge', () => ({ normalizeMidenIdToHex: (id: string) => id }));
 jest.mock('lib/remote-config/values', () => ({ selectEpochOutputToken: jest.fn(), selectEvmChainId: jest.fn() }));
 

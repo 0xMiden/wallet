@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useDebounce } from 'use-debounce';
 
 import type { QuoteValidity } from 'lib/bridge/core/quote';
-import { quoteEpochSendOutput } from 'lib/epoch';
 import { normalizeMidenIdToHex } from 'lib/epoch/bridge';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectEpochOutputToken, selectEvmChainId } from 'lib/remote-config/values';
@@ -89,13 +88,16 @@ export function useEpochQuote({
     const { a, f, d, s } = JSON.parse(debouncedKey) as { a: string; f: string; d: string; s: string };
     const id = ++reqId.current;
     setState({ loading: true, requestKey });
-    quoteEpochSendOutput({
-      amount: BigInt(a),
-      faucetId: f,
-      destinationAddress: d as `0x${string}`,
-      senderPublicKey: s,
-      destinationChainId
-    })
+    import('lib/epoch/epoch-send')
+      .then(({ quoteEpochSendOutput }) =>
+        quoteEpochSendOutput({
+          amount: BigInt(a),
+          faucetId: f,
+          destinationAddress: d as `0x${string}`,
+          senderPublicKey: s,
+          destinationChainId
+        })
+      )
       .then(res => {
         if (id !== reqId.current) return;
         setState({

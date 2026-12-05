@@ -4,13 +4,8 @@ import { useSWRConfig } from 'swr';
 
 import { usePageActive } from 'app/layouts/page-active';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
-import {
-  carryForward,
-  type EarnPositionsResult,
-  fetchEarnPositions,
-  positionsBudgetDelayMs,
-  POSITIONS_PAGE_LIMIT
-} from 'lib/epoch';
+import { carryForward, type EarnPositionsResult, fetchEarnPositions, positionsBudgetDelayMs } from 'lib/epoch/positions';
+import { POSITIONS_PAGE_LIMIT } from 'lib/epoch/positions-budget';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { hasTransactionIndex, readTransactionIndexChunks, typeIndexSpecs } from 'lib/miden/db/index-query';
 import type { IEarnDepositExtraInputs, IEarnWithdrawExtraInputs, ITransaction } from 'lib/miden/db/types';

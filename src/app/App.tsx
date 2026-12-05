@@ -1,4 +1,4 @@
-import React, { ComponentProps, FC, Suspense, useEffect } from 'react';
+import React, { ComponentProps, ComponentType, FC, Suspense, useEffect } from 'react';
 
 import { MotionConfig } from 'framer-motion';
 
@@ -39,7 +39,6 @@ import { initCrashReporting } from 'lib/telemetry/crash';
 import { recordRelaySurface, type RelaySurface } from 'lib/telemetry/relay-diagnostics';
 import { setOperationTransport } from 'lib/telemetry/report-operation';
 import { DialogsProvider } from 'lib/ui/dialog';
-import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
 import '../i18n';
 
@@ -54,6 +53,7 @@ if (isExtension()) {
 
 interface AppProps extends Partial<PropsWithChildren> {
   env: ComponentProps<typeof AppEnvProvider>;
+  walletConnectProvider?: ComponentType<PropsWithChildren>;
 }
 
 // Mobile and desktop render the full page too; the report's platform and build target tell them apart.
@@ -69,7 +69,7 @@ export function preloadAppPresentation() {
   return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
 }
 
-const App: FC<AppProps> = ({ env }) => {
+const App: FC<AppProps> = ({ env, walletConnectProvider }) => {
   useEffect(() => {
     recordRelaySurface(env.confirmWindow ? 'confirm' : RELAY_SURFACE[env.windowType]);
   }, [env.windowType, env.confirmWindow]);
@@ -101,7 +101,7 @@ const App: FC<AppProps> = ({ env }) => {
             <RuntimeSupportGate>
               <WalletAccessGate preloadDisplayMetadata={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
                 <ForceUpdateGate>
-                  <AppProvider env={env}>
+                  <AppProvider env={env} walletConnectProvider={walletConnectProvider}>
                     <DisableOutlinesForClick />
 
                     <AwaitFonts {...APP_FONT}>
@@ -170,7 +170,7 @@ const DesktopDappConfirmationModal = React.lazy(() =>
   import('lib/desktop/DesktopDappConfirmationModal').then(m => ({ default: m.DesktopDappConfirmationModal }))
 );
 
-const AppProvider: FC<AppProps> = ({ children, env }) => {
+const AppProvider: FC<AppProps> = ({ children, env, walletConnectProvider: WalletConnectProvider = React.Fragment }) => {
   console.log('[AppProvider] Rendering, isMobile:', checkIsMobile(), 'isDesktop:', checkIsDesktop());
   return (
     <AppEnvProvider {...env}>
@@ -184,9 +184,9 @@ const AppProvider: FC<AppProps> = ({ children, env }) => {
             <DesktopDappHandler />
           </Suspense>
         )}
-        <AppKitProvider>
+        <WalletConnectProvider>
           <MidenProvider>{children}</MidenProvider>
-        </AppKitProvider>
+        </WalletConnectProvider>
       </Woozie.Provider>
     </AppEnvProvider>
   );

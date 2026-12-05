@@ -13,6 +13,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 
 import App from 'app/App';
+import { AppKitProvider } from 'lib/walletconnect/appkit';
 import { WindowType } from 'app/env';
 import { getDesktopIntercomAdapter } from 'lib/intercom/desktop-adapter';
 import { initTheme } from 'lib/settings/theme';
@@ -66,7 +67,7 @@ async function initDesktop() {
     }
 
     const root = createRoot(container);
-    root.render(<App env={{ windowType: WindowType.FullPage }} />);
+    root.render(<App walletConnectProvider={AppKitProvider} env={{ windowType: WindowType.FullPage }} />);
     console.log('Desktop app: UI rendered');
   } catch (error) {
     showError('raw_startup_init_failed', 'Failed to initialize', error);

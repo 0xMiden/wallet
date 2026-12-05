@@ -17,6 +17,7 @@ import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
+import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
 import { CommandBridge } from 'screens/command/bridge/CommandBridge';
 import { ADDRESS_BOOK_PATH } from 'screens/contacts/contact-paths';
@@ -58,6 +59,10 @@ import { resolveRootView } from './root-view';
 import { HistoryDetails } from './templates/history/HistoryDetails';
 
 type RouteFactory = Woozie.Router.ResolveResult<RouteContext>;
+
+function withSidebarWalletConnect(ctx: RouteContext, content: React.ReactElement) {
+  return ctx.sidePanel ? <AppKitProvider>{content}</AppKitProvider> : content;
+}
 
 // A hand-typed or truncated link can carry a stray `%`, and a URIError thrown here would take down the
 // whole route rather than send the user somewhere sensible.
@@ -201,9 +206,9 @@ export const secondaryRouteMap = Woozie.Router.createMap<RouteContext>([
   // the list, which stays mounted beneath it and scans again after an action here.
   [
     `${RECOVER_FUNDS_PATH}/:chainId/:lockId`,
-    onlyReady(({ chainId, lockId }) => (
+    onlyReady(({ chainId, lockId }, ctx) => (
       <FullScreenPage key={`recover-funds-${chainId ?? ''}-${lockId ?? ''}`} entrance="slide">
-        <RecoverLockedFundsLock chainId={chainId} lockId={lockId} />
+        {withSidebarWalletConnect(ctx, <RecoverLockedFundsLock chainId={chainId} lockId={lockId} />)}
       </FullScreenPage>
     ))
   ],
@@ -229,9 +234,11 @@ export const secondaryRouteMap = Woozie.Router.createMap<RouteContext>([
   ['/settings', onlyReady(() => <Woozie.Redirect to="/me" />)],
   [
     '/settings/:tabSlug',
-    onlyReady(({ tabSlug }) => (
+    onlyReady(({ tabSlug }, ctx) => (
       <FullScreenPage key="settings" entrance="slide">
-        <Settings tabSlug={tabSlug} />
+        {tabSlug === 'recover-funds'
+          ? withSidebarWalletConnect(ctx, <Settings tabSlug={tabSlug} />)
+          : <Settings tabSlug={tabSlug} />}
       </FullScreenPage>
     ))
   ],
@@ -293,7 +300,7 @@ export const secondaryRouteMap = Woozie.Router.createMap<RouteContext>([
         <CommandBridge />
       ) : (
         <FullScreenPage>
-          <BridgeDeposit />
+          {withSidebarWalletConnect(ctx, <BridgeDeposit />)}
         </FullScreenPage>
       )
     )
@@ -309,7 +316,7 @@ export const secondaryRouteMap = Woozie.Router.createMap<RouteContext>([
         <HistoryDetails key={transactionId} transactionId={transactionId!} />
       ) : (
         <FullScreenPage key={`history-details-${transactionId}`} entrance="slide">
-          <HistoryDetails key={transactionId} transactionId={transactionId!} />
+          {withSidebarWalletConnect(ctx, <HistoryDetails key={transactionId} transactionId={transactionId!} />)}
         </FullScreenPage>
       )
     )

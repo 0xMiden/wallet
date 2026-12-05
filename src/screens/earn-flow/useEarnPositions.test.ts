@@ -4,8 +4,13 @@ import { act, cleanup, render, renderHook, waitFor } from '@testing-library/reac
 import { SWRConfig } from 'swr';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import type { EarnPositionsResult, EarnVaultInfo } from 'lib/epoch';
-import { fetchEarnPositions, POSITIONS_PAGE_LIMIT, positionsBudgetDelayMs } from 'lib/epoch';
+import {
+  type EarnPositionsResult,
+  type EarnVaultInfo,
+  fetchEarnPositions,
+  positionsBudgetDelayMs
+} from 'lib/epoch/positions';
+import { POSITIONS_PAGE_LIMIT } from 'lib/epoch/positions-budget';
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { fetchFromStorage } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
@@ -123,20 +128,11 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   primeNativeAssetId: jest.fn()
 }));
 
-jest.mock('lib/epoch', () => {
-  const positions = jest.requireActual<typeof import('lib/epoch/positions')>('lib/epoch/positions');
-  const budget = jest.requireActual<typeof import('lib/epoch/positions-budget')>('lib/epoch/positions-budget');
-  const pools = jest.requireActual<typeof import('lib/epoch/pools-read')>('lib/epoch/pools-read');
-  return {
-    carryForward: positions.carryForward,
-    positionsBudgetDelayMs: jest.fn((_count: number, _limit?: number) => 0),
-    POSITIONS_PAGE_LIMIT: budget.POSITIONS_PAGE_LIMIT,
-    EARN_LENDER_FAMILY_NAMES: pools.EARN_LENDER_FAMILY_NAMES,
-    earnLenderFamily: pools.earnLenderFamily,
-    earnVaultTakesDeposits: pools.earnVaultTakesDeposits,
-    fetchEarnPositions: jest.fn()
-  };
-});
+jest.mock('lib/epoch/positions', () => ({
+  ...jest.requireActual<typeof import('lib/epoch/positions')>('lib/epoch/positions'),
+  positionsBudgetDelayMs: jest.fn((_count: number, _limit?: number) => 0),
+  fetchEarnPositions: jest.fn()
+}));
 
 jest.mock('lib/swr', () => ({
   useRetryableSWR: (...args: unknown[]) => mockUseRetryableSWR(...args)

@@ -11,6 +11,7 @@ import { Capacitor } from '@capacitor/core';
 import { createRoot } from 'react-dom/client';
 
 import App from 'app/App';
+import { AppKitProvider } from 'lib/walletconnect/appkit';
 import { WindowType } from 'app/env';
 import { getMobileIntercomAdapter } from 'lib/intercom/mobile-adapter';
 import { installGuardianFetchBoundary } from 'lib/miden/guardian/native-http';
@@ -85,7 +86,7 @@ async function initMobile() {
     }
 
     const root = createRoot(container);
-    root.render(<App env={{ windowType: WindowType.FullPage }} />);
+    root.render(<App walletConnectProvider={AppKitProvider} env={{ windowType: WindowType.FullPage }} />);
 
     // Remove the static splash placeholder now that React has mounted.
     // The splash exists in mobile.html so iOS 26+ has something to paint
