@@ -2999,6 +2999,37 @@ describe('HistoryDetails', () => {
     });
   });
 
+  // "You received" says the funds arrived, so only a completed receive leads with it; a claim still
+  // queued, running, failed or not confirmed keeps the generic hero and its status pill.
+  describe('receive hero', () => {
+    const receiveTx = (overrides: Tx = {}): Tx => ({
+      ...baseSendTx,
+      type: 'consume',
+      displayMessage: 'Received',
+      displayIcon: 'RECEIVE',
+      ...overrides
+    });
+
+    it('leads a completed receive with "You received"', async () => {
+      setMockRow(receiveTx({ status: 2 }));
+      await renderAndLoad();
+
+      expect(screen.getByText('youReceived')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['queued', 0],
+      ['generating', 1],
+      ['failed', 3],
+      ['unconfirmed', 4]
+    ])('does not say "You received" on a %s receive', async (_label, status) => {
+      setMockRow(receiveTx({ status }));
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
+    });
+  });
+
   // A batch claim consumes INPUT notes, so its Notes card lists what it claimed
   // rather than counting outputs it never created (#732).
   describe('batch-claim notes card', () => {

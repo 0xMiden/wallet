@@ -1126,8 +1126,17 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         }
       : transactionSummaryBadgeContent;
   // A plain receive leads with the token and "You received", and its status moves into the first detail row.
+  // "Received" is a fact only once the claim completed: a queued, running, failed or unconfirmed one keeps
+  // the generic hero with its status pill.
   const receiveHero =
-    entry !== null && isReceiveEntry(entry) && !isBridge && historyAmount !== undefined && entry.token !== undefined;
+    entry !== null &&
+    isReceiveEntry(entry) &&
+    !isBridge &&
+    entry.status === ITransactionStatus.Completed &&
+    !entry.isUnconfirmed &&
+    !entry.isCancelled &&
+    historyAmount !== undefined &&
+    entry.token !== undefined;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
