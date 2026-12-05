@@ -440,6 +440,19 @@ for (const theme of ['light', 'dark'] as const) {
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
+          const phases = [
+            'home-cache-read-request',
+            'home-cache-workerReceivedAt',
+            'home-cache-guardStartedAt',
+            'home-cache-guardEndedAt',
+            'home-cache-workerSentAt',
+            'home-cache-reply',
+            'cached-home-inserted'
+          ].map(name => phaseMarks.find(mark => mark.name === 'sidebar-startup:' + name)?.startTime);
+          for (const phase of phases) expect(phase, 'all warm-cache transport phases were sampled').toBeDefined();
+          for (let i = 1; i < phases.length; i++) {
+            expect(phases[i]!, 'worker and sidebar timestamps follow message order').toBeGreaterThanOrEqual(phases[i - 1]! - 1);
+          }
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
           const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
           expect.soft(
