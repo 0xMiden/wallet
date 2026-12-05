@@ -827,7 +827,7 @@ const requiredNameLiteralViolations = (file: string, text: string): Array<Litera
 const API_WRITER_ALLOWLIST = [
   {
     file: '.github/workflows/check-linked-web-sdk-pr.yml',
-    sha256: '0c799a091daf3cfbdfc36fa71051c9648dee174a0285cd5aa81e657e967cbc38'
+    sha256: 'cd076e9bade2f870c8a0cb1036a371c820c19d10d4d6481be9ae2b22492f9407'
   }
 ];
 

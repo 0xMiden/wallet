@@ -45,29 +45,13 @@ name: Linked web-sdk PR ready
 #   - Check Run name: `linked-web-sdk-pr-ready`.
 
 on:
-  # `pull_request_target` (not `pull_request`) so the gate works for PRs
-  # from forks. GitHub gives the workflow's GITHUB_TOKEN read-only perms
-  # on `pull_request` events from forks for security reasons, regardless
-  # of what `permissions:` declares below. That makes the
-  # check-runs API write (POST /repos/.../check-runs) 403, and the
-  # workflow fails on any fork PR — including ones that have no Web SDK
-  # PR marker and just need the gate to publish `success`.
-  #
-  # `pull_request_target` runs in the base repo's context with the base
-  # repo's permissions, so the token can write check runs. This is the
-  # standard pattern for "I need to post a check result on a fork PR."
-  #
-  # SAFETY: `pull_request_target` is only safe when the workflow does NOT
-  # execute PR-supplied code. This one doesn't — it only reads metadata
-  # via `gh api` and posts a check run. `actions/checkout` defaults to the
-  # base ref under `pull_request_target` (so the workflow file itself is
-  # the merged main version, not whatever the PR author shipped), and we
-  # don't run any of the PR's code or scripts.
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
-  # Re-evaluate on a schedule so the check goes green when upstream
-  # catches up (web-sdk PR merges and a release tag covers it), without
-  # requiring a push to this PR.
+  # Run from main. The evaluator reads PR metadata without checking out the PR.
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open PR number to evaluate immediately
+        type: number
+        required: true
   schedule:
     - cron: "*/15 * * * *"
 
@@ -82,15 +66,12 @@ permissions:
   checks: write
 
 concurrency:
-  group: linked-web-sdk-pr-ready @ ${{ github.event.pull_request.number || github.ref }}
+  group: linked-web-sdk-pr-ready @ ${{ inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   scheduled-fanout:
-    # The schedule trigger fires once per repo; we need to fan out across
-    # every open PR that carries a Web SDK PR marker so each gets its
-    # check re-evaluated. On `pull_request` events we skip this and run
-    # `gate` directly with the event's PR.
+    # Recheck linked PRs and publish the initial verdict for new heads.
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     outputs:
@@ -100,26 +81,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prs=$(gh pr list --repo "$GITHUB_REPOSITORY" \
-            --state open --search 'in:body "Web SDK PR:"' \
-            --json number --jq 'map(.number)')
+          prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json number,body,statusCheckRollup \
+            --jq '[.[] | select((.body | ascii_downcase | contains("web sdk pr:")) or
+              ((.statusCheckRollup // []) | any(.[]; .name == "linked-web-sdk-pr-ready" and .conclusion == "SUCCESS") | not)) | .number]')
           echo "prs=${prs:-[]}" >> "$GITHUB_OUTPUT"
 
   gate:
     needs: [scheduled-fanout]
-    # `pull_request_target`, not `pull_request` — that is the trigger this
-    # workflow declares, and `github.event_name` reports the trigger. With
-    # `pull_request` here both arms were false on a PR event, so the gate
-    # skipped entirely and only the 15-minute cron ever published a verdict.
     if: |
       always() &&
-      (github.event_name == 'pull_request_target' ||
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'schedule' && needs.scheduled-fanout.outputs.prs != '[]'))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        pr: ${{ github.event_name == 'schedule' && fromJSON(needs.scheduled-fanout.outputs.prs) || fromJSON(format('[{0}]', github.event.pull_request.number)) }}
+        pr: ${{ github.event_name == 'schedule' && fromJSON(needs.scheduled-fanout.outputs.prs) || fromJSON(format('[{0}]', inputs.pr_number)) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -130,20 +109,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          # body is multi-line arbitrary text; can't pack into a
-          # `read`-friendly tab-separated row alongside other fields.
-          # Pull base_ref + state separately as a tab-separated single row.
-          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM" --jq '.body // ""')
-          IFS=$'\t' read -r base_ref state <<<"$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM" \
-            --jq '"\(.base.ref)\t\(.state)"')"
-
-          # Skip closed PRs entirely.
-          if [ "$state" != "open" ] && [ "$state" != "OPEN" ]; then
-            echo "PR #$PR_NUM is $state — skipping."
+          [[ "$PR_NUM" =~ ^[1-9][0-9]*$ ]]
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM")
+          state=$(jq -r '.state' <<<"$pr")
+          if [ "$state" != "open" ]; then
+            echo "PR #$PR_NUM is $state; skipping."
             exit 0
           fi
-
-          head_sha=$(gh api repos/$GITHUB_REPOSITORY/pulls/$PR_NUM --jq .head.sha)
+          body=$(jq -r '.body // ""' <<<"$pr")
+          base_ref=$(jq -r '.base.ref' <<<"$pr")
+          head_sha=$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' <<<"$pr")
 
           # Publish the readiness verdict as a Check Run named
           # `linked-web-sdk-pr-ready`. The verdict maps to:
@@ -230,12 +205,12 @@ jobs:
               # via the latest GitHub release tag — web-sdk's
               # auto-release-main.yml creates a release on every merge
               # to main that bumps a package version.
-              latest_tag=$(gh api repos/$repo/releases/latest --jq .tag_name 2>/dev/null || echo "")
+              latest_tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || echo "")
               if [ -z "$latest_tag" ]; then
                 set_check pending "Linked ${repo}#${num} merged; no release tag visible on ${repo} yet."
                 exit 0
               fi
-              latest_tag_sha=$(gh api repos/$repo/git/ref/tags/$latest_tag --jq .object.sha 2>/dev/null || echo "")
+              latest_tag_sha=$(gh api "repos/$repo/git/ref/tags/$latest_tag" --jq .object.sha 2>/dev/null || echo "")
               if [ -z "$latest_tag_sha" ] || [ -z "$merge_commit_sha" ]; then
                 set_check pending "Could not resolve tag SHA for ${repo}@${latest_tag}."
                 exit 0
