@@ -406,6 +406,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const defaultPanelUrl = testInfo.repeatEachIndex === (theme === 'light' ? 1 : 0);
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
@@ -451,7 +452,9 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
+          if (!defaultPanelUrl) {
+            await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
+          }
           writeFileSync(sidebarHtml, sidebarSource);
           await persistDiagnostic('runner-before-native-reopen', nativeRunnerState());
           await new Promise(resolve => setTimeout(resolve, 500));
@@ -477,7 +480,7 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}: ${blankFrames} blank frames`);
+        console.info(`Native sidebar ${theme}, default URL ${defaultPanelUrl}: ${blankFrames} blank frames`);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
