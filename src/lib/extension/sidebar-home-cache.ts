@@ -1,6 +1,7 @@
 import type { SidebarVisual } from './sidebar-home-visual';
 
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
+export const SIDEBAR_HOME_REFRESH = 'refresh';
 const SIDEBAR_HOME_READER_PORT = 'sidebar-home-read';
 
 export interface SidebarHomeModel {
@@ -38,16 +39,29 @@ function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope |
 
 export function registerSidebarHomeCache(
   getScope: () => SidebarHomeScope | null,
-  subscribeState: (invalidate: () => void) => void,
+  subscribeState: (invalidate: (revokePublishers?: boolean) => void) => void,
   canRead: () => Promise<boolean>
 ) {
   let cached: { scope: SidebarHomeScope; model: SidebarHomeModel } | null = null;
   const readers = new Set<chrome.runtime.Port>();
+  const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
 
-  subscribeState(() => {
+  subscribeState((revokePublishers = true) => {
     generation++;
     cached = null;
+    const scope = getScope();
+    for (const [port, publishedScope] of publishers) {
+      if (revokePublishers || !sameScope(publishedScope, scope)) {
+        publishers.delete(port);
+        continue;
+      }
+      try {
+        port.postMessage(SIDEBAR_HOME_REFRESH);
+      } catch {
+        publishers.delete(port);
+      }
+    }
     for (const port of readers) {
       try {
         port.postMessage(null);
@@ -81,9 +95,12 @@ export function registerSidebarHomeCache(
       return;
     }
 
+    if (!connectedScope) return;
+    publishers.set(port, connectedScope);
+    port.onDisconnect.addListener(() => publishers.delete(port));
     port.onMessage.addListener((message: unknown) => {
-      const scope = generation === connectedGeneration ? getScope() : null;
-      if (!scope || !sameScope(connectedScope, scope)) return;
+      const scope = getScope();
+      if (!scope || !sameScope(publishers.get(port), scope)) return;
       const model = readSidebarHomeModel(message);
       if (model?.accountId === scope.accountId) cached = { scope, model };
     });

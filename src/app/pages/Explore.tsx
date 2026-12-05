@@ -19,7 +19,7 @@ import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
-import { SIDEBAR_HOME_PORT } from 'lib/extension/sidebar-home-cache';
+import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH } from 'lib/extension/sidebar-home-cache';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -446,10 +446,14 @@ function SidebarHomePublisher({ accountId }: { accountId: string }) {
       if (visual) port.postMessage({ accountId, visual });
     };
     let frame = requestAnimationFrame(publish);
-    const observer = new MutationObserver(() => {
+    const schedulePublish = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
+    };
+    port.onMessage.addListener(message => {
+      if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
     });
+    const observer = new MutationObserver(schedulePublish);
     observer.observe(view, { childList: true, subtree: true, characterData: true });
     observer.observe(root, { attributeFilter: ['hidden'] });
     return () => {

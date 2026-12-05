@@ -386,6 +386,28 @@ for (const theme of ['light', 'dark'] as const) {
           )
         )
       );
+      await test.step('update the wallet before recording its warm reopen', async () => {
+        await page.evaluate(() => new Promise<void>((resolveUpdate, rejectUpdate) => {
+          const port = chrome.runtime.connect({ name: 'INTERCOM' });
+          const finish = (error?: Error) => {
+            clearTimeout(timeout);
+            port.disconnect();
+            if (error) rejectUpdate(error);
+            else resolveUpdate();
+          };
+          const timeout = window.setTimeout(() => finish(new Error('Wallet fixture update timed out')), 5000);
+          port.onMessage.addListener(message => {
+            if (message?.reqId !== 1) return;
+            if (message.data?.type === 'UPDATE_SETTINGS_RESPONSE') finish();
+            else finish(new Error('Wallet fixture update was refused'));
+          });
+          port.postMessage({
+            type: 'INTERCOM_REQUEST',
+            reqId: 1,
+            data: { type: 'UPDATE_SETTINGS_REQUEST', settings: {} }
+          });
+        }));
+      });
       await test.step('record the warm native sidebar close and reopen', async () => {
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];

@@ -1,4 +1,4 @@
-import { registerSidebarHomeCache, SIDEBAR_HOME_PORT } from './sidebar-home-cache';
+import { registerSidebarHomeCache, SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH } from './sidebar-home-cache';
 
 const origin = 'chrome-extension://wallet';
 const model = {
@@ -9,7 +9,7 @@ const model = {
 function setup() {
   const canRead = jest.fn().mockResolvedValue(true);
   let connect!: (port: chrome.runtime.Port) => void | Promise<void>;
-  let invalidate!: () => void;
+  let invalidate!: (revokePublishers?: boolean) => void;
   let scope: { accountId: string; session: object; network: string } | null = {
     accountId: model.accountId,
     session: {},
@@ -170,4 +170,35 @@ it('refuses a stale publisher after the same account opens in a new unlock sessi
   const reader = read();
   await reader.ready;
   expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('accepts a new Home snapshot from the same scope after a wallet update', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  const reader = read();
+  await reader.ready;
+
+  fixture.invalidate(false);
+  expect(reader.postMessage).toHaveBeenLastCalledWith(null);
+  expect(publisher.postMessage).toHaveBeenLastCalledWith(SIDEBAR_HOME_REFRESH);
+
+  const refreshed = { ...model, visual: { ...model.visual, children: ['22.00 USD'] } };
+  await publisher.send(refreshed);
+  const reopened = read();
+  await reopened.ready;
+  expect(reopened.postMessage).toHaveBeenCalledWith(refreshed);
+});
+
+it('retires a publisher when an ordinary wallet update changes the unlock session', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+
+  fixture.replaceScope({ session: {} });
+  fixture.invalidate(false);
+  await publisher.send(model);
+
+  const reopened = read();
+  await reopened.ready;
+  expect(publisher.postMessage).not.toHaveBeenCalled();
+  expect(reopened.postMessage).toHaveBeenCalledWith(null);
 });
