@@ -426,7 +426,7 @@ for (const theme of ['light', 'dark'] as const) {
           return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
         };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
-        const rawDirectory = nativeMacAction && testInfo.repeatEachIndex === 1
+        const rawDirectory = nativeMacAction
           ? mkdtempSync(join(tmpdir(), 'sidebar-raw-'))
           : undefined;
         const rawVideo = rawDirectory ? join(rawDirectory, 'capture.nut') : undefined;
@@ -459,7 +459,6 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
