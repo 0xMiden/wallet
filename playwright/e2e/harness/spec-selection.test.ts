@@ -1471,6 +1471,18 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
 
+it('routes main PR edits through the trusted readiness evaluator', () => {
+  expect(YAML.parse(configSource(LINKED))).toMatchObject({
+    on: { pull_request_target: { branches: ['main'], types: expect.arrayContaining(['edited']) } },
+    jobs: {
+      gate: {
+        if: expect.stringContaining("github.event_name == 'pull_request_target'"),
+        strategy: { matrix: { pr: expect.stringContaining('github.event.pull_request.number') } }
+      }
+    }
+  });
+});
+
 it('schedules linked PRs and unlinked heads missing readiness', () => {
   const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
   const linked = { number: 2, body: 'Web SDK PR: #698', statusCheckRollup: ready('SUCCESS') };
