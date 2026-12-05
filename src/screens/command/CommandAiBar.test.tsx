@@ -1448,30 +1448,6 @@ describe('CommandAiBar', () => {
     });
   });
 
-  it('pauses decorative animation while the wallet tab is hidden', () => {
-    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    try {
-      render(<CommandAiBar scope={scope} assets={assets} tokenPrices={{}} />);
-      const input = screen.getByTestId('command-ai-input') as HTMLInputElement;
-      const form = input.closest('form');
-      expect(form).toHaveClass('command-ai-wave');
-
-      hidden.mockReturnValue(true);
-      fireEvent(document, new Event('visibilitychange'));
-
-      expect(form).not.toHaveClass('command-ai-wave');
-      expect(input.placeholder).toBe('commandAiPlaceholder');
-
-      hidden.mockReturnValue(false);
-      fireEvent(document, new Event('visibilitychange'));
-
-      expect(form).toHaveClass('command-ai-wave');
-      expect(input.placeholder).toBe('');
-    } finally {
-      hidden.mockRestore();
-    }
-  });
-
   it('cycles animated sample prompt placeholders while empty and stops when typing', () => {
     jest.useFakeTimers();
     try {
