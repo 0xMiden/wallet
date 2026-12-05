@@ -63,8 +63,9 @@ jest.mock('lib/platform', () => ({
 }));
 
 // ── lib/store — selector-based wallet store stub ───────────────────
-let mockCurrentAccount: { publicKey: string } | null = null;
-let mockAccounts: Array<{ publicKey: string }> = [];
+// A wallet account always has a name: the connect prompt draws it beside the key.
+let mockCurrentAccount: { publicKey: string; name: string } | null = null;
+let mockAccounts: Array<{ publicKey: string; name: string }> = [];
 jest.mock('lib/store', () => ({
   useWalletStore: (selector: (s: unknown) => unknown) =>
     selector({ currentAccount: mockCurrentAccount, accounts: mockAccounts })
@@ -78,7 +79,8 @@ jest.mock('react-i18next', () => ({
 jest.mock('lib/animation', () => ({
   installSheetKeyframes: () => {},
   sheetMotionVars: {},
-  useSprings: () => ({ overlay: {}, modal: {}, sheetPresent: {}, reduceMotion: false })
+  useSprings: () => ({ overlay: {}, modal: {}, sheetPresent: {}, reduceMotion: false }),
+  usePreset: () => ({})
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
@@ -185,7 +187,7 @@ async function flush(): Promise<void> {
 beforeEach(() => {
   jest.clearAllMocks();
   mockIsDesktop.mockReturnValue(true);
-  mockCurrentAccount = { publicKey: FULL_KEY };
+  mockCurrentAccount = { publicKey: FULL_KEY, name: 'Mine' };
   mockAccounts = [];
 });
 
@@ -227,11 +229,11 @@ describe('DesktopDappConfirmationModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     // The dApp-sent name is never shown: the title is the verified origin.
     expect(screen.queryByText('Miden Faucet')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('https://faucet.testnet.miden.io');
+    expect(screen.getByRole('dialog', { name: 'https://faucet.testnet.miden.io' })).toBeInTheDocument();
     expect(screen.getByTestId('dapp-confirmation-origin').textContent).toBe('https://faucet.testnet.miden.io');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
 
@@ -246,7 +248,7 @@ describe('DesktopDappConfirmationModal', () => {
     await flush();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
     });
     await flush();
 
@@ -297,14 +299,14 @@ describe('DesktopDappConfirmationModal', () => {
       .then(result => {
         second = result;
       });
-    fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+    fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('https://second.test'));
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'https://second.test' })).toBeInTheDocument());
     expect(first.get()).toEqual({ confirmed: false });
     expect(second).toBeUndefined();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
     });
     await flush();
     expect(second).toEqual({ confirmed: false });
@@ -378,7 +380,7 @@ describe('DesktopDappConfirmationModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
     expect(result.get()).toMatchObject({ confirmed: true });
@@ -386,13 +388,13 @@ describe('DesktopDappConfirmationModal', () => {
 
   it('falls back to the first account when none is current', async () => {
     mockCurrentAccount = null;
-    mockAccounts = [{ publicKey: FULL_KEY }];
+    mockAccounts = [{ publicKey: FULL_KEY, name: 'Mine' }];
     render(<DesktopDappConfirmationModal />);
     const result = pushRequest(buildRequest());
     await flush();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
     expect(result.get()).toMatchObject({ accountPublicKey: FULL_KEY });
@@ -405,7 +407,7 @@ describe('DesktopDappConfirmationModal', () => {
     pushRequest(buildRequest());
     await flush();
 
-    expect(screen.getByRole('button', { name: 'approve' })).toBeDisabled();
+    expect(screen.getByTestId('dapp-confirmation-approve')).toBeDisabled();
   });
 
   it('unsubscribes from the store on unmount', async () => {
