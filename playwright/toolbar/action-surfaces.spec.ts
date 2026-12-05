@@ -475,9 +475,28 @@ for (const theme of ['light', 'dark'] as const) {
         activate();
         await expect.poll(panelCount).toBe(0);
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
-        const clickedAt = activate();
-        await expect.poll(panelCount).toBe(1);
-        await verifyWarmReopen(clickedAt, settled);
+        const trace =
+          (await context.browser()?.newBrowserCDPSession()) ?? (await context.newCDPSession(context.pages()[0]));
+        const events: unknown[] = [];
+        trace.on('Tracing.dataCollected', event => events.push(...event.value));
+        const recorded = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+        await trace.send('Tracing.start', {
+          transferMode: 'ReportEvents',
+          traceConfig: {
+            recordMode: 'recordUntilFull',
+            includedCategories: ['cc', 'viz', 'blink.user_timing', 'loading', 'devtools.timeline', 'renderer.scheduler']
+          }
+        });
+        try {
+          const clickedAt = activate();
+          await expect.poll(panelCount).toBe(1);
+          await verifyWarmReopen(clickedAt, settled);
+        } finally {
+          await trace.send('Tracing.end');
+          await recorded;
+          await trace.detach();
+          await persistDiagnostic('separate-warm-chrome-trace', events);
+        }
         const { summary } = await sidebarSnapshot();
         const phaseMarks = summary?.timing.marks ?? [];
         const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
