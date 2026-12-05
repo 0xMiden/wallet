@@ -405,7 +405,9 @@ export default defineConfig({
         if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
           const entry = /<script type="module" src="([^"]+)"><\/script>/;
           if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
-          out = out.replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+          out = out
+            .replace('<head>', '<head>\n    <link rel="preload" href="/globals.js" as="script">')
+            .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
         } else {
           // Inject process global via external script (inline scripts blocked by CSP)
           out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
