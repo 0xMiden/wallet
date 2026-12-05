@@ -39,7 +39,12 @@ for (const theme of ['light', 'dark'] as const) {
           '--force-renderer-accessibility',
           '--remote-debugging-port=0'
         ],
-        ignoreDefaultArgs: ['--disable-extensions']
+        ignoreDefaultArgs: [
+          '--disable-extensions',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding'
+        ]
       });
     let context = await launch();
     const capture = async (name: string) => {
