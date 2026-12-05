@@ -5,7 +5,6 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { hasExtensionRuntime, isExtension } from 'lib/platform';
 import { primeCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { SyncData, WalletMessageType, WalletNotification, WalletStatus } from 'lib/shared/types';
-import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { loadTokenPriceAssets } from 'lib/token-list/runtime';
 
 import { getIntercom, useWalletStore } from '../index';
@@ -83,10 +82,6 @@ function matchesBalanceScope({ balanceSnapshot: snapshot }: SyncData): boolean {
  * instead of falling back to DEFAULT_ZERO_MIDEN_BALANCE while the 3s poll
  * catches up.
  */
-function traceBalancePrime<T>(stage: string, result: Promise<T>): Promise<T> {
-  return result.finally(() => markSidebarStartup(`balance-prime-${stage}-end`));
-}
-
 async function rehydrateBalancesFromStorage(accountPublicKey: string, isCurrent: () => boolean): Promise<void> {
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,33 +89,20 @@ async function rehydrateBalancesFromStorage(accountPublicKey: string, isCurrent:
     await Promise.race([
       new Promise<void>(resolve => {
         readSyncData(accountPublicKey, syncData => {
-          markSidebarStartup('balance-prime-storage-end');
           if (!syncData || !active || !isCurrent()) return resolve();
           const network = getEffectiveNetworkName();
           const current = () => active && isCurrent() && matchesBalanceScope(syncData);
           void Promise.all([
-            traceBalancePrime(
-              'balances',
-              updateBalancesFromSyncData(accountPublicKey, syncData.vaultAssets, syncData.balanceSnapshot, current)
+            updateBalancesFromSyncData(accountPublicKey, syncData.vaultAssets, syncData.balanceSnapshot, current),
+            // Awaited so a quick prime reaches the first frame; on the session's guard, not the race's, so a slow one still
+            // fills its network- and list-keyed entry when it lands.
+            primeCachedDisplayQuotes(isCurrent).catch(() => undefined),
+            import('app/hooks/useHiddenTokens').then(({ primeHiddenTokens }) =>
+              primeHiddenTokens(network, accountPublicKey)
             ),
-            traceBalancePrime(
-              'quotes',
-              primeCachedDisplayQuotes(isCurrent).catch(() => undefined)
-            ),
-            traceBalancePrime(
-              'hidden',
-              import('app/hooks/useHiddenTokens').then(({ primeHiddenTokens }) =>
-                primeHiddenTokens(network, accountPublicKey)
-              )
-            ),
-            traceBalancePrime(
-              'token-list',
-              loadTokenPriceAssets(network).catch(() => undefined)
-            ),
-            traceBalancePrime(
-              'bridge-config',
-              import('lib/remote-config/runtime').then(({ initBridgeConfig }) => initBridgeConfig())
-            )
+            loadTokenPriceAssets(network).catch(() => undefined),
+            // With the list, what tells a token no feed can price from one whose quote is still coming.
+            import('lib/remote-config/runtime').then(({ initBridgeConfig }) => initBridgeConfig())
           ]).then(
             () => resolve(),
             error => {
@@ -142,17 +124,11 @@ async function rehydrateBalancesFromStorage(accountPublicKey: string, isCurrent:
 /* c8 ignore stop */
 
 async function publishState(state: MidenState, isCurrent: () => boolean, syncFromBackend: (state: MidenState) => void) {
-  markSidebarStartup('intercom-state-received');
   const address = state.currentAccount?.publicKey;
   if (isExtension() && state.status === WalletStatus.Ready && address && !useWalletStore.getState().balances[address]) {
-    markSidebarStartup('balance-preload-start');
     await rehydrateBalancesFromStorage(address, isCurrent);
-    markSidebarStartup('balance-preload-end');
   }
-  if (isCurrent()) {
-    markSidebarStartup('intercom-state-published');
-    syncFromBackend(state);
-  }
+  if (isCurrent()) syncFromBackend(state);
 }
 
 /**
@@ -173,7 +149,9 @@ export function useIntercomSync() {
     const initialRevision = updateRevision.current;
 
     (async () => {
-      markSidebarStartup('intercom-state-requested');
+      if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:intercom-state-requested');
+      }
       const state = await retryFetchState(() => cancelled || initialRevision !== updateRevision.current);
       const isCurrent = () => !cancelled && initialRevision === updateRevision.current;
       if (state && isCurrent()) await publishState(state, isCurrent, syncFromBackend);
