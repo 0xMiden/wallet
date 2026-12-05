@@ -438,6 +438,31 @@ describe('env', () => {
       });
     });
 
+    it.each([true, false])('closes the initiating Chrome sidebar after onboarding handoff (reuse=%s)', async reuse => {
+      Object.defineProperty(globalThis, 'chrome', { configurable: true, value: mockChrome });
+      mockTabsQuery.mockResolvedValueOnce(
+        reuse ? [{ id: 42, url: 'chrome-extension://test/fullpage.html' }] : []
+      );
+      const activate = reuse ? mockTabsUpdate : mockTabsCreate;
+      activate.mockImplementationOnce(async () => {
+        mockChromeGetCurrent.mockResolvedValue({ id: 99 });
+      });
+      const sidebarWrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(AppEnvProvider, { windowType: WindowType.SidePanel }, children);
+      const closeWindow = jest.spyOn(window, 'close').mockImplementation(() => {});
+      try {
+        render(React.createElement(OpenInFullPage), { wrapper: sidebarWrapper });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(activate).toHaveBeenCalledTimes(1);
+        expect(mockChromeSidePanelClose).toHaveBeenCalledWith({ windowId: 27 });
+        expect(activate.mock.invocationCallOrder[0]).toBeLessThan(mockChromeSidePanelClose.mock.invocationCallOrder[0]!);
+        expect(closeWindow).not.toHaveBeenCalled();
+      } finally {
+        closeWindow.mockRestore();
+      }
+    });
+
     it('focuses an existing onboarding tab when one exists', async () => {
       mockTabsQuery.mockResolvedValueOnce([{ id: 42, url: 'chrome-extension://test/fullpage.html' }]);
       // Stub window.close so we can verify it's called for compact windows
