@@ -4,8 +4,14 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
+for (const [theme, packagedStyles] of [
+  ['light', false],
+  ['light', true],
+  ['dark', false],
+  ['dark', true]
+] as const) {
+  const variant = packagedStyles ? 'with packaged wallet styles' : 'without packaged wallet styles';
+  test(`native sidebar opens a standalone static extension (${theme}, ${variant})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'static-toolbar-'));
     const extension = join(root, 'extension');
     mkdirSync(extension);
@@ -27,9 +33,19 @@ for (const theme of ['light', 'dark'] as const) {
       join(extension, 'worker.js'),
       'chrome.runtime.onInstalled.addListener(() => chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}));'
     );
+    let styles = '';
+    if (packagedStyles) {
+      const built = resolve('dist/chrome_unpacked');
+      const panel = readFileSync(join(built, 'sidepanel.html'), 'utf8');
+      const stylesheetLinks = panel.match(/<link\b[^>]*\brel="stylesheet"[^>]*>/g);
+      if (!stylesheetLinks?.length) throw new Error('The production sidebar has no packaged stylesheet');
+      cpSync(join(built, 'assets'), join(extension, 'assets'), { recursive: true });
+      styles = stylesheetLinks.join('');
+    }
     writeFileSync(
       join(extension, 'panel.html'),
       '<!doctype html><html lang="en"><meta charset="utf-8"><title>Static panel</title>' +
+        styles +
         '<body style="margin:0;height:100vh;color:white;background:' +
         'repeating-linear-gradient(135deg,#19337e 0 24px,#486e43 24px 48px)">' +
         '<h1>Static sidebar content</h1></body></html>'
