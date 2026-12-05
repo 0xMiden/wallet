@@ -420,6 +420,9 @@ for (const theme of ['light', 'dark'] as const) {
           await verifyWarmReopen(clickedAt, settled);
           const { summary } = await sidebarSnapshot();
           const phaseMarks = summary?.timing.marks ?? [];
+          const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
+          expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
+          expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
           const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
           expect.soft(
