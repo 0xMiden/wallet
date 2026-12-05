@@ -121,13 +121,18 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
+        const captureLeft = !nativeMacAction && testInfo.repeatEachIndex === 1 ? 600 : 0;
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
           if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
           const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
             .trim().split(/\s+/).join('x');
-          return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
+          return [
+            '-f', 'x11grab', '-framerate', '60', '-video_size',
+            captureLeft ? '840x1000' : dimensions, '-i',
+            captureLeft ? `${display}+${captureLeft},0` : display
+          ];
         };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
         const recorder = spawn('ffmpeg', [
@@ -181,7 +186,7 @@ for (const theme of ['light', 'dark'] as const) {
         }
         if (nativeMacAction) return; // The X11 frame geometry does not apply to the hosted macOS recordings.
         const compositor: { firstContentFrame: number; firstOpenFrame: number; blankFrames: number[] } = JSON.parse(
-          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath, String(captureLeft)], {
             encoding: 'utf8',
             timeout: 15000
           })

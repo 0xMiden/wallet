@@ -61,12 +61,12 @@ def has_body_content(frame, badge):
     return False
 
 
-def analyze(video):
+def analyze(video, capture_left=0):
     with subprocess.Popen(
         [
             'ffmpeg', '-nostdin', '-v', 'error', '-threads', '1',
             '-filter_threads', '1', '-i', video, '-vf',
-            'crop=664:900:760:96,scale=332:300',
+            f'crop=664:900:{760 - capture_left}:96,scale=332:300',
             '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
         ],
         stdout=subprocess.PIPE,
@@ -113,4 +113,4 @@ def analyze(video):
 
 
 if __name__ == '__main__':
-    print(json.dumps(analyze(sys.argv[1])))
+    print(json.dumps(analyze(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0)))
