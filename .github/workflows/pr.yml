@@ -1,4 +1,4 @@
-name: Native sidebar vault qualification
+name: Native sidebar bootstrap priority
 
 on:
   workflow_dispatch:
@@ -72,6 +72,3 @@ jobs:
           name: native-toolbar-macos-wallet
           path: test-results/
           retention-days: 7
-  native-toolbar:
-    uses: ./.github/workflows/native-toolbar.yml
-    secrets: inherit

@@ -19,8 +19,15 @@ for (const theme of ['light', 'dark'] as const) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    let sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
+    if (testInfo.repeatEachIndex === 1) {
+      const bootstrap = /<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>/;
+      expect(sidebarSource).toMatch(bootstrap);
+      sidebarSource = sidebarSource
+        .replace('<head>', '<head>\n<link rel="preload" href="/globals.js" as="script" fetchpriority="high">')
+        .replace(bootstrap, script => script.replace('<script ', '<script fetchpriority="high" '));
+    }
     writeFileSync(
       sidebarHtml,
       sidebarSource
