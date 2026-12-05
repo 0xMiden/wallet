@@ -1,6 +1,6 @@
 import { chromium, expect, test } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -13,6 +13,12 @@ for (const theme of ['light', 'dark'] as const) {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
     cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
+    if (testInfo.repeatEachIndex === 1) {
+      appendFileSync(
+        join(extension, 'static/styles/main.css'),
+        '\n[data-sidebar-cached-home] [data-tabbar-footer] nav { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }\n'
+      );
+    }
     const manifestPath = join(extension, 'manifest.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
