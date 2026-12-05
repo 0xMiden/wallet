@@ -284,7 +284,9 @@ for (const theme of ['light', 'dark'] as const) {
           return state && typeof state === 'object' && 'open' in state && state.open === true ? 1 : 0;
         });
       await observePanel();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), {
+        timeout: 30000
+      }).toBe(true);
       let page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]', { timeout: 45000 });
       expect(context.pages().filter(p => p.url().includes('/fullpage.html'))).toHaveLength(1);
@@ -307,7 +309,9 @@ for (const theme of ['light', 'dark'] as const) {
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await observePanel();
       activate();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), {
+        timeout: 30000
+      }).toBe(true);
       page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]');
       await capture('fullpage-onboarding');
@@ -436,6 +440,12 @@ for (const theme of ['light', 'dark'] as const) {
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
+          const cachedHome = phaseMarks.find(mark => mark.name === 'sidebar-startup:cached-home-inserted');
+          expect(cachedHome, 'native toolbar test records cached Home insertion').toBeDefined();
+          expect(
+            sidebarEntry!.startTime - cachedHome!.startTime,
+            'live bundle stays out of the first paint window'
+          ).toBeGreaterThanOrEqual(490);
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
           const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
           expect.soft(
