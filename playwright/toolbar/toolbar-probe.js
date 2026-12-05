@@ -4,6 +4,12 @@ if (location.search === '?toolbar-delayed-refresh') {
   chrome.runtime.connect = (...args) => {
     const port = connect(...args);
     if (port.name !== 'INTERCOM') return port;
+    const delayedRequests = new Set();
+    port.onMessage.addListener(message => {
+      if (message?.type === 'INTERCOM_RESPONSE' && message.data?.type === 'GET_STATE_RESPONSE' && delayedRequests.delete(message.reqId)) {
+        performance.mark('sidebar-startup:toolbar-state-received');
+      }
+    });
     const post = port.postMessage.bind(port);
     port.postMessage = message => {
       if (message?.type !== 'INTERCOM_REQUEST' || message.data?.type !== 'GET_STATE_REQUEST') {
@@ -11,6 +17,7 @@ if (location.search === '?toolbar-delayed-refresh') {
       }
       performance.mark('sidebar-startup:toolbar-state-held');
       setTimeout(() => {
+        delayedRequests.add(message.reqId);
         performance.mark('sidebar-startup:toolbar-state-forwarded');
         post(message);
       }, 500);

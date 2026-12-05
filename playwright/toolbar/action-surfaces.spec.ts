@@ -501,8 +501,10 @@ for (const theme of ['light', 'dark'] as const) {
         const marks = summary?.timing.marks ?? [];
         const held = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-held');
         const forwarded = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-forwarded');
-        const received = marks.find(mark => mark.name === 'sidebar-startup:intercom-state-received');
+        const received = marks.find(mark => mark.name === 'sidebar-startup:toolbar-state-received');
         expect(held, 'a real background state request entered the delay fixture').toBeDefined();
+        expect(forwarded, 'the fixture forwards the held state request').toBeDefined();
+        expect(received, 'the response matches the forwarded state request').toBeDefined();
         expect(forwarded!.startTime - held!.startTime).toBeGreaterThanOrEqual(490);
         expect(received!.startTime).toBeGreaterThanOrEqual(forwarded!.startTime);
         expect(summary?.frames.some(frame =>
