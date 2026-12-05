@@ -19,6 +19,7 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
+    expect(sidebarSource).toContain('<link rel="modulepreload" href="/sidepanel.js">');
     writeFileSync(
       sidebarHtml,
       sidebarSource
