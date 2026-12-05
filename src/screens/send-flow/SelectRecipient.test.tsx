@@ -725,3 +725,33 @@ describe('SelectRecipient user-visible errors', () => {
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
 });
+
+// The idle caret blinks on the compositor: one animation for as long as the caret is shown.
+describe('SelectRecipient idle caret', () => {
+  const originalAnimate = HTMLElement.prototype.animate;
+  const cancel = jest.fn();
+  const animate = jest.fn(() => ({ cancel }) as unknown as Animation);
+
+  beforeEach(() => {
+    animate.mockClear();
+    cancel.mockClear();
+    HTMLElement.prototype.animate = animate;
+  });
+  afterEach(() => {
+    HTMLElement.prototype.animate = originalAnimate;
+  });
+
+  it('starts one blink however often the empty field re-renders, and stops it once an address is typed', () => {
+    const props = baseRecipientProps();
+    const { rerender } = render(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
+
+    rerender(<SelectRecipient {...props} address="m" />);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});
