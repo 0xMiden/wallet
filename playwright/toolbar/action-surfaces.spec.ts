@@ -1,15 +1,27 @@
 import { chromium, expect, test } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
+function nativeRunnerState() {
+  const processes = execFileSync('ps', ['-eo', 'comm=,stat='], { encoding: 'utf8' });
+  const browserProcesses = processes.split('\n').filter(line => /^(chrome|chromium|ffmpeg)\b/.test(line.trim()));
+  return {
+    workers: availableParallelism(),
+    load: loadavg(),
+    browserProcesses,
+    cpuCounters: readFileSync('/proc/stat', 'utf8').split('\n', 1)[0]
+  };
+}
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
+    const beforeLaunch = nativeRunnerState();
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
     cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
@@ -441,6 +453,7 @@ for (const theme of ['light', 'dark'] as const) {
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           writeFileSync(sidebarHtml, sidebarSource);
+          await persistDiagnostic('runner-before-native-reopen', nativeRunnerState());
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
@@ -668,6 +681,10 @@ for (const theme of ['light', 'dark'] as const) {
     } finally {
       await context.close();
       rmSync(root, { recursive: true, force: true });
+      await persistDiagnostic('runner-test-boundaries', {
+        beforeLaunch,
+        afterClose: nativeRunnerState()
+      });
     }
   });
 }
