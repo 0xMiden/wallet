@@ -3,6 +3,7 @@ import React, { FC } from 'react';
 import useSWR, { mutate } from 'swr';
 
 import { PropsWithChildren } from 'lib/props-with-children';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 interface AwaitFontsProps extends PropsWithChildren {
   name: string;
@@ -36,6 +37,7 @@ const AwaitFonts: FC<AwaitFontsProps> = ({ name, weights, className, children })
 export default AwaitFonts;
 
 async function awaitFonts(args: [string, number[], string]) {
+  markSidebarStartup('fonts-start');
   const [name, weights, className] = args;
   const applyClass = () => {
     const classNames = className.split(' ').filter(Boolean);
@@ -61,5 +63,6 @@ async function awaitFonts(args: [string, number[], string]) {
   }
 
   applyClass();
+  markSidebarStartup('fonts-end');
   return null;
 }

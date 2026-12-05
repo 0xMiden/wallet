@@ -6,6 +6,7 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
 import type { GeoLookup, StartupEligibilityDiagnostics } from 'lib/remote-config/geo';
 import { initFeatureEligibility } from 'lib/remote-config/runtime';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 const OVERRIDE_LOAD_FAILED: StartupEligibilityDiagnostics = {
@@ -36,12 +37,15 @@ export const WalletAccessGate: FC<PropsWithChildren> = ({ children }) => {
 
   useEffect(() => {
     let mounted = true;
+    markSidebarStartup('access-overrides-start');
     void loadEndpointOverrides()
       .then(
         () => undefined,
         () => OVERRIDE_LOAD_FAILED
       )
       .then(overrideFailure => {
+        markSidebarStartup('access-overrides-end');
+        markSidebarStartup('eligibility-start');
         // The executor runs now, so the lookup starts before the wallet mounts; a synchronous throw still settles.
         const decision = new Promise<GeoLookup>(resolve => resolve(initFeatureEligibility())).catch(
           () => INITIALIZATION_FAILED
@@ -53,6 +57,7 @@ export const WalletAccessGate: FC<PropsWithChildren> = ({ children }) => {
         );
       })
       .then(result => {
+        markSidebarStartup('eligibility-end');
         if (mounted) setGeo(result);
       });
     return () => {
