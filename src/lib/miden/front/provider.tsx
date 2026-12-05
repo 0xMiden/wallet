@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { markReloadToRecover } from 'app/reload-to-recover';
 import { NoteToastProvider } from 'components/NoteToastProvider';
@@ -23,10 +23,11 @@ import { followEffectiveNetwork } from 'lib/remote-config/runtime';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
-import { WalletStoreProvider } from 'lib/store/WalletStoreProvider';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
+import { WalletStoreProvider } from 'lib/store/WalletStoreProvider';
 
 import { ALL_TOKENS_BASE_METADATA_STORAGE_KEY, TokensMetadataProvider } from './assets';
+import { LocalSdkReadyContext } from './local-sdk-ready';
 import { NativeNoteAutoConsumeManager } from './NativeNoteAutoConsumeManager';
 import { OrphanedTransactionRecovery } from './OrphanedTransactionRecovery';
 import { preloadStorage } from './storage';
@@ -76,7 +77,10 @@ const preloadedStorageKeys = () => [
  * now acts as an adapter that exposes the Zustand state via the
  * existing useMidenContext() hook API.
  */
-export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
+export const MidenProvider: FC<PropsWithChildren & { earlySidebarHome?: boolean }> = ({
+  children,
+  earlySidebarHome
+}) => {
   // Combined readiness gate: apply any developer endpoint override BEFORE
   // the SDK's WASM module resolves, so the getMidenClient() effect below
   // always sees the effective (possibly overridden) endpoints rather than
@@ -85,6 +89,15 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
   // tree with `__wbindgen_malloc` undefined.
   const [ready, setReady] = useState(false);
   const [overridesReady, setOverridesReady] = useState(false);
+  const [storageReady, setStorageReady] = useState(false);
+  const authenticated = useWalletStore(s => s.isInitialized && s.status === WalletStatus.Ready && !!s.currentAccount);
+  // Cached Home can paint before WASM-dependent navigation and actions are available.
+  const sidebarSurface = useCallback(
+    (element: HTMLDivElement | null) => {
+      element?.toggleAttribute('inert', !ready);
+    },
+    [ready]
+  );
   // A failed start is thrown to the root error boundary, whose screen reports it once and offers Try Again; left
   // unhandled, it kept the page blank.
   const [startFailure, setStartFailure] = useState<Error | null>(null);
@@ -115,6 +128,11 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
         clearTimeout(budgetTimer);
         markSidebarStartup('storage-preload-end');
       });
+      if (earlySidebarHome) {
+        void preloaded.then(() => {
+          if (!cancelled) setStorageReady(true);
+        });
+      }
       markSidebarStartup('provider-overrides-start');
       await loadEndpointOverrides();
       markSidebarStartup('provider-overrides-end');
@@ -155,7 +173,7 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
       cancelled = true;
       clearTimeout(budgetTimer);
     };
-  }, []);
+  }, [earlySidebarHome]);
 
   // Mirror the settings the extension service worker needs (auto-consume + delegated
   // proving) into the platform KV store, since the SW has no `localStorage`. Runs from
@@ -185,17 +203,28 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
   if (startFailure) throw startFailure;
 
   const canStartSync = ready || (isExtension() && overridesReady);
+  const canPaintCachedHome = earlySidebarHome && isExtension() && overridesReady && storageReady && authenticated;
   if (!canStartSync) return null;
 
   return (
     <WalletStoreProvider>
-      {ready && (
+      {(ready || canPaintCachedHome) && (
         <MidenContextProvider>
           {/* The wallet owns the write client: no SDK provider, which would build another client
               and run a startup sync. Prices are public and need no unlock. Fetched only once the
               wallet turned ready, they landed after Home's first frame, so the balance card showed a placeholder and then the total. */}
-          <PriceProvider />
-          <ConditionalProviders>{children}</ConditionalProviders>
+          <LocalSdkReadyContext.Provider value={ready}>
+            <PriceProvider />
+            <ConditionalProviders sdkReady={ready}>
+              {earlySidebarHome ? (
+                <div className="contents" ref={sidebarSurface}>
+                  {children}
+                </div>
+              ) : (
+                children
+              )}
+            </ConditionalProviders>
+          </LocalSdkReadyContext.Provider>
         </MidenContextProvider>
       )}
     </WalletStoreProvider>
@@ -207,7 +236,7 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
  *
  * Previously had 5 nested providers, now simplified to 2 (FiatCurrency still uses constate)
  */
-const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
+const ConditionalProviders: FC<PropsWithChildren & { sdkReady: boolean }> = ({ children, sdkReady }) => {
   const { ready } = useMidenContext();
   const status = useWalletStore(state => state.status);
   const accounts = useWalletStore(state => state.accounts);
@@ -249,25 +278,28 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
         <TokensMetadataProvider>
           <FiatCurrencyProvider>
             {children}
-            <SwapSettlementManager />
-            <SwapOrderTrackingManager />
-            <NativeNoteAutoConsumeManager />
-            <EarnIntentWatcher />
-            <MidenNameWatcher />
-            <BridgeIntentWatcher />
-            <BadgeIssuanceManager />
-            {/* Startup recovery for transactions orphaned by an app kill. No-op on
-                the extension, where the service worker's `setupTransactionProcessor`
-                already does this. */}
-            <OrphanedTransactionRecovery />
-            <BackgroundLockManager />
-            {/* NoteToastProvider monitors for new notes and shows toast on mobile */}
-            <NoteToastProvider />
+            {sdkReady && (
+              <>
+                <SwapSettlementManager />
+                <SwapOrderTrackingManager />
+                <NativeNoteAutoConsumeManager />
+                <EarnIntentWatcher />
+                <MidenNameWatcher />
+                <BridgeIntentWatcher />
+                <BadgeIssuanceManager />
+                {/* Startup recovery for transactions orphaned by an app kill. No-op on
+                    the extension, where the service worker's `setupTransactionProcessor`
+                    already does this. */}
+                <OrphanedTransactionRecovery />
+                <BackgroundLockManager />
+                <NoteToastProvider />
+              </>
+            )}
           </FiatCurrencyProvider>
         </TokensMetadataProvider>
       ) : (
         <>{children}</>
       ),
-    [children, ready]
+    [children, ready, sdkReady]
   );
 };
