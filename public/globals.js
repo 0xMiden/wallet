@@ -70,16 +70,40 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
 {
   const sidebarEntry = document.currentScript?.dataset.sidebarEntry;
   if (sidebarEntry) {
-    // Let the native Chrome view finish its initial document load before fetching the live app.
+    function waitForCachedPaint() {
+      if (
+        !document.querySelector('[data-sidebar-cached-home]') ||
+        typeof PerformanceObserver === 'undefined' ||
+        !PerformanceObserver.supportedEntryTypes.includes('paint') ||
+        performance.getEntriesByName('first-contentful-paint', 'paint').length
+      ) {
+        return;
+      }
+
+      return new Promise(resolve => {
+        const done = () => {
+          observer.disconnect();
+          clearTimeout(timeout);
+          resolve();
+        };
+        const observer = new PerformanceObserver(list => {
+          if (list.getEntriesByName('first-contentful-paint').length) done();
+        });
+        // Keep a slow or unreported native paint from blocking interactivity.
+        const timeout = window.setTimeout(done, 250);
+        observer.observe({ type: 'paint', buffered: true });
+      });
+    }
+
     window.addEventListener(
       'load',
-      () => {
-        window.setTimeout(() => {
-          if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
-            performance.mark('sidebar-startup:sidebar-entry-after-load');
-          }
-          void import(sidebarEntry);
-        }, 0);
+      async () => {
+        await window.sidebarHomeReady;
+        await waitForCachedPaint();
+        if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+          performance.mark('sidebar-startup:sidebar-entry-after-load');
+        }
+        void import(sidebarEntry);
       },
       { once: true }
     );
