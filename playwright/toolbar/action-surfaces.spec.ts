@@ -30,6 +30,7 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        chromiumSandbox: true,
         executablePath: nativeMacAction
           ? '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
           : undefined,
