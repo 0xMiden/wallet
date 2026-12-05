@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -27,7 +27,7 @@ jobs:
           path = Path('.github/workflows/check-linked-web-sdk-pr.yml')
           source = path.read_bytes()
           new = source.decode().splitlines(keepends=True)
-          old = subprocess.check_output(['git', 'show', 'HEAD^^:' + str(path)], text=True).splitlines(keepends=True)
+          old = subprocess.check_output(['git', 'show', 'e93a658f0b94d46a1b834028b0a788d4f372733a:' + str(path)], text=True).splitlines(keepends=True)
           changes = [op for op in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if op[0] != 'equal']
           assert len(changes) == 4, changes
           command = [
@@ -41,7 +41,8 @@ jobs:
               print(result.stdout, flush=True)
               assert result.returncode == expected
               count = 'passed' if expected == 0 else 'failed'
-              assert re.search(r'Tests:\s+1 ' + count + r', 254 skipped, 255 total', result.stdout)
+              summary = re.search(r'^Tests:\s*(.+)$', result.stdout, re.MULTILINE)
+              assert summary and {f'1 {count}', '254 skipped', '255 total'} == set(summary[1].split(', '))
 
           run('qualified workflow before mutations', 0)
           try:
