@@ -467,6 +467,12 @@ describe('doSync', () => {
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({
         miden_cached_consumable_notes: expect.any(Array),
+        sidebar_sync_vault: {
+          accountId: 'pk-1',
+          effectiveNetwork: 'testnet',
+          rpcUrl: expect.any(String),
+          vaultKey: '["f2","200"]'
+        },
         miden_sync_data: expect.objectContaining({
           accountPublicKey: 'pk-1',
           balanceSnapshot: expect.objectContaining({
