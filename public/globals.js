@@ -33,3 +33,30 @@ window.global = window.global || window;
     }
   } catch (e) {}
 })();
+
+
+// Ask the worker for the sidebar snapshot while the page's styles and modules load.
+if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash === '#/') && window.chrome?.runtime?.id) {
+  window.sidebarHomeRequest = new Promise(resolve => {
+    const port = chrome.runtime.connect({ name: 'sidebar-home' });
+    const response = { port, model: null };
+    const finish = model => {
+      response.model = model;
+      clearTimeout(timeout);
+      resolve(response);
+    };
+    const timeout = window.setTimeout(() => {
+      finish(null);
+      port.disconnect();
+    }, 100);
+    port.onMessage.addListener(finish);
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      finish(null);
+    });
+    if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+      performance.mark('sidebar-startup:home-cache-read-request');
+    }
+    port.postMessage('read');
+  });
+}

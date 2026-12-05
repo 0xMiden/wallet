@@ -1,6 +1,6 @@
 import './main.css';
 
-import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
+import { readSidebarHomeModel, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
@@ -62,41 +62,30 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   markSidebarStartup('cached-home-inserted');
 }
 
-async function prefetchHome() {
-  const root = document.getElementById('root');
-  if (!root || (location.hash && location.hash !== '#/')) return;
+type SidebarWindow = Window & {
+  sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
+};
 
-  markSidebarStartup('home-cache-read-request');
-  const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
-  await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      markSidebarStartup('home-cache-read-timeout');
-      port.onMessage.removeListener(onRead);
-      port.disconnect();
-      resolve();
-    }, 100);
-    const onRead = (message: unknown) => {
-      clearTimeout(timer);
-      port.onMessage.removeListener(onRead);
-      const model = readSidebarHomeModel(message);
-      markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
-      try {
-        if (model) paintCachedHome(root, model, port);
-        else port.disconnect();
-        resolve();
-      } catch (error) {
-        port.disconnect();
-        reject(error);
-      }
-    };
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      clearTimeout(timer);
-      resolve();
-    });
-    port.onMessage.addListener(onRead);
-    port.postMessage('read');
-  });
+async function prefetchHome() {
+  const sidebar = window as SidebarWindow;
+  const { sidebarHomeRequest } = sidebar;
+  delete sidebar.sidebarHomeRequest;
+  if (!sidebarHomeRequest) return;
+
+  const response = await sidebarHomeRequest;
+  const root = document.getElementById('root');
+  const model = readSidebarHomeModel(response.model);
+  markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
+  if (!root || !model || (location.hash && location.hash !== '#/')) {
+    response.port.disconnect();
+    return;
+  }
+  try {
+    paintCachedHome(root, model, response.port);
+  } catch (error) {
+    response.port.disconnect();
+    throw error;
+  }
 }
 
 markSidebarStartup('home-cache-bootstrap');
