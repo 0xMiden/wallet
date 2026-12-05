@@ -66,7 +66,20 @@ for (const theme of ['light', 'dark'] as const) {
     };
     const activate = async () => {
       if (nativeMacAction) {
-        await expect.poll(() => spawnSync(nativeMacAction, [], { timeout: 6000 }).status).toBe(0);
+        let diagnostic = '';
+        try {
+          await expect.poll(() => {
+            const lookup = spawnSync(nativeMacAction, [], { encoding: 'utf8', timeout: 6000 });
+            diagnostic = lookup.stderr || lookup.error?.message || '';
+            return lookup.status;
+          }).toBe(0);
+        } catch (error) {
+          const path = testInfo.outputPath(`${theme}-macos-toolbar.png`);
+          execFileSync('screencapture', ['-x', path]);
+          execFileSync('sips', ['-Z', '1800', path]);
+          await testInfo.attach('macos-toolbar', { path, contentType: 'image/png' });
+          throw new Error(diagnostic || 'Native macOS toolbar lookup failed', { cause: error });
+        }
         execFileSync(nativeMacAction, ['click'], { timeout: 6000 });
         return;
       }

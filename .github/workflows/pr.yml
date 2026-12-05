@@ -16,7 +16,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - uses: ./.github/actions/yarn-install
+      - name: Install the pinned browser test harness
+        run: npm install --prefix "$RUNNER_TEMP/sidebar-test" --ignore-scripts --no-audit --no-fund @playwright/test@1.61.0
       - name: Prepare native capture
         shell: bash
         run: |
@@ -25,7 +26,9 @@ jobs:
           echo "TOOLBAR_MACOS_ACTION=$RUNNER_TEMP/sidebar-native-action" >> "$GITHUB_ENV"
           test -x '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
       - name: Record the isolated static extension
-        run: yarn test:e2e:toolbar static-browser-control.spec.ts
+        run: |
+          ln -s "$RUNNER_TEMP/sidebar-test/node_modules" node_modules
+          yarn test:e2e:toolbar static-browser-control.spec.ts
       - name: Upload recordings
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
