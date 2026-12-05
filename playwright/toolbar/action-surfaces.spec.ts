@@ -439,7 +439,6 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
           writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
