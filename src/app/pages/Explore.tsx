@@ -19,7 +19,8 @@ import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { SIDEBAR_HOME_PORT } from 'lib/extension/sidebar-home-cache';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import {
   initiateConsumeNotesTransaction,
@@ -429,6 +430,26 @@ interface HomeOverviewProps {
   fundingNotes: readonly PendingNoteValue[] | undefined;
 }
 
+function SidebarHomePublisher({
+  account,
+  accountLabel,
+  balance
+}: {
+  account: WalletAccount;
+  accountLabel: string;
+  balance: string;
+}) {
+  useEffect(() => {
+    if (!isExtension() || location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
+    const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+    port.onDisconnect.addListener(() => void chrome.runtime.lastError);
+    port.postMessage({ accountId: account.publicKey, accountName: account.name, accountLabel, balance, currency: 'USD' });
+    return () => port.disconnect();
+  }, [account.publicKey, account.name, accountLabel, balance]);
+
+  return null;
+}
+
 const HomeOverview: FC<HomeOverviewProps> = ({
   address,
   tokenPrices,
@@ -475,55 +496,68 @@ const HomeOverview: FC<HomeOverviewProps> = ({
     <>
       <Balance>
         {(balance, change) => (
-          <BalanceCard
-            accountNumber={truncateAddress(address, false, 8)}
-            accountId={address}
-            accountName={account.name}
-            accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
-            // The dash when there is no total to show: the live feed has not loaded and a cached
-            // total is not ready (balances still loading, hidden tokens unread, or the rows are
-            // not this account's snapshot), or tokens are held and none can be valued (Balance
-            // hands null). Once any live price lands (stale-but-real via keepPreviousData
-            // counts), the total shows.
-            amount={
-              balance !== null && totalReady ? (
-                // Keyed by the account: a switch lands on the new account's total instead of
-                // counting from the old one's (AnimatedNumber counts only within one subject).
-                <TokenAmount
-                  key={address}
-                  amount={balance.toNumber()}
-                  animated
-                  grouping
-                  trimTrailingZeros={false}
-                  separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
-                />
-              ) : (
-                '—'
-              )
-            }
-            // Until the first balance read lands the store has no entry for this
-            // address and `useAllBalances` hands back a zero placeholder, so the
-            // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
-            state={balancesLoading ? 'loading' : 'default'}
-            currency="USD"
-            // The total's 24h move from the same quotes the asset rows show theirs with.
-            delta={
-              change &&
-              totalReady &&
-              !awaitingQuote &&
-              Number.isFinite(change.absolute) &&
-              Number.isFinite(change.percentage)
-                ? {
-                    absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
-                      separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                    })}`,
-                    percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
-                  }
-                : undefined
-            }
-            onMore={() => setAccountsOpen(true)}
-            balanceAction={balanceAction}
-          />
+          <>
+            {balance !== null && totalReady && !balancesLoading && (
+              <SidebarHomePublisher
+                account={account}
+                accountLabel={truncateAddress(address, false, 8)}
+                balance={formatAmountDisplay(balance.toNumber(), {
+                  grouping: true,
+                  trimTrailingZeros: false,
+                  separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                })}
+              />
+            )}
+            <BalanceCard
+              accountNumber={truncateAddress(address, false, 8)}
+              accountId={address}
+              accountName={account.name}
+              accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
+              // The dash when there is no total to show: the live feed has not loaded and a cached
+              // total is not ready (balances still loading, hidden tokens unread, or the rows are
+              // not this account's snapshot), or tokens are held and none can be valued (Balance
+              // hands null). Once any live price lands (stale-but-real via keepPreviousData
+              // counts), the total shows.
+              amount={
+                balance !== null && totalReady ? (
+                  // Keyed by the account: a switch lands on the new account's total instead of
+                  // counting from the old one's (AnimatedNumber counts only within one subject).
+                  <TokenAmount
+                    key={address}
+                    amount={balance.toNumber()}
+                    animated
+                    grouping
+                    trimTrailingZeros={false}
+                    separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
+                  />
+                ) : (
+                  '—'
+                )
+              }
+              // Until the first balance read lands the store has no entry for this
+              // address and `useAllBalances` hands back a zero placeholder, so the
+              // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
+              state={balancesLoading ? 'loading' : 'default'}
+              currency="USD"
+              // The total's 24h move from the same quotes the asset rows show theirs with.
+              delta={
+                change &&
+                totalReady &&
+                !awaitingQuote &&
+                Number.isFinite(change.absolute) &&
+                Number.isFinite(change.percentage)
+                  ? {
+                      absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
+                        separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                      })}`,
+                      percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
+                    }
+                  : undefined
+              }
+              onMore={() => setAccountsOpen(true)}
+              balanceAction={balanceAction}
+            />
+          </>
         )}
       </Balance>
 
