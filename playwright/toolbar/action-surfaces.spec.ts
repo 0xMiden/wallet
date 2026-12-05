@@ -4,6 +4,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { chromePaintHoldingFeatures, playwrightDisabledFeatures } from './chromium-paint-flags';
+
 import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
@@ -36,6 +38,7 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
+          chromePaintHoldingFeatures,
           '--force-renderer-accessibility',
           '--remote-debugging-port=0'
         ],
@@ -43,7 +46,8 @@ for (const theme of ['light', 'dark'] as const) {
           '--disable-extensions',
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding'
+          '--disable-renderer-backgrounding',
+          playwrightDisabledFeatures
         ]
       });
     let context = await launch();

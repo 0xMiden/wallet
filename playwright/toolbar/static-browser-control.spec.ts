@@ -4,6 +4,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { chromePaintHoldingFeatures, playwrightDisabledFeatures } from './chromium-paint-flags';
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native sidebar opens a standalone static extension (${theme})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'static-toolbar-'));
@@ -44,13 +46,15 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
+          chromePaintHoldingFeatures,
           '--force-renderer-accessibility'
         ],
         ignoreDefaultArgs: [
           '--disable-extensions',
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding'
+          '--disable-renderer-backgrounding',
+          playwrightDisabledFeatures
         ]
       });
     let context = await launch();
