@@ -491,6 +491,7 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
+        console.info(`Native sidebar ${theme} repeat ${testInfo.repeatEachIndex}: ${compositor.firstContentFrame - compositor.firstOpenFrame} blank frames`);
         if (nativeMacAction) {
           expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
           expect.soft(compositor.estimatedBlankMs!, 'blank time is at most seven 60 Hz frames').toBeLessThanOrEqual(116.67);
