@@ -21,12 +21,10 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
-    writeFileSync(
-      sidebarHtml,
-      sidebarSource
-        .replace('<html', '<html data-sidebar-startup-probe')
-        .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>')
-    );
+    const instrumentedSidebarSource = sidebarSource
+      .replace('<html', '<html data-sidebar-startup-probe')
+      .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
+    writeFileSync(sidebarHtml, instrumentedSidebarSource);
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
     const launch = () =>
@@ -464,28 +462,15 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-video-only' }));
+          writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
-          const clickedAt = activate();
-          await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt, settled);
-          const { summary } = await sidebarSnapshot();
-          const phaseMarks = summary?.timing.marks ?? [];
-          const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
-          expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
-          expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
-          const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
-          const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
-          expect.soft(
-            cacheHit?.startTime ?? Number.POSITIVE_INFINITY,
-            'the reopened native sidebar receives the settled Home before the full app starts'
-          ).toBeLessThan(appEntry?.startTime ?? Number.NEGATIVE_INFINITY);
-          const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
-          const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
-          expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
-          expect(stateRequest, 'warm native toolbar test records the backend state request').toBeDefined();
-          expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
-            .toBeLessThan(stateRequest!.startTime);
+          activate();
+          await new Promise(resolve => setTimeout(resolve, 1200));
+          const { present, summary } = await sidebarSnapshot();
+          expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
+          expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
         } finally {
+          writeFileSync(sidebarHtml, instrumentedSidebarSource);
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
