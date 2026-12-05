@@ -192,7 +192,7 @@ export async function start() {
   primeNativeAssetId();
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onConnect?.addListener) {
-    registerSidebarHomeCache(
+    const canServeSidebarNavigation = registerSidebarHomeCache(
       () => {
         const state = store.getState();
         const config = getBridgeConfigSnapshot();
@@ -227,6 +227,7 @@ export async function start() {
         return Number.isFinite(age) && age >= 0 && age < WALLET_AUTOLOCK_TIME;
       }
     );
+    Object.assign(globalThis, { __midenCanServeSidebarNavigation: canServeSidebarNavigation });
   }
 
   frontStore = store.map(toFront);

@@ -42,6 +42,9 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       performance.mark('sidebar-startup:home-cache-read-request');
       if (document.documentElement.hasAttribute('data-sidebar-navigation-intercepted')) {
         performance.mark('sidebar-startup:worker-served-sidebar-document');
+        if (document.documentElement.hasAttribute('data-sidebar-navigation-fresh')) {
+          performance.mark('sidebar-startup:worker-validated-sidebar-navigation');
+        }
         navigator.serviceWorker.addEventListener('message', event => {
           if (event.data === 'sidebar-navigation-client-matched') {
             performance.mark('sidebar-startup:worker-matched-sidebar-client');

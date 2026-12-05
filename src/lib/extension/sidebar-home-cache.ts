@@ -57,6 +57,13 @@ export function registerSidebarHomeCache(
     }
   });
 
+  async function readSnapshot(connectedGeneration: number, connectedScope: SidebarHomeScope | null) {
+    const allowed = await canRead().catch(() => false);
+    const scope = allowed && generation === connectedGeneration ? getScope() : null;
+    const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
+    return matches && cached ? { ...cached.model, networkName: scope?.networkName } : null;
+  }
+
   chrome.runtime.onConnect.addListener(async port => {
     const reading = port.name === SIDEBAR_HOME_READER_PORT;
     if (
@@ -73,11 +80,10 @@ export function registerSidebarHomeCache(
     if (reading) {
       readers.add(port);
       port.onDisconnect.addListener(() => readers.delete(port));
-      const allowed = await canRead().catch(() => false);
+      const model = await readSnapshot(connectedGeneration, connectedScope);
       if (!readers.has(port)) return;
-      const scope = allowed && generation === connectedGeneration ? getScope() : null;
-      const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
-      port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      const stillCurrent = generation === connectedGeneration && sameScope(connectedScope, getScope());
+      port.postMessage(stillCurrent ? model : null);
       return;
     }
 
@@ -88,4 +94,6 @@ export function registerSidebarHomeCache(
       if (model?.accountId === scope.accountId) cached = { scope, model };
     });
   });
+
+  return async () => Boolean(await readSnapshot(generation, getScope()));
 }

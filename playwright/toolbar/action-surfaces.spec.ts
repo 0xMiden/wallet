@@ -446,6 +446,10 @@ for (const theme of ['light', 'dark'] as const) {
             phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-matched-sidebar-client'),
             'the worker reaches the same client reserved by native sidebar navigation'
           ).toBeDefined();
+          expect(
+            phaseMarks.find(mark => mark.name === 'sidebar-startup:worker-validated-sidebar-navigation'),
+            'an actual warm Home passes the shared worker freshness guard during navigation'
+          ).toBeDefined();
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
@@ -565,6 +569,10 @@ for (const theme of ['light', 'dark'] as const) {
         expect(opened.length, 'expired reopen samples visible native document frames').toBeGreaterThan(0);
         expect(opened.filter(frame => frame.wallet || frame.account || frame.balance)).toEqual([]);
         expect(summary.timing.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(false);
+        expect(
+          summary.timing.marks.some(mark => mark.name === 'sidebar-startup:worker-validated-sidebar-navigation'),
+          'expired navigation cannot pass the shared worker freshness guard'
+        ).toBe(false);
 
         activate();
         await expect.poll(panelCount).toBe(0);

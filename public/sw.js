@@ -69,11 +69,15 @@ self.addEventListener('fetch', event => {
     setTimeout(() => sidebarNavigationClients.delete(event.resultingClientId), 5000);
   }
   event.respondWith((async () => {
-    const response = await fetch(request);
+    const [response, canRead] = await Promise.all([
+      fetch(request),
+      self.__midenCanServeSidebarNavigation?.() ?? false
+    ]);
     if (!response.ok) return response;
     const html = await response.text();
-    return new Response(html.replace('<html', '<html data-sidebar-navigation-intercepted'), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    const marker = canRead ? ' data-sidebar-navigation-fresh' : '';
+    return new Response(html.replace('<html', '<html data-sidebar-navigation-intercepted' + marker), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
     });
   })());
 });
