@@ -379,17 +379,22 @@ for (const theme of ['light', 'dark'] as const) {
       const settled = readySidebar.summary!.current;
       expect(settled.account, 'settled Home has the account address').toBeTruthy();
       expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
-      await persistDiagnostic(
-        'fullpage-wallet-motion',
-        await Promise.all(
-          context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html')).map(item =>
-            item.evaluate(() => ({
+      const fullpageMotion = await Promise.all(
+        context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html')).map(item =>
+          item.evaluate(() => {
+            const idleCommand = document.querySelector('.command-ai-wave:not(.command-ai-wave-busy)');
+            return {
               visible: !document.hidden,
-              decorativeAnimation: Boolean(document.querySelector('.command-ai-wave'))
-            }))
-          )
+              idleIterations: idleCommand && getComputedStyle(idleCommand, '::before').animationIterationCount
+            };
+          })
         )
       );
+      await persistDiagnostic('fullpage-wallet-motion', fullpageMotion);
+      expect.soft(
+        fullpageMotion.filter(item => item.visible && item.idleIterations).map(item => item.idleIterations),
+        'visible full-page wallet tabs play the idle Command wave once'
+      ).toEqual(['1', '1']);
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
