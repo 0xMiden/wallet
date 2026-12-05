@@ -1,5 +1,13 @@
 document.documentElement.setAttribute('data-sidebar-startup-probe', '');
 const frames = [];
+const homeLayout = new Map();
+const homeRegions = {
+  actions: '[data-home-actions]',
+  balance: '[data-testid="balance-card-footer"]',
+  move: '[data-testid="home-move-actions"]',
+  assets: '[data-testid="asset-list"]',
+  navigation: '[data-tabbar-footer]'
+};
 
 function inspect() {
   const visible = selector => document.querySelector(selector)?.checkVisibility({ opacityProperty: true }) ?? false;
@@ -8,9 +16,21 @@ function inspect() {
   const cachedHome = visible('[data-sidebar-cached-home]');
   const fullHome = visible('[data-home-actions]') && visible('[data-testid="asset-list"]') &&
     visible('[data-testid="home-move-actions"]');
+  const viewport = document.documentElement.clientWidth;
+  const layoutKey = `${cachedHome}:${viewport}`;
+  if (fullHome && !homeLayout.has(layoutKey)) {
+    homeLayout.set(layoutKey, Object.fromEntries(Object.entries(homeRegions).flatMap(([region, selector]) => {
+      const element = document.querySelector(selector);
+      if (!element) return [];
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [[region, [x, y, width, height].map(Math.round)]];
+    })));
+  }
   return {
     cachedHome,
     fullHome,
+    viewport,
+    layout: fullHome ? homeLayout.get(layoutKey) : null,
     account: visible(copyAddress) ? document.querySelector(copyAddress)?.textContent?.trim() : null,
     balance: visible(currency) ? document.querySelector(currency)?.parentElement?.textContent?.trim() : null,
     at: performance.now(),

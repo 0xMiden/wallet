@@ -54,6 +54,8 @@ for (const theme of ['light', 'dark'] as const) {
       at: number;
       cachedHome: boolean;
       fullHome: boolean;
+      viewport: number;
+      layout: Record<string, number[]> | null;
       account: string | null;
       balance: string | null;
       hidden: boolean;
@@ -173,6 +175,7 @@ for (const theme of ['light', 'dark'] as const) {
           firstWalletFrameMs: elapsed(frames.find(frame => frame.wallet)),
           firstCachedFrameMs: elapsed(frames.find(frame => frame.cachedHome)),
           firstFullHomeFrameMs: elapsed(frames.find(frame => frame.fullHome)),
+          firstLiveHomeFrameMs: elapsed(frames.find(frame => frame.fullHome && !frame.cachedHome)),
           timing,
           frames
         });
@@ -192,6 +195,19 @@ for (const theme of ['light', 'dark'] as const) {
         balance: settled.balance,
         fullHome: true
       });
+      const live = frames.find(frame => frame.fullHome && !frame.cachedHome);
+      const cached = frames.find(frame => frame.cachedHome && frame.fullHome && frame.viewport === live?.viewport);
+      expect.soft(cached?.layout, 'cached and live Home use the same full layout at equal viewport widths').toBeTruthy();
+      if (cached?.layout && live?.layout) {
+        expect.soft(Object.keys(cached.layout).sort()).toEqual(Object.keys(live.layout).sort());
+        for (const [region, liveBounds] of Object.entries(live.layout)) {
+          const cachedBounds = cached.layout[region];
+          expect.soft(
+            cachedBounds ? Math.max(...liveBounds.map((value, index) => Math.abs(value - cachedBounds[index]))) : Infinity,
+            `${region} stays in place when live Home takes over`
+          ).toBeLessThanOrEqual(1);
+        }
+      }
       const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
       const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
       expect(
