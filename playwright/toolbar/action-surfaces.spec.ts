@@ -407,18 +407,49 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
-        expect(
+        expect.soft(
           compositor.firstContentFrame - compositor.firstOpenFrame,
           'native sidebar paints wallet content within the browser minimum of seven frames'
         ).toBeLessThanOrEqual(7);
-        expect(
+        expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
       await capture('settled-warm-reopen');
-      activate();
-      await expect.poll(panelCount).toBe(0);
+      await test.step('expired native reopen never shows cached wallet data', async () => {
+        const closureKey = 'last-page-closure-timestamp';
+        const readClosure = () => worker.evaluate(async key => (await chrome.storage.local.get(key))[key], closureKey);
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        const previousClosure = await readClosure();
+        await page.goto('about:blank');
+        await expect.poll(readClosure).not.toBe(previousClosure);
+        await expect.poll(
+          () =>
+            worker.evaluate(
+              async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP', 'SIDE_PANEL'] })).length
+            )
+        ).toBe(0);
+        await worker.evaluate(
+          key => chrome.storage.local.set({ [key]: String(Date.now() - 60 * 60 * 1000) }),
+          closureKey
+        );
+
+        const clickedAt = activate();
+        await expect.poll(panelCount).toBe(1);
+        await expect.poll(async () => (await sidebarSnapshot()).summary?.current.unlock).toBe(true);
+        const locked = await sidebarSnapshot();
+        await persistDiagnostic('expired-locked-reopen', locked);
+        const summary = locked.summary!;
+        const opened = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
+        expect(opened.length, 'expired reopen samples visible native document frames').toBeGreaterThan(0);
+        expect(opened.filter(frame => frame.wallet || frame.account || frame.balance)).toEqual([]);
+        expect(summary.timing.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(false);
+
+        activate();
+        await expect.poll(panelCount).toBe(0);
+      });
       await worker.evaluate(async () => {
         await chrome.storage.local.set({ sidepanel_mode: false });
         await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
