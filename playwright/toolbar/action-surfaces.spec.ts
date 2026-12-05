@@ -23,7 +23,7 @@ for (const theme of ['light', 'dark'] as const) {
       sidebarHtml,
       sidebarSource
         .replace('<html', '<html data-sidebar-startup-probe')
-        .replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
+        .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>')
     );
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
