@@ -1550,6 +1550,13 @@ body[data-home-band]::before {
   }
 }
 
+/* Chrome can attach the sidebar document before giving its viewport a width. */
+@media (width: 0px) {
+  [data-sidebar-cached-home] {
+    display: none;
+  }
+}
+
 .command-ai-wave {
   position: relative;
   overflow: hidden;
