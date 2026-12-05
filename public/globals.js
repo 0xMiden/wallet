@@ -11,30 +11,6 @@ window.global = window.global || window;
 // ("JWT validation error: EOF while parsing a value"). A bare `Buffer.from(x, 'base64')` returned the
 // same empty array (see exportAccountFile in lib/store/index.ts).
 
-// Pre-React theme bootstrap. Reads the same localStorage key the React
-// `applyTheme` helper writes (`theme_setting` / 'light' | 'dark' | 'system')
-// and applies `.dark` + the dark background on <html> before first paint —
-// so reopening the popup or side panel in dark mode doesn't flash the
-// browser's default white before React mounts and runs initTheme().
-// Lives in globals.js (external) because MV3 CSP forbids inline scripts.
-(function () {
-  try {
-    var s = localStorage.getItem('theme_setting') || 'system';
-    var dark =
-      s === 'dark' ||
-      (s === 'system' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-color-scheme: dark)').matches);
-    if (dark) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.style.backgroundColor = '#191919';
-    } else if (s === 'light') {
-      document.documentElement.style.backgroundColor = '#FFFFFF';
-    }
-  } catch (e) {}
-})();
-
-
 // Ask the worker for the sidebar snapshot while the page's styles and modules load.
 if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash === '#/') && window.chrome?.runtime?.id) {
   window.sidebarHomeRequest = new Promise(resolve => {
@@ -66,6 +42,31 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
     });
   });
 }
+
+// Pre-React theme bootstrap. Reads the same localStorage key the React
+// `applyTheme` helper writes (`theme_setting` / 'light' | 'dark' | 'system')
+// and applies `.dark` + the dark background on <html> before first paint —
+// so reopening the popup or side panel in dark mode doesn't flash the
+// browser's default white before React mounts and runs initTheme().
+// Lives in globals.js (external) because MV3 CSP forbids inline scripts.
+(function () {
+  var measureTheme = document.documentElement.hasAttribute('data-sidebar-startup-probe');
+  if (measureTheme) performance.mark('sidebar-startup:theme-start');
+  try {
+    var s = localStorage.getItem('theme_setting') || 'system';
+    var dark =
+      s === 'dark' ||
+      (s === 'system' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (dark) {
+      document.documentElement.classList.add('dark');
+      document.documentElement.style.backgroundColor = '#191919';
+    } else if (s === 'light') {
+      document.documentElement.style.backgroundColor = '#FFFFFF';
+    }
+  } catch (e) {}
+})();
 
 {
   const sidebarEntry = document.currentScript?.dataset.sidebarEntry;
