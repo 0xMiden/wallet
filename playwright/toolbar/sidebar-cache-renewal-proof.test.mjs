@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { registerSidebarHomeCache, SIDEBAR_HOME_PORT } from '../../src/lib/extension/sidebar-home-cache.ts';
+import { registerSidebarHomeCache, SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH } from '../../src/lib/extension/sidebar-home-cache.ts';
 
 const origin = 'chrome-extension://fixture-wallet/';
 const url = origin + 'sidepanel.html';
@@ -35,7 +35,7 @@ function fixture() {
     walletUpdated() { invalidate(false); },
     newSession() {
       scope = { ...scope, session: {} };
-      invalidate();
+      invalidate(false);
     }
   };
 }
@@ -49,6 +49,7 @@ test('the open Home republishes its updated balance after a same-scope wallet ch
 
   cache.walletUpdated();
   assert.equal(visible.messages.at(-1), null);
+  assert.deepEqual(publisher.messages, [SIDEBAR_HOME_REFRESH]);
   const beforeRefresh = await cache.port('sidebar-home-read');
   assert.deepEqual(beforeRefresh.messages, [null]);
   publisher.publish(refreshed);
