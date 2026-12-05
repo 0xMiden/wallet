@@ -185,10 +185,9 @@ test("runs the Worker's own parse and reports its path", () => {
     worker
   );
   assert.equal(defaultRelease.vars.GAS_MODE, 'deduct');
-  // A chain whose native coin is a USD stablecoin (Arc) takes "usd", and feeTokens is optional.
-  const arc = relayConfig({ 8453: chain({ nativePrice: 'usd' }) }, { feeRecipient: FEE_RECIPIENT });
-  const arcRelease = validateRelease(env({ EVM_RELAY_GAS_MODE: 'deduct', EVM_RELAY_CONFIG: arc }), worker);
-  assert.equal(arcRelease.vars.GAS_MODE, 'deduct');
+  const usdOverride = relayConfig({ 8453: chain({ nativePrice: 'usd' }) }, { feeRecipient: FEE_RECIPIENT });
+  const overrideRelease = validateRelease(env({ EVM_RELAY_GAS_MODE: 'deduct', EVM_RELAY_CONFIG: usdOverride }), worker);
+  assert.equal(overrideRelease.vars.GAS_MODE, 'deduct');
 });
 
 test('refuses the old fixed fee table and a bad price symbol of a deduct config', () => {
@@ -331,4 +330,17 @@ test('the pull-request workflow runs for every directory outside the service tha
   }
   assert.ok(outside.size > 0);
   for (const target of outside) assert.ok(covered(`${target}/`), `no paths entry covers ${target}`);
+});
+
+test('accepts deduct mode on Arc mainnet and testnet without price overrides', () => {
+  const release = validateRelease(
+    env({
+      EVM_RELAY_GAS_MODE: 'deduct',
+      EVM_RELAY_CONFIG: relayConfig({ 5042: chain(), 5042002: chain() }),
+      EVM_RELAY_RPC_URLS: JSON.stringify({ 5042: 'https://arc.example', 5042002: 'https://arc-test.example' })
+    }),
+    worker
+  );
+  assert.equal(release.vars.GAS_MODE, 'deduct');
+  assert.deepEqual(release.chainIds, ['5042', '5042002']);
 });
