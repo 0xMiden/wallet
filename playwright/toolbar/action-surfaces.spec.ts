@@ -68,6 +68,7 @@ for (const theme of ['light', 'dark'] as const) {
     type SidebarSummary = {
       timeOrigin: number;
       current: SidebarState;
+      mountedHomePanes: string[];
       frames: SidebarState[];
       timing: SidebarTiming;
     };
@@ -95,7 +96,16 @@ for (const theme of ['light', 'dark'] as const) {
               id: 1,
               method: 'Runtime.evaluate',
               params: {
-                expression: 'window.__sidebarReopenProbe?.read() ?? null',
+                expression: `(() => {
+                  const snapshot = window.__sidebarReopenProbe?.read();
+                  if (!snapshot) return null;
+                  const panes = Array.from(document.querySelectorAll('[data-home-panes] > [data-home-page]'));
+                  return {
+                    ...snapshot,
+                    mountedHomePanes: panes.filter(pane => pane.childElementCount > 0)
+                      .map(pane => pane.getAttribute('data-home-page'))
+                  };
+                })()`,
                 returnByValue: true
               }
             })
@@ -316,6 +326,9 @@ for (const theme of ['light', 'dark'] as const) {
         present: true,
         summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, wallet: true } }
       });
+      expect(readySidebar.summary?.mountedHomePanes, 'sidebar Home mounts only the visible Overview on startup').toEqual([
+        'overview'
+      ]);
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
