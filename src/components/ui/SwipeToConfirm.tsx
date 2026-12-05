@@ -12,6 +12,8 @@ import { cn } from 'lib/ui/util';
 const CONFIRM_AT = 0.8;
 /** A fast flick confirms from shorter, in px per ms. */
 const FLICK_VELOCITY = 0.6;
+/** A flick counts only while the finger was still moving this recently, in ms, as in the edge swipe. */
+const FLICK_WINDOW_MS = 100;
 const KNOB_INSET_PX = 4;
 
 export interface SwipeToConfirmProps {
@@ -44,7 +46,15 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
   const trackRef = useRef<HTMLButtonElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
-  const drag = useRef<{ startX: number; x: number; lastX: number; lastT: number; velocity: number } | null>(null);
+  // The drag in progress, held by the one pointer that started it: another finger's events never move or end it.
+  const drag = useRef<{
+    pointerId: number;
+    startX: number;
+    x: number;
+    lastX: number;
+    lastT: number;
+    velocity: number;
+  } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   // Where the knob is drawn, so a glide starts from there whatever moved it last.
   const at = useRef(0);
@@ -155,14 +165,21 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
           !inactive && !confirmed && 'cursor-grab active:cursor-grabbing'
         )}
         onPointerDown={event => {
-          if (inactive || confirmed || loading || !event.isPrimary) return;
+          if (inactive || confirmed || loading || !event.isPrimary || drag.current) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { startX: event.clientX, x: 0, lastX: event.clientX, lastT: event.timeStamp, velocity: 0 };
+          drag.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            x: 0,
+            lastX: event.clientX,
+            lastT: event.timeStamp,
+            velocity: 0
+          };
           void hapticLight();
         }}
         onPointerMove={event => {
           const d = drag.current;
-          if (!d) return;
+          if (!d || event.pointerId !== d.pointerId) return;
           const x = Math.min(Math.max(0, event.clientX - d.startX), travel());
           const dt = event.timeStamp - d.lastT;
           if (dt > 0) d.velocity = (event.clientX - d.lastX) / dt;
@@ -171,11 +188,14 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
           d.lastT = event.timeStamp;
           place(x);
         }}
-        onPointerUp={() => {
+        onPointerUp={event => {
           const d = drag.current;
-          if (!d) return;
+          if (!d || event.pointerId !== d.pointerId) return;
           const max = travel();
-          if (max > 0 && (d.x >= max * CONFIRM_AT || (d.velocity > FLICK_VELOCITY && d.x > max * 0.4))) {
+          // The speed of the last move, unless the finger has been still since: a fast drag held short
+          // of the end is a release, not a flick.
+          const velocity = event.timeStamp - d.lastT <= FLICK_WINDOW_MS ? d.velocity : 0;
+          if (max > 0 && (d.x >= max * CONFIRM_AT || (velocity > FLICK_VELOCITY && d.x > max * 0.4))) {
             glide(max);
             drag.current = null;
             confirm();
@@ -184,7 +204,8 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
             drag.current = null;
           }
         }}
-        onPointerCancel={() => {
+        onPointerCancel={event => {
+          if (!drag.current || event.pointerId !== drag.current.pointerId) return;
           glide(0);
           drag.current = null;
         }}
