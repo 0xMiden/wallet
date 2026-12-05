@@ -19,9 +19,12 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
+    const probe = process.env.TOOLBAR_DEFER_PROBE === '1'
+      ? '<script defer src="toolbar-probe.js"></script>'
+      : '<script src="toolbar-probe.js"></script>';
     writeFileSync(
       sidebarHtml,
-      sidebarSource.replace('<div id="root"', '<script src="toolbar-probe.js"></script><div id="root"')
+      sidebarSource.replace('<html', '<html data-sidebar-startup-probe').replace('<div id="root"', probe + '<div id="root"')
     );
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
