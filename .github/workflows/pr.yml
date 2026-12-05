@@ -20,7 +20,7 @@ jobs:
       - name: Qualify stored vault and lock scope
         run: >-
           yarn test --runInBand --runTestsByPath src/lib/extension/sidebar-home-cache.test.ts
-          src/lib/lock-up/checks.test.ts src/lib/miden/back/sync-manager.test.ts
+          src/lib/lock-up/checks.test.ts src/lib/miden/back/sync-manager.test.ts src/app/env.test.ts
       - name: Prepare native capture
         shell: bash
         run: |

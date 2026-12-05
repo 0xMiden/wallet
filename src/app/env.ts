@@ -73,6 +73,18 @@ export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
   };
 });
 
+async function prepareChromeSidebarClose() {
+  const panel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;
+  if (typeof panel?.close !== 'function') return;
+  try {
+    // Tab activation can change focus, so identify this panel's window before it.
+    const { id } = await chrome.windows.getCurrent();
+    if (id !== undefined) return () => panel.close({ windowId: id });
+  } catch {
+    // Without an initiating window, do not target a different panel.
+  }
+}
+
 export const OpenInFullPage: FC = () => {
   const appEnv = useAppEnv();
 
@@ -88,23 +100,22 @@ export const OpenInFullPage: FC = () => {
         const urls = await onboardingUrls();
         const tabs = await browser.tabs.query({});
         const onboardingTab = tabs.find((t: Tabs.Tab) => t.url && urls.includes(t.url));
+        const closeSidebar = appEnv.sidePanel ? await prepareChromeSidebarClose() : undefined;
         if (onboardingTab?.id) {
-          browser.tabs.update(onboardingTab.id, { active: true });
-          if (appEnv.compact) {
-            window.close();
-          }
+          await browser.tabs.update(onboardingTab.id, { active: true });
         } else {
-          // unable to find existing onboarding tab, open a new one
           await openInFullPage();
-          if (appEnv.compact) {
-            window.close();
-          }
+        }
+        if (closeSidebar) {
+          await closeSidebar();
+        } else if (appEnv.compact) {
+          window.close();
         }
       } catch (err) {
         console.error('OpenInFullPage error:', err);
       }
     })();
-  }, [appEnv.compact]);
+  }, [appEnv.compact, appEnv.sidePanel]);
 
   return null;
 };
@@ -149,19 +160,7 @@ export const onboardingUrls = async () => {
 export async function openCommandHome(source: WindowType.Popup | WindowType.SidePanel): Promise<void> {
   if (!isExtension()) return;
   const chromePanel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;
-  const closeChromePanel =
-    chromePanel && 'close' in chromePanel && typeof chromePanel.close === 'function'
-      ? chromePanel.close.bind(chromePanel)
-      : undefined;
-  let initiatingWindowId: number | undefined;
-  if (source === WindowType.SidePanel && closeChromePanel) {
-    // Capture this panel's window before creating an active tab can change the focused window.
-    try {
-      initiatingWindowId = (await chrome.windows.getCurrent()).id;
-    } catch {
-      // Without an initiating identity, leave the panel usable rather than closing another window's panel.
-    }
-  }
+  const closeChromePanel = source === WindowType.SidePanel ? await prepareChromeSidebarClose() : undefined;
   const browser = await getBrowser();
   await browser.tabs.create({ url: browser.runtime.getURL('fullpage.html#/'), active: true });
   if (source === WindowType.Popup) {
@@ -169,7 +168,7 @@ export async function openCommandHome(source: WindowType.Popup | WindowType.Side
   } else {
     try {
       if (chromePanel) {
-        if (initiatingWindowId !== undefined) await closeChromePanel?.({ windowId: initiatingWindowId });
+        await closeChromePanel?.();
       } else {
         await browser.sidebarAction?.close?.();
       }
@@ -188,7 +187,7 @@ export async function openInFullPage() {
   const browser = await getBrowser();
   const { search, hash } = window.location;
   const url = createUrl('fullpage.html', search, hash);
-  browser.tabs.create({
+  await browser.tabs.create({
     url: browser.runtime.getURL(url)
   });
 }
