@@ -19,7 +19,25 @@ for (const theme of ['light', 'dark'] as const) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    let sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    if (testInfo.repeatEachIndex === 1) {
+      const script = /<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>/;
+      const bootstrap = sidebarSource.match(script)?.[0];
+      expect(bootstrap, 'packaged sidebar has one cache bootstrap').toBeDefined();
+      sidebarSource = sidebarSource.replace(script, '').replace('<head>', `<head>
+    ${bootstrap}`);
+      const globalsPath = join(extension, 'globals.js');
+      const globals = readFileSync(globalsPath, 'utf8');
+      const themeStart = globals.indexOf('// Pre-React theme bootstrap.');
+      const requestStart = globals.indexOf('// Ask the worker for the sidebar snapshot');
+      const entryStart = globals.indexOf('  const sidebarEntry =');
+      const requestEnd = globals.lastIndexOf('{', entryStart);
+      expect(themeStart).toBeGreaterThanOrEqual(0);
+      expect(requestStart).toBeGreaterThan(themeStart);
+      expect(requestEnd).toBeGreaterThan(requestStart);
+      writeFileSync(globalsPath, globals.slice(0, themeStart) + globals.slice(requestStart, requestEnd) +
+        globals.slice(themeStart, requestStart) + globals.slice(requestEnd));
+    }
     expect(sidebarSource).toContain('<div id="root"');
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
@@ -491,6 +509,7 @@ for (const theme of ['light', 'dark'] as const) {
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
+        console.info(`Native sidebar ${theme} repeat ${testInfo.repeatEachIndex}: ${compositor.firstContentFrame - compositor.firstOpenFrame} blank frames`);
         if (nativeMacAction) {
           expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
           expect.soft(compositor.estimatedBlankMs!, 'blank time is at most seven 60 Hz frames').toBeLessThanOrEqual(116.67);
