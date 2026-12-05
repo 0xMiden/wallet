@@ -399,9 +399,27 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
+          const trace = await context.newCDPSession(context.pages()[0]);
+          const events: unknown[] = [];
+          trace.on('Tracing.dataCollected', event => events.push(...event.value));
+          const traceFinished = new Promise<void>(resolve => trace.once('Tracing.tracingComplete', () => resolve()));
+          await trace.send('Tracing.start', {
+            transferMode: 'ReportEvents',
+            traceConfig: {
+              recordMode: 'recordUntilFull',
+              includedCategories: ['input', 'cc', 'viz', 'devtools.timeline', 'blink.user_timing']
+            }
+          });
           const clickedAt = activate();
-          await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt, settled);
+          try {
+            await expect.poll(panelCount).toBe(1);
+            await verifyWarmReopen(clickedAt, settled);
+          } finally {
+            await trace.send('Tracing.end');
+            await traceFinished;
+            await persistDiagnostic('sidebar-compositor-trace', events);
+            await trace.detach();
+          }
           const { summary } = await sidebarSnapshot();
           const phaseMarks = summary?.timing.marks ?? [];
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
