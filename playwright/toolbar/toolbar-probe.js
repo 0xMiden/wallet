@@ -92,8 +92,16 @@ function inspect() {
   };
 }
 
+let capturedHome;
 function sample() {
-  frames.push(inspect());
+  const frame = inspect();
+  if (!capturedHome && frame.cachedHome && frame.fullHome) {
+    capturedHome = {
+      markup: document.querySelector('[data-sidebar-cached-home]').outerHTML,
+      network: document.documentElement.dataset.network
+    };
+  }
+  frames.push(frame);
   if (frames.length > 1800) frames.shift();
   requestAnimationFrame(sample);
 }
@@ -120,7 +128,13 @@ function readTiming() {
 }
 
 window.__sidebarReopenProbe = {
-  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
+  read: (_captureCss, captureMarkup) => ({
+    timeOrigin: performance.timeOrigin,
+    current: inspect(),
+    frames,
+    timing: readTiming(),
+    ...(captureMarkup && { capturedHome })
+  })
 };
 if (location.search === '?toolbar-video-only') {
   addEventListener('load', () => setTimeout(() => requestAnimationFrame(sample), 450), { once: true });

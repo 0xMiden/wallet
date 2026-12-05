@@ -95,6 +95,7 @@ for (const theme of ['light', 'dark'] as const) {
       frames: SidebarState[];
       timing: SidebarTiming;
       homeCss?: { css: string; stylesheet: string };
+      capturedHome?: { markup: string; network?: string };
     };
     const updateFixtureSettings = () =>
       new Promise<void>((resolveUpdate, rejectUpdate) => {
@@ -120,13 +121,14 @@ for (const theme of ['light', 'dark'] as const) {
 
     const sidebarSnapshot = async ({
       captureCss = false,
+      captureMarkup = false,
       beforeSnapshot
-    }: { captureCss?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
+    }: { captureCss?: boolean; captureMarkup?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
       if (!Array.isArray(targets)) throw new Error('Chrome target inventory unavailable');
-      const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
+      const target = targets.find(item => typeof item?.url === 'string' && /\/(?:sidepanel|static-home-control)\.html(?:[?#]|$)/.test(item.url));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
       const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
@@ -147,7 +149,7 @@ for (const theme of ['light', 'dark'] as const) {
               params: {
                 expression: beforeSnapshot
                   ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
-                  : `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`,
+                  : `window.__sidebarReopenProbe?.read(${captureCss}, ${captureMarkup}) ?? null`,
                 awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
@@ -416,7 +418,8 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      await test.step('record the warm native sidebar close and reopen', async () => {
+      const recordNativeReopen = (staticControl = false) => test.step('record a warm native sidebar reopen', async () => {
+        const recording = staticControl ? 'static-home-control' : 'warm-native';
         const captureArgs = () => {
           if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
           const display = process.env.DISPLAY;
@@ -425,7 +428,7 @@ for (const theme of ['light', 'dark'] as const) {
             .trim().split(/\s+/).join('x');
           return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
         };
-        const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const videoPath = testInfo.outputPath(`${theme}-${recording}-sidebar.mp4`);
         const rawDirectory = nativeMacAction
           ? mkdtempSync(join(tmpdir(), 'sidebar-raw-'))
           : undefined;
@@ -459,7 +462,7 @@ for (const theme of ['light', 'dark'] as const) {
           activate();
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
-          writeFileSync(sidebarHtml, sidebarSource);
+          if (!staticControl) writeFileSync(sidebarHtml, sidebarSource);
           await new Promise(resolve => setTimeout(resolve, 500));
           activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
@@ -480,7 +483,7 @@ for (const theme of ['light', 'dark'] as const) {
           } finally {
             if (rawDirectory) rmSync(rawDirectory, { recursive: true, force: true });
           }
-          await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
+          await testInfo.attach(`${recording}-sidebar`, { path: videoPath, contentType: 'video/mp4' });
         }
         const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
         const compositor: {
@@ -494,7 +497,8 @@ for (const theme of ['light', 'dark'] as const) {
             timeout: 15000
           })
         );
-        await persistDiagnostic('warm-native-compositor', compositor);
+        await persistDiagnostic(`${recording}-compositor`, compositor);
+        if (staticControl) return;
         if (nativeMacAction) {
           expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
           expect.soft(compositor.estimatedBlankMs!, 'blank time stays within the eight-frame ceiling at 60 Hz').toBeLessThanOrEqual(133.34);
@@ -508,6 +512,7 @@ for (const theme of ['light', 'dark'] as const) {
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
+      await recordNativeReopen();
       await capture('settled-warm-reopen');
       await test.step('keeps the cached wallet visible during delayed background state', async () => {
         activate();
@@ -529,6 +534,27 @@ for (const theme of ['light', 'dark'] as const) {
         expect(summary?.frames.some(frame =>
           frame.cachedHome && frame.fullHome && frame.at >= held!.startTime && frame.at < forwarded!.startTime
         ), 'complete cached Home is visible while background state is delayed').toBe(true);
+        const snapshot = (await sidebarSnapshot({ captureMarkup: true })).summary?.capturedHome;
+        expect(snapshot?.markup, 'captured the complete cached Home from the synthetic wallet').toBeTruthy();
+        const network = snapshot!.network;
+        if (network) expect(network).toMatch(/^[a-zA-Z0-9-]+$/);
+        const background = theme === 'dark' ? '#191919' : '#ffffff';
+        const control = sidebarSource
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '')
+          .replace(/<div\s+id="root"[^>]*>\s*<\/div>/, () => snapshot!.markup)
+          .replace('<html', network ? `<html data-network="${network}"` : '<html')
+          .replace('background-color: light-dark(#ffffff, #191919)', `background-color: ${background}; color-scheme: ${theme}`)
+          .replace('class="no-scrollbar"', theme === 'dark' ? 'class="no-scrollbar dark"' : 'class="no-scrollbar"');
+        expect(control).toContain('data-sidebar-cached-home');
+        writeFileSync(join(extension, 'static-home-control.html'), control);
+
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'static-home-control.html' }));
+        activate();
+        await expect.poll(panelCount).toBe(1);
+        await capture('ready-static-home-control');
+        await recordNativeReopen(true);
         activate();
         await expect.poll(panelCount).toBe(0);
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
