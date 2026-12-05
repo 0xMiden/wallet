@@ -136,6 +136,9 @@ for (const theme of ['light', 'dark'] as const) {
         timeOrigin: performance.timeOrigin,
         navigation: performance.getEntriesByType('navigation')[0]?.toJSON(),
         paints: performance.getEntriesByType('paint').map(entry => entry.toJSON()),
+        marks: performance.getEntriesByType('mark')
+          .filter(entry => entry.name.startsWith('sidebar-startup:'))
+          .map(entry => ({ name: entry.name, startTime: entry.startTime })),
         resources: performance.getEntriesByType('resource').map(entry => ({
           path: new URL(entry.name).pathname,
           startTime: entry.startTime,
@@ -441,7 +444,11 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
-        writeFileSync(sidebarHtml, sidebarSource);
+        const markStartup = Boolean(nativeMacAction) && testInfo.repeatEachIndex === 0;
+        writeFileSync(
+          sidebarHtml,
+          markStartup ? sidebarSource.replace('<html', '<html data-sidebar-startup-probe') : sidebarSource
+        );
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
