@@ -66,6 +66,19 @@ it('marks this device and offers revocation only for the other signer', () => {
   expect(screen.getByText('deviceRecoveryStored')).toBeInTheDocument();
 });
 
+// The E2E drivers identify a device by the element under this test id, so it holds the full commitment and
+// nothing else on every row; the other devices' shortened form is display only, beside it.
+it('tags exactly the full commitment of each device, with the short form shown outside the tag', () => {
+  render(<DeviceSettings />);
+
+  const tagged = screen.getAllByTestId('device-signer-commitment');
+  expect(tagged.map(element => element.textContent)).toEqual([`0x${'1'.repeat(64)}`, otherDeviceCommitment]);
+  const otherRow = screen.getAllByTestId('device-signer-row')[1]!;
+  const shown = otherRow.querySelector('[aria-hidden="true"]');
+  expect(shown?.textContent).not.toBe(otherDeviceCommitment);
+  expect(shown?.contains(tagged[1]!)).toBe(false);
+});
+
 it('explains the phrase prompt when the phrase is absent and queues the selected commitment', async () => {
   mockState.seedPhraseStatus = 'removed';
   render(<DeviceSettings />);

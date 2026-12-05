@@ -217,12 +217,12 @@ const DeviceSettings: React.FC = () => {
                     {t('deviceSignerNumber', { number: index + 1 })}
                   </div>
                   <PassStrip className="flex items-center justify-between gap-3 border-hairline py-0">
-                    <span
-                      data-testid="device-signer-commitment"
-                      className="min-w-0 truncate text-caption-heading text-muted tabular-nums"
-                    >
+                    <span className="min-w-0 truncate text-caption-heading text-muted tabular-nums">
                       <span aria-hidden="true">{shortCommitment(device.commitment)}</span>
-                      <span className="sr-only">{device.commitment}</span>
+                      {/* The full key for screen readers, and the one the E2E drivers read by this test id. */}
+                      <span data-testid="device-signer-commitment" className="sr-only">
+                        {device.commitment}
+                      </span>
                     </span>
                     <TextAction
                       data-testid="device-signer-revoke"
