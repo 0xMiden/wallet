@@ -1,5 +1,3 @@
-import './main.css';
-
 import { readSidebarHomeModel, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
@@ -62,18 +60,39 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   markSidebarStartup('cached-home-inserted');
 }
 
-type SidebarWindow = Window & {
-  sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
-};
+declare global {
+  interface Window {
+    sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
+    sidebarHomeReady?: Promise<void>;
+  }
+}
+
+function sidebarRoot() {
+  const root = document.getElementById('root');
+  if (root || document.readyState !== 'loading') return Promise.resolve(root);
+  return new Promise<HTMLElement | null>(resolve => {
+    const finish = (element: HTMLElement | null) => {
+      observer.disconnect();
+      document.removeEventListener('DOMContentLoaded', afterParsing);
+      resolve(element);
+    };
+    const afterParsing = () => finish(document.getElementById('root'));
+    const observer = new MutationObserver(() => {
+      const element = document.getElementById('root');
+      if (element) finish(element);
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', afterParsing, { once: true });
+  });
+}
 
 async function prefetchHome() {
-  const sidebar = window as SidebarWindow;
-  const { sidebarHomeRequest } = sidebar;
-  delete sidebar.sidebarHomeRequest;
+  const { sidebarHomeRequest } = window;
+  delete window.sidebarHomeRequest;
   if (!sidebarHomeRequest) return;
 
   const response = await sidebarHomeRequest;
-  const root = document.getElementById('root');
+  const root = response.model ? await sidebarRoot() : null;
   const model = readSidebarHomeModel(response.model);
   markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
   if (!root || !model || (location.hash && location.hash !== '#/')) {
@@ -88,8 +107,7 @@ async function prefetchHome() {
   }
 }
 
-markSidebarStartup('home-cache-bootstrap');
-// Let the worker see the previous closure timestamp before the normal app updates it.
-void prefetchHome()
-  .catch(() => markSidebarStartup('home-cache-read-refused'))
-  .then(() => import('./sidepanel'));
+if (window.sidebarHomeRequest) {
+  markSidebarStartup('home-cache-bootstrap');
+  window.sidebarHomeReady = prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
+}

@@ -8,9 +8,9 @@
  */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react-swc';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
+import { appendFileSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
 import { resolve, join, sep } from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 // vite-plugin-svgr doesn't work with Vite 8's Rolldown -- use custom plugin
 import wasm from 'vite-plugin-wasm';
@@ -62,7 +62,7 @@ function transformManifestKeys(manifest: any, vendor: string): any {
 function copyPublicAssets(outDir: string): Plugin {
   return {
     name: 'copy-public-assets',
-    closeBundle() {
+    async closeBundle() {
       const publicDir = resolve(__dirname, 'public');
       const localesDir = join(publicDir, '_locales');
       const enDir = join(localesDir, 'en');
@@ -140,6 +140,26 @@ function copyPublicAssets(outDir: string): Plugin {
           transformed.name = `${transformed.name} (Devnet)`;
         }
       }
+
+      const built = await build({
+        configFile: false,
+        publicDir: false,
+        logLevel: 'error',
+        resolve: { alias: { lib: resolve(__dirname, 'src/lib') } },
+        build: {
+          target: 'es2022',
+          write: false,
+          lib: {
+            entry: resolve(__dirname, 'src/sidebar-home-prefetch.ts'),
+            name: 'SidebarHomePrefetch',
+            formats: ['iife']
+          }
+        }
+      });
+      const bundled = Array.isArray(built) ? built[0] : built;
+      const painter = bundled && 'output' in bundled && bundled.output[0];
+      if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
+      appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
 
       writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(transformed, null, 2));
 

@@ -49,7 +49,14 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       finish(null);
       port.disconnect();
     }, 100);
-    port.onMessage.addListener(finish);
+    let firstReply = true;
+    port.onMessage.addListener(model => {
+      if (firstReply && document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:home-cache-reply');
+      }
+      firstReply = false;
+      finish(model);
+    });
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
       finish(null);
