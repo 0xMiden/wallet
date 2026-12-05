@@ -19,6 +19,8 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
+    expect(sidebarSource).toMatch(/rel="preload" href="\/static\/media\/Inter-latin\.[^"]+" as="font"/);
+    expect(sidebarSource).toMatch(/rel="preload" href="\/static\/media\/Nunito-latin\.[^"]+" as="font"/);
     writeFileSync(
       sidebarHtml,
       sidebarSource

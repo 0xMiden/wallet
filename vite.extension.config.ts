@@ -161,6 +161,17 @@ function copyPublicAssets(outDir: string): Plugin {
       if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
       appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
 
+      const sidebarPath = join(outDir, 'sidepanel.html');
+      const fonts = readdirSync(join(outDir, 'static', 'media'))
+        .filter(name => /^(Inter|Nunito)-latin\.[\w-]+\.woff2$/.test(name))
+        .sort();
+      if (fonts.length !== 2) throw new Error('Bundled sidebar fonts missing');
+      const fontPreloads = fonts
+        .map(name => `<link rel="preload" href="/static/media/${name}" as="font" type="font/woff2" crossorigin>`)
+        .join('\n    ');
+      const sidebarHtml = readFileSync(sidebarPath, 'utf8');
+      writeFileSync(sidebarPath, sidebarHtml.replace('</title>', `</title>\n    ${fontPreloads}`));
+
       writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(transformed, null, 2));
 
       // Copy WASM to paths the SDK's classic Worker expects — but only when
