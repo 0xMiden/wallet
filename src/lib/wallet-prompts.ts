@@ -42,7 +42,11 @@ import { annotateFaucetFailurePhase, FaucetOutcomeUnknownError, mintFromMidenFau
 import { isOneClickTerminalPhase } from 'lib/one-click/expiry';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { TokenPrices } from 'lib/prices';
-import { isUsdcxDestinationPending, pollUsdcxDestination } from 'lib/usdcx/destination-status';
+import {
+  isUsdcxDestinationPending,
+  needsUsdcxDestinationCheck,
+  pollUsdcxDestination
+} from 'lib/usdcx/destination-status';
 
 export enum WalletPromptType {
   Bridge = 'bridge',
@@ -175,7 +179,7 @@ export async function fetchActiveBridgePrompts(accountId: string): Promise<ITran
 const FAILED_UNCONFIRMED_BRIDGE_POLL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // A USDCx burn's destination check may never confirm (an accepted limit in CLAUDE.md), so a Completed USDCx row is
-// checked less often as it ages instead of costing RPC calls on every tick forever. No row is closed by age.
+// checked less often as it ages instead of making requests on every tick. The wallet keeps older rows open.
 const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[] = [
   { olderThanMs: 24 * 60 * 60 * 1000, everyMs: 60 * 60 * 1000 },
   { olderThanMs: 60 * 60 * 1000, everyMs: 5 * 60 * 1000 }
@@ -183,8 +187,8 @@ const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[]
 const usdcxCheckedAt = new Map<string, number>();
 
 function isUsdcxCheckDue(tx: ITransaction, now: number): boolean {
-  const ageMs = now - (tx.completedAt ?? tx.initiatedAt) * 1000;
-  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 0;
+  const ageMs = now - (tx.extraInputs?.usdcxBurn?.confirmedAt ?? (tx.completedAt ?? tx.initiatedAt) * 1000);
+  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 10_000;
   const checkedAt = usdcxCheckedAt.get(tx.id);
   if (checkedAt !== undefined && now - checkedAt < everyMs) return false;
   usdcxCheckedAt.set(tx.id, now);
@@ -224,12 +228,20 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
   if (inputs.provider === 'near-intents') return;
 
   if (inputs.provider === 'usdcx') {
+    const burn = inputs.usdcxBurn;
+    if (
+      tx.status !== ITransactionStatus.Completed ||
+      !burn ||
+      burn.phase === 'discarded' ||
+      (burn.phase === 'confirmed' && !needsUsdcxDestinationCheck(burn))
+    ) {
+      usdcxCheckedAt.delete(tx.id);
+      return;
+    }
     if (!isUsdcxCheckDue(tx, Date.now())) return;
     const { pollUsdcxBurn } = await import('lib/usdcx/burn-status');
     await pollUsdcxBurn(tx);
-    // A scan the chunk cap stopped below the head is due again at once, so a long gap is caught up without back-off.
-    const { more } = await pollUsdcxDestination(tx);
-    if (more) usdcxCheckedAt.delete(tx.id);
+    await pollUsdcxDestination(tx);
     return;
   }
 

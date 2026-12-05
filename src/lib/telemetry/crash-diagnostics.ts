@@ -140,7 +140,12 @@ export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
  * The account's own security changes. These are the names in `STRUCTURAL_GUARDIAN_TYPES` and nothing else: a
  * proposal failure for one of them otherwise looks the same as the other two.
  */
-export const SECURITY_CHANGE_ACTIONS = ['switch-guardian', 'replace-hot-key', 'update-procedure-threshold'] as const;
+export const SECURITY_CHANGE_ACTIONS = [
+  'switch-guardian',
+  'replace-hot-key',
+  'switch-signature-scheme',
+  'update-procedure-threshold'
+] as const;
 export type SecurityChangeAction = (typeof SECURITY_CHANGE_ACTIONS)[number];
 
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */

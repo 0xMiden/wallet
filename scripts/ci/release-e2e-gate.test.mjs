@@ -13,6 +13,21 @@ import {
 const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678';
 const OTHER_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 
+test('requires the Falcon rotation journey on Chrome and iOS', () => {
+  const suites = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1');
+  const ios = suites.find(candidate => candidate.file === 'e2e-blockchain.yml');
+  assert.equal(ios?.run, true);
+  assert.deepEqual(ios.inputs, {
+    network: 'testnet',
+    release_falcon_signature: 'true',
+    falcon_guardian_url: 'https://guardian-testnet.openzeppelin.com'
+  });
+  const android = suites.find(candidate => candidate.file === 'e2e-android.yml');
+  assert.equal(android?.run, true);
+  assert.deepEqual(android.inputs, { network: 'testnet' });
+  assert.equal(suites.find(candidate => candidate.file === 'pr-e2e-guardian-lifecycle.yml')?.run, true);
+});
+
 test('selectSuitesForEvent skips cron-owned suites only on schedule and includes all 21 on dispatch/release', () => {
   const scheduled = selectSuitesForEvent('schedule', 'release-e2e 1-1');
   const skippedFiles = scheduled.filter(item => !item.run).map(item => item.file);

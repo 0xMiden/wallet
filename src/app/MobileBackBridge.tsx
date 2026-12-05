@@ -1,6 +1,8 @@
 import { FC } from 'react';
 
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { isIOS } from 'lib/platform';
+import { selectIsLocked, useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate, useLocation } from 'lib/woozie';
 
 import { RECOVER_FUNDS_PATH } from './pages/recover-funds-paths';
@@ -41,6 +43,8 @@ export const MobileBackBridge: FC = () => {
   const isTabPage = pathname === '/me' || TAB_PAGES.some(tab => pathname === tab || pathname.startsWith(tab + '/'));
 
   useMobileBackHandler(() => {
+    if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;
+
     // Use history for nested pages. A page opened without history returns to Profile.
     if (isSettingsSubpage || isProfileSubpage) {
       if (historyPosition > 0) {

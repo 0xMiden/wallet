@@ -2,7 +2,7 @@ import { isAddress } from 'viem';
 
 import type { TxAssetView } from 'app/confirm/decode';
 import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
-import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 
 import { estimateUsdcxBurnFeeReserve, USDCX_BURN_FEE_LOCK_WAIT_MS, USDCX_BURN_FEE_PROBE_RECIPIENT } from './burn-fee';
 
@@ -135,6 +135,7 @@ describe('estimateUsdcxBurnFeeReserve', () => {
     mockDestination.mockReturnValue({ domain: 0 });
     mockBuild.mockReturnValue({ burnNoteId: 'note', requestBytes: REQUEST_BYTES });
     mockDryRun.mockResolvedValue({ executedBytes: 'executed' });
+    mockProxySyncState.mockResolvedValue(undefined);
     mockSimulate.mockResolvedValue({ executedBytes: 'executed' });
     mockView.mockReturnValue(measuredView());
     mockAssertHold.mockImplementation(() => undefined);
@@ -148,9 +149,17 @@ describe('estimateUsdcxBurnFeeReserve', () => {
     ['the inline client', true],
     ['the offscreen document', false]
   ])(
-    'dry-runs the probe on %s through the proxy, under its own hold, with no sync and no client of its own',
+    'syncs, then dry-runs the probe on %s through the proxy, under one hold, with no client of its own',
     async (_realm, inline) => {
       mockInlineRealm = inline;
+      const order: string[] = [];
+      mockProxySyncState.mockImplementation(async () => {
+        order.push('sync');
+      });
+      mockDryRun.mockImplementation(async () => {
+        order.push('dry run');
+        return { executedBytes: 'executed' };
+      });
 
       await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual(measured(315n));
 
@@ -159,15 +168,53 @@ describe('estimateUsdcxBurnFeeReserve', () => {
       expect(mockDryRun).toHaveBeenCalledWith('hex:mm1sender', REQUEST_BYTES, mockLock.holds[0]);
       expect(mockView).toHaveBeenCalledWith({ executedBytes: 'executed' });
       expect(mockView).toHaveBeenCalledTimes(1);
-      expect(mockProxySyncState).not.toHaveBeenCalled();
+      // The dry run loads the USDCx faucet at the sync height, which the node serves for a short time only, so the
+      // one sync comes first, in the hold of the dry run (#2522).
+      expect(order).toEqual(['sync', 'dry run']);
+      expect(mockLock.holds).toHaveLength(1);
       expect(mockGetMidenClient).not.toHaveBeenCalled();
-      // The dry run's deadline starts once the lock is held: inline it is the hold's own ceiling, offscreen the
-      // proxy's deadline on the forwarded op bounds it and the hold keeps the default ceiling.
+      // The deadline starts once the lock is held: inline it is the hold's own ceiling, the sync one, and offscreen
+      // the proxy's deadlines on the forwarded ops bound them and the hold keeps the default ceiling.
       const options = mockLock.options[0] as { watchdogMs?: number; label?: string } | undefined;
       expect(options?.label).toEqual(expect.any(String));
-      expect(typeof options?.watchdogMs === 'number').toBe(inline);
+      expect(options?.watchdogMs).toBe(inline ? WASM_LOCK_SYNC_WATCHDOG_MS : undefined);
     }
   );
+
+  it('answers failed, with no dry run, when the sync before the dry run fails', async () => {
+    mockProxySyncState.mockRejectedValue(new Error('the node did not answer'));
+
+    await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
+      outcome: 'failed',
+      failure: 'dry_run_failed'
+    });
+    // A dry run at the old sync height can fail on the faucet load, so none runs.
+    expect(mockDryRun).not.toHaveBeenCalled();
+    expect(mockView).not.toHaveBeenCalled();
+  });
+
+  it('runs no dry run when the hold was evicted during the sync', async () => {
+    mockAssertHold.mockImplementation((_hold, where) => {
+      if (where.includes('sync')) throw new WasmClientPoisonedError('watchdog');
+    });
+
+    await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
+      outcome: 'failed',
+      failure: 'dry_run_interrupted'
+    });
+    // The mutex is a successor's after an eviction, so the abandoned hold makes no more calls on the client.
+    expect(mockProxySyncState).toHaveBeenCalledTimes(1);
+    expect(mockDryRun).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a trap from the sync instead of reading it as a failed estimate', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    mockProxySyncState.mockRejectedValue(trap);
+
+    await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).rejects.toBe(trap);
+    expect(trapsFromTheHold).toEqual([trap]);
+    expect(mockDryRun).not.toHaveBeenCalled();
+  });
 
   it('does not label an estimate with a source or native identity changed during its dry run', async () => {
     mockDryRun.mockImplementationOnce(async () => {
@@ -248,6 +295,7 @@ describe('estimateUsdcxBurnFeeReserve', () => {
     release();
     await jest.advanceTimersByTimeAsync(0);
     expect(mockLock.holds).toHaveLength(1);
+    expect(mockProxySyncState).not.toHaveBeenCalled();
     expect(mockDryRun).not.toHaveBeenCalled();
     expect(mockView).not.toHaveBeenCalled();
     expect(mockSimulate).not.toHaveBeenCalled();
@@ -389,8 +437,8 @@ describe('estimateUsdcxBurnFeeReserve', () => {
   });
 
   it('does not decode a dry run that resolved after its hold was evicted', async () => {
-    mockAssertHold.mockImplementation(() => {
-      throw new WasmClientPoisonedError('watchdog');
+    mockAssertHold.mockImplementation((_hold, where) => {
+      if (where.includes('dry run')) throw new WasmClientPoisonedError('watchdog');
     });
 
     await expect(estimateUsdcxBurnFeeReserve('mm1sender', 1)).resolves.toEqual({
@@ -398,7 +446,8 @@ describe('estimateUsdcxBurnFeeReserve', () => {
       failure: 'dry_run_interrupted'
     });
     // The evicted hold's decode would trap where no lock can retire it, so it never runs.
-    expect(mockAssertHold).toHaveBeenCalledWith(mockLock.holds[0], expect.any(String));
+    expect(mockDryRun).toHaveBeenCalledTimes(1);
+    expect(mockAssertHold).toHaveBeenCalledWith(mockLock.holds[0], expect.stringContaining('dry run'));
     expect(mockView).not.toHaveBeenCalled();
   });
 

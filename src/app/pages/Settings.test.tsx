@@ -95,6 +95,11 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   subscribeEffectiveEndpoints: () => () => undefined
 }));
 
+jest.mock('app/templates/CryptographySettings', () => ({
+  __esModule: true,
+  default: mockLayoutPage('cryptography')
+}));
+
 jest.mock('lib/store', () => ({
   useWalletStore: (selector: (s: typeof mockWalletState) => unknown) => selector(mockWalletState)
 }));
@@ -564,6 +569,16 @@ describe('Settings page - root menu (non-guardian)', () => {
       expect(glyphCircle).toHaveClass('h-8', 'w-8', 'rounded-full', 'bg-fill');
       expect(glyphCircle?.querySelector('svg')).toBeInTheDocument();
     });
+  });
+
+  it('routes Cryptography from the Profile security group', () => {
+    render(<Settings tabSlug={null} />);
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'security' });
+    const cryptography = screen.getByTestId('row-cryptography');
+    expect(heading.closest('section')).toContainElement(cryptography);
+    expect(cryptography).toHaveAttribute('data-slug', '/settings/cryptography');
+    expect(screen.getByTestId('row-keys').nextElementSibling).toBe(cryptography);
   });
 
   it('passes the per-item testID through to menu items', () => {

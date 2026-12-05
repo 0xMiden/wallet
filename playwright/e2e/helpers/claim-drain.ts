@@ -16,7 +16,7 @@ import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 export type AcceptAllState = 'absent' | 'idle' | 'busy';
 
 export interface PendingSample {
-  /** The hash route is `/history` with `filter=pending`. */
+  /** The Activity pane is active on `/history` with `filter=pending`. */
   onPending: boolean;
   /**
    * Listed transfers: pending, failed or claiming cards. A claimed, checking or unavailable note is not
@@ -25,15 +25,12 @@ export interface PendingSample {
   rows: number;
   /** A claim in flight keeps Accept All mounted in its loading state (`aria-busy`). */
   acceptAll: AcceptAllState;
-  /**
-   * `ClaimsLoadingBar` is up: notes are still being read or checked, and a note being checked is
-   * hidden, so an empty list now proves nothing. A progressbar from elsewhere can only hold a drain
-   * back (up to its deadline), never fake one; the pending route mounts none but ClaimsLoadingBar.
-   */
+  /** `ClaimsLoadingBar` is up while pending notes are being read or checked. */
   loading: boolean;
 }
 
-const ACCEPT_ALL = `document.querySelector('[data-testid="pending-row-accept-all"]')`;
+const ACTIVITY_PANE = `document.querySelector('[data-tab-pane="activity"]:not([inert])')`;
+const ACCEPT_ALL = `pane?.querySelector('[data-testid="pending-row-accept-all"]')`;
 const IS_BUSY = `(b.disabled || b.getAttribute('aria-disabled') === 'true' || b.getAttribute('aria-busy') === 'true')`;
 
 export function buildPendingSampleScript(): string {
@@ -42,19 +39,20 @@ export function buildPendingSampleScript(): string {
     `var q = h.indexOf('?'); ` +
     `var path = (q === -1 ? h : h.slice(0, q)).replace(/^#/, ''); ` +
     `var filter = q === -1 ? null : new URLSearchParams(h.slice(q + 1)).get('filter'); ` +
+    `var pane = ${ACTIVITY_PANE}; ` +
     `var b = ${ACCEPT_ALL}; ` +
     `return { ` +
-    `onPending: path === '/history' && filter === 'pending', ` +
-    `rows: document.querySelectorAll('[data-testid="pending-activity-row"]').length, ` +
+    `onPending: !!pane && path === '/history' && filter === 'pending', ` +
+    `rows: pane?.querySelectorAll('[data-testid="pending-activity-row"]').length ?? 0, ` +
     `acceptAll: !b ? 'absent' : ${IS_BUSY} ? 'busy' : 'idle', ` +
-    `loading: document.querySelector('[role="progressbar"]') !== null ` +
+    `loading: !!pane?.querySelector('[role="progressbar"]:not([aria-valuenow])') ` +
     `};`
   );
 }
 
 /** Clicks Accept All only while it is idle; answers whether it clicked. */
 export function buildClickAcceptAllScript(): string {
-  return `var b = ${ACCEPT_ALL}; if (!b || ${IS_BUSY}) return false; b.click(); return true;`;
+  return `var pane = ${ACTIVITY_PANE}; var b = ${ACCEPT_ALL}; if (!b || ${IS_BUSY}) return false; b.click(); return true;`;
 }
 
 export function isDrained(sample: PendingSample): boolean {

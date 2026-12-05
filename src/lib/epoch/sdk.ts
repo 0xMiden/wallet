@@ -6,6 +6,7 @@ import { sepolia } from 'viem/chains';
 
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { buildEpochReadOnlyWalletClient, buildEpochWalletClient, epochChain, getEvmConnection } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -21,8 +22,12 @@ let midenCache: SdkCache | null = null;
 let readOnlyCache: SdkCache | null = null;
 let signingCache: SdkCache | null = null;
 
-async function buildSdk(address: `0x${string}`, apiBaseUrl: string, chainOverride?: number): Promise<EpochIntentSDK> {
-  const walletClient = await buildEpochWalletClient(address, { chainOverride });
+async function buildSdk(
+  address: `0x${string}`,
+  apiBaseUrl: string,
+  walletOptions: Parameters<typeof buildEpochWalletClient>[1]
+): Promise<EpochIntentSDK> {
+  const walletClient = await buildEpochWalletClient(address, walletOptions);
   return new EpochIntentSDK({ apiBaseUrl, walletClient });
 }
 
@@ -44,7 +49,9 @@ export async function getEpochSdk(opts?: {
   chainId?: number;
   allocatorUrl?: string;
   account?: `0x${string}`;
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
 }): Promise<EpochIntentSDK | null> {
+  const onNativeSendFailure = opts?.onNativeSendFailure;
   const { address } = await getEvmConnection();
   if (!address) {
     // WC disconnected — invalidate any SDK still pointing at a now-stale
@@ -57,11 +64,13 @@ export async function getEpochSdk(opts?: {
   await initBridgeConfig();
   const apiBaseUrl = opts?.allocatorUrl ?? getEpochAllocatorUrl();
   const chainId = opts?.forMidenFlow ? MIDEN_DESTINATION_CHAIN_ID : (opts?.chainId ?? sepolia.id);
+  const account = opts?.account ?? (address as `0x${string}`);
+  if (onNativeSendFailure) return buildSdk(account, apiBaseUrl, { chainOverride: chainId, onNativeSendFailure });
   const slot = opts?.forMidenFlow ? midenCache : defaultCache;
   if (slot && slot.address === address && slot.chainId === chainId && slot.apiBaseUrl === apiBaseUrl) {
     return slot.sdk;
   }
-  const sdk = await buildSdk(opts?.account ?? (address as `0x${string}`), apiBaseUrl, chainId);
+  const sdk = await buildSdk(account, apiBaseUrl, { chainOverride: chainId });
   const entry: SdkCache = { address, chainId, apiBaseUrl, sdk };
   if (opts?.forMidenFlow) {
     midenCache = entry;

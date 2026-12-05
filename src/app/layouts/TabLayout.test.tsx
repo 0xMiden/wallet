@@ -800,6 +800,27 @@ describe('TabLayout mobile navbar presentation', () => {
     }
   });
 
+  it('condenses when the first scroll event of a touch gesture reaches the bottom', () => {
+    mockPlatform.isMobile = true;
+    mockLocation.pathname = '/browser';
+    renderLayout(
+      <div data-testid="launcher-scroll" style={{ overflowY: 'auto' }}>
+        <button type="button">Open dApp</button>
+      </div>
+    );
+    const region = screen.getByTestId('launcher-scroll');
+    Object.defineProperties(region, {
+      clientHeight: { value: 400, configurable: true },
+      scrollHeight: { value: 460, configurable: true }
+    });
+
+    fireEvent.touchStart(screen.getByRole('button', { name: 'Open dApp' }));
+    region.scrollTop = 60;
+    fireEvent.scroll(region);
+
+    expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
+  });
+
   it('ignores small reversals and expands after sustained upward travel', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/history';

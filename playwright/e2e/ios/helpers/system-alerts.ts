@@ -185,6 +185,8 @@ interface GateOptions {
   settleMs?: number;
   /** The describe-and-tap step; injectable for tests. Defaults to dismissNotificationPermissionAlert. */
   dismiss?: (udid: string) => Promise<boolean>;
+  /** Reads whether iOS has granted the permission after an Allow tap whose result log was missed. */
+  confirmGranted?: () => Promise<boolean>;
   /** Optional log sink (defaults to console). */
   onLog?: (message: string) => void;
   /** How long a capture waits, while the app's permission request is open, for the alert to be tapped. */
@@ -237,6 +239,7 @@ export function createNotificationAlertGate(
     retapAfterMs = 2_500,
     sleep: pause = sleep,
     dismiss = dismissNotificationPermissionAlert,
+    confirmGranted,
     // eslint-disable-next-line no-console
     onLog = (message: string): void => console.log(message)
   } = options;
@@ -369,6 +372,13 @@ export function createNotificationAlertGate(
           detail: `the app did not call LocalNotifications.requestPermissions within ${timeoutMs}ms`
         };
       }
+      if (taps > 0 && confirmGranted && (await confirmGranted().catch(() => false))) {
+        openPrompts.clear();
+        answered = true;
+        onLog('[system-alerts] confirmed notification permission granted through the native permission read');
+        return { answered: true };
+      }
+      if (answered) return { answered: true };
       return {
         answered: false,
         reason: 'not-answered',
