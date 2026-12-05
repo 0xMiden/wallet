@@ -1,6 +1,7 @@
 import './main.css';
 
 import { readSidebarHomeModel, SIDEBAR_HOME_PORT, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
+import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
@@ -27,30 +28,37 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  const page = element('main', 'h-full bg-app-bg px-4 pt-3 font-inter', undefined, 'explore-page');
+  const visual = model.visual && renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
+  const page = element('main', 'h-full bg-app-bg font-inter', undefined, visual ? undefined : 'explore-page');
   page.dataset.sidebarCachedHome = '';
-  const card = element(
-    'div',
-    'w-full overflow-hidden rounded-lg-token text-surface-balance-fg ' + CARD_SURFACES[model.cardColor]
-  );
-  const body = element('div', 'px-5 pt-6 pb-5');
-  const total = element('div', 'min-w-0 text-value', model.totalLabel);
-  const amount = element('div', 'mt-2 flex items-baseline gap-1.5 leading-none');
-  amount.append(
-    element('span', 'text-display whitespace-nowrap', model.balance),
-    element('span', 'shrink-0 text-entry-unit', model.currency, 'balance-card-currency')
-  );
-  const footer = element(
-    'div',
-    'flex min-h-11 items-center justify-between gap-3 bg-surface-balance-footer px-5'
-  );
-  footer.append(
-    element('span', 'min-w-0 truncate text-caption-heading font-bold', model.accountName),
-    element('span', 'text-caption-heading', model.accountLabel, 'balance-card-copy-address')
-  );
-  body.append(total, amount);
-  card.append(body, footer);
-  page.append(card);
+  if (visual) {
+    page.appendChild(visual);
+    page.inert = true;
+  } else {
+    page.classList.add('px-4', 'pt-3');
+    const card = element(
+      'div',
+      'w-full overflow-hidden rounded-lg-token text-surface-balance-fg ' + CARD_SURFACES[model.cardColor]
+    );
+    const body = element('div', 'px-5 pt-6 pb-5');
+    const total = element('div', 'min-w-0 text-value', model.totalLabel);
+    const amount = element('div', 'mt-2 flex items-baseline gap-1.5 leading-none');
+    amount.append(
+      element('span', 'text-display whitespace-nowrap', model.balance),
+      element('span', 'shrink-0 text-entry-unit', model.currency, 'balance-card-currency')
+    );
+    const footer = element(
+      'div',
+      'flex min-h-11 items-center justify-between gap-3 bg-surface-balance-footer px-5'
+    );
+    footer.append(
+      element('span', 'min-w-0 truncate text-caption-heading font-bold', model.accountName),
+      element('span', 'text-caption-heading', model.accountLabel, 'balance-card-copy-address')
+    );
+    body.append(total, amount);
+    card.append(body, footer);
+    page.append(card);
+  }
 
   let timer: number;
   const remove = () => {

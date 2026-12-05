@@ -20,6 +20,7 @@ import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextActi
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT } from 'lib/extension/sidebar-home-cache';
+import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import {
@@ -448,16 +449,31 @@ function SidebarHomePublisher({
     if (!isExtension() || location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
     const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
     port.onDisconnect.addListener(() => void chrome.runtime.lastError);
-    port.postMessage({
-      accountId: account.publicKey,
-      accountName: account.name,
-      accountLabel,
-      balance,
-      currency: 'USD',
-      totalLabel,
-      cardColor
+    const view = document.querySelector('[data-sidebar-home-view]');
+    const publish = () => {
+      const visual = view && captureSidebarVisual(view, chrome.runtime.getURL(''));
+      port.postMessage({
+        accountId: account.publicKey,
+        accountName: account.name,
+        accountLabel,
+        balance,
+        currency: 'USD',
+        totalLabel,
+        cardColor,
+        visual
+      });
+    };
+    let frame = requestAnimationFrame(publish);
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(publish);
     });
-    return () => port.disconnect();
+    if (view) observer.observe(view, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      port.disconnect();
+    };
   }, [account.publicKey, account.name, accountLabel, balance, totalLabel, cardColor]);
 
   return null;

@@ -1,3 +1,5 @@
+import type { SidebarVisual } from './sidebar-home-visual';
+
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
 
 export interface SidebarHomeModel {
@@ -8,6 +10,7 @@ export interface SidebarHomeModel {
   currency: string;
   totalLabel: string;
   cardColor: string;
+  visual?: SidebarVisual;
 }
 
 interface SidebarHomeScope {
@@ -38,7 +41,17 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
     return null;
   }
   if ([accountId, accountName, accountLabel, balance, currency, totalLabel].some(field => field.length > 256)) return null;
-  return { accountId, accountName, accountLabel, balance, currency, totalLabel, cardColor };
+  const visual = model.visual;
+  return {
+    accountId,
+    accountName,
+    accountLabel,
+    balance,
+    currency,
+    totalLabel,
+    cardColor,
+    ...(visual && typeof visual === 'object' ? { visual: visual as SidebarVisual } : {})
+  };
 }
 
 export function registerSidebarHomeCache(
