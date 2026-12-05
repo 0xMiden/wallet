@@ -1,4 +1,4 @@
-name: Native sidebar vault qualification
+name: Sidebar physical Mac test build
 
 on:
   workflow_dispatch:
@@ -7,6 +7,29 @@ permissions:
   contents: read
 
 jobs:
-  native-toolbar:
-    uses: ./.github/workflows/native-toolbar.yml
-    secrets: inherit
+  mock-chrome:
+    name: Build isolated mock Chrome wallet
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Build the isolated Chrome wallet
+        run: yarn build:chrome
+        env:
+          MODE_ENV: production
+          NODE_ENV: production
+          MIDEN_USE_MOCK_CLIENT: 'true'
+          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
+      - name: Verify the built extension manifest
+        run: node -e "JSON.parse(require('node:fs').readFileSync('dist/chrome_unpacked/manifest.json', 'utf8'))"
+      - name: Upload the isolated test package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mock-chrome-wallet
+          path: dist/chrome_unpacked/
+          retention-days: 7
+          if-no-files-found: error
