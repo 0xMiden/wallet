@@ -33,6 +33,16 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   };
 }
 
+export function sidebarVaultKey(assets: readonly (readonly [string, string | undefined])[]) {
+  const holdings: string[] = [];
+  for (const [id, amount] of assets) {
+    if (!id || amount === undefined || !/^\d+$/.test(amount)) return null;
+    const units = amount.replace(/^0+(?=\d)/, '');
+    if (units !== '0') holdings.push(JSON.stringify([id, units]));
+  }
+  return holdings.sort().join(',');
+}
+
 function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope | null): boolean {
   return Boolean(a && b && a.session === b.session && a.accountId === b.accountId && a.network === b.network);
 }
@@ -40,9 +50,9 @@ function sameScope(a: SidebarHomeScope | null | undefined, b: SidebarHomeScope |
 export function registerSidebarHomeCache(
   getScope: () => SidebarHomeScope | null,
   subscribeState: (invalidate: (revokePublishers?: boolean) => void) => void,
-  canRead: () => Promise<boolean>
+  canRead: (accountId: string, vaultKey: string) => Promise<boolean>
 ) {
-  let cached: { scope: SidebarHomeScope; model: SidebarHomeModel } | null = null;
+  let cached: { scope: SidebarHomeScope; model: SidebarHomeModel; vaultKey: string } | null = null;
   const readers = new Set<chrome.runtime.Port>();
   const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
@@ -87,10 +97,12 @@ export function registerSidebarHomeCache(
     if (reading) {
       readers.add(port);
       port.onDisconnect.addListener(() => readers.delete(port));
-      const allowed = await canRead().catch(() => false);
+      const snapshot = cached;
+      const allowed = snapshot && (await canRead(snapshot.model.accountId, snapshot.vaultKey).catch(() => false));
       if (!readers.has(port)) return;
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
-      const matches = sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
+      const matches =
+        snapshot?.vaultKey === cached?.vaultKey && sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
       port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
       return;
     }
@@ -102,7 +114,9 @@ export function registerSidebarHomeCache(
       const scope = getScope();
       if (!scope || !sameScope(publishers.get(port), scope)) return;
       const model = readSidebarHomeModel(message);
-      if (model?.accountId === scope.accountId) cached = { scope, model };
+      if (!model || model.accountId !== scope.accountId) return;
+      const { vaultKey } = message as { vaultKey?: unknown };
+      if (typeof vaultKey === 'string') cached = { scope, model, vaultKey };
     });
   });
 }

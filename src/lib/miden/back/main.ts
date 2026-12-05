@@ -1,7 +1,7 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
-import { registerSidebarHomeCache } from 'lib/extension/sidebar-home-cache';
+import { registerSidebarHomeCache, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
@@ -65,6 +65,7 @@ import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import {
   ReportTelemetryEventRequest,
+  type SyncData,
   WalletMessageType,
   WalletRequest,
   WalletResponse,
@@ -225,10 +226,21 @@ export async function start() {
         subscribeEffectiveEndpoints(invalidate);
         subscribeBridgeConfig(invalidate);
       },
-      async () => {
-        const stored = await chrome.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY);
+      async (accountId, vaultKey) => {
+        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, 'miden_sync_data']);
         const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
-        return Number.isFinite(age) && age >= 0 && age < WALLET_AUTOLOCK_TIME;
+        const sync = stored.miden_sync_data as SyncData | undefined;
+        const snapshot = sync?.balanceSnapshot;
+        return (
+          Number.isFinite(age) &&
+          age >= 0 &&
+          age < WALLET_AUTOLOCK_TIME &&
+          sync?.accountPublicKey === accountId &&
+          snapshot?.network !== 'changed' &&
+          `${snapshot?.rpcUrl}|${snapshot?.effectiveNetwork}` === cacheScope() &&
+          Array.isArray(sync.vaultAssets) &&
+          sidebarVaultKey(sync.vaultAssets.map(asset => [asset.faucetId, asset.amountBaseUnits])) === vaultKey
+        );
       }
     );
   }

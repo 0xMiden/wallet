@@ -19,7 +19,7 @@ import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
-import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH } from 'lib/extension/sidebar-home-cache';
+import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -431,9 +431,12 @@ interface HomeOverviewProps {
   fundingNotes: readonly PendingNoteValue[] | undefined;
 }
 
-function SidebarHomePublisher({ accountId }: { accountId: string }) {
+function SidebarHomePublisher({ accountId, balances }: { accountId: string; balances: TokenBalanceData[] }) {
+  const vaultKey = useMemo(() => sidebarVaultKey(balances.map(row => [row.tokenId, row.balanceBaseUnits])), [balances]);
   useEffect(() => {
-    if (!isExtension() || window.location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) return;
+    if (vaultKey === null || !isExtension() || window.location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) {
+      return;
+    }
     const root = document.getElementById('root');
     const view = root?.querySelector('[data-sidebar-home-view]');
     if (!root || !view) return;
@@ -443,7 +446,7 @@ function SidebarHomePublisher({ accountId }: { accountId: string }) {
     const publish = () => {
       if (!view.querySelector('[data-sidebar-home-prompts-ready]')) return;
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
-      if (visual) port.postMessage({ accountId, visual });
+      if (visual) port.postMessage({ accountId, visual, vaultKey });
     };
     let frame = requestAnimationFrame(publish);
     const schedulePublish = () => {
@@ -461,7 +464,7 @@ function SidebarHomePublisher({ accountId }: { accountId: string }) {
       cancelAnimationFrame(frame);
       port.disconnect();
     };
-  }, [accountId]);
+  }, [accountId, vaultKey]);
 
   return null;
 }
@@ -514,7 +517,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         {(balance, change) => (
           <>
             {balance !== null && totalReady && !balancesLoading && (
-              <SidebarHomePublisher accountId={account.publicKey} />
+              <SidebarHomePublisher accountId={account.publicKey} balances={balances} />
             )}
             <BalanceCard
               accountNumber={truncateAddress(address, false, 8)}

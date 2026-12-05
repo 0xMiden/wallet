@@ -1,6 +1,12 @@
-import { registerSidebarHomeCache, SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH } from './sidebar-home-cache';
+import {
+  registerSidebarHomeCache,
+  SIDEBAR_HOME_PORT,
+  SIDEBAR_HOME_REFRESH,
+  sidebarVaultKey
+} from './sidebar-home-cache';
 
 const origin = 'chrome-extension://wallet';
+const vaultKey = '["faucet","1234"]';
 const model = {
   accountId: 'account-one',
   visual: { tag: 'main', attributes: {}, children: ['Savings', '12.34 USD'] }
@@ -41,7 +47,7 @@ function setup() {
         onDisconnect: { addListener: jest.fn() },
         onMessage: { addListener: (listener: typeof onMessage) => (onMessage = listener) }
       } as unknown as chrome.runtime.Port);
-      return { ready, send: (message: unknown) => onMessage?.(message), postMessage };
+      return { ready, send: (message: object) => onMessage?.({ vaultKey, ...message }), postMessage };
     },
     replaceScope(next: Partial<NonNullable<typeof scope>> | null) {
       scope = next && scope ? { ...scope, ...next } : null;
@@ -203,4 +209,50 @@ it('retires a publisher when an ordinary wallet update changes the unlock sessio
   await reopened.ready;
   expect(publisher.postMessage).not.toHaveBeenCalled();
   expect(reopened.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('checks the published holdings before showing cached Home and keeps those holdings in the worker', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  fixture.canRead.mockImplementation(async (_account, publishedVault) => publishedVault === '["faucet","1500"]');
+
+  const stale = read();
+  await stale.ready;
+  expect(fixture.canRead).toHaveBeenCalledWith(model.accountId, vaultKey);
+  expect(stale.postMessage).toHaveBeenCalledWith(null);
+
+  await publisher.send({ ...model, vaultKey: '["faucet","1500"]' });
+  const current = read();
+  await current.ready;
+  expect(current.postMessage).toHaveBeenCalledWith(model);
+});
+
+it('does not return a different vault model after the read has begun', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+
+  const reader = read();
+  await publisher.send({ ...model, vaultKey: '["faucet","1500"]' });
+  finishRead(true);
+
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('normalizes vault ordering and omits zero display rows without changing nonzero amounts', () => {
+  expect(
+    sidebarVaultKey([
+      ['a', '0'],
+      ['c', '200'],
+      ['b', '01']
+    ])
+  ).toBe(
+    sidebarVaultKey([
+      ['b', '1'],
+      ['c', '200']
+    ])
+  );
+  expect(sidebarVaultKey([['b', undefined]])).toBeNull();
 });
