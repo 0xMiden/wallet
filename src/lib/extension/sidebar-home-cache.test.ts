@@ -75,6 +75,18 @@ it('serves only validated display fields to the extension sidebar', async () => 
   expect(outside.postMessage).not.toHaveBeenCalled();
 });
 
+it('keeps the complete Home when a hidden live view cannot produce a snapshot', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  const visual = { tag: 'main', attributes: {}, children: ['Settled Home'] };
+  await publisher.send({ ...model, visual });
+  await publisher.send({ ...model, visual: null });
+
+  const reader = fixture.port(`${origin}/sidepanel.html`);
+  await reader.send('read');
+
+  expect(reader.postMessage).toHaveBeenCalledWith({ ...model, visual });
+});
+
 it.each([
   { accountId: 'another-account' },
   { session: {} },
