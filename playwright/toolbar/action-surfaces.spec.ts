@@ -379,17 +379,25 @@ for (const theme of ['light', 'dark'] as const) {
       const settled = readySidebar.summary!.current;
       expect(settled.account, 'settled Home has the account address').toBeTruthy();
       expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
-      await persistDiagnostic(
-        'fullpage-wallet-motion',
-        await Promise.all(
-          context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html')).map(item =>
-            item.evaluate(() => ({
+      const fullpageMotion = await Promise.all(
+        context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html')).map(item =>
+          item.evaluate(() => {
+            const idleCommand = document.querySelector('.command-ai-wave:not(.command-ai-wave-busy)');
+            return {
               visible: !document.hidden,
-              decorativeAnimation: Boolean(document.querySelector('.command-ai-wave'))
-            }))
-          )
+              focused: document.hasFocus(),
+              idleMotion: idleCommand && getComputedStyle(idleCommand, '::before').animationPlayState
+            };
+          })
         )
       );
+      await persistDiagnostic('fullpage-wallet-motion', fullpageMotion);
+      const unfocused = fullpageMotion.filter(item => item.visible && !item.focused && item.idleMotion);
+      expect.soft(unfocused.length, 'visible unfocused peer tabs with an idle Command wave').toBeGreaterThan(0);
+      expect.soft(
+        [...new Set(unfocused.map(item => item.idleMotion))],
+        'the idle Command wave pauses when its full-page tab loses focus'
+      ).toEqual(['paused']);
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
