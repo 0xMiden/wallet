@@ -440,6 +440,10 @@ for (const theme of ['light', 'dark'] as const) {
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
+      const walletTab = context.pages().find(item => !item.isClosed() && item.url().includes('/fullpage.html'));
+      if (!walletTab) throw new Error('Live full-page wallet tab unavailable');
+      await walletTab.bringToFront();
+      await expect(walletTab.getByTestId('command-ai-input')).toBeVisible();
       await recordWarmReopen('wallet-tab');
       const ordinaryPage = context.pages().find(item => item.url() === 'about:blank') ?? (await context.newPage());
       await ordinaryPage.setContent('<title>Ordinary browser tab</title><h1>Ordinary browser tab</h1>');
@@ -449,15 +453,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('ordinary-tab');
 
-      await page.bringToFront();
+      await walletTab.bringToFront();
       if (!(await panelCount())) activate();
       await expect.poll(panelCount).toBe(1);
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('wallet-tab-return');
 
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.reload();
-      await expect(page.getByTestId('command-ai-input')).toHaveAttribute(
+      await walletTab.emulateMedia({ reducedMotion: 'reduce' });
+      await walletTab.reload();
+      await expect(walletTab.getByTestId('command-ai-input')).toHaveAttribute(
         'placeholder',
         'Send, swap, bridge, earn, or ask about your wallet...'
       );
