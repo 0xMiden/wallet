@@ -17,6 +17,10 @@ const COVERED_OFFSET = 0.24;
 const PROJECTION_MS = 200;
 /** The quickest a committed or cancelled swipe finishes, in seconds: never a snap. */
 const MIN_SETTLE_S = 0.12;
+/** How far a swipe with no page beneath to drag (a cold open, reduced motion) must travel to go back. */
+const FALLBACK_BACK_PX = 60;
+/** Only movement this recent counts towards the release velocity, in ms. */
+const VELOCITY_WINDOW_MS = 100;
 
 const sheetCurve = `cubic-bezier(${easings.sheet.join(',')})`;
 
@@ -28,10 +32,19 @@ interface Layers {
   restore: { page: string; covered: string; dim: string };
 }
 
+// The routed layer on screen that a touch landed in. A portaled drawer or popover is in none.
+function pageLayerOf(target: EventTarget | null): HTMLElement | null {
+  return target instanceof Element ? target.closest<HTMLElement>('[data-page-layer]:not([aria-hidden])') : null;
+}
+
+function touchById(touches: TouchList, id: number): Touch | undefined {
+  return Array.from(touches).find(touch => touch.identifier === id);
+}
+
 // The routed layer this page is drawn in, and the one it covers (the stack keeps the page beneath
 // mounted, inert, as the layer just before it). No page beneath means there is nothing to reveal.
 function findLayers(target: EventTarget | null): Layers | null {
-  const page = target instanceof Element ? target.closest<HTMLElement>('[data-page-layer]:not([aria-hidden])') : null;
+  const page = pageLayerOf(target);
   let covered = page?.previousElementSibling ?? null;
   while (covered && !(covered instanceof HTMLElement && covered.matches('[data-page-layer][aria-hidden]'))) {
     covered = covered.previousElementSibling;
@@ -54,6 +67,12 @@ function place(layers: Layers, x: number) {
   if (layers.dim) layers.dim.style.opacity = String(pageSlideDim * (1 - progress));
 }
 
+function restoreStyles(layers: Layers) {
+  layers.page.style.transform = layers.restore.page;
+  layers.covered.style.transform = layers.restore.covered;
+  if (layers.dim) layers.dim.style.opacity = layers.restore.dim;
+}
+
 // Time left for the rest of the travel: the speed the finger had, but no slower than the push and
 // no quicker than MIN_SETTLE_S.
 function settleSeconds(distance: number, velocity: number, width: number): number {
@@ -66,14 +85,15 @@ function settleSeconds(distance: number, velocity: number, width: number): numbe
  * The iOS edge swipe back for a pushed page. iOS has no system back gesture inside the WebView, and
  * Android's arrives as the hardware back press `useMobileBackHandler` already takes.
  *
- * A touch from the left edge that moves sideways drags the page with the finger, and the page beneath
+ * A touch from the left edge of the routed page that moves sideways drags the page with the finger, and the page beneath
  * slides out from under it and brightens, as a navigation controller's interactive pop does. On release
  * the gesture projects where the page is heading: past half the width (a flick counts) it calls
  * `onBack`, and `MobilePageLayers` finishes the return from where the finger left both pages; short
- * of that the pages glide back to rest. With no page beneath (a cold open) or reduced motion, the
- * swipe just calls `onBack` once it travels far enough.
+ * of that, or if the system cancels the touch, the pages glide back to rest. With no page beneath (a cold open) or reduced motion, the
+ * swipe calls `onBack` when it is released having travelled far enough.
  *
- * A page that is off screen (retained under another page) listens to nothing.
+ * A page that is off screen (retained under another page) listens to nothing, and one that goes off
+ * screen or unmounts mid-gesture drops it: the pages get their own styles back and `onBack` is not called.
  */
 export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
   const onScreen = usePageActive();
@@ -86,12 +106,14 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       return;
     }
 
-    let start: { x: number; y: number; target: EventTarget | null } | null = null;
+    let start: { id: number; x: number; y: number; target: EventTarget | null } | null = null;
     let layers: Layers | null = null;
     let axis: 'x' | 'y' | null = null;
     let x = 0;
     let samples: { t: number; x: number }[] = [];
     let settling: Animation[] = [];
+    let settlingLayers: Layers | null = null;
+    let disposed = false;
 
     const reset = () => {
       start = null;
@@ -102,17 +124,24 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
 
     const onTouchStart = (event: TouchEvent) => {
       const touch = event.touches[0];
-      if (event.touches.length !== 1 || !touch || touch.clientX > EDGE_SWIPE_START_PX || settling.length > 0) {
+      if (
+        event.touches.length !== 1 ||
+        !touch ||
+        touch.clientX > EDGE_SWIPE_START_PX ||
+        !pageLayerOf(event.target) ||
+        settling.length > 0
+      ) {
         // A second finger mid-drag would make the page jump to it: keep following the first.
         if (!layers) reset();
         return;
       }
-      start = { x: touch.clientX, y: touch.clientY, target: event.target };
+      start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target };
     };
 
     const onTouchMove = (event: TouchEvent) => {
-      const touch = event.touches[0];
-      if (!start || !touch) return;
+      if (!start) return;
+      const touch = touchById(event.touches, start.id);
+      if (!touch) return;
       const dx = touch.clientX - start.x;
       const dy = touch.clientY - start.y;
       if (!axis) {
@@ -127,34 +156,36 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       // Sideways now: the page, not the scroller, owns this touch.
       if (event.cancelable) event.preventDefault();
       x = Math.max(0, dx);
-      if (!layers) {
-        // Nothing beneath to reveal (or reduced motion): no drag, just go back once it is clearly meant.
-        if (x >= 60) {
-          start = null;
-          onBackRef.current();
-        }
-        return;
-      }
+      // Nothing beneath to reveal (or reduced motion): no drag. The swipe goes back on release once it
+      // has travelled far enough (see `onTouchEnd`), so a touch the system cancels never navigates.
+      if (!layers) return;
       const now = event.timeStamp;
       samples.push({ t: now, x });
-      samples = samples.filter(sample => now - sample.t <= 100);
+      samples = samples.filter(sample => now - sample.t <= VELOCITY_WINDOW_MS);
       place(layers, x);
     };
 
-    const onTouchEnd = () => {
+    const onTouchEnd = (event: TouchEvent) => {
+      // Another finger lifting is not the end of this swipe.
+      if (start && !touchById(event.changedTouches, start.id)) return;
       const active = layers;
       if (!active) {
+        const fallbackBack = start !== null && axis === 'x' && x >= FALLBACK_BACK_PX && event.type !== 'touchcancel';
         reset();
+        if (fallbackBack) onBackRef.current();
         return;
       }
-      const first = samples[0];
-      const last = samples[samples.length - 1];
+      // A finger that stopped before lifting has no speed left, however fast it moved earlier.
+      const recent = samples.filter(sample => event.timeStamp - sample.t <= VELOCITY_WINDOW_MS);
+      const first = recent[0];
+      const last = recent[recent.length - 1];
       const velocity = first && last && last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0;
-      const commit = velocity >= 0 && x + velocity * PROJECTION_MS > active.width / 2;
+      const commit = event.type !== 'touchcancel' && velocity >= 0 && x + velocity * PROJECTION_MS > active.width / 2;
       const progress = active.width > 0 ? x / active.width : 0;
       const coveredX = -COVERED_OFFSET * active.width * (1 - progress);
       const dim = pageSlideDim * (1 - progress);
       reset();
+      settlingLayers = active;
 
       if (commit) {
         // Finish on the compositor at once: the route change re-renders both pages, and starting the
@@ -179,11 +210,13 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
         Promise.all(settling.map(animation => animation.finished))
           .catch(() => undefined)
           .finally(() => {
+            if (disposed) return;
             active.page.style.transform = `translateX(${active.width}px)`;
             active.covered.style.transform = 'translateX(0px)';
             if (active.dim) active.dim.style.opacity = '0';
             settling.forEach(animation => animation.cancel());
             settling = [];
+            settlingLayers = null;
             handOffSwipeBack({ leavingX: active.width, leavingEndX: active.width, coveredX: 0, dim: 0, duration: 0 });
             onBackRef.current();
           });
@@ -203,13 +236,13 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       if (active.dim) {
         settling.push(active.dim.animate([{ opacity: dim }, { opacity: pageSlideDim }], options));
       }
-      active.page.style.transform = active.restore.page;
-      active.covered.style.transform = active.restore.covered;
-      if (active.dim) active.dim.style.opacity = active.restore.dim;
+      restoreStyles(active);
       Promise.all(settling.map(animation => animation.finished))
         .catch(() => undefined)
         .finally(() => {
+          if (disposed) return;
           settling = [];
+          settlingLayers = null;
         });
     };
 
@@ -218,6 +251,10 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
     document.addEventListener('touchend', onTouchEnd, { passive: true });
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
+      disposed = true;
+      const held = layers ?? settlingLayers;
+      settling.forEach(animation => animation.cancel());
+      if (held) restoreStyles(held);
       document.removeEventListener('touchstart', onTouchStart);
       document.removeEventListener('touchmove', onTouchMove);
       document.removeEventListener('touchend', onTouchEnd);
