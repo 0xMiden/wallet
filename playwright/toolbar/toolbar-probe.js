@@ -3,7 +3,11 @@ const frames = [];
 
 function inspect() {
   const visible = selector => document.querySelector(selector)?.checkVisibility({ opacityProperty: true }) ?? false;
+  const copyAddress = '[data-testid="balance-card-copy-address"]';
+  const currency = '[data-testid="balance-card-currency"]';
   return {
+    account: visible(copyAddress) ? document.querySelector(copyAddress)?.textContent?.trim() : null,
+    balance: visible(currency) ? document.querySelector(currency)?.parentElement?.textContent?.trim() : null,
     at: performance.now(),
     hidden: document.hidden,
     rootFallback: visible('.flex.items-center.justify-center.h-screen.bg-app-bg'),

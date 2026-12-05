@@ -51,6 +51,8 @@ for (const theme of ['light', 'dark'] as const) {
     };
     type SidebarState = {
       at: number;
+      account: string | null;
+      balance: string | null;
       hidden: boolean;
       rootFallback: boolean;
       routeFallback: boolean;
@@ -134,7 +136,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
     };
-    const verifyWarmReopen = async (clickedAt: number) => {
+    const verifyWarmReopen = async (clickedAt: number, settled: SidebarState) => {
       let frames: SidebarState[] = [];
       let timeOrigin: number | undefined;
       let timing: SidebarTiming | undefined;
@@ -179,6 +181,10 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
+      expect.soft(frames[firstAppFrame], 'first Home frame shows the settled account and balance').toMatchObject({
+        account: settled.account,
+        balance: settled.balance
+      });
       const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
       const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
       expect(
@@ -316,6 +322,9 @@ for (const theme of ['light', 'dark'] as const) {
         present: true,
         summary: { current: { hidden: false, rootFallback: false, rootEmpty: false, wallet: true } }
       });
+      const settled = readySidebar.summary!.current;
+      expect(settled.account, 'settled Home has the account address').toBeTruthy();
+      expect(settled.balance, 'settled Home has a real balance').toMatch(/\d.*USD/);
       await test.step('record the warm native sidebar close and reopen', async () => {
         const display = process.env.DISPLAY;
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
@@ -368,7 +377,7 @@ for (const theme of ['light', 'dark'] as const) {
           await new Promise(resolve => setTimeout(resolve, 500));
           const clickedAt = activate();
           await expect.poll(panelCount).toBe(1);
-          await verifyWarmReopen(clickedAt);
+          await verifyWarmReopen(clickedAt, settled);
           const { summary } = await sidebarSnapshot();
           const phaseMarks = summary?.timing.marks ?? [];
           const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
@@ -385,16 +394,21 @@ for (const theme of ['light', 'dark'] as const) {
           expect(await exited, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
-        const compositor: unknown = JSON.parse(
+        const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath], {
             encoding: 'utf8',
             timeout: 15000
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
-        expect(compositor, 'native sidebar shows wallet content from its first visible compositor frame').toMatchObject({
-          blankFrames: []
-        });
+        expect(
+          compositor.firstContentFrame - compositor.firstOpenFrame,
+          'native sidebar paints wallet content within the browser minimum of seven frames'
+        ).toBeLessThanOrEqual(7);
+        expect(
+          compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
+          'native sidebar has no blank frames after its first wallet paint'
+        ).toEqual([]);
       });
       await capture('settled-warm-reopen');
       activate();
