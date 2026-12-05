@@ -459,16 +459,22 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('wallet-tab-return');
 
-      await walletTab.emulateMedia({ reducedMotion: 'reduce' });
-      await walletTab.reload();
-      await expect(walletTab.getByTestId('command-ai-input')).toHaveAttribute(
-        'placeholder',
-        'Send, swap, bridge, earn, or ask about your wallet...'
-      );
+      const fullPageTabs = context.pages().filter(item => !item.isClosed() && item.url().includes('/fullpage.html'));
+      expect(fullPageTabs.length).toBeGreaterThan(1);
+      const decorativeMotion = () => Promise.all(fullPageTabs.map(item =>
+        item.evaluate(() => Array.from(document.querySelectorAll('.command-ai-wave')).map(element =>
+          getComputedStyle(element, '::before').animationName
+        ))
+      ));
+      const activeMotion = await decorativeMotion();
+      expect(activeMotion.flat()).toContain('command-ai-silver-wave');
+      await Promise.all(fullPageTabs.map(item => item.emulateMedia({ reducedMotion: 'reduce' })));
+      await expect.poll(async () => (await decorativeMotion()).flat().some(name => name !== 'none')).toBe(false);
+      await persistDiagnostic('paired-decorative-motion', { before: activeMotion, after: await decorativeMotion() });
       if (!(await panelCount())) activate();
       await expect.poll(panelCount).toBe(1);
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
-      await recordWarmReopen('wallet-tab-reduced-motion');
+      await recordWarmReopen('all-wallet-tabs-reduced-motion');
       await capture('settled-warm-reopen');
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
