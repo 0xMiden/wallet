@@ -44,6 +44,7 @@ for (const theme of ['light', 'dark'] as const) {
     const launch = () =>
       chromium.launchPersistentContext(profile, {
         headless: false,
+        chromiumSandbox: true,
         colorScheme: theme,
         viewport: null,
         args: [
