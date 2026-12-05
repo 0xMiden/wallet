@@ -94,7 +94,8 @@ async function startLockUpChecks(reloadIfOrphaned: () => boolean): Promise<void>
 }
 
 function getOpenedMidenPagesN() {
-  return browser.extension.getViews().length;
+  // The offscreen prover can outlive every visible wallet page.
+  return browser.extension.getViews().filter(view => view.location.pathname !== '/offscreen.html').length;
 }
 
 async function getLastClosedTimeOrNow(): Promise<number> {
