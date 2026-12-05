@@ -501,6 +501,12 @@ for (const theme of ['light', 'dark'] as const) {
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
         activate();
         await expect.poll(panelCount).toBe(1);
+        await expect
+          .poll(async () => {
+            const { summary } = await sidebarSnapshot();
+            return Boolean(summary?.current.fullHome && !summary.current.cachedHome);
+          }, { message: 'the restored sidebar reaches live Home before testing its closure' })
+          .toBe(true);
       });
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
