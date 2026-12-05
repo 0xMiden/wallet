@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import DeviceSettings from './DeviceSettings';
 
@@ -73,10 +73,11 @@ it('tags exactly the full commitment of each device, with the short form shown o
 
   const tagged = screen.getAllByTestId('device-signer-commitment');
   expect(tagged.map(element => element.textContent)).toEqual([`0x${'1'.repeat(64)}`, otherDeviceCommitment]);
-  const otherRow = screen.getAllByTestId('device-signer-row')[1]!;
-  const shown = otherRow.querySelector('[aria-hidden="true"]');
-  expect(shown?.textContent).not.toBe(otherDeviceCommitment);
-  expect(shown?.contains(tagged[1]!)).toBe(false);
+  // The other device's key as drawn: its first 10 and last 6 characters, hidden from screen readers, which
+  // read the full key in the tag instead.
+  const shown = within(screen.getAllByTestId('device-signer-row')[1]!).getByText(`0x22222222…222222`);
+  expect(shown).toHaveAttribute('aria-hidden', 'true');
+  expect(shown.contains(tagged[1]!)).toBe(false);
 });
 
 it('explains the phrase prompt when the phrase is absent and queues the selected commitment', async () => {
