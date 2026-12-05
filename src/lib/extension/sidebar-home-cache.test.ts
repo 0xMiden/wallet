@@ -31,11 +31,11 @@ function setup() {
 
   return {
     canRead,
-    port(url: string, id = runtime.id) {
+    port(url: string, id = runtime.id, name = SIDEBAR_HOME_PORT) {
       let onMessage: ((message: unknown) => Promise<void>) | undefined;
       const postMessage = jest.fn();
       connect({
-        name: SIDEBAR_HOME_PORT,
+        name,
         sender: { id, url },
         postMessage,
         onDisconnect: { addListener: jest.fn() },
@@ -68,6 +68,17 @@ it('serves only validated display fields to the extension sidebar', async () => 
   const outside = fixture.port('https://example.test/sidepanel.html');
   await outside.send('read');
   expect(outside.postMessage).not.toHaveBeenCalled();
+});
+
+it('authorizes a dedicated Home reader as soon as its port connects', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+
+  const reader = fixture.port(`${origin}/sidepanel.html`, 'wallet', 'sidebar-home-read');
+
+  expect(fixture.canRead).toHaveBeenCalledTimes(1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(reader.postMessage).toHaveBeenCalledWith(model);
 });
 
 it('keeps the complete Home when a hidden live view cannot produce a snapshot', async () => {
