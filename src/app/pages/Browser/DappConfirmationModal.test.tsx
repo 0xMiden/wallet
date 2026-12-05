@@ -1198,7 +1198,8 @@ describe('DappConfirmationModal - standing access on the shared connect view', (
     name: 'Savings',
     isPublic: false,
     type: WalletType.OffChain,
-    hdIndex: 0
+    hdIndex: 0,
+    authScheme: 'falcon'
   };
   let previousAccount = useWalletStore.getState().currentAccount;
 
