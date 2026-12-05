@@ -188,7 +188,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   const [slideResetKey, setSlideResetKey] = useState(0);
   // The pending deposits whose start this mounted screen runs. The claim in storage guards every other page and mount.
   const startedIds = useRef(new Set<string>());
-  // The Epoch search answer when the start asked for a new one: only a newer answer can start the deposit.
+  // The Epoch quote answer when the start asked for a new one: only a newer answer can start the deposit.
   const sendAtRequest = useRef<EpochSendQuote | null>(null);
   // The pending deposit whose start asked for that quote.
   const quoteRequestedFor = useRef<string | null>(null);
@@ -269,8 +269,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     circleExecutor: usdcxExecutorRoute,
     circleFee: usdcxQuotedFeeUnits,
     circleQuoteFailed: usdcxQuoteFailed,
+    epochQuoteFailed: epochFlow === 'evm-to-miden' && epochStatus === 'failed',
     epochReceive: epochReceiveOf(relayRoute, fastReady, epochSend, midenUsdcDecimalsOf(midenUsdc)),
-    epochSend,
     loadingText: t('loading'),
     relayReserve: relayReserves,
     relayReserveUnavailable
@@ -362,7 +362,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   );
   useDepositFormReport(onFormChange, sourceChainId, token, amount, relayStep);
 
-  // Review needs the route's numbers for the typed amount: Epoch's search, or Circle's fee on its executor route.
+  // Review needs the route's numbers for the typed amount: Epoch's quote, or Circle's fee on its executor route.
   const relayReviewReady = sendReady(canConfirmRoute, relaySendUnits);
   const handleRelayReview = useCallback(() => {
     if (!relayReviewReady) return;
@@ -601,18 +601,14 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             });
             return;
           }
-          // The search for the amount at the address has not answered yet.
+          // The quote for the amount at the address has not answered yet.
           if (epochSend === null || epochSend === sendAtRequest.current || midenUsdc === null) return;
           const reviewed = arrivalReceiveFloor(pendingDeposit, midenUsdc.decimals, relayReserves.epoch);
-          if (
-            epochSend.receiveUnits === null ||
-            reviewed === null ||
-            !arrivalTermsHold(epochSend.receiveUnits, reviewed)
-          ) {
+          if (reviewed === null || !arrivalTermsHold(epochSend.receiveUnits, reviewed)) {
             termsChanged();
             return;
           }
-          // The accepted quote deposits at most the send amount, which the address holds.
+          // The quote deposits exactly the bridged amount: the send amount less the relay fee, which the address holds.
           if (!fastReady || quotedTokenIn === null || relayArrival.balance < quotedTokenIn) return;
           break;
         }

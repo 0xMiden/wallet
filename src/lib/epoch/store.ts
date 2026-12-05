@@ -1,4 +1,9 @@
-import type { CollateralType, IntentTransactionStatus, SolveIntentParams } from '@epoch-protocol/epoch-intents-sdk';
+import type {
+  CollateralType,
+  EpochIntentSDK,
+  IntentTransactionStatus,
+  SolveIntentParams
+} from '@epoch-protocol/epoch-intents-sdk';
 import { type Address, isAddress, isHash, parseUnits } from 'viem';
 import { create } from 'zustand';
 
@@ -28,13 +33,14 @@ import {
   buildCrossChainIntent,
   buildEVMToMidenIntent,
   getCrossChainQuote,
-  getEVMToMidenQuote
+  getEVMToMidenQuote,
+  getEVMToMidenSendQuote
 } from './bridge';
 import { type EvmConnection, getEvmConnection, getEvmSourceConnection, switchWebWalletChain } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
 import { readEpochIntentStatus } from './intent-status';
 import { getEpochSdk } from './sdk';
-import type { CrossChainIntentParams, EVMToMidenIntentParams, IntentResult } from './types';
+import type { CrossChainIntentParams, EVMToMidenIntentParams, EVMToMidenSendParams, IntentResult } from './types';
 
 export type EpochFlow = 'evm-to-miden' | 'miden-to-evm';
 
@@ -84,6 +90,11 @@ interface EvmExecuteOpts {
 
 interface EpochActions {
   quoteEVMToMiden(params: EVMToMidenIntentParams, sponsorAddress: string): Promise<void>;
+  /**
+   * The forward quote of a fixed deposit (`getEVMToMidenSendQuote`), with the state changes and the supersede rule of
+   * `quoteEVMToMiden`. The store keeps only the quote to sign, never the discovery quote.
+   */
+  quoteEVMToMidenSend(params: EVMToMidenSendParams, sponsorAddress: string): Promise<void>;
   executeEVMToMiden(bridgeReceiveTxId?: string, opts?: EvmExecuteOpts): Promise<void>;
   quoteMidenToEVM(params: CrossChainIntentParams, sponsorAddress: string): Promise<void>;
   executeMidenToEVM(opts?: MidenExecuteOpts): Promise<void>;
@@ -229,6 +240,53 @@ function openRelayJobOf(err: unknown, watch: OpenRelayJobWatch | undefined): Rel
   return jobs[jobs.length - 1];
 }
 
+/**
+ * The body of the EVM→Miden quote actions: `fetchQuote` gets the quote, and the store keeps it only while it is the
+ * answer of the latest request. A relay source quotes with no external wallet: its SDK is bound to the relay address.
+ */
+async function quoteEvmToMidenWith<P extends EVMToMidenIntentParams | EVMToMidenSendParams>(
+  set: (partial: Partial<EpochState>) => void,
+  action: string,
+  params: P,
+  sponsorAddress: string,
+  fetchQuote: (sdk: EpochIntentSDK, params: P, sponsorAddress: string) => Promise<EVMToMidenQuote>
+): Promise<void> {
+  const request = ++latestRequest;
+  set({
+    status: 'quoting',
+    flow: 'evm-to-miden',
+    error: null,
+    intent: null,
+    pollResults: null,
+    midenNoteId: null,
+    bridgeReceiveTxId: null,
+    allocatorUrl: null,
+    compactWatchClosed: false
+  });
+  try {
+    const source = await getEvmSourceConnection(params.evmSourceAddress, params.sourceChainId);
+    const sdk = await getEpochSdk({
+      chainId: params.sourceChainId,
+      ...relaySdkAccount(source, params.evmSourceAddress)
+    });
+    if (!sdk) throw new Error('Connect an EVM wallet first');
+    const quote = await fetchQuote(sdk, params, sponsorAddress);
+    const superseded = request !== latestRequest;
+    console.log(`[epoch] EVM→Miden quote${superseded ? ' (superseded)' : ''}`, quote);
+    if (superseded) return;
+    set({ status: 'quoted', quote });
+  } catch (err) {
+    const superseded = request !== latestRequest;
+    console.error(
+      `[epoch] ${action} failed${superseded ? ' (superseded)' : ''}`,
+      { intent: params, sponsorAddress },
+      err
+    );
+    if (superseded) return;
+    set({ status: 'failed', error: errorMessage(err) });
+  }
+}
+
 function assertOwnedEpochQuote(row: ITransaction, operation: BridgeOperationSnapshot, quote: Quote): void {
   assertBridgeOperationCurrent(row, operation);
   const { review } = operation;
@@ -267,42 +325,12 @@ function assertOwnedEpochQuote(row: ITransaction, operation: BridgeOperationSnap
 export const useEpochStore = create<EpochStore>((set, get) => ({
   ...INITIAL_STATE,
 
-  async quoteEVMToMiden(params, sponsorAddress) {
-    const request = ++latestRequest;
-    set({
-      status: 'quoting',
-      flow: 'evm-to-miden',
-      error: null,
-      intent: null,
-      pollResults: null,
-      midenNoteId: null,
-      bridgeReceiveTxId: null,
-      allocatorUrl: null,
-      compactWatchClosed: false
-    });
-    try {
-      // A relay source quotes with no external wallet: its SDK is bound to the relay address.
-      const source = await getEvmSourceConnection(params.evmSourceAddress, params.sourceChainId);
-      const sdk = await getEpochSdk({
-        chainId: params.sourceChainId,
-        ...relaySdkAccount(source, params.evmSourceAddress)
-      });
-      if (!sdk) throw new Error('Connect an EVM wallet first');
-      const quote = await getEVMToMidenQuote(sdk, params, sponsorAddress);
-      const superseded = request !== latestRequest;
-      console.log(`[epoch] EVM→Miden quote${superseded ? ' (superseded)' : ''}`, quote);
-      if (superseded) return;
-      set({ status: 'quoted', quote });
-    } catch (err) {
-      const superseded = request !== latestRequest;
-      console.error(
-        `[epoch] quoteEVMToMiden failed${superseded ? ' (superseded)' : ''}`,
-        { intent: params, sponsorAddress },
-        err
-      );
-      if (superseded) return;
-      set({ status: 'failed', error: errorMessage(err) });
-    }
+  quoteEVMToMiden(params, sponsorAddress) {
+    return quoteEvmToMidenWith(set, 'quoteEVMToMiden', params, sponsorAddress, getEVMToMidenQuote);
+  },
+
+  quoteEVMToMidenSend(params, sponsorAddress) {
+    return quoteEvmToMidenWith(set, 'quoteEVMToMidenSend', params, sponsorAddress, getEVMToMidenSendQuote);
   },
 
   async executeEVMToMiden(bridgeReceiveTxId, opts) {
@@ -491,7 +519,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       }
       if (nonce) {
         // Amount and symbol come from the tracking row, which the deposit screen
-        // wrote from the reverse quote (the exact EVM `tokenIn`) and the token the
+        // wrote from the quote (the exact EVM `tokenIn`) and the token the
         // user picked. The quote's `tokenInSymbol` is the allocator's own `name`
         // for the token, and for Sepolia USDC that is the contract address.
         const trackingRow = bridgeReceiveTxId ? await Repo.transactions.get(bridgeReceiveTxId) : undefined;

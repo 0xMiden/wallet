@@ -5,8 +5,8 @@
  *
  * - Agglayer and a direct Circle xReserve deposit are 1:1: no fee.
  * - Circle's executor route: the burn is the amount less the fee that Circle quoted for it (`executorSendSplit`).
- * - Epoch: the allocator quotes in reverse, so the screen searches for the largest amount to receive whose deposit is
- *   not above the typed amount (`searchEpochSendQuote`). Its fee is the typed amount less what arrives.
+ * - Epoch: the allocator gives a forward quote of the typed amount as the deposit (`quoteEVMToMidenSend`). Its fee is
+ *   the typed amount less what arrives.
  * - In `deduct` gas mode each route first keeps the relay fee reserve out of the typed amount (`relay-fee-reserve.ts`):
  *   it bridges the rest. The receipt and the review show two rows: the fee of the route ("Bridge fee") and the reserve
  *   ("Relay fee"). The route sheet has one fee for each route: the sum.
@@ -26,12 +26,12 @@ import { NO_FEE_YET } from './near-deposit';
 import type { RelayRoute } from './relay-deposit-record';
 import { relayBridgeUnitsOf, type RelayReserves } from './relay-fee-reserve';
 
-/** The Epoch search that the screen keeps for one typed amount. */
+/** The Epoch quote that the screen keeps for one typed amount. */
 export interface EpochSendQuote {
-  /** The typed send amount, trimmed, that the search ran for. */
+  /** The typed send amount, trimmed, that the quote is for. */
   send: string;
-  /** What arrives, in the Miden token's base units, or null when no quote fits. */
-  receiveUnits: bigint | null;
+  /** What arrives, in the Miden token's base units: the floor (`minTokenOut`) of the quote. */
+  receiveUnits: bigint;
 }
 
 /** What the screen knows of the routes of the typed amount. */
@@ -47,19 +47,19 @@ export interface RelayAmountsInput {
   circleFee: bigint | undefined;
   /** Circle refused the quote of the typed amount. */
   circleQuoteFailed: boolean;
+  /** The Epoch quote failed (the store is `failed`): its fee has no value, and nothing waits for one. */
+  epochQuoteFailed: boolean;
   /**
-   * The Epoch search of the typed amount, while the Epoch route is chosen and its accepted quote is the one in the
+   * What the Epoch quote of the typed amount gives, while the Epoch route is chosen and that quote is the one in the
    * store (`epochReceiveOf`), else null.
    */
   epochReceive: { units: bigint; decimals: number } | null;
-  /** The last Epoch search, for its "no fit" answer. */
-  epochSend: EpochSendQuote | null;
   /** The text of a fee that a quote is still computing ("Loading"). */
   loadingText: string;
   /**
    * The relay fee reserve of each route in source base units (`relay-fee-reserve.ts`): 0 in `sponsor` mode, null while
    * it is not known. A route bridges the typed amount less its reserve, and its fee is its own fee plus the reserve.
-   * The Epoch search and Circle's fee are for that bridged amount.
+   * The Epoch quote and Circle's fee are for that bridged amount.
    */
   relayReserve: RelayReserves;
   /** The reserve cannot be known now (no price of the token): the fee has no value, and nothing waits for one. */
@@ -83,13 +83,13 @@ export interface RelayRouteView {
   relayFee: DepositFee | undefined;
   /** Every fee as a share of the amount sent, for the review's high-fee notice. */
   feeShare: number | undefined;
-  /** No quote fits the typed amount: the fee takes all of it, or no Epoch quote fits in three tries. */
+  /** No quote fits the typed amount: the fee takes all of it. */
   noFit: boolean;
 }
 
 /**
- * The Epoch receive amount of the typed amount: the accepted search, while the Epoch route is chosen and its quote is
- * ready (`fastReady`, which holds the store's quote to the search). Else null.
+ * The Epoch receive amount of the typed amount: the quote of the typed amount, while the Epoch route is chosen and its
+ * quote is ready (`fastReady`, which holds the store's quote to `send`). Else null.
  */
 export function epochReceiveOf(
   route: RelayRoute,
@@ -97,7 +97,7 @@ export function epochReceiveOf(
   send: EpochSendQuote | null,
   decimals: number | undefined
 ): { units: bigint; decimals: number } | null {
-  if (route !== 'epoch' || !fastReady || send === null || send.receiveUnits === null || decimals === undefined) {
+  if (route !== 'epoch' || !fastReady || send === null || decimals === undefined) {
     return null;
   }
   return { units: send.receiveUnits, decimals };
@@ -132,7 +132,7 @@ function receivedAndFee(
           };
     }
     case 'epoch': {
-      // The search ran for the bridged amount, so what the typed amount loses is the Epoch fee plus the reserve.
+      // The quote is for the bridged amount, so what the typed amount loses is the Epoch fee plus the reserve.
       const { epochReceive } = input;
       if (epochReceive === null) return null;
       const inSource = convertUnits(epochReceive.units, epochReceive.decimals, input.sourceDecimals, 'down');
@@ -193,9 +193,9 @@ function noFitOf(route: RelayRoute, input: RelayAmountsInput): boolean {
       );
     }
     case 'epoch':
-      return (
-        input.epochSend !== null && input.epochSend.send === input.typedText && input.epochSend.receiveUnits === null
-      );
+      // A forward quote either gives an amount above 0 or fails with its own error (`epochQuoteFailed`), which the
+      // amount step shows.
+      return false;
   }
 }
 
@@ -205,7 +205,10 @@ export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): Rel
   const relayFee = relayFeeOf(route, input);
   const known = input.typedUnits === null ? null : receivedAndFee(route, input, input.typedUnits);
   if (known === null || input.typedUnits === null) {
-    const quoteFailed = (route === 'usdcx' && input.circleQuoteFailed) || input.relayReserveUnavailable;
+    const quoteFailed =
+      (route === 'usdcx' && input.circleQuoteFailed) ||
+      (route === 'epoch' && input.epochQuoteFailed) ||
+      input.relayReserveUnavailable;
     const waiting = input.typedUnits !== null && !noFit && !quoteFailed;
     // With no amount the receipt shows the route's rate (the mock-up's `quote()`): "None" for a 1:1 route.
     const notKnown: DepositFee = { kind: 'rate', text: waiting ? input.loadingText : NO_FEE_YET };

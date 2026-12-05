@@ -82,7 +82,7 @@ export function sendReady(canConfirm: boolean, sendUnits: bigint | null): boolea
 
 /**
  * True when the Epoch quote in the store is the one for the amount on screen. A relay source types what it sends: the
- * quote must be the accepted one of the search for that amount. An external wallet types what it receives: the quote
+ * quote must be the forward quote of that amount (`epochSend`). An external wallet types what it receives: the quote
  * must ask for that amount out.
  */
 export function fastQuoteMatches(
@@ -93,12 +93,7 @@ export function fastQuoteMatches(
   decimals: number
 ): boolean {
   if (!relay) return minTokenOut === evmToMidenMinTokenOut(amount, decimals);
-  return (
-    send !== null &&
-    send.send === amount.trim() &&
-    send.receiveUnits !== null &&
-    minTokenOut === send.receiveUnits.toString()
-  );
+  return send !== null && send.send === amount.trim() && minTokenOut === send.receiveUnits.toString();
 }
 
 /** The decimals of the picked source token, the same as `setupToken` gives them. */
@@ -122,14 +117,6 @@ export function sourceTokenDecimalsOf(
 /** The decimals of the Miden token of the Fast route, or undefined while there is none. */
 export function midenUsdcDecimalsOf(midenUsdc: MidenUsdc | null): number | undefined {
   return midenUsdc === null ? undefined : midenUsdc.decimals;
-}
-
-/** Ends a quote of an Epoch search that a newer search (or a reset of the store) replaced. */
-export class EpochSearchSupersededError extends Error {
-  constructor() {
-    super('The Epoch search was replaced');
-    this.name = 'EpochSearchSupersededError';
-  }
 }
 
 /**

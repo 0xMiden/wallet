@@ -92,6 +92,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
   const epochError = useEpochStore(s => s.error);
   const compactWatchClosed = useEpochStore(s => s.compactWatchClosed);
   const quoteEVMToMiden = useEpochStore(s => s.quoteEVMToMiden);
+  const quoteEVMToMidenSend = useEpochStore(s => s.quoteEVMToMidenSend);
   const executeEVMToMiden = useEpochStore(s => s.executeEVMToMiden);
   const poll = useEpochStore(s => s.poll);
   const resetEpoch = useEpochStore(s => s.reset);
@@ -256,6 +257,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     epochQuote,
     compactWatchClosed,
     quoteEVMToMiden,
+    quoteEVMToMidenSend,
     executeEVMToMiden,
     poll,
     resetEpoch,
@@ -493,7 +495,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
           return false;
       }
     })();
-  // Fast (Epoch): the EVM amount the sponsor deposits, from the reverse quote's
+  // Fast (Epoch): the EVM amount the sponsor deposits, from the quote's
   // `tokenIn` (EVM token base units). This is what the wallet signs for, so it
   // is the amount shown as "depositing". It stays exact because the tracking row
   // stores it; every screen that shows it rounds it up. Falls back to the typed

@@ -1,7 +1,6 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { evmToMidenMinTokenOut, MIDEN_DESTINATION_CHAIN_ID, useEpochStore } from 'lib/epoch';
-import { searchEpochSendQuote } from 'lib/epoch/send-amount-search';
 import type { EVMToMidenIntentParams } from 'lib/epoch/types';
 import type { RelaySendFee } from 'lib/evm-relay/provider';
 import { updateBridgedReceivePhase } from 'lib/miden/activity';
@@ -14,7 +13,7 @@ import { BridgeRoute } from 'screens/send-flow/types';
 
 import { failureSource } from './deposit-errors';
 import { readEpochUsdcBalance, readEthBalance } from './deposit-rpc';
-import { EpochSearchSupersededError, toBaseUnits } from './deposit-screen-helpers';
+import { toBaseUnits } from './deposit-screen-helpers';
 import type { DepositSource } from './deposit-screen-types';
 import type { EpochSendQuote } from './relay-amounts';
 import { relayBridgeUnitsOrNull } from './relay-fee-reserve';
@@ -44,6 +43,7 @@ interface EpochDepositInput {
   epochQuote: EpochStore['quote'];
   compactWatchClosed: EpochStore['compactWatchClosed'];
   quoteEVMToMiden: EpochStore['quoteEVMToMiden'];
+  quoteEVMToMidenSend: EpochStore['quoteEVMToMidenSend'];
   executeEVMToMiden: EpochStore['executeEVMToMiden'];
   poll: EpochStore['poll'];
   resetEpoch: EpochStore['reset'];
@@ -76,6 +76,7 @@ export function useEpochDeposit({
   epochQuote,
   compactWatchClosed,
   quoteEVMToMiden,
+  quoteEVMToMidenSend,
   executeEVMToMiden,
   poll,
   resetEpoch,
@@ -89,15 +90,14 @@ export function useEpochDeposit({
   // answers with the EVM `tokenIn` to deposit. Extracted so a failed deposit can
   // re-quote to recover (executeEVMToMiden requires status 'quoted', so without
   // this a failed attempt dead-ends until the amount is edited).
-  // A relay source types what it SENDS: it searches (`searchEpochSendQuote`, at most three reverse quotes through the
-  // store) for the largest amount out whose deposit is not above the typed amount. The accepted quote is the last one
-  // asked for, so it is the quote that the store keeps and that `executeEVMToMiden` runs. `epochSend` is the answer for
-  // one typed amount; it is null while a search runs, so nothing reads an intermediate quote as the accepted one.
+  // A relay source types what it SENDS: it asks for one forward quote (`quoteEVMToMidenSend`) of that deposit. The
+  // store keeps only the quote to sign, so it is the quote that `executeEVMToMiden` runs. `epochSend` is the answer for
+  // one typed amount; it is null while the quote runs, so nothing reads an older quote as the answer.
   const [epochSend, setEpochSend] = useState<EpochSendQuote | null>(null);
-  const epochSearchRun = useRef(0);
+  const epochSendRun = useRef(0);
   const requote = useCallback(() => {
     if (!evmUsdc || !midenUsdc) return undefined;
-    const base: Omit<EVMToMidenIntentParams, 'minTokenOut'> = {
+    const base: Omit<EVMToMidenIntentParams, 'minTokenOut' | 'tokenInAmount'> = {
       sourceChainId: evmUsdc.chainId,
       destinationChainId: MIDEN_DESTINATION_CHAIN_ID,
       evmSourceAddress: evmAddress,
@@ -107,39 +107,26 @@ export function useEpochDeposit({
       midenFaucetId: midenUsdc.faucetId
     };
     if (relay) {
-      // In `deduct` mode the search is for the typed amount less the relay fee reserve of the Epoch route. The answer
+      // In `deduct` mode the deposit is the typed amount less the relay fee reserve of the Epoch route. The answer
       // stays keyed by the typed text.
       const sendUnits = relayBridgeUnitsOrNull(toBaseUnits(debouncedAmount, evmUsdc.decimals), relayReserves.epoch);
       if (sendUnits === null || sendUnits <= 0n) return undefined;
-      epochSearchRun.current += 1;
-      const run = epochSearchRun.current;
+      epochSendRun.current += 1;
+      const run = epochSendRun.current;
       const sendText = debouncedAmount.trim();
+      const tokenInAmount = sendUnits.toString();
       setEpochSend(null);
-      const quoteThroughStore = async (receiveUnits: bigint): Promise<bigint> => {
-        const params: EVMToMidenIntentParams = { ...base, minTokenOut: receiveUnits.toString() };
-        await quoteEVMToMiden(params, evmAddress);
-        if (run !== epochSearchRun.current) throw new EpochSearchSupersededError();
-        const { status, quote } = useEpochStore.getState();
-        if (status !== 'quoted' || quote === null || !('sourceChainId' in quote.params)) {
-          throw new EpochSearchSupersededError();
-        }
-        if (quote.params.minTokenOut !== params.minTokenOut) throw new EpochSearchSupersededError();
-        return BigInt(String(quote.quoteResult.tokenIn));
-      };
-      return searchEpochSendQuote({
-        sendUnits,
-        sourceDecimals: evmUsdc.decimals,
-        receiveDecimals: midenUsdc.decimals,
-        quote: quoteThroughStore
-      })
-        .then(result => {
-          if (run === epochSearchRun.current)
-            setEpochSend({ send: sendText, receiveUnits: result?.receiveUnits ?? null });
-        })
-        .catch(err => {
+      return quoteEVMToMidenSend({ ...base, tokenInAmount }, evmAddress)
+        .then(() => {
+          // A newer quote, or a reset of the store, replaced this one: it gives no answer.
+          if (run !== epochSendRun.current) return;
           // A failed quote leaves the store `failed` with its error, which the amount step shows.
-          if (!(err instanceof EpochSearchSupersededError)) console.error('[EvmBridgeDepositScreen] quote failed', err);
-        });
+          const { status, quote } = useEpochStore.getState();
+          if (status !== 'quoted' || quote === null || !('sourceChainId' in quote.params)) return;
+          if (quote.params.tokenInAmount !== tokenInAmount) return;
+          setEpochSend({ send: sendText, receiveUnits: BigInt(quote.params.minTokenOut) });
+        })
+        .catch(err => console.error('[EvmBridgeDepositScreen] quote failed', err));
     }
     const minTokenOut = evmToMidenMinTokenOut(debouncedAmount, midenUsdc.decimals);
     if (!minTokenOut) return undefined;
@@ -154,6 +141,7 @@ export function useEpochDeposit({
     midenAccount.publicKey,
     midenUsdc,
     quoteEVMToMiden,
+    quoteEVMToMidenSend,
     relay,
     relayReserves.epoch
   ]);
