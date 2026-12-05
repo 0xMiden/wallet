@@ -23,7 +23,7 @@ func breadButton(in root: AXUIElement) -> AXUIElement? {
                 return node
             }
         }
-        if role != kAXWebAreaRole {
+        if role != "AXWebArea" {
             let children: [AXUIElement] = attribute(node, kAXChildrenAttribute) ?? []
             queue.append(contentsOf: children.map { ($0, toolbar) })
         }
@@ -40,7 +40,7 @@ let browser = NSWorkspace.shared.runningApplications.first {
 }
 guard let browser else { throw NativeActionError.browserMissing }
 if !browser.isActive {
-    _ = browser.activate(options: [.activateIgnoringOtherApps])
+    _ = browser.activate()
     Thread.sleep(forTimeInterval: 0.15)
 }
 let app = AXUIElementCreateApplication(browser.processIdentifier)
