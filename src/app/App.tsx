@@ -4,9 +4,10 @@ import { MotionConfig } from 'framer-motion';
 
 // Lock-up checks are extension-only - skip on mobile
 
-import AwaitFonts, { preloadFonts } from 'app/a11y/AwaitFonts';
-import AwaitI18N, { preloadI18N } from 'app/a11y/AwaitI18N';
+import AwaitFonts from 'app/a11y/AwaitFonts';
+import AwaitI18N from 'app/a11y/AwaitI18N';
 import BootAnimation from 'app/a11y/BootAnimation';
+import { APP_FONT } from 'app/a11y/app-presentation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { BackgroundLockCover } from 'app/BackgroundLockCover';
@@ -62,12 +63,6 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.FullPage]: 'fullpage',
   [WindowType.SidePanel]: 'sidepanel'
 };
-
-const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
-
-export function preloadAppPresentation() {
-  return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
-}
 
 const App: FC<AppProps> = ({ env }) => {
   useEffect(() => {

@@ -35,6 +35,7 @@ const mockPreloadAppPresentation = jest.fn<Promise<void>, []>();
 // Side-effect-only CSS import — empty module so swc doesn't parse the stylesheet
 // as JS.
 jest.mock('./main.css', () => ({}));
+jest.mock('./i18n', () => ({}));
 
 // Side-effect-only lock-up self-check — no-op probe.
 jest.mock('lib/lock-up/run-checks', () => {
@@ -52,7 +53,10 @@ jest.mock('lib/settings/theme', () => ({
 // actually rendered.
 jest.mock('app/App', () => ({
   __esModule: true,
-  default: () => null,
+  default: () => null
+}));
+
+jest.mock('app/a11y/app-presentation', () => ({
   preloadAppPresentation: () => mockPreloadAppPresentation()
 }));
 
