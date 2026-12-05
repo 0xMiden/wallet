@@ -99,7 +99,7 @@ const App: FC<AppProps> = ({ env }) => {
           <Suspense fallback={<RootSuspenseFallback />}>
             <AwaitI18N />
             <RuntimeSupportGate>
-              <WalletAccessGate>
+              <WalletAccessGate preloadDisplayMetadata={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
                 <ForceUpdateGate>
                   <AppProvider env={env}>
                     <DisableOutlinesForClick />
