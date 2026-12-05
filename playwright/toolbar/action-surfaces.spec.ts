@@ -459,16 +459,29 @@ for (const theme of ['light', 'dark'] as const) {
               async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP', 'SIDE_PANEL'] })).length
             )
         ).toBe(0);
-        await worker.evaluate(
-          key => chrome.storage.local.set({ [key]: String(Date.now() - 60 * 60 * 1000) }),
-          closureKey
-        );
+        const expiredClosure = String(Date.now() - 60 * 60 * 1000);
+        await worker.evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), {
+          key: closureKey,
+          value: expiredClosure
+        });
+        expect(await readClosure()).toBe(expiredClosure);
 
         const clickedAt = activate();
-        await expect.poll(panelCount).toBe(1);
-        await expect.poll(async () => (await sidebarSnapshot()).summary?.current.unlock).toBe(true);
+        try {
+          await expect.poll(panelCount).toBe(1);
+          await expect.poll(async () => (await sidebarSnapshot()).summary?.current.unlock).toBe(true);
+        } finally {
+          await persistDiagnostic('expired-reopen', {
+            clickedAt,
+            expiredClosure,
+            currentClosure: await readClosure(),
+            contexts: await worker.evaluate(async () =>
+              (await chrome.runtime.getContexts({})).map(({ contextType }) => contextType)
+            ),
+            sidebar: await sidebarSnapshot()
+          });
+        }
         const locked = await sidebarSnapshot();
-        await persistDiagnostic('expired-locked-reopen', locked);
         const summary = locked.summary!;
         const opened = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
         expect(opened.length, 'expired reopen samples visible native document frames').toBeGreaterThan(0);
