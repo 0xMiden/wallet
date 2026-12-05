@@ -426,6 +426,15 @@ for (const theme of ['light', 'dark'] as const) {
           return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
         };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const rawDirectory = nativeMacAction && testInfo.repeatEachIndex === 1
+          ? mkdtempSync(join(tmpdir(), 'sidebar-raw-'))
+          : undefined;
+        const rawVideo = rawDirectory ? join(rawDirectory, 'capture.nut') : undefined;
+        const encodeVideo = [
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p',
+          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
+          '-movflags', '+faststart', videoPath
+        ];
         const recorder = spawn('ffmpeg', [
           '-loglevel',
           'error',
@@ -436,18 +445,7 @@ for (const theme of ['light', 'dark'] as const) {
           ...captureArgs(),
           '-t',
           '30',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-threads',
-          '2',
-          '-pix_fmt',
-          'yuv420p',
-          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
-          '-movflags',
-          '+faststart',
-          videoPath
+          ...(rawVideo ? ['-fs', '2147483648', '-c:v', 'copy', '-f', 'nut', rawVideo] : encodeVideo)
         ]);
         let progress = '';
         let errors = '';
@@ -475,7 +473,14 @@ for (const theme of ['light', 'dark'] as const) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
           }
-          expect(await exited, errors || 'native recording finalized').toBe(0);
+          try {
+            expect(await exited, errors || 'native recording finalized').toBe(0);
+            if (rawVideo) {
+              execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', rawVideo, ...encodeVideo], { timeout: 30000 });
+            }
+          } finally {
+            if (rawDirectory) rmSync(rawDirectory, { recursive: true, force: true });
+          }
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
         const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
