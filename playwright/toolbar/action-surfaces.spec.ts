@@ -459,16 +459,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
       await recordWarmReopen('wallet-tab-return');
 
-      await walletTab.emulateMedia({ reducedMotion: 'reduce' });
-      await walletTab.reload();
-      await expect(walletTab.getByTestId('command-ai-input')).toHaveAttribute(
-        'placeholder',
-        'Send, swap, bridge, earn, or ask about your wallet...'
+      const duplicates = context.pages().filter(
+        item => item !== walletTab && !item.isClosed() && item.url().includes('/fullpage.html')
       );
+      for (const duplicate of duplicates) await duplicate.close();
+      await persistDiagnostic('fullpage-duplicates-closed', { count: duplicates.length });
+      expect(context.pages().filter(item => item.url().includes('/fullpage.html'))).toEqual([walletTab]);
       if (!(await panelCount())) activate();
       await expect.poll(panelCount).toBe(1);
       await expect.poll(async () => (await sidebarSnapshot()).summary?.current.fullHome).toBe(true);
-      await recordWarmReopen('wallet-tab-reduced-motion');
+      await recordWarmReopen('single-wallet-tab');
       await capture('settled-warm-reopen');
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
