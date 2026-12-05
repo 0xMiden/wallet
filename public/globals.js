@@ -80,7 +80,6 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       if (
         !window.sidebarHomeReady ||
         !document.querySelector('[data-sidebar-cached-home]') ||
-        document.hidden ||
         typeof PerformanceObserver === 'undefined' ||
         !PerformanceObserver.supportedEntryTypes.includes('paint') ||
         performance.getEntriesByName('first-contentful-paint', 'paint').length
@@ -88,16 +87,27 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
         loadEntry();
         return;
       }
+      let timeout;
       const finish = () => {
         observer.disconnect();
         clearTimeout(timeout);
+        document.removeEventListener('visibilitychange', startTimeout);
         loadEntry();
+      };
+      const startTimeout = () => {
+        if (document.hidden) return;
+        document.removeEventListener('visibilitychange', startTimeout);
+        clearTimeout(timeout);
+        timeout = window.setTimeout(finish, 250);
       };
       const observer = new PerformanceObserver(list => {
         if (list.getEntriesByName('first-contentful-paint').length) finish();
       });
-      const timeout = window.setTimeout(finish, 250);
       observer.observe({ type: 'paint', buffered: true });
+      // Native Chrome can start the document before attaching its visible view.
+      timeout = window.setTimeout(finish, 400);
+      document.addEventListener('visibilitychange', startTimeout);
+      startTimeout();
     };
     window.addEventListener(
       'load',

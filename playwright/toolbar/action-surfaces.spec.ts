@@ -436,6 +436,11 @@ for (const theme of ['light', 'dark'] as const) {
           const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
           expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
           expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
+          const firstPaint = summary?.timing.paints.find(paint => paint.name === 'first-contentful-paint');
+          expect(firstPaint, 'native toolbar test records cached Home first paint').toBeDefined();
+          expect(sidebarEntry!.startTime, 'the live bundle request follows cached Home first paint').toBeGreaterThanOrEqual(
+            firstPaint!.startTime
+          );
           const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
           const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
           expect.soft(
