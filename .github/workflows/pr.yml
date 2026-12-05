@@ -1,4 +1,4 @@
-name: Hosted macOS native sidebar capability
+name: Hosted macOS native sidebar control
 
 on:
   workflow_dispatch:
@@ -8,34 +8,28 @@ permissions:
 
 jobs:
   native-macos:
-    name: macOS native capture capability
+    name: macOS native sidebar control
     runs-on: macos-26
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
-      - name: Check hosted display and input
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Prepare native capture
         shell: bash
         run: |
-          sw_vers
-          chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-          "$chrome" --version
-          cat > "$RUNNER_TEMP/sidebar-display.swift" <<'SWIFT'
-          import CoreGraphics
-          import Foundation
-
-          let display = CGMainDisplayID()
-          print("Display pixels: \(CGDisplayPixelsWide(display))x\(CGDisplayPixelsHigh(display))")
-          print("Screen capture access: \(CGPreflightScreenCaptureAccess())")
-          print("Synthetic input access: \(CGPreflightPostEventAccess())")
-          let position = CGPoint(x: 200, y: 220)
-          let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: .left)
-          move?.post(tap: .cghidEventTap)
-          Thread.sleep(forTimeInterval: 0.1)
-          print("Synthetic input reached pointer: \(CGEvent(source: nil)?.location == position)")
-          SWIFT
-          swift "$RUNNER_TEMP/sidebar-display.swift"
-          if screencapture -x "$RUNNER_TEMP/sidebar-display.png"; then
-            sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/sidebar-display.png"
-          fi
-          if command -v ffmpeg >/dev/null; then
-            ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 || true
-          fi
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          swiftc playwright/toolbar/native-macos-action.swift -o "$RUNNER_TEMP/sidebar-native-action"
+          echo "TOOLBAR_MACOS_ACTION=$RUNNER_TEMP/sidebar-native-action" >> "$GITHUB_ENV"
+          test -x '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+      - name: Record the isolated static extension
+        run: yarn test:e2e:toolbar static-browser-control.spec.ts
+      - name: Upload recordings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-toolbar-macos-control
+          path: test-results/
+          retention-days: 7
