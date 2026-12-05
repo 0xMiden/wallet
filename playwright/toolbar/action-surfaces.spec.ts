@@ -308,7 +308,7 @@ for (const theme of ['light', 'dark'] as const) {
       let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       const observePanel = () =>
         worker.evaluate(() => {
-          const state = { open: false, opened: 0, closed: 0 };
+          const state = { open: false, opened: 0, closed: 0, openedAt: 0 };
           Reflect.set(globalThis, '__toolbarPanelObservation', state);
           const events = [
             { name: 'onOpened', open: true },
@@ -325,8 +325,10 @@ for (const theme of ['light', 'dark'] as const) {
               throw new Error('Native panel event unavailable');
             event.addListener(() => {
               state.open = open;
-              if (open) state.opened++;
-              else state.closed++;
+              if (open) {
+                state.opened++;
+                state.openedAt = Date.now();
+              } else state.closed++;
             });
           }
         });
@@ -515,13 +517,15 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
+          const clickedAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
           const { present, summary, nativeTiming } = await sidebarSnapshot({ captureNativeTiming: true });
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
           expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
-          await persistDiagnostic('warm-native-timing', nativeTiming);
+          const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
+          expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, nativeTiming });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
