@@ -495,14 +495,15 @@ for (const theme of ['light', 'dark'] as const) {
       await closePanel();
       await setPanelPath('static-home-control.html');
       await openPanel();
-      await recordWarmReopen('static-wallet-home', async () => {
-        await expect.poll(async () => (await sidebarSnapshot()).summary?.current).toMatchObject({
+      const expectStaticHome = () =>
+        expect.poll(async () => (await sidebarSnapshot()).summary?.current).toMatchObject({
           cachedHome: true,
           fullHome: true,
           account: settled.account,
           balance: settled.balance
         });
-      });
+      await expectStaticHome();
+      await recordWarmReopen('static-wallet-home', expectStaticHome);
       await closePanel();
       await setPanelPath('sidepanel.html');
       await openPanel();
