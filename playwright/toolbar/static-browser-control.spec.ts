@@ -49,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
           `--disable-extensions-except=${extension}`,
           `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility'
+          ...(nativeMacAction ? [] : ['--force-renderer-accessibility'])
         ],
         ignoreDefaultArgs: [
           '--disable-extensions',
