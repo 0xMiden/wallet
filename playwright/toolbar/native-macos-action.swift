@@ -9,17 +9,20 @@ func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
 }
 
 func breadButton(in root: AXUIElement) -> AXUIElement? {
-    var queue: [(AXUIElement, Bool)] = [(root, false)]
+    let windows: [AXUIElement] = attribute(root, kAXWindowsAttribute) ?? []
+    var queue: [(AXUIElement, Bool)] = (windows.isEmpty ? [root] : windows).map { ($0, false) }
+    var buttons: [String] = []
     var index = 0
     while index < queue.count && index < 2500 {
         let (node, inToolbar) = queue[index]
         index += 1
         let role: String = attribute(node, kAXRoleAttribute) ?? ""
         let toolbar = inToolbar || role == kAXToolbarRole
-        if toolbar && role == kAXButtonRole {
+        if role == kAXButtonRole {
             let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
                 .compactMap { attribute(node, $0) }
-            if labels.contains(where: { $0 == "Bread" || $0.hasPrefix("Bread,") }) {
+            buttons.append("\(toolbar ? "toolbar" : "window"): \(labels.joined(separator: ", "))")
+            if labels.contains(where: { $0 == "Bread" || $0.hasPrefix("Bread,") || $0.hasPrefix("Bread (") }) {
                 return node
             }
         }
@@ -28,44 +31,94 @@ func breadButton(in root: AXUIElement) -> AXUIElement? {
             queue.append(contentsOf: children.map { ($0, toolbar) })
         }
     }
+    let diagnostic = "Native toolbar button missing; windows=\(windows.count), scanned=\(index), buttons=\(buttons.prefix(40))"
+    FileHandle.standardError.write(Data((diagnostic + "\n").utf8))
     return nil
 }
 
+func pointForButton(_ button: AXUIElement) -> CGPoint? {
+    guard let rawPoint: AXValue = attribute(button, kAXPositionAttribute),
+          let rawSize: AXValue = attribute(button, kAXSizeAttribute) else {
+        return nil
+    }
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(rawPoint, .cgPoint, &origin), AXValueGetValue(rawSize, .cgSize, &size) else {
+        return nil
+    }
+    return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+}
+
+func pointForPinnedIcon() throws -> CGPoint? {
+    let display = CGDisplayBounds(CGMainDisplayID())
+    // The hosted fixture fills this virtual display with a fresh Chrome profile.
+    guard display.size == CGSize(width: 1024, height: 768) else { return nil }
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let capture = Process()
+    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    capture.arguments = ["-x", path.path]
+    try capture.run()
+    capture.waitUntilExit()
+    guard capture.terminationStatus == 0,
+          let image = NSBitmapImageRep(data: try Data(contentsOf: path)) else { return nil }
+
+    let width = image.pixelsWide
+    let height = image.pixelsHigh
+    let scale = display.width / CGFloat(width)
+    var bounds = CGRect.null
+    var pixels = 0
+    for y in (height / 10)..<(height * 15 / 100) {
+        for x in (width * 78 / 100)..<(width * 95 / 100) {
+            guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                  color.redComponent > 0.63,
+                  color.redComponent - color.greenComponent > 0.125,
+                  color.greenComponent - color.blueComponent > 0.085 else { continue }
+            bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+            pixels += 1
+        }
+    }
+    guard pixels > 20, (4...18).contains(bounds.width * scale),
+          (4...18).contains(bounds.height * scale) else { return nil }
+    return CGPoint(x: display.minX + bounds.midX * scale, y: display.minY + bounds.midY * scale)
+}
+
 enum NativeActionError: Error {
-    case browserMissing, toolbarButtonMissing, buttonBoundsMissing
+    case browserMissing, toolbarButtonMissing
 }
 
-let browser = NSWorkspace.shared.runningApplications.first {
-    $0.bundleIdentifier == "com.google.Chrome.forTesting"
-}
-guard let browser else { throw NativeActionError.browserMissing }
-if !browser.isActive {
-    _ = browser.activate()
-    Thread.sleep(forTimeInterval: 0.15)
-}
-if CommandLine.arguments.contains("escape") {
-    for down in [true, false] {
-        CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
+do {
+    let browser = NSWorkspace.shared.runningApplications.first {
+        $0.bundleIdentifier == "com.google.Chrome.forTesting" ||
+            $0.bundleURL?.lastPathComponent == "Google Chrome for Testing.app"
     }
-    exit(0)
-}
-let app = AXUIElementCreateApplication(browser.processIdentifier)
-guard let button = breadButton(in: app) else { throw NativeActionError.toolbarButtonMissing }
-guard let rawPoint: AXValue = attribute(button, kAXPositionAttribute),
-      let rawSize: AXValue = attribute(button, kAXSizeAttribute) else {
-    throw NativeActionError.buttonBoundsMissing
-}
-
-var origin = CGPoint.zero
-var size = CGSize.zero
-guard AXValueGetValue(rawPoint, .cgPoint, &origin), AXValueGetValue(rawSize, .cgSize, &size) else {
-    throw NativeActionError.buttonBoundsMissing
-}
-
-let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
-if CommandLine.arguments.contains("click") {
-    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    guard let browser else {
+        let names = NSWorkspace.shared.runningApplications.compactMap(\.localizedName)
+        FileHandle.standardError.write(Data(("Running applications: \(names)\n").utf8))
+        throw NativeActionError.browserMissing
     }
+    if !browser.isActive {
+        _ = browser.activate()
+        Thread.sleep(forTimeInterval: 0.15)
+    }
+    if CommandLine.arguments.contains("escape") {
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
+        }
+        exit(0)
+    }
+    let app = AXUIElementCreateApplication(browser.processIdentifier)
+    let accessibilityPoint = breadButton(in: app).flatMap(pointForButton)
+    guard let point = try accessibilityPoint ?? pointForPinnedIcon() else {
+        throw NativeActionError.toolbarButtonMissing
+    }
+    if CommandLine.arguments.contains("click") {
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        }
+    }
+    print("[\(Int(point.x)),\(Int(point.y))]")
+} catch {
+    FileHandle.standardError.write(Data(("Sidebar locator: \(error)\n").utf8))
+    exit(1)
 }
-print("[\(Int(point.x)),\(Int(point.y))]")
