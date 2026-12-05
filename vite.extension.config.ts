@@ -381,7 +381,7 @@ export default defineConfig({
         let out = html
           .replace(/ crossorigin/g, '')
           // Inject process global via external script (inline scripts blocked by CSP)
-          .replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+          .replace(/<script\b[^>]*\stype="module"[^>]*>/, '<script src="/globals.js"></script>\n    $&');
         // Devnet builds: swap the tab favicon to the green devnet icon, mirroring
         // the manifest icon swap above, so a wallet tab is recognizable as devnet
         // instead of showing the orange production logo.

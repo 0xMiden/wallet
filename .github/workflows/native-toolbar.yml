@@ -58,6 +58,18 @@ jobs:
           MIDEN_USE_MOCK_CLIENT: 'true'
           MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
 
+      - name: Verify early theme bootstrap in the built sidebar
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+
+          const html = readFileSync('dist/chrome_unpacked/sidepanel.html', 'utf8');
+          const globals = html.indexOf('<script src="/globals.js"></script>');
+          const entry = html.match(/<script\b[^>]*\stype="module"[^>]*>/);
+          assert.ok(entry && globals >= 0 && globals < entry.index, 'Globals must run before the sidebar module');
+          JS
+
       - name: Verify the built extension manifest
         run: node -e "const fs = require('node:fs'); const path = 'dist/chrome_unpacked/manifest.json'; if (!fs.statSync(path).isFile()) process.exit(1); JSON.parse(fs.readFileSync(path, 'utf8'));"
 
