@@ -5,14 +5,19 @@ function inspect() {
   const visible = selector => document.querySelector(selector)?.checkVisibility({ opacityProperty: true }) ?? false;
   const copyAddress = '[data-testid="balance-card-copy-address"]';
   const currency = '[data-testid="balance-card-currency"]';
+  const cachedHome = visible('[data-sidebar-cached-home]');
+  const fullHome = visible('[data-home-actions]') && visible('[data-testid="asset-list"]') &&
+    visible('[data-testid="home-move-actions"]');
   return {
+    cachedHome,
+    fullHome,
     account: visible(copyAddress) ? document.querySelector(copyAddress)?.textContent?.trim() : null,
     balance: visible(currency) ? document.querySelector(currency)?.parentElement?.textContent?.trim() : null,
     at: performance.now(),
     hidden: document.hidden,
     rootFallback: visible('.flex.items-center.justify-center.h-screen.bg-app-bg'),
     routeFallback: visible('[data-testid="wallet-route-loading"]'),
-    rootEmpty: !document.getElementById('root')?.childElementCount && !visible('[data-sidebar-cached-home]'),
+    rootEmpty: !document.getElementById('root')?.childElementCount && !cachedHome,
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
     unlock: visible('#unlock-password, [data-testid="unlock-passcode"]'),
     wallet: visible('[data-testid="explore-page"], [data-testid="command-dashboard"]')

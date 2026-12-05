@@ -51,6 +51,8 @@ for (const theme of ['light', 'dark'] as const) {
     };
     type SidebarState = {
       at: number;
+      cachedHome: boolean;
+      fullHome: boolean;
       account: string | null;
       balance: string | null;
       hidden: boolean;
@@ -151,12 +153,13 @@ for (const theme of ['light', 'dark'] as const) {
               frames = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
               return (
                 !summary.current.hidden &&
-                summary.current.wallet &&
+                summary.current.fullHome &&
+                !summary.current.cachedHome &&
                 frames.length >= 3 &&
-                frames.slice(-3).every(frame => frame.wallet)
+                frames.slice(-3).every(frame => frame.fullHome && !frame.cachedHome)
               );
             },
-            { message: 'warm reopen settles on visible wallet content' }
+            { message: 'warm reopen settles on the complete interactive Home layout' }
           )
           .toBe(true);
       } finally {
@@ -167,6 +170,8 @@ for (const theme of ['light', 'dark'] as const) {
           firstFrameMs: elapsed(frames[0]),
           firstAppFrameMs: elapsed(frames.find(frame => !frame.rootEmpty)),
           firstWalletFrameMs: elapsed(frames.find(frame => frame.wallet)),
+          firstCachedFrameMs: elapsed(frames.find(frame => frame.cachedHome)),
+          firstFullHomeFrameMs: elapsed(frames.find(frame => frame.fullHome)),
           timing,
           frames
         });
@@ -181,9 +186,10 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
-      expect.soft(frames[firstAppFrame], 'first Home frame shows the settled account and balance').toMatchObject({
+      expect.soft(frames[firstAppFrame], 'first Home frame includes the full layout, settled account and balance').toMatchObject({
         account: settled.account,
-        balance: settled.balance
+        balance: settled.balance,
+        fullHome: true
       });
       const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
       const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
