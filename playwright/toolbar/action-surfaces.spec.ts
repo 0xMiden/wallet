@@ -509,7 +509,18 @@ for (const theme of ['light', 'dark'] as const) {
         activate();
         await expect.poll(panelCount).toBe(0);
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-delayed-refresh' }));
-        await test.step('save unchanged wallet settings while Home is closed', () => page.evaluate(updateFixtureSettings));
+        await test.step('save unchanged wallet settings while Home is closed', async () => {
+          const file = 'toolbar-settings-driver.html';
+          writeFileSync(join(extension, file), '<!doctype html><title>Wallet settings fixture</title>');
+          const driver = await context.newPage();
+          try {
+            await driver.goto(new URL(file, worker.url()).href);
+            await driver.evaluate(updateFixtureSettings);
+          } finally {
+            await driver.close();
+          }
+          await expect.poll(panelCount).toBe(0);
+        });
         const clickedAt = activate();
         await expect.poll(panelCount).toBe(1);
         try {
