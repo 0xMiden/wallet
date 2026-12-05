@@ -161,6 +161,22 @@ function copyPublicAssets(outDir: string): Plugin {
       if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
       appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
 
+      const sidebarPath = join(outDir, 'sidepanel.html');
+      const sidebarHtml = readFileSync(sidebarPath, 'utf8');
+      const styleLink = /<link\b[^>]*\srel="stylesheet"[^>]*\shref="(\/static\/styles\/main\.css)"[^>]*>/;
+      if (!styleLink.test(sidebarHtml)) throw new Error('Packaged sidebar stylesheet missing');
+      writeFileSync(
+        sidebarPath,
+        sidebarHtml.replace(styleLink, (_, href: string) => {
+          const base = `https://extension.invalid${href}`;
+          const css = readFileSync(join(outDir, href.slice(1)), 'utf8').replace(
+            /url\((["']?)(\.\.?\/[^)'"]+)\1\)/g,
+            (_url, quote: string, relative: string) => `url(${quote}${new URL(relative, base).pathname}${quote})`
+          );
+          return `<style data-sidebar-styles>${css.replace(/<\/style/gi, '<\\/style')}</style>`;
+        })
+      );
+
       writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(transformed, null, 2));
 
       // Copy WASM to paths the SDK's classic Worker expects — but only when
