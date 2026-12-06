@@ -74,9 +74,12 @@ const mockBuildWalletClient = jest.fn((_address: string, _opts?: unknown) => ({
   chain: { id: 11155111, name: 'Sepolia' },
   writeContract: mockWriteContract
 }));
+// The source of a bridge (`getEvmSourceConnection`) and the connected external wallet (`getEvmConnection`). The
+// source answers as the external wallet unless a case gives it its own answer.
+const mockSourceConnection = jest.fn((_sourceAddress?: string, _chainId?: number) => mockConnection());
 jest.mock('./client', () => ({
   getEvmConnection: () => mockConnection(),
-  getEvmSourceConnection: () => mockConnection(),
+  getEvmSourceConnection: (sourceAddress?: string, chainId?: number) => mockSourceConnection(sourceAddress, chainId),
   switchWebWalletChain: (chainId: number) => mockSwitchChain(chainId),
   buildEpochWalletClient: async (address: string, opts?: unknown) => mockBuildWalletClient(address, opts),
   epochChain: (id: number) => ({ id, name: 'Sepolia' })
@@ -164,6 +167,7 @@ beforeEach(() => {
   storage.clear();
   seedRow();
   jest.clearAllMocks();
+  mockSourceConnection.mockReset().mockImplementation(() => mockConnection());
   mockConnection.mockResolvedValue({ address: SPONSOR, isNative: true });
   sdk.getForcedWithdrawalStatus.mockResolvedValue({ status: 'Disabled', enabledAt: 0n });
   lockBalance('1000000');
@@ -581,10 +585,14 @@ describe('a relay sponsor', () => {
 
   it('retries with no external wallet and no chain switch, and binds the SDK to the relay address', async () => {
     mockFindRelaySource.mockReturnValue({ accountPublicKey: 'miden-account', address: SPONSOR });
-    mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
+    // No external wallet is connected: only the source read can name the relay sponsor.
+    mockConnection.mockResolvedValue({ address: undefined, isNative: false });
+    mockSourceConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
 
     await expect(retryLockedDeposit('row-1')).resolves.toBe('77');
 
+    expect(mockSourceConnection).toHaveBeenCalledWith(SPONSOR, 11155111);
+    expect(mockConnection).not.toHaveBeenCalled();
     expect(mockSwitchChain).not.toHaveBeenCalled();
     expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.objectContaining({ chainId: 11155111, account: SPONSOR }));
   });
