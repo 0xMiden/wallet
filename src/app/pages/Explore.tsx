@@ -12,12 +12,15 @@ import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
+import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { springs, useMotion, usePreset } from 'lib/animation';
+import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import {
@@ -34,14 +37,15 @@ import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
-import { priceSymbolFor, tokenQuote } from 'lib/miden/swap/tokens';
+import { formatMidenName } from 'lib/miden/name/encoding';
+import { useOwnedMidenName } from 'lib/miden/name/registrations';
+import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
 import { isExtension, isMobile } from 'lib/platform';
-import { pricesLoaded } from 'lib/prices';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -60,6 +64,7 @@ const PULL_TO_REFRESH_THRESHOLD = 72;
 const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
+const SIDEBAR_CAPTURE_QUIET_MS = 100;
 
 interface PullGesture {
   startX: number;
@@ -96,7 +101,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
 
   const address = account.publicKey;
 
-  const { isHidden, unhide, loaded: hiddenReady } = useHiddenTokens(address);
+  const { isHidden, unhide, loaded: hiddenReady, visibilityKey } = useHiddenTokens(address);
   const hideDust = useHideDustTokens();
 
   const [pullDistance, setPullDistance] = useState(0);
@@ -243,7 +248,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     allTokenBalances.map(token => [
       token,
       hasKnownScale(token.metadata)
-        ? token.balance * (tokenQuote(tokenPrices, token.tokenId, token.metadata.symbol)?.price ?? 0)
+        ? token.balance * (tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol)?.price ?? 0)
         : 0
     ])
   );
@@ -255,13 +260,26 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   });
   // Put hidden tokens in a separate list. A dust token is in neither list while the setting is on.
   const sortedTokens = sorted.filter(
-    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, tokenPrices, midenFaucetId))
+    token => !isHidden(token.tokenId) && !(hideDust && isDustBalance(token, displayQuotes, midenFaucetId))
   );
   const hiddenTokens = sorted.filter(token => isHidden(token.tokenId));
 
-  const totalPriceSymbols = allTokenBalances
-    .filter(token => token.balance > 0 && !isHidden(token.tokenId) && hasKnownScale(token.metadata))
-    .map(token => priceSymbolFor(token.tokenId, token.metadata.symbol));
+  const totalTokens = allTokenBalances.filter(
+    token => token.balance > 0 && !isHidden(token.tokenId) && hasKnownScale(token.metadata)
+  );
+  const totalPriceSymbols = totalTokens.map(token => priceSymbolFor(token.tokenId, token.metadata.symbol));
+  // Only a held token whose quote may still arrive holds the total for the feed: one no source can price (MICO on
+  // mainnet), a fixed rate, or one already valued holds it back for nothing.
+  const awaitingQuote = totalTokens.some(
+    token =>
+      !tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol) &&
+      quoteMayArrive(token.tokenId, token.metadata.symbol)
+  );
+  const marketLookupHolding = totalTokens.some(
+    token =>
+      !tokenQuote(displayQuotes, token.tokenId, token.metadata.symbol) &&
+      marketLookupPending(token.tokenId, token.metadata.symbol)
+  );
 
   const refreshExplore = useCallback(async () => {
     if (isRefreshing) return;
@@ -297,8 +315,8 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     const deltaY = touch.clientY - gesture.startY;
     const deltaX = Math.abs(touch.clientX - gesture.startX);
 
-    // Give horizontal gestures to HomeSwipeContainer and upward gestures to
-    // the native scroller. We only take over once the intent is clearly down.
+    // Leave horizontal gestures to the content under the finger and upward
+    // gestures to the native scroller. We only take over once the intent is clearly down.
     if (deltaY <= 0 || deltaX > deltaY) {
       pullGestureRef.current = null;
       setIsPulling(false);
@@ -374,10 +392,13 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             sortedTokens={sortedTokens}
             hiddenTokens={hiddenTokens}
             totalPriceSymbols={totalPriceSymbols}
+            awaitingQuote={awaitingQuote}
+            marketLookupHolding={marketLookupHolding}
             onUnhide={unhide}
             account={account}
             balancesLoading={balancesLoading}
             hiddenReady={hiddenReady}
+            visibilityKey={visibilityKey}
             balanceAction={balanceAction}
             claimableNotes={manuallyClaimableNotes}
             // A faucet baseline has to be a LIVE list: the hook serves the list
@@ -401,13 +422,103 @@ interface HomeOverviewProps {
   sortedTokens: TokenBalanceData[];
   hiddenTokens: TokenBalanceData[];
   totalPriceSymbols: readonly (string | undefined)[];
+  awaitingQuote: boolean;
+  marketLookupHolding: boolean;
   onUnhide: (tokenId: string) => Promise<boolean>;
   account: WalletAccount;
   balancesLoading: boolean;
   hiddenReady: boolean;
+  visibilityKey: string | null;
   balanceAction?: React.ReactNode;
   claimableNotes: readonly PendingNoteValue[] | undefined;
   fundingNotes: readonly PendingNoteValue[] | undefined;
+}
+
+function SidebarHomePublisher({
+  accountId,
+  balances,
+  visibilityKey
+}: {
+  accountId: string;
+  balances: TokenBalanceData[];
+  visibilityKey: string | null;
+}) {
+  const vaultKey = useMemo(() => sidebarVaultKey(balances.map(row => [row.tokenId, row.balanceBaseUnits])), [balances]);
+  useEffect(() => {
+    if (
+      vaultKey === null ||
+      visibilityKey === null ||
+      !isExtension() ||
+      window.location.pathname !== '/sidepanel.html' ||
+      !chrome.runtime?.id
+    ) {
+      return;
+    }
+    const root = document.getElementById('root');
+    const view = root?.querySelector('[data-sidebar-home-view]');
+    if (!root || !view) return;
+
+    const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+    let published = false;
+    const publish = () => {
+      if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const layers = view.querySelectorAll('[data-page-layer]');
+      const layer = layers[0];
+      if (
+        layers.length !== 1 ||
+        layer?.getAttribute('data-page-layer') !== '/' ||
+        layer.getAttribute('aria-hidden') === 'true' ||
+        layer.hasAttribute('inert') ||
+        !layer.querySelector('[data-sidebar-home-prompts-ready]')
+      ) {
+        return;
+      }
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      if (visual) {
+        port.postMessage({ accountId, visual, vaultKey, visibilityKey });
+        published = true;
+      }
+    };
+    let frame = requestAnimationFrame(publish);
+    let captureTimer: number | undefined;
+    const schedulePublish = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(publish);
+    };
+    port.onMessage.addListener(message => {
+      if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
+    });
+    const observer = new MutationObserver(() => {
+      if (!published) {
+        schedulePublish();
+        return;
+      }
+      clearTimeout(captureTimer);
+      captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
+    });
+    observer.observe(view, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+    });
+    observer.observe(root, { attributeFilter: ['hidden'] });
+    const stopPublishing = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+    };
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      stopPublishing();
+    });
+    return () => {
+      stopPublishing();
+      port.disconnect();
+    };
+  }, [accountId, vaultKey, visibilityKey]);
+
+  return null;
 }
 
 const HomeOverview: FC<HomeOverviewProps> = ({
@@ -418,21 +529,27 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   sortedTokens,
   hiddenTokens,
   totalPriceSymbols,
+  awaitingQuote,
+  marketLookupHolding,
   onUnhide,
   account,
   balancesLoading,
   hiddenReady,
+  visibilityKey,
   balanceAction,
   claimableNotes,
   fundingNotes
 }) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const { t } = useTranslation();
+  // Undefined on a network with no Miden Name deployment.
+  const ownedMidenName = useOwnedMidenName(address);
   // Handed to HiddenAssets so an unhide that empties the section can still land focus somewhere.
   const assetListRef = useRef<HTMLDivElement>(null);
   const assetsHeadingId = useId();
   const numberSymbols = getNumberSymbols();
-  const livePricesReady = pricesLoaded(tokenPrices, totalPriceSymbols);
+  const pricesStatus = useWalletStore(s => s.tokenPricesStatus);
+  const livePricesReady = !marketLookupHolding && (!awaitingQuote || pricesStatus === 'ready');
   const usesCachedTotal = totalPriceSymbols.some(
     symbol => symbol !== undefined && displayQuotes[symbol] !== tokenPrices[symbol]
   );
@@ -445,60 +562,66 @@ const HomeOverview: FC<HomeOverviewProps> = ({
     : null;
   const now = Date.now();
   const totalReady = usesCachedTotal
-    ? !balancesLoading &&
-      hiddenReady &&
-      snapshot?.capturedAt !== undefined &&
-      snapshot.capturedAt <= now &&
-      now - snapshot.capturedAt <= 15 * 60_000
+    ? !balancesLoading && hiddenReady && snapshot?.capturedAt !== undefined && snapshot.capturedAt <= now
     : livePricesReady;
   return (
     <>
       <Balance>
         {(balance, change) => (
-          <BalanceCard
-            accountNumber={truncateAddress(address, false, 8)}
-            accountId={address}
-            accountName={account.name}
-            // The dash when there is no total to show: the live feed has not loaded and a cached
-            // total is not ready (balances still loading, hidden tokens unread, or the rows are
-            // not this account's snapshot), or tokens are held and none can be valued (Balance
-            // hands null). Once any live price lands (stale-but-real via keepPreviousData
-            // counts), the total shows. The change pill stays on that live feed.
-            amount={
-              balance !== null && totalReady ? (
-                // Keyed by the account: a switch lands on the new account's total instead of
-                // counting from the old one's (AnimatedNumber counts only within one subject).
-                <TokenAmount
-                  key={address}
-                  amount={balance.toNumber()}
-                  animated
-                  grouping
-                  trimTrailingZeros={false}
-                  separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
-                />
-              ) : (
-                '—'
-              )
-            }
-            // Until the first balance read lands the store has no entry for this
-            // address and `useAllBalances` hands back a zero placeholder, so the
-            // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
-            state={balancesLoading ? 'loading' : 'default'}
-            currency="USD"
-            // The total's 24h move from the same quotes the asset rows show theirs with.
-            delta={
-              change && livePricesReady && !usesCachedTotal
-                ? {
-                    absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
-                      separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                    })}`,
-                    percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
-                  }
-                : undefined
-            }
-            onMore={() => setAccountsOpen(true)}
-            balanceAction={balanceAction}
-          />
+          <>
+            {balance !== null && totalReady && !balancesLoading && (
+              <SidebarHomePublisher accountId={account.publicKey} balances={balances} visibilityKey={visibilityKey} />
+            )}
+            <BalanceCard
+              accountNumber={truncateAddress(address, false, 8)}
+              accountId={address}
+              accountName={account.name}
+              accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
+              // The dash when there is no total to show: the live feed has not loaded and a cached
+              // total is not ready (balances still loading, hidden tokens unread, or the rows are
+              // not this account's snapshot), or tokens are held and none can be valued (Balance
+              // hands null). Once any live price lands (stale-but-real via keepPreviousData
+              // counts), the total shows.
+              amount={
+                balance !== null && totalReady ? (
+                  // Keyed by the account: a switch lands on the new account's total instead of
+                  // counting from the old one's (AnimatedNumber counts only within one subject).
+                  <TokenAmount
+                    key={address}
+                    amount={balance.toNumber()}
+                    animated
+                    grouping
+                    trimTrailingZeros={false}
+                    separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
+                  />
+                ) : (
+                  '—'
+                )
+              }
+              // Until the first balance read lands the store has no entry for this
+              // address and `useAllBalances` hands back a zero placeholder, so the
+              // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
+              state={balancesLoading ? 'loading' : 'default'}
+              currency="USD"
+              // The total's 24h move from the same quotes the asset rows show theirs with.
+              delta={
+                change &&
+                totalReady &&
+                !awaitingQuote &&
+                Number.isFinite(change.absolute) &&
+                Number.isFinite(change.percentage)
+                  ? {
+                      absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
+                        separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                      })}`,
+                      percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
+                    }
+                  : undefined
+              }
+              onMore={() => setAccountsOpen(true)}
+              balanceAction={balanceAction}
+            />
+          </>
         )}
       </Balance>
 
@@ -542,7 +665,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               // Keyed by the account too, for the same reason as the total: a new account's row lands.
               key={`${address}:${asset.tokenId}`}
               asset={asset}
-              tokenPrices={tokenPrices}
+              tokenPrices={displayQuotes}
+              liveTokenPrices={tokenPrices}
               onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
             />
           ))
@@ -553,11 +677,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         <HiddenAssets
           key={address}
           tokens={hiddenTokens}
-          tokenPrices={tokenPrices}
+          tokenPrices={displayQuotes}
+          liveTokenPrices={tokenPrices}
           onUnhide={onUnhide}
           assetListRef={assetListRef}
         />
       )}
+      <WalletPostQuantumBadge account={account} />
     </>
   );
 };
@@ -565,12 +691,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
+  liveTokenPrices: TokenPrices;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
 
 /** The held tokens the user hid (#813), folded under the asset list: each opens its page or comes back. */
-const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, assetListRef }) => {
+const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPrices, onUnhide, assetListRef }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const [open, setOpen] = useState(false);
@@ -641,6 +768,7 @@ const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, onUnhide, as
                     <AssetRow
                       asset={asset}
                       tokenPrices={tokenPrices}
+                      liveTokenPrices={liveTokenPrices}
                       sparkline={false}
                       onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
                     />

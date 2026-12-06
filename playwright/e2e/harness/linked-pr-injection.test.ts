@@ -5,10 +5,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import YAML from 'yaml';
 
 /**
  * A workflow_dispatch on a pull request's branch builds against the web-sdk and Guardian PRs that pull
- * request links, but only in a job that runs both inject actions before it installs, web-sdk first as in
+ * request links, but only when both linked packages are prepared before it installs, web-sdk first as in
  * pr.yml. A job without them installs the published packages and goes green on code the pull request
  * does not use, so every job that installs the wallet's dependencies in a workflow a push or a dispatch
  * can start is checked here. Workflows are read as text in the plain shape every one of them uses; any
@@ -16,6 +17,8 @@ import { join, resolve } from 'node:path';
  */
 const workflowsDir = resolve(__dirname, '../../../.github/workflows');
 const WEB_SDK = './.github/actions/inject-linked-web-sdk-pr';
+const COMPILE_SURFACES = 'pr-compile-surfaces.yml';
+const PORTABLE_WEB_SDK = './.github/actions/restore-linked-web-sdk';
 const GUARDIAN = './.github/actions/inject-linked-guardian-pr';
 const GUARDED_EVENTS = ['push', 'workflow_dispatch'];
 const NOT_INJECTED =
@@ -123,10 +126,10 @@ const installs = (step: Step): boolean =>
 const guarded = (file: string, text: string): boolean => triggers(file, text).some(e => GUARDED_EVENTS.includes(e));
 
 /** Why a job breaks the rule, or undefined when it installs nothing or injects both, web-sdk first, before. */
-const violation = (job: Job): string | undefined => {
+const violation = (job: Job, webSdkAction = WEB_SDK): string | undefined => {
   const install = job.steps.findIndex(installs);
   if (install === -1) return undefined;
-  const webSdk = job.steps.findIndex(step => usesOf(step) === WEB_SDK);
+  const webSdk = job.steps.findIndex(step => usesOf(step) === webSdkAction);
   const guardian = job.steps.findIndex(step => usesOf(step) === GUARDIAN);
   const at = `installs at line ${job.steps[install]!.line}`;
   if (webSdk === -1 || webSdk > install) return `${at} without injecting the linked web-sdk PR first`;
@@ -242,6 +245,47 @@ const runsOnPullRequest = (file: string, all: Job[], job: Job): boolean => {
   });
 };
 
+/** The canary follows the shared install order, but the linked-PR resolvers skip main. */
+const protectsCanaryDispatch = (file: string, text: string, job: Job): boolean => {
+  if (
+    file !== 'e2e-mainnet-wallet-canary.yml' ||
+    job.id !== 'wallet-canary' ||
+    triggers(file, text).join(',') !== 'workflow_dispatch'
+  )
+    return false;
+  const gate = YAML.parse(text).jobs[job.id].if;
+  const protectedDispatch = [
+    "github.event_name == 'workflow_dispatch'",
+    "github.repository == '0xMiden/wallet'",
+    "github.repository_id == '853430876'",
+    "github.ref == 'refs/heads/main'",
+    'github.ref_protected',
+    "github.workflow_ref == '0xMiden/wallet/.github/workflows/e2e-mainnet-wallet-canary.yml@refs/heads/main'",
+    "github.run_attempt == '1'",
+    "((vars.MAINNET_CANARY_POLICY == 'active' && inputs.mode == 'canary') || " +
+      "((vars.MAINNET_CANARY_POLICY == 'active' || vars.MAINNET_CANARY_POLICY == 'recovery-only') && " +
+      "inputs.mode == 'canary-recover'))"
+  ].join(' && ');
+  if (gate !== protectedDispatch) return false;
+  const verification = job.steps.find(step =>
+    step.lines.includes('node scripts/mainnet-wallet-canary-dispatch.mjs verify')
+  );
+  if (!verification || keyOf(verification, 'shell') !== 'bash') return false;
+  return (
+    keyOf(verification, 'if') === undefined &&
+    keyOf(verification, 'continue-on-error') === undefined &&
+    keyOf(verification, 'working-directory') === undefined &&
+    verification.lines.slice(verification.lines.indexOf('run: |') + 1).join('\n') ===
+      'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\nnode scripts/mainnet-wallet-canary-dispatch.mjs verify' &&
+    job.steps
+      .filter(step => [WEB_SDK, GUARDIAN].includes(usesOf(step) ?? '') || installs(step))
+      .every(step =>
+        step.line > verification.line &&
+        (installs(step) ? [INJECTED, NOT_INJECTED].includes(keyOf(step, 'if') ?? '') : keyOf(step, 'if') === undefined)
+      )
+  );
+};
+
 /** Why a job's ceiling cuts off a dispatch that builds its linked PRs from source first, or undefined. */
 const ceilingViolation = (file: string, text: string, job: Job): string | undefined => {
   const ceiling = job.keys['timeout-minutes'];
@@ -249,16 +293,13 @@ const ceilingViolation = (file: string, text: string, job: Job): string | undefi
   const on = triggers(file, text);
   // No ceiling is GitHub's 360 minutes. One the job's own pull request runs inject under already holds the builds.
   if (ceiling === undefined || injects.length === 0 || !on.includes('workflow_dispatch')) return undefined;
+  if (protectsCanaryDispatch(file, text, job)) return undefined;
   const injectsOnPullRequests =
     on.includes('pull_request') &&
     injects.every(step => keyOf(step, 'if') === undefined) &&
     runsOnPullRequest(file, jobs(file, text), job);
   if (injectsOnPullRequests) return undefined;
-  if (
-    file === 'e2e-dapp-browser.yml' &&
-    job.id === 'android-dapp-browser' &&
-    ceiling === PRESENTATION_COMPARE_TIMEOUT
-  )
+  if (file === 'e2e-dapp-browser.yml' && job.id === 'android-dapp-browser' && ceiling === PRESENTATION_COMPARE_TIMEOUT)
     return undefined;
   const [, dispatch, push] = DISPATCH_CEILING.exec(ceiling) ?? [];
   if (dispatch === undefined || push === undefined)
@@ -363,35 +404,55 @@ const immutableStoreWorkflow = (file: string, text: string): boolean => {
 
 /** This exception permits only fixed validator commands, never application builds or SDK consumers. */
 const technicalScreenshotWorkflow = (file: string, text: string): boolean => {
-  if (file !== 'store-screenshots.yml' || triggers(file, text).sort().join(',') !== 'pull_request,workflow_dispatch') return false;
+  if (file !== 'store-screenshots.yml' || triggers(file, text).sort().join(',') !== 'pull_request,workflow_dispatch')
+    return false;
   if (/^(env|defaults):/m.test(text)) return false;
   const permissions = /^permissions:\n((?:[ \t].*\n|\n)*)/m.exec(text)?.[1]?.trim();
   if (permissions !== 'contents: read') return false;
   const all = jobs(file, text);
   if (all.length !== 1 || all[0]?.id !== 'eligibility') return false;
   const job = all[0];
-  if (Object.keys(job.keys).sort().join(',') !== 'env,name,runs-on,steps,timeout-minutes' ||
-      job.keys.name !== 'Store screenshot eligibility' || job.keys['runs-on'] !== 'ubuntu-latest' ||
-      job.keys['timeout-minutes'] !== '60') return false;
-  const environment = /^    env:\n([\s\S]*?)^    steps:/m.exec(text)?.[1];
-  if (environment !== "      CI: 'true'\n      CARGO_BUILD_JOBS: '2'\n      RAYON_NUM_THREADS: '2'\n      VIPS_CONCURRENCY: '2'\n      UV_THREADPOOL_SIZE: '2'\n") return false;
+  if (
+    Object.keys(job.keys).sort().join(',') !== 'env,name,runs-on,steps,timeout-minutes' ||
+    job.keys.name !== 'Store screenshot eligibility' ||
+    job.keys['runs-on'] !== 'ubuntu-latest' ||
+    job.keys['timeout-minutes'] !== '60'
+  )
+    return false;
+  const environment = /^ {4}env:\n([\s\S]*?)^ {4}steps:/m.exec(text)?.[1];
+  if (
+    environment !==
+    "      CI: 'true'\n      CARGO_BUILD_JOBS: '2'\n      RAYON_NUM_THREADS: '2'\n      VIPS_CONCURRENCY: '2'\n      UV_THREADPOOL_SIZE: '2'\n"
+  )
+    return false;
   const expected = [
     ['uses: actions/checkout', 'with:', 'persist-credentials: false'],
     ['uses: actions/setup-node', 'with:', 'node-version: 22', 'cache: yarn'],
-    ['run: >-', 'node --test --test-concurrency=2', 'scripts/store-listing/screenshots.test.mjs',
-      'scripts/store-publishing/screenshots.test.mjs', 'scripts/store-publishing/cli.test.mjs',
-      'scripts/store-publishing/publish-plan.test.mjs'],
+    [
+      'run: >-',
+      'node --test --test-concurrency=2',
+      'scripts/store-listing/screenshots.test.mjs',
+      'scripts/store-publishing/screenshots.test.mjs',
+      'scripts/store-publishing/cli.test.mjs',
+      'scripts/store-publishing/publish-plan.test.mjs'
+    ],
     ['timeout-minutes: 4', 'run: timeout 240s yarn install --frozen-lockfile --network-timeout 120000'],
     ['run: git diff --exit-code -- package.json yarn.lock'],
     ['run: node scripts/store-listing/validate.mjs --screenshots-manifest store-listing/screenshots.json'],
-    ['run: yarn jest scripts/store-listing/validate.test.ts playwright/e2e/harness/linked-pr-injection.test.ts --runInBand']
+    [
+      'run: yarn jest scripts/store-listing/validate.test.ts playwright/e2e/harness/linked-pr-injection.test.ts --runInBand'
+    ]
   ];
-  return job.steps.length === expected.length && job.steps.every((step, index) =>
-    JSON.stringify(
-      step.lines
-        .filter(line => !line.startsWith('name:'))
-        .map(line => line.replace(/^uses: ([^@\s]+)@\S+(\s+#.*)?$/, 'uses: $1'))
-    ) === JSON.stringify(expected[index])
+  return (
+    job.steps.length === expected.length &&
+    job.steps.every(
+      (step, index) =>
+        JSON.stringify(
+          step.lines
+            .filter(line => !line.startsWith('name:'))
+            .map(line => line.replace(/^uses: ([^@\s]+)@\S+(\s+#.*)?$/, 'uses: $1'))
+        ) === JSON.stringify(expected[index])
+    )
   );
 };
 
@@ -399,7 +460,7 @@ const workflowViolations = (file: string, text: string): string[] =>
   guarded(file, text) && !immutableStoreWorkflow(file, text) && !technicalScreenshotWorkflow(file, text)
     ? jobs(file, text).flatMap(job => {
         if (linkedRuntimeExemptJobs.has(`${file} ${job.id}`)) return [];
-        const why = violation(job);
+        const why = violation(job, file === COMPILE_SURFACES ? PORTABLE_WEB_SDK : WEB_SDK);
         return why === undefined ? [] : [`${file} ${job.id}: ${why}`];
       })
     : [];
@@ -414,6 +475,8 @@ const publishedCheckoutInstall = (file: string, step: Step): boolean =>
 
 const linkedRuntimeExemptJobs = new Set([
   'command-ai.yml check',
+  'command-ai.yml live',
+  'command-ai.yml score',
   'deploy-command-ai.yml deploy',
   'deploy-evm-relay.yml deploy',
   'deploy-wallet-api.yml deploy',
@@ -427,7 +490,9 @@ const workflowFiles = readdirSync(workflowsDir)
 const source = (file: string): string => readFileSync(resolve(workflowsDir, file), 'utf8');
 /** Every job the rule checks, and each as `<file> <job>`. */
 const guardedJobs = workflowFiles.flatMap(file =>
-  guarded(file, source(file)) && !immutableStoreWorkflow(file, source(file)) && !technicalScreenshotWorkflow(file, source(file))
+  guarded(file, source(file)) &&
+  !immutableStoreWorkflow(file, source(file)) &&
+  !technicalScreenshotWorkflow(file, source(file))
     ? jobs(file, source(file))
         .filter(job => job.steps.some(installs) && !linkedRuntimeExemptJobs.has(`${file} ${job.id}`))
         .map(job => ({ file, job }))
@@ -456,9 +521,37 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     expect(workflowFiles.flatMap(file => workflowViolations(file, source(file)))).toEqual([]);
   });
 
+  it('allows the fixed canary budget only while protected-main verification precedes dependency installation', () => {
+    const file = 'e2e-mainnet-wallet-canary.yml';
+    const candidate = source(file);
+    const failure = (text: string) => {
+      const job = jobs(file, text)[0];
+      if (!job) throw new Error('Missing wallet canary job');
+      return ceilingViolation(file, text, job);
+    };
+    expect(failure(candidate)).toBeUndefined();
+    const mutations = [
+      candidate.replace("github.ref == 'refs/heads/main' &&", "github.ref == 'refs/heads/main' ||"),
+      candidate.replace('on:\n', 'on:\n  push:\n'),
+      candidate.replace(
+        'name: Verify the protected dispatch',
+        'name: Verify the protected dispatch\n        continue-on-error: true'
+      ),
+      candidate.replace('name: Verify the protected dispatch', 'name: Verify the protected dispatch\n        if: false'),
+      candidate.replace('js verify', 'js check-slot'),
+      candidate.replace('name: Inject linked web-sdk PR', 'name: Inject linked web-sdk PR\n        if: always()')
+    ];
+    for (const mutation of mutations) {
+      expect(mutation).not.toBe(candidate);
+      expect(failure(mutation)).toContain('gives a dispatch no more than a push');
+    }
+  });
+
   it('keeps Worker service installs outside the linked wallet runtime injection rule', () => {
     for (const name of [
       'command-ai.yml check',
+      'command-ai.yml live',
+      'command-ai.yml score',
       'deploy-command-ai.yml deploy',
       'deploy-evm-relay.yml deploy',
       'deploy-wallet-api.yml deploy',
@@ -492,6 +585,8 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
         'e2e-dapp-browser.yml android-dapp-browser',
         'e2e-mainnet-nightly.yml mainnet-nightly',
         'e2e-mainnet-nightly.yml mainnet-agglayer',
+        'e2e-multi-device.yml build',
+        'e2e-multi-device.yml suite',
         'e2e-resilience.yml resilience-chrome',
         'e2e-stress.yml stress-conservation',
         'e2e-telemetry.yml telemetry-egress',
@@ -499,13 +594,16 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
         'e2e-usdcx.yml chrome-usdcx-arc',
         'e2e-usdcx.yml chrome-usdcx-l2',
         'pr-compile-surfaces.yml ios',
-        'pr-e2e-local.yml chrome-local'
+        'pr-e2e-local.yml chrome-local',
+        'pr.yml unit',
+        'pr.yml mock-e2e',
+        'pr.yml coverage',
+        'pr.yml i18n-check'
       ])
     );
   });
 
-  it('leaves pull-request-only workflows to pr.yml and reusable ones to their push-only callers', () => {
-    expect(guardedNames).not.toContain('pr.yml unit');
+  it('leaves reusable workflows to their push-only callers', () => {
     expect(guardedNames).not.toContain('ci.yml ci');
     expect(guardedNames).not.toContain('cd.yml cd');
   });
@@ -573,17 +671,26 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       keyOf(presentationJob.steps.find(step => keyOf(step, 'name') === 'Run dApp browser E2E (Android)')!, 'if')
     ).toBe("github.event_name != 'workflow_dispatch' || inputs.suite == 'all'");
 
+    const portableCompileCondition =
+      "!cancelled() && github.event_name != 'pull_request' " +
+      "&& (needs.prepare-linked-sdk.result == 'success' || needs.prepare-linked-sdk.result == 'skipped')";
     const fixedDispatchBudgets = [
-      ['pr-compile-surfaces.yml', 'android', '60'],
-      ['pr-compile-surfaces.yml', 'desktop', '60'],
-      ['pr-compile-surfaces.yml', 'ios', '120'],
-      ['pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e', '120']
+      [
+        COMPILE_SURFACES,
+        'prepare-linked-sdk',
+        '90',
+        "github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && github.ref_name != 'next'"
+      ],
+      [COMPILE_SURFACES, 'android', '60', portableCompileCondition],
+      [COMPILE_SURFACES, 'desktop', '60', portableCompileCondition],
+      [COMPILE_SURFACES, 'ios', '120', portableCompileCondition],
+      ['pr-e2e-bridge-guardian.yml', 'bridge-guardian-e2e', '120', "github.event_name != 'pull_request'"]
     ] as const;
-    for (const [file, id, budget] of fixedDispatchBudgets) {
-      const job = jobOf(file, id);
-      expect(triggers(file, source(file))).toEqual(['pull_request', 'workflow_dispatch']);
-      expect(job.keys['if']).toBe("github.event_name != 'pull_request'");
-      expect(job.keys['timeout-minutes']).toBe(budget);
+    for (const [file, id, budget, condition] of fixedDispatchBudgets) {
+      const text = source(file);
+      expect(triggers(file, text)).toEqual(['pull_request', 'workflow_dispatch']);
+      expect(YAML.parse(text).jobs[id].if).toBe(condition);
+      expect(jobOf(file, id).keys['timeout-minutes']).toBe(budget);
     }
     expect(
       workflowFiles.flatMap(file =>
@@ -605,7 +712,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       return dispatch === undefined ? [] : [`${file} ${job.id}: push ${push}, dispatch ${dispatch}`];
     });
     expect(ceilings).toEqual([
-      'e2e-android.yml android-e2e: push 60, dispatch 105',
+      'e2e-android.yml android-e2e: push 105, dispatch 150',
       'e2e-blockchain.yml chrome-devnet: push 60, dispatch 90',
       'e2e-blockchain.yml chrome-testnet: push 60, dispatch 90',
       'e2e-blockchain.yml chrome-guardian-devnet: push 90, dispatch 120',
@@ -625,6 +732,8 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-dapp.yml dapp-e2e-android: push 145, dispatch 190',
       'e2e-mainnet-nightly.yml mainnet-nightly: push 200, dispatch 245',
       'e2e-mainnet-nightly.yml mainnet-agglayer: push 185, dispatch 230',
+      'e2e-multi-device.yml build: push 40, dispatch 60',
+      'e2e-multi-device.yml suite: push 210, dispatch 240',
       'e2e-resilience.yml resilience-chrome: push 60, dispatch 120',
       'e2e-stress.yml stress-conservation: push 90, dispatch 150',
       'e2e-telemetry.yml telemetry-egress: push 30, dispatch 60',
@@ -634,6 +743,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-usdcx.yml chrome-usdcx-arc: push 210, dispatch 240',
       'e2e-usdcx.yml chrome-usdcx-l2: push 325, dispatch 355',
       'pr-e2e-earn.yml earn-e2e: push 120, dispatch 270',
+      'pr-e2e-local.yml chrome-local: push 120, dispatch 270',
       'pr-e2e-swap.yml swap-e2e: push 120, dispatch 270',
       'red-before.yml run: push 30, dispatch 60'
     ]);
@@ -660,8 +770,9 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     expect(script).toContain('git -C "$GITHUB_WORKSPACE" show HEAD:package.json');
     expect(script).toContain('yarn install --network-timeout 600000');
     expect(script).toContain('yarn install --frozen-lockfile');
-    const overlay =
-      /node <<'PRESENTATION_BASELINE_OVERLAY'\n([\s\S]*?)\nPRESENTATION_BASELINE_OVERLAY/.exec(script)?.[1];
+    const overlay = /node <<'PRESENTATION_BASELINE_OVERLAY'\n([\s\S]*?)\nPRESENTATION_BASELINE_OVERLAY/.exec(
+      script
+    )?.[1];
     expect(overlay).toBeDefined();
 
     const dir = mkdtempSync(join(tmpdir(), 'presentation-baseline-overlay-'));
@@ -1010,9 +1121,18 @@ describe('technical screenshot eligibility is a narrow published-dependency exce
   it('rejects production builds, SDK consumers, mutable installs and alternate execution surfaces', () => {
     const text = source(file);
     const unsafe = [
-      text.replace('node scripts/store-listing/validate.mjs --screenshots-manifest store-listing/screenshots.json', 'yarn build:chrome'),
-      text.replace('yarn jest scripts/store-listing/validate.test.ts playwright/e2e/harness/linked-pr-injection.test.ts --runInBand', 'node scripts/check-native-prover-pin.mjs'),
-      text.replace('node --test --test-concurrency=2', 'node --import @miden-sdk/miden-sdk --test --test-concurrency=2'),
+      text.replace(
+        'node scripts/store-listing/validate.mjs --screenshots-manifest store-listing/screenshots.json',
+        'yarn build:chrome'
+      ),
+      text.replace(
+        'yarn jest scripts/store-listing/validate.test.ts playwright/e2e/harness/linked-pr-injection.test.ts --runInBand',
+        'node scripts/check-native-prover-pin.mjs'
+      ),
+      text.replace(
+        'node --test --test-concurrency=2',
+        'node --import @miden-sdk/miden-sdk --test --test-concurrency=2'
+      ),
       text.replace('--frozen-lockfile', ''),
       text.replace('git diff --exit-code -- package.json yarn.lock', 'true'),
       text.replace('timeout 240s', 'timeout 600s'),

@@ -132,6 +132,18 @@
     "message": "パスキーによるロック解除を有効にできませんでした。ウォレットのパスワードを確認し、この機能をサポートしているプロバイダーをご利用ください。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "パスキーによるロック解除を有効にできませんでした。後で「設定」から設定できます。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "パスキーを有効にする",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "デバイスでのサインインにより、ウォレットのロックを解除してください。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "パスキーによるロック解除を解除できませんでした。もう一度お試しください。ウォレットのパスワードは引き続き有効です。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "バーン（焼却）のみ",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "「Burn confirmed」とは、USDCxがMiden上でバーンされたことを意味します。「Confirmed」とは、宛先のUSDC残高が増加したことを意味します。USDCxをバーンするnoteと宛先アドレスは公開されています。公開されたnoteは取り戻すことができません。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "「Burn confirmed」とは、USDCxがMiden上でバーンされたことを意味します。「Confirmed」とは、Circleがその引き出しを確定済みとして報告したことを意味します。USDCxをバーンするnoteと宛先アドレスは公開されています。公開されたnoteは取り戻すことができません。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "このテスト faucet は、Miden上でUSDCxを焼却し、支払先への送金は行いません。焼却 note および宛先アドレスは公開されています。公開された焼却 notes は取り戻すことはできません。",
@@ -448,6 +460,14 @@
     "message": "USDCxの正の金額を、小数点以下最大6桁まで入力してください。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCxのfaucetの最低額を確認できませんでした。もう一度お試しください。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "この出金で受け取れるUSDCの金額を確認できません。もう一度お試しください。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "少なくとも$amount$のUSDCxを送金してください。",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +501,13 @@
     "message": "支払いの遅延",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circleはまだこの出金を処理していません。自動的に再試行されますが、サービス上限を超える手数料がかかると処理が遅れる可能性があります。",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "支払いに失敗しました",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "ウォレットは現在もUSDCの払い出しを確認中です。",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "受信済み",
@@ -824,6 +848,163 @@
       }
     }
   },
+  "seeAll": {
+    "message": "すべて表示",
+    "englishSource": "See all"
+  },
+  "tokenDetailToClaim": {
+    "message": "+$amount$ $symbol$ を請求する",
+    "englishSource": "+$amount$ $symbol$ to claim",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailClaiming": {
+    "message": "+$amount$ $symbol$ の請求",
+    "englishSource": "+$amount$ $symbol$ claiming",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailBalanceUpdating": {
+    "message": "残高の更新",
+    "englishSource": "Updating balance"
+  },
+  "tokenDetailBalanceUnavailable": {
+    "message": "負荷分散できませんでした。",
+    "englishSource": "Could not load balance."
+  },
+  "tokenDetailBalanceRefreshFailed": {
+    "message": "残高を更新できませんでした。最後に確認された残高を表示しています。",
+    "englishSource": "Could not refresh balance. Showing last confirmed balance."
+  },
+  "tokenDetailFixedQuoteContext": {
+    "message": "$network$上の$symbol$のレートを1.00 USDに固定しました。",
+    "englishSource": "Fixed 1.00 USD rate for $symbol$ on $network$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailMarketQuoteContext": {
+    "message": "$symbol$の価格は、$provider$から$network$で取得され、$retrievedAt$に更新されました。",
+    "englishSource": "$symbol$ price from $provider$ on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailBasketQuoteContext": {
+    "message": "$network$上のVault USDの価値、$retrievedAt$に更新。",
+    "englishSource": "Vault USD value on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleTitle": {
+    "message": "USD価格は最新ではありません",
+    "englishSource": "USD price is out of date"
+  },
+  "tokenDetailQuoteStaleMarketBody": {
+    "message": "$network$上の$provider$からの$symbol$の直近の価格（$retrievedAt$）は10分以上経過しており、合計値からは除外されています。",
+    "englishSource": "Last $symbol$ price from $provider$ on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBasketBody": {
+    "message": "$network$上の最後の金庫のUSD価値（$retrievedAt$）は10分以上前のものであり、合計額からは除外されています。",
+    "englishSource": "Last vault USD value on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBody": {
+    "message": "直近の米ドル価格は10分以上前のものであり、合計額からは除外されています。",
+    "englishSource": "The last USD price is older than 10 minutes and hidden from totals."
+  },
+  "tokenDetailQuoteUnavailableTitle": {
+    "message": "USD価格：利用不可",
+    "englishSource": "USD price unavailable"
+  },
+  "tokenDetailQuoteUnavailableBody": {
+    "message": "$network$ では、検証済みの米ドル価格は利用できません。",
+    "englishSource": "No verified USD price is available on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailQuoteLoadError": {
+    "message": "USD価格を読み込めませんでした。更新されるまで、残高合計にはUSDの価値は含まれません。",
+    "englishSource": "Could not load the USD price. Balance totals exclude USD value until it refreshes."
+  },
+  "tokenDetailSendRetired": {
+    "message": "このトークンはテストネット上で廃止されており、送信することはできません。",
+    "englishSource": "This token is retired on Testnet and cannot be sent."
+  },
+  "tokenDetailSendUnknownScale": {
+    "message": "送信前に、「トークン情報」でトークンの小数点以下の桁数を設定してください。",
+    "englishSource": "Set token decimals in Token info before sending."
+  },
+  "tokenDetailSendNoBalance": {
+    "message": "送金可能な残高がありません。",
+    "englishSource": "No available balance to send."
+  },
+  "tokenDetailSendPendingOnly": {
+    "message": "まだ送金可能な残高がありません。まず保留中の送金を受け入れてください。",
+    "englishSource": "No available balance to send yet. Accept pending transfers first."
+  },
+  "tokenDetailSendBalanceUnavailable": {
+    "message": "負荷分散に失敗しました。送信する前に再試行してください。",
+    "englishSource": "Could not load balance. Try again before sending."
+  },
   "historyDetailsIdLabel": {
     "message": "ID：$id$",
     "englishSource": "ID: $id$",
@@ -1128,6 +1309,10 @@
   "bridgeReviewChanged": {
     "message": "ブリッジの用語が変更されました。続行する前に「アクティビティ」を確認してください。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
+  },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "接続したウォレットから結果が返されませんでした。再試行する前に、ウォレットの履歴を確認してください。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
   },
   "bridgeStoppedBeforeSending": {
     "message": "送信前に停止",
@@ -1920,6 +2105,10 @@
     "message": "guardianの切り替え",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "署名方式の切り替え",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "トークンの交換",
     "englishSource": "Swapping tokens"
@@ -2451,8 +2640,8 @@
     "englishSource": "Delegate Proof Generation"
   },
   "delegateProofSettingsDescription": {
-    "message": "オン状態の場合、トランザクションの証明はリモートサーバー上で生成されます。これにより処理が高速化され、デバイスへの大容量のダウンロードも不要で、鍵がデバイスから外部に流出することもありません。オフ状態の場合、またはサービスが利用できない場合は、ウォレットがローカルで証明を行います。これによりプライバシーは高まりますが、処理速度は遅くなり、一度だけ大容量のダウンロードが必要となります。",
-    "englishSource": "When on, transaction proofs are generated on remote servers — faster, with no large download to your device, and your keys never leave it. When off, or if the service is unavailable, the wallet proves locally: more private, but slower and needs a large one-time download."
+    "message": "デフォルトではオンになっています。オンになっている場合、ウォレットは取引の詳細をリモートサービスに送信してプルーフを生成します。オフになっている場合、ウォレットはデバイス上でローカルに取引のプルーフを生成しますが、ブリッジによる出金および「Earn」への入金については、引き続きリモートサービスを利用します。サービスが利用できない場合でも、ローカルでのプルーフ生成が可能です。",
+    "englishSource": "On by default. When on, the wallet sends transaction details to a remote service to generate proofs. When off, the wallet proves transactions locally on your device, except bridge withdrawals and Earn deposits, which still try that remote service. If the service is unavailable, local proving is available."
   },
   "transfer": {
     "message": "移籍",
@@ -3518,8 +3707,8 @@
     "englishSource": "Embedded wallet infrastructure"
   },
   "guardianInfoDescription": {
-    "message": "Guardianは、<b>あなたのウォレットからのすべての取引</b>を承認する独立したサービスであり、自己管理を放棄することなくセーフティネットを提供します。",
-    "englishSource": "A Guardian is an independent service that <b>acknowledges every transaction</b> from your wallet, adding a safety net without giving up self-custody."
+    "message": "Guardianとは、<b>取引の承認を支援する</b>独立したサービスです。Guardianは、あなたのアカウントおよび支払いの詳細を確認することができます。",
+    "englishSource": "A Guardian is an independent service that <b>helps authorize your transactions</b>. Your Guardian can see your account and payment details."
   },
   "guardianInfoWhatItDoesTitle": {
     "message": "機能の説明",
@@ -3534,8 +3723,8 @@
     "englishSource": "What it cannot do"
   },
   "guardianInfoWhatItCannotDoDescription": {
-    "message": "ご自身の資金を自由に移動できます。ご自身のプライベートステータスにアクセスできます。共有設定をしていない限り、残高を確認できます。",
-    "englishSource": "Move your funds on its own. Access your private state. See your balances unless you share them."
+    "message": "ご自身で資金を移動してください。",
+    "englishSource": "Move your funds on its own."
   },
   "guardianInfoSwitchingIsEasyTitle": {
     "message": "切り替えは簡単です",
@@ -3669,10 +3858,6 @@
     "message": "Midenネットワーク",
     "englishSource": "Miden network"
   },
-  "commandBridgeChangeNetwork": {
-    "message": "ネットワークの変更",
-    "englishSource": "Change network"
-  },
   "commandBridgeProvider": {
     "message": "プロバイダー",
     "englishSource": "Provider"
@@ -3689,6 +3874,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "通常、$min$～$max$分",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "ブリッジ手数料なし",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "出典：",
     "englishSource": "From"
@@ -3696,6 +3897,19 @@
   "commandBridgeTo": {
     "message": "To",
     "englishSource": "To"
+  },
+  "commandBridgeVia": {
+    "message": "$provider$経由",
+    "englishSource": "via $provider$",
+    "placeholders": {
+      "provider": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandBridgeNoTokens": {
+    "message": "トークンが見つかりません",
+    "englishSource": "No tokens found"
   },
   "commandBridgeRoute": {
     "message": "資産、ネットワーク、プロバイダー",
@@ -4037,8 +4251,8 @@
     "englishSource": "If you've forgotten your password, you need to sign out and re-import your account. After that, you can create a new password."
   },
   "forgotPasswordSecondDescription": {
-    "message": "12語のリカバリーフレーズを知っているか、暗号化されたバックアップファイルを持っている場合を除き、ログアウトしないでください。",
-    "englishSource": "Do not sign out unless you know your 12-word recovery phrase or have an encrypted backup file."
+    "message": "現在のウォレットは、置き換えを確定するまでこのデバイスに保持されます。続行する前に、12語のリカバリーフレーズ、Guardian キー、または暗号化されたバックアップファイルをご準備ください。",
+    "englishSource": "Your current wallet stays on this device until you confirm a replacement. Have your 12-word recovery phrase, Guardian key, or encrypted backup file ready before continuing."
   },
   "biometricUnlockRequired": {
     "message": "生体認証によるロック解除が必要です",
@@ -4095,6 +4309,158 @@
   "keys": {
     "message": "キー",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "暗号技術",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "署名方式",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "署名方式の切り替え",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "スイッチの進捗状況を確認する",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを管理してください。",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを選択してください。",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "ポスト量子署名",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "量子コンピュータからの攻撃に耐えるよう設計されています。",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Midenでの検証がより迅速に。",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "（近日公開予定）",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardianは、ECDSAを用いて取引を承認します。",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "ウォレットの鍵を確認中…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "同一アドレスでの切り替えは、対象となるGuardianアカウントで利用可能です。",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "現在、このアカウントでは署名切り替え機能は利用できません。",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "現在のGuardianでは、署名の切り替えは利用できません。",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "ウォレットは、切り替えを行う前に、アカウントとリカバリーキーの確認を行う必要があります。",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "この切り替え機能は、ウォレットに「日常用キー」が1つある場合に利用可能です。",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "ネットワーク手数料を賄うためにMIDENを追加してから、再度お試しください。",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "キーのローテーションが進行中です。",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "「switch」の確認",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Falconに切り替える",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSAへの切り替え",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "キーローテーションを承認して、ウォレットのキーをポスト量子署名に対応するように切り替えてください。",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "キーローテーションを承認し、ウォレットの2つのキーをECDSAに切り替えてください。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "日常的なキー",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "復旧キー",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardianの承認",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "最大ネットワーク手数料",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "確認スイッチ",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "ローテーションを開始できませんでした。更新状況を確認するには、「暗号」のページに戻ってください。",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "レビューの有効期限が切れました。「暗号学」ページに戻り、新しいレビューをリクエストしてください。",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "署名方式が変更されました",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "ウォレットの鍵は、現在 Falcon を使用しています。",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "ウォレットの鍵は、現在ECDSAを使用しています。",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "ホームページに戻る",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "ウォレットの鍵にはFalconが使用されています",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "日常用および復旧用のキーは、ポスト量子署名方式を採用しています。GuardianはECDSAを用いて承認を行います。",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "カスタム Guardian",
@@ -6216,6 +6582,68 @@
     "message": "トークン情報",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "損益",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "未実現",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "コスト",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "平均コスト",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ あたり $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "$date$以降、このデバイスに記録された支払いのうち",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "不明",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "この残高の一部は、本デバイスがコストの記録を開始する前に到着したか、あるいはここに記録されていませんでした。その部分が支出されると、損益に反映されます。",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "このトークンには現在の価格はありません。",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "バスケットトークンについては追跡対象外です。",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "構成",
     "englishSource": "Composition"
@@ -6537,6 +6965,15 @@
   "evmWalletConnected": {
     "message": "EVMウォレットが接続されました",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "接続されたウォレットは、ネットワーク情報を拒否したため、$network$を追加できませんでした。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "接続されたウォレットが$network$を承認しませんでした。ウォレットを再接続して承認してください。",
@@ -7444,8 +7881,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "ウォレットのどの部分を使用しているか、どこで問題が発生したか、大まかなエラーの分類、アプリのバージョン、およびご利用のプラットフォームを共有してください。そうすることで、不具合を修正できます。鍵、リカバリーフレーズ、パスワード、アドレス、残高、金額、または取引内容は絶対に共有しないでください。 他のアプリやサイトでの追跡は一切行わず、広告目的での利用も一切ありません。また、データブローカーへの販売や共有も一切行いません。クラッシュレポートは、エラー内容とコード内の発生箇所を、機密データを削除し、ユーザーやデバイスの識別子を一切含まない状態で送信されます。この設定はいつでも変更可能です。",
-    "englishSource": "Shares which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示されたかまたは選択されたか、どの「送信」および「入金」の手順に進み、各手順がどのくらいの時間表示されていたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、およびご利用のプラットフォームについてお知らせください。そうすることで、不具合の原因を特定し修正することができます。 鍵、リカバリーフレーズ、パスワード、アドレス、残高、金額、取引内容などは一切収集しません。 他のアプリやサイトでの追跡は一切行わず、広告目的での利用も一切ありません。また、データブローカーへの販売や共有も一切行いません。クラッシュレポートは、エラー内容とコード内の発生箇所を、機密データを削除して匿名化した状態で送信されます。ユーザーやデバイスを特定できる識別子は含まれません。設定はいつでも変更可能です。",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "利用状況データの共有",
@@ -7464,8 +7901,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "ウォレットのどの機能を使用しているか、どこで問題が発生しているか、エラーの大まかな分類、アプリのバージョン、およびご利用のプラットフォーム。",
-    "englishSource": "Which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "どの画面を開いたか、各画面がどのくらいの時間表示されていたか、その画面にどのように到達したか、どの機能コントロールが表示または選択されたか、どの「送信」および「入金」の手順に進み、各手順がどのくらいの時間表示されていたか、どのウィンドウを使用したか、どこで行き詰まったか、大まかなエラーの分類、アプリのバージョン、および使用しているプラットフォーム。",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -7868,6 +8305,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "更新が必要",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "このバージョンのウォレット（$currentVersion$）はサポート終了となりました。ウォレットを引き続きご利用いただくには、バージョン $requiredVersion$ 以降にアップデートしてください。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "このウォレットのバージョン（$currentVersion$）はサポート終了となりました。ウォレットを引き続きご利用になるには、バージョン$requiredVersion$以降をインストールしてください。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Google Playを開く",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "利用上限",
     "englishSource": "Spending limits"
@@ -8152,6 +8621,14 @@
   "activityAcceptingTransfer": {
     "message": "受け取り中…",
     "englishSource": "Accepting…"
+  },
+  "activityClaimQueued": {
+    "message": "クレイムがキューに入れられました",
+    "englishSource": "Claim queued"
+  },
+  "activityClaimQueuedRetry": {
+    "message": "リクエストがキューに入れられました。ウォレットは自動的に再試行します。",
+    "englishSource": "Claim queued. The wallet will retry automatically."
   },
   "transfersSection": {
     "message": "送金",
@@ -8482,6 +8959,10 @@
   "bridgeRouteFee": {
     "message": "ブリッジ手数料",
     "englishSource": "Bridge fee"
+  },
+  "bridgeRankBestPrice": {
+    "message": "ベストプライス",
+    "englishSource": "Best Price"
   },
   "bridgeRankBestValue": {
     "message": "ベストバリュー",
@@ -9023,6 +9504,21 @@
   "oneClickDepositAmount": {
     "message": "預入金額",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$の$total$ $symbol$が預け入れられました",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "引用された出力",
@@ -10237,6 +10733,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "ポートフォリオのパフォーマンス",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$のパフォーマンス",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$～$end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "価格の変更",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "記録された価値の変更",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "開始時の価値",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "終了時の価値",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "追加された資金",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "送金された資金",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "支払われた手数料",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "High",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Low",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "トークンごとに",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "価格 $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "資金の追加や送金は一切行われていないため、価格変動がすべてを決定づけました。",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "現時点では比較対象となるものはありません。",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "当該期間におけるポートフォリオ価値",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$～$end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "USD価格が記載されていないもの：$symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "価格履歴なし、除外：$symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "このデバイスの履歴は$date$から始まります",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "以前の取引記録の一部が欠落しているため、数値に誤差がある可能性があります。",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "価格履歴は過去1年間のみを対象としています。",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "価格履歴が読み込まれていないため、ここでは記録された値が使用されており、これには追加または送金された金額が含まれます。",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "これらのトークンには米ドル建ての価格がないため、代わりに数量が表示されます。",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "オープンフォーム",
     "englishSource": "Open form"
@@ -10324,6 +10961,10 @@
   "commandAiBridgeUnavailable": {
     "message": "現在、対応するブリッジルートは利用できません。",
     "englishSource": "No matching bridge route is available right now."
+  },
+  "commandAiBridgeNoRoute": {
+    "message": "そのルートは存在しません。他のルートから1つを選択してください：",
+    "englishSource": "There is no route for that. Choose one of the other routes:"
   },
   "commandAiSwapUnavailable": {
     "message": "現在、そのペアではスワップが利用できません。",
@@ -10470,10 +11111,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridgeのプライバシーポリシー",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "行動計画",
     "englishSource": "Action plan"
@@ -10547,6 +11184,100 @@
     "message": "前の出力",
     "englishSource": "Previous output"
   },
+  "commandAiPlanAnyToken": {
+    "message": "トークン",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "$asset$を$chain$にブリッジする",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "ブリッジ$asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "スワップ $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "スワップ$asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "$asset$を「Earn」に入れる",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Earnから$asset$を引き出す",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "$asset$を送信",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "$asset$を受信する",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "オープンステップ $num$：$step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
+  },
   "commandAiSamplePrompt1": {
     "message": "Johnに10 USDCxを送金する",
     "englishSource": "Send 10 USDCx to John"
@@ -10570,6 +11301,427 @@
   "commandAiSamplePrompt6": {
     "message": "今月、USDCxをいくら送金しましたか？",
     "englishSource": "How much USDCx did I send this month?"
+  },
+  "midenNameUnsupportedNetwork": {
+    "message": "このネットワークではミドルネームは利用できません。",
+    "englishSource": "Miden Name is not available on this network."
+  },
+  "contactAddressOrMidenName": {
+    "message": "住所またはミドルネーム",
+    "englishSource": "Address or Miden Name"
+  },
+  "contactAddressOrMidenNamePlaceholder": {
+    "message": "アドレスまたは名前を入力してください。miden",
+    "englishSource": "Enter an address or name.miden"
+  },
+  "contactResolvedAddress": {
+    "message": "解決済みアドレス：$address$",
+    "englishSource": "Resolved address: $address$",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameReceiptTransaction": {
+    "message": "受領トランザクションの名称",
+    "englishSource": "Name receipt transaction"
+  },
+  "midenNameResolving": {
+    "message": "この名前を調べてみると…",
+    "englishSource": "Looking up this name…"
+  },
+  "midenNameNotFound": {
+    "message": "この名前を使用しているアカウントはありません",
+    "englishSource": "No account uses this name"
+  },
+  "midenNameResolveFailed": {
+    "message": "この名前は検索できませんでした。もう一度試してください。",
+    "englishSource": "Couldn't look up this name. Try again."
+  },
+  "midenName": {
+    "message": "ミデン・ネーム",
+    "englishSource": "Miden Name"
+  },
+  "midenNameClaimCta": {
+    "message": "名前の取得",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimCtaSubtitle": {
+    "message": "あなただけの$suffix$のユーザー名を取得しましょう。それは永遠にあなたのものです。",
+    "englishSource": "Get your own $suffix$ name, yours forever",
+    "placeholders": {
+      "suffix": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimTitle": {
+    "message": "名前の取得",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimSlotPlaceholder": {
+    "message": "yourname",
+    "englishSource": "yourname"
+  },
+  "midenNameClaimSlotSubtitle": {
+    "message": "人々が送信できる名前を請求する",
+    "englishSource": "Claim a name people can send to"
+  },
+  "midenNameClaimSlotDismiss": {
+    "message": "非表示",
+    "englishSource": "Hide"
+  },
+  "midenNameClaimAnyTime": {
+    "message": "いつでも名前を登録できます",
+    "englishSource": "Claim a name any time"
+  },
+  "midenNameSearchPlaceholder": {
+    "message": "yourname",
+    "englishSource": "yourname"
+  },
+  "midenNameRules": {
+    "message": "1～21文字・a～zおよび0～9のみ",
+    "englishSource": "1–21 characters · a–z and 0–9 only"
+  },
+  "midenNameAvailable": {
+    "message": "$name$ が利用可能です",
+    "englishSource": "$name$ is available",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameTaken": {
+    "message": "$name$ はすでに使用されています",
+    "englishSource": "$name$ is already taken",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameInvalidEmpty": {
+    "message": "名前を入力してください",
+    "englishSource": "Enter a name"
+  },
+  "midenNameInvalidTooLong": {
+    "message": "21文字以内で記述してください",
+    "englishSource": "Use 21 characters or fewer"
+  },
+  "midenNameInvalidChars": {
+    "message": "a–z および 0–9 のみを使用してください",
+    "englishSource": "Use only a–z and 0–9"
+  },
+  "midenNameChecking": {
+    "message": "確認中…",
+    "englishSource": "Checking…"
+  },
+  "midenNameServiceUnavailable": {
+    "message": "この名前を確認できませんでした。もう一度試してください。",
+    "englishSource": "Couldn't check this name. Try again."
+  },
+  "midenNameRegistryUnavailable": {
+    "message": "Miden Nameは現在、新しい名称の登録を受け付けていません",
+    "englishSource": "Miden Name does not accept new names right now"
+  },
+  "midenNamePriceChanged": {
+    "message": "価格が変更されました。新しい価格を確認して、もう一度お試しください。",
+    "englishSource": "The price changed. Check the new price and try again."
+  },
+  "midenNamePrice": {
+    "message": "価格・長さ $length$",
+    "englishSource": "Price · length $length$",
+    "placeholders": {
+      "length": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameNetworkFee": {
+    "message": "ネットワーク手数料",
+    "englishSource": "Network fee"
+  },
+  "midenNameTxFee": {
+    "message": "最大取引手数料",
+    "englishSource": "Max transaction fee"
+  },
+  "midenNameTotal": {
+    "message": "合計",
+    "englishSource": "Total"
+  },
+  "midenNameGoesTo": {
+    "message": "参照先：",
+    "englishSource": "Goes to"
+  },
+  "midenNameBalanceAfter": {
+    "message": "残高は",
+    "englishSource": "Balance after"
+  },
+  "midenNamePermanentNote": {
+    "message": "登録は永久的なものです。名前はこのアカウントに紐付けられ、代金は返金されません。",
+    "englishSource": "Registration is permanent. The name goes to this account and the price is not refunded."
+  },
+  "midenNameInsufficientBalance": {
+    "message": "MIDENだけでは不十分です。「$amount$」が必要です。",
+    "englishSource": "Not enough MIDEN. You need $amount$.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimName": {
+    "message": "請求 $name$ · $price$",
+    "englishSource": "Claim $name$ · $price$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStatusSubtitle": {
+    "message": "$amount$ · $account$",
+    "englishSource": "$amount$ · $account$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "account": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStepRequestSent": {
+    "message": "リクエストを送信しました",
+    "englishSource": "Request sent"
+  },
+  "midenNameStepIssued": {
+    "message": "発行・公開元：Miden Name",
+    "englishSource": "Name issued and published by Miden Name"
+  },
+  "midenNameStepAdding": {
+    "message": "アカウントへの追加",
+    "englishSource": "Adding it to your account"
+  },
+  "midenNameFailedTaken": {
+    "message": "この名称はすでに他者が先に使用していました。",
+    "englishSource": "Someone else got this name first."
+  },
+  "midenNameFailedExpired": {
+    "message": "レジストリはリクエストを期限内に処理しませんでした。",
+    "englishSource": "The registry did not process the request in time."
+  },
+  "midenNameFailedDiscarded": {
+    "message": "レジストリはリクエストを処理できませんでした。",
+    "englishSource": "The registry could not process the request."
+  },
+  "midenNameFailedTx": {
+    "message": "リクエストされたトランザクションは失敗しました。登録された名前がありませんでした。",
+    "englishSource": "The request transaction failed. No name was registered."
+  },
+  "midenNameFailedClaim": {
+    "message": "名称は発行されましたが、アカウントへの追加に失敗しました。",
+    "englishSource": "The name was issued, but adding it to your account failed."
+  },
+  "midenNameRetryClaim": {
+    "message": "請求を再試行",
+    "englishSource": "Retry claim"
+  },
+  "midenNameClaiming": {
+    "message": "$name$の請求…",
+    "englishSource": "Claiming $name$…",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameDone": {
+    "message": "完了",
+    "englishSource": "Done"
+  },
+  "midenNameStateOwned": {
+    "message": "所有",
+    "englishSource": "Owned"
+  },
+  "midenNameStateClaiming": {
+    "message": "クレームの請求",
+    "englishSource": "Claiming"
+  },
+  "midenNameStateFailed": {
+    "message": "失敗",
+    "englishSource": "Failed"
+  },
+  "midenNameNotYetResolvable": {
+    "message": "まだレジストリに登録されていません",
+    "englishSource": "Not in the registry yet"
+  },
+  "midenNameResolvesHere": {
+    "message": "このアカウントに解決されます",
+    "englishSource": "Resolves to this account"
+  },
+  "midenNameEmpty": {
+    "message": "まだミドルネームがありません",
+    "englishSource": "You have no Miden Name yet"
+  },
+  "midenNameClaimAnother": {
+    "message": "別の名称を請求する",
+    "englishSource": "Claim another name"
+  },
+  "midenNamePrimaryName": {
+    "message": "主要名称",
+    "englishSource": "Primary name"
+  },
+  "midenNameYourNames": {
+    "message": "皆様のお名前",
+    "englishSource": "Your names"
+  },
+  "midenNameCheckingRecord": {
+    "message": "レジストリを確認中……",
+    "englishSource": "Checking the registry…"
+  },
+  "midenNameResolvesElsewhere": {
+    "message": "別のアカウントに解決される",
+    "englishSource": "Resolves to another account"
+  },
+  "transactionStageRegisteringName": {
+    "message": "名称の登録",
+    "englishSource": "Registering name"
+  },
+  "transactionTitleRegisterName": {
+    "message": "名称の登録",
+    "englishSource": "Registering Name"
+  },
+  "historyRegisteredName": {
+    "message": "登録済み $name$",
+    "englishSource": "Registered $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "historyReceivedName": {
+    "message": "$name$を受信しました",
+    "englishSource": "Received $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameViewStatus": {
+    "message": "ステータスを確認する",
+    "englishSource": "View status"
+  },
+  "midenNameReceiptName": {
+    "message": "名前",
+    "englishSource": "Name"
+  },
+  "midenNameReceiptRegistry": {
+    "message": "レジストリ",
+    "englishSource": "Registry"
+  },
+  "midenNameReceiptNoteId": {
+    "message": "登録 note",
+    "englishSource": "Registration note"
+  },
+  "midenNameReceiptPhase": {
+    "message": "フェーズ",
+    "englishSource": "Phase"
+  },
+  "balanceCardAccountWithName": {
+    "message": "$name$ · $number$",
+    "englishSource": "$name$ · $number$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "number": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceWalletConfirmTitle": {
+    "message": "既存のウォレットを置き換えますか？",
+    "englishSource": "Replace your existing wallet?"
+  },
+  "replaceWalletCreateSubtitle": {
+    "message": "この操作により、現在のウォレットはこのデバイスから完全に消去され、先ほど設定したパスワードで新しいウォレットが作成されます。",
+    "englishSource": "This will permanently erase your current wallet from this device and create a new one with the password you just set."
+  },
+  "replaceWalletRestoreSubtitle": {
+    "message": "この操作により、現在のウォレットはこのデバイスから完全に消去され、先ほど設定したパスワードで復元されたウォレットが復元されます。",
+    "englishSource": "This will permanently erase your current wallet from this device and restore the recovered wallet with the password you just set."
+  },
+  "replaceWalletEraseWarning": {
+    "message": "現在のウォレットが引き続き必要な場合は、リカバリーフレーズまたはバックアップを保管していることを確認してください。この操作は取り消せません。",
+    "englishSource": "Make sure you have your current recovery phrase or backup if you still need it. This cannot be undone."
+  },
+  "eraseAndRestoreWallet": {
+    "message": "消去してウォレットを復元",
+    "englishSource": "Erase and restore wallet"
+  },
+  "eraseAndCreateWallet": {
+    "message": "消去してウォレットを作成",
+    "englishSource": "Erase and create wallet"
+  },
+  "backToUnlock": {
+    "message": "サインインに戻る",
+    "englishSource": "Back to sign in"
+  },
+  "authReasonUnlock": {
+    "message": "ウォレットのロックを解除する",
+    "englishSource": "Unlock your wallet"
+  },
+  "authReasonViewRecoveryPhrase": {
+    "message": "リカバリーフレーズを確認する",
+    "englishSource": "View your recovery phrase"
+  },
+  "authReasonRevealPrivateKey": {
+    "message": "秘密鍵を公開する",
+    "englishSource": "Reveal your private key"
+  },
+  "authReasonRevealEverydayKey": {
+    "message": "日常的に使用する鍵を公開する",
+    "englishSource": "Reveal your everyday key"
+  },
+  "authReasonExportAccountFile": {
+    "message": "アカウントファイルをエクスポートする",
+    "englishSource": "Export your account file"
+  },
+  "authReasonExportWalletFile": {
+    "message": "ウォレットファイルをエクスポートする",
+    "englishSource": "Export your wallet file"
+  },
+  "authReasonChangeSpendingLimit": {
+    "message": "利用限度額を変更する",
+    "englishSource": "Change your spending limit"
+  },
+  "authReasonOverLimitTransaction": {
+    "message": "制限額を超える取引を承認する",
+    "englishSource": "Approve a transaction over your limit"
+  },
+  "authReasonRemoveDevice": {
+    "message": "デバイスの削除",
+    "englishSource": "Remove a device"
+  },
+  "authReasonSwitchGuardian": {
+    "message": "Guardianを切り替える",
+    "englishSource": "Switch your Guardian"
+  },
+  "authReasonSetUp": {
+    "message": "ウォレットのセキュリティ設定",
+    "englishSource": "Set up wallet security"
+  },
+  "encryptedWalletFileDescriptionExportAuth": {
+    "message": "ファイルの作成時に、本人確認が求められます。",
+    "englishSource": "You will be asked to authenticate when the file is created."
   },
   "depositFlowRelayReverted": {
     "message": "入金の取引がチェーン上で失敗したため、ブリッジは行われませんでした。お客様の資金は依然として入金アドレスに残っています。",

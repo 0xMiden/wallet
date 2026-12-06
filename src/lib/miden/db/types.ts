@@ -14,6 +14,7 @@ import type {
   OneClickStatusResponse
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -22,7 +23,6 @@ import type {
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
-import type { UsdcxPayout } from 'lib/usdcx/payout-proof';
 
 import type { GuardianHistoryRecovery } from '../guardian/history';
 import { ConsumableNote, NoteType, NoteTypeEnum } from '../types';
@@ -157,6 +157,7 @@ export type ITransactionType =
   | 'earn-withdraw'
   | 'switch-guardian'
   | 'replace-hot-key'
+  | 'switch-signature-scheme'
   | 'swap'
   | 'update-procedure-threshold'
   | 'register-name';
@@ -172,6 +173,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
   'earn-withdraw': 'DEFAULT',
   'switch-guardian': 'DEFAULT',
   'replace-hot-key': 'DEFAULT',
+  'switch-signature-scheme': 'DEFAULT',
   swap: 'SWAP',
   'update-procedure-threshold': 'DEFAULT',
   'register-name': 'SEND'
@@ -184,6 +186,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
 export const STRUCTURAL_GUARDIAN_TYPES: readonly ITransactionType[] = [
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold'
 ];
 
@@ -583,16 +586,21 @@ export interface IUsdcxBurn {
   noteId: string;
   destinationDomain: number;
   destinationUsdc?: `0x${string}`;
+  /** The Miden network where the wallet created the burn. */
+  sourceNetwork?: string;
+  /** The latest withdrawal attempt. Backups keep terminal failure without the mapping. */
+  withdrawal?:
+    | { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed'; hasFinalizedHash?: boolean }
+    | { status: 'failed'; id?: never; revision?: never };
+  /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;
   phase: 'pending' | 'consuming' | 'confirmed' | 'discarded';
-  /** USDC balance saved before the burn is queued, in six-decimal base units. */
+  /** Destination balance and block saved by older wallets before the burn. */
   destinationBalanceBefore?: { balance: string; blockNumber: string };
   /** Destination balance that met the expected increase after burn confirmation. */
   destinationBalanceConfirmed?: { balance: string; blockNumber: string };
-  /** The GatewayMinter mint that paid this burn, found by its note id. */
-  payout?: UsdcxPayout;
-  /** Destination block the next payout check resumes after: the last one scanned less 128, never moved back. */
-  payoutScannedBlock?: string;
+  /** Circle reported the payout as confirmed. Older rows can also have the on-chain amount and block. */
+  payout?: { transactionHash?: `0x${string}`; blockNumber?: string; value?: string };
   /** When the burn first read confirmed, in ms. */
   confirmedAt?: number;
   attemptCount?: number;
@@ -1246,6 +1254,8 @@ export interface ITransaction {
    * carry nor restore it.
    */
   dappOrigins?: string[];
+  /** Local Activity attribution to the approved origin that created this row. */
+  initiatingDappOrigin?: string;
   outputNoteIds?: string[];
   /** The private output notes a custom row owes the relay, all of which its `noteDelivery` covers; see `relayNoteIdsOf`. */
   relayNoteIds?: string[];
@@ -1481,6 +1491,8 @@ export interface ITransaction {
   cancelledInFlightAt?: number;
   /** One entry per attempt that may have crossed its submit, kept across Retry (#1081). See `ISubmitEvidence`. */
   submitEvidence?: ISubmitEvidence[];
+  /** True when the row failed on a confirmed pre-submit pipeline kill (#2325). */
+  preSubmitKill?: true;
   /** Unix seconds at which the node proved no recorded attempt can ever commit: the safe-to-retry marker (#1081). */
   neverCommittedAt?: number;
   /** The attempt in flight: written with `processingStartedAt` at pickup and cleared wherever it is (#1081). */
@@ -1540,6 +1552,7 @@ export class Transaction implements ITransaction {
   heldNoteIds?: string[];
   /** See `ITransaction.dappOrigins`. */
   dappOrigins?: string[];
+  initiatingDappOrigin?: string;
   outputNoteIds?: string[];
   /** Per-faucet value leaving the account. See `ITransaction.spentAssetTotals`. */
   spentAssetTotals?: IConsumedAssetTotal[];
@@ -1607,6 +1620,7 @@ export class SendTransaction implements ITransaction {
   delegateTransaction?: boolean;
   /** See `ITransaction.dappOrigins`. */
   dappOrigins?: string[];
+  initiatingDappOrigin?: string;
   extraInputs: ISendExtraInputs = {
     recallBlocks: undefined
   };
@@ -1679,6 +1693,7 @@ export class ConsumeTransaction implements ITransaction {
   feeAdmission?: ClaimFeeAdmission;
   /** See `ITransaction.dappOrigins`. */
   dappOrigins?: string[];
+  initiatingDappOrigin?: string;
   transactionId?: string;
   status: ITransactionStatus;
   initiatedAt: number;
@@ -2426,6 +2441,28 @@ export class ReplaceHotKeyTransaction implements ITransaction {
     this.extraInputs = {};
     this.delegateTransaction = delegateTransaction;
   }
+}
+
+export class SwitchSignatureSchemeTransaction implements ITransaction {
+  id = uuid();
+  type = 'switch-signature-scheme' as const;
+  status = ITransactionStatus.Queued;
+  initiatedAt = Math.floor(Date.now() / 1000);
+  queuedSeq = nextQueuedSeq();
+  displayIcon = 'DEFAULT' as const;
+  displayMessage = 'Switching signature scheme';
+
+  constructor(
+    public accountId: string,
+    public extraInputs: GuardianSignatureSwitchTerms & {
+      newHotPublicKey?: string;
+      newColdPublicKey?: string;
+      proposalNonce?: number;
+      proposalId?: string;
+      nodeDiscarded?: boolean;
+    },
+    public delegateTransaction?: boolean
+  ) {}
 }
 
 /**

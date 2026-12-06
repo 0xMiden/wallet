@@ -4,8 +4,8 @@ import { MotionConfig } from 'framer-motion';
 
 // Lock-up checks are extension-only - skip on mobile
 
-import AwaitFonts from 'app/a11y/AwaitFonts';
-import AwaitI18N from 'app/a11y/AwaitI18N';
+import AwaitFonts, { preloadFonts } from 'app/a11y/AwaitFonts';
+import AwaitI18N, { preloadI18N } from 'app/a11y/AwaitI18N';
 import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
@@ -44,6 +44,7 @@ import * as Woozie from 'lib/woozie';
 import '../i18n';
 
 import ConfirmPage from './ConfirmPage';
+import { ForceUpdateGate } from './ForceUpdateGate';
 import { RuntimeSupportGate } from './RuntimeSupportGate';
 import { WalletAccessGate } from './WalletAccessGate';
 // Lock-up checks are extension-only (uses webextension-polyfill)
@@ -61,6 +62,12 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.FullPage]: 'fullpage',
   [WindowType.SidePanel]: 'sidepanel'
 };
+
+const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
+
+export function preloadAppPresentation() {
+  return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
+}
 
 const App: FC<AppProps> = ({ env }) => {
   useEffect(() => {
@@ -92,58 +99,60 @@ const App: FC<AppProps> = ({ env }) => {
           <Suspense fallback={<RootSuspenseFallback />}>
             <AwaitI18N />
             <RuntimeSupportGate>
-              <WalletAccessGate>
-                <AppProvider env={env}>
-                  <DisableOutlinesForClick />
+              <WalletAccessGate preloadDisplayMetadata={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
+                <ForceUpdateGate>
+                  <AppProvider env={env}>
+                    <DisableOutlinesForClick />
 
-                  <AwaitFonts name="Inter" weights={[300, 400, 500, 600]} className="antialiased font-inter">
-                    <BootAnimation>
-                      {/* Vaul's shouldScaleBackground scales the element carrying
-                      data-vaul-drawer-wrapper while a bottom sheet is open
-                      (transform + transient border-radius/overflow, all managed
-                      by vaul). Must wrap the whole app surface. */}
-                      <div data-vaul-drawer-wrapper="" className="h-full bg-app-bg">
-                        <BackgroundLockCover />
-                        <SeedBackupGate>
-                          <Dialogs />
-                          {isExtension() && <PinExtensionPrompt />}
-                          {checkIsDesktop() && (
-                            <Suspense fallback={null}>
-                              <DesktopDappConfirmationModal />
-                            </Suspense>
-                          )}
-                          {env.confirmWindow ? (
-                            <ConfirmPage />
-                          ) : checkIsMobile() ? (
-                            // The DappBrowserProvider owns the embedded dApp webview lifecycle
-                            // and the bubble host. It must live ABOVE PageRouter so it survives
-                            // tab navigation - a parked dApp's bubble stays interactive even
-                            // when the user moves to a different tab.
-                            <DappBrowserProvider>
+                    <AwaitFonts {...APP_FONT}>
+                      <BootAnimation>
+                        {/* Vaul's shouldScaleBackground scales the element carrying
+                        data-vaul-drawer-wrapper while a bottom sheet is open
+                        (transform + transient border-radius/overflow, all managed
+                        by vaul). Must wrap the whole app surface. */}
+                        <div data-vaul-drawer-wrapper="" className="h-full bg-app-bg">
+                          <BackgroundLockCover />
+                          <SeedBackupGate>
+                            <Dialogs />
+                            {isExtension() && <PinExtensionPrompt />}
+                            {checkIsDesktop() && (
+                              <Suspense fallback={null}>
+                                <DesktopDappConfirmationModal />
+                              </Suspense>
+                            )}
+                            {env.confirmWindow ? (
+                              <ConfirmPage />
+                            ) : checkIsMobile() ? (
+                              // The DappBrowserProvider owns the embedded dApp webview lifecycle
+                              // and the bubble host. It must live ABOVE PageRouter so it survives
+                              // tab navigation - a parked dApp's bubble stays interactive even
+                              // when the user moves to a different tab.
+                              <DappBrowserProvider>
+                                <UpdateNotificationProvider>
+                                  <HotKeyRotationGate />
+                                  <HotKeyRotatedOutGate />
+                                  <RecoveryPhraseKeepPrompt />
+                                  <GuardianRecoveryProvider />
+                                  <OpenLinkPrompt />
+                                  <BreadConnectPrompt />
+                                  <PageRouter />
+                                </UpdateNotificationProvider>
+                              </DappBrowserProvider>
+                            ) : (
                               <UpdateNotificationProvider>
                                 <HotKeyRotationGate />
                                 <HotKeyRotatedOutGate />
                                 <RecoveryPhraseKeepPrompt />
                                 <GuardianRecoveryProvider />
-                                <OpenLinkPrompt />
-                                <BreadConnectPrompt />
                                 <PageRouter />
                               </UpdateNotificationProvider>
-                            </DappBrowserProvider>
-                          ) : (
-                            <UpdateNotificationProvider>
-                              <HotKeyRotationGate />
-                              <HotKeyRotatedOutGate />
-                              <RecoveryPhraseKeepPrompt />
-                              <GuardianRecoveryProvider />
-                              <PageRouter />
-                            </UpdateNotificationProvider>
-                          )}
-                        </SeedBackupGate>
-                      </div>
-                    </BootAnimation>
-                  </AwaitFonts>
-                </AppProvider>
+                            )}
+                          </SeedBackupGate>
+                        </div>
+                      </BootAnimation>
+                    </AwaitFonts>
+                  </AppProvider>
+                </ForceUpdateGate>
               </WalletAccessGate>
             </RuntimeSupportGate>
           </Suspense>

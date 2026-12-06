@@ -8,7 +8,7 @@ import { base, mainnet } from 'viem/chains';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import type { RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, buildFeeCall, type BatchCall } from './batch';
+import { batchDigest, batchNonceOf, buildFeeCall, type BatchCall } from './batch';
 import {
   RelayApiError,
   RelayProviderRpcError,
@@ -383,7 +383,7 @@ describe('sendCalls', () => {
 });
 
 describe('the submit options', () => {
-  it('passes beforeSign, onJob and the reviewed fee to each submit', async () => {
+  it('uses a provider fee for one send at its quoted sequence', async () => {
     const events: string[] = [];
     const refs: RelayJobRef[] = [];
     const h = harness({
@@ -396,35 +396,76 @@ describe('the submit options', () => {
       },
       fee: { token: USDC, amount: 1000n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
     });
-    h.accounts = [DEDUCT];
+    h.accounts = [DEDUCT, { ...DEDUCT, sequence: 4n }];
     await sendTransaction(h.provider, { to: TARGET, data: '0xcafe0001' });
-    await h.provider.sendCalls([CALL]);
-    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign', 'onJob']);
+    const secondSend = await failure(h.provider.sendCalls([CALL]));
+    expect(secondSend).toBeInstanceOf(RelayRefusedError);
+    expect(secondSend).toMatchObject({ reason: 'quote-expired' });
+    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign']);
     expect(refs.map(ref => ref.id)).toEqual(h.submissions.map(digestOf));
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(1);
     expect(submitted(h).calls).toEqual([CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n })]);
   });
 
-  it('asks feeFor for the fee of each send, so each relay pays its own reviewed fee', async () => {
+  it('queues each feeFor with its send, so the next quote sees the prior relay state', async () => {
     const events: string[] = [];
     const asked: BatchCall[][] = [];
     const fees = [700n, 900n];
+    let releaseFirstRelay: (() => void) | undefined;
+    const firstRelayGate = new Promise<void>(resolve => {
+      releaseFirstRelay = resolve;
+    });
+    let firstRelayStarted: (() => void) | undefined;
+    const firstRelayStartedGate = new Promise<void>(resolve => {
+      firstRelayStarted = resolve;
+    });
+    let relayCount = 0;
     const h = harness({
       beforeSign: async () => {
         events.push('beforeSign');
+      },
+      postRelay: async submission => {
+        h.submissions.push(submission);
+        relayCount += 1;
+        events.push(`relay-${relayCount}-started`);
+        if (relayCount === 1) {
+          firstRelayStarted?.();
+          await firstRelayGate;
+        }
+        events.push(`relay-${relayCount}-finished`);
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
       },
       feeFor: async calls => {
         asked.push(calls);
         events.push('feeFor');
         const amount = fees[asked.length - 1];
         if (amount === undefined) throw new Error('no fee');
-        return { token: USDC, amount, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+        // A real feeFor quotes the sequence of the account now: 3 for the first send, 4 once the first relay landed.
+        const sequence = QUOTE_PROOF.sequence + BigInt(asked.length - 1);
+        return { token: USDC, amount, tokenValue: USDC_VALUE, quote: { ...QUOTE_PROOF, sequence } };
       }
     });
-    h.accounts = [DEDUCT];
-    await sendTransaction(h.provider, { to: USDC, data: APPROVE_CALL.data });
-    await h.provider.sendCalls([CALL]);
+    h.accounts = [DEDUCT, { ...DEDUCT, sequence: 4n }];
+    // The first send is an eth_sendTransaction and the second a sendCalls: both go through the one queue.
+    const first = sendTransaction(h.provider, { to: USDC, data: APPROVE_CALL.data });
+    await firstRelayStartedGate;
+    const second = h.provider.sendCalls([CALL]);
+    expect(asked).toEqual([[APPROVE_CALL]]);
+    releaseFirstRelay?.();
+    expect(await Promise.all([first, second])).toEqual([hashOf('a1'), hashOf('a1')]);
     expect(asked).toEqual([[APPROVE_CALL], [CALL]]);
-    expect(events).toEqual(['feeFor', 'beforeSign', 'feeFor', 'beforeSign']);
+    expect(events).toEqual([
+      'feeFor',
+      'beforeSign',
+      'relay-1-started',
+      'relay-1-finished',
+      'feeFor',
+      'beforeSign',
+      'relay-2-started',
+      'relay-2-finished'
+    ]);
+    expect(h.submissions.map(submission => submission.batchNonce)).toEqual([batchNonceOf(3n), batchNonceOf(4n)]);
     expect(h.submissions.map(submission => submission.calls)).toEqual([
       [APPROVE_CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 700n })],
       [CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })]
@@ -438,6 +479,29 @@ describe('the submit options', () => {
     expect(await failure(h.provider.sendCalls([CALL]))).toBe(stop);
     expect(h.accountQueries).toBe(0);
     expect(h.signRequests).toHaveLength(0);
+  });
+
+  it('runs the next queued send after a send whose feeFor throws', async () => {
+    const stop = new Error('the fee is above the review limit');
+    const asked: BatchCall[][] = [];
+    const h = harness({
+      feeFor: async calls => {
+        asked.push(calls);
+        if (asked.length === 1) throw stop;
+        return { token: USDC, amount: 900n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      }
+    });
+    h.accounts = [DEDUCT];
+    const first = h.provider.sendCalls([APPROVE_CALL]);
+    const second = h.provider.sendCalls([CALL]);
+    expect(await failure(first)).toBe(stop);
+    expect(await second).toBe(hashOf('a1'));
+    expect(asked).toEqual([[APPROVE_CALL], [CALL]]);
+    expect(h.accountQueries).toBe(1);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions.map(submission => submission.calls)).toEqual([
+      [CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })]
+    ]);
   });
 
   it('turns a TypeError of feeFor (a call that the quote cannot take) into -32602', async () => {

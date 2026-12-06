@@ -14,6 +14,7 @@ const integer = (value: unknown): value is string => typeof value === 'string' &
 const PRICE_MAX_AGE_MS = 60_000;
 const PRICE_MAX_CLOCK_SKEW_MS = 30_000;
 const QUOTE_REQUEST_TIMEOUT_MS = 15_000;
+const SWAP_REVIEW_DRIFT = 'Live swap review drifted outside its uploaded authorization';
 
 type QuoteEndpoint = 'inicio_pair_price' | 'inicio_swap_eta';
 type QuoteRefusalCode =
@@ -21,12 +22,14 @@ type QuoteRefusalCode =
   | 'quote_price_clock_skew'
   | 'quote_settlement_paused'
   | 'quote_liquidity_insufficient'
-  | 'quote_price_out_of_band';
+  | 'quote_price_out_of_band'
+  | 'quote_unavailable';
 
 class QuoteRefusal extends Error {
   constructor(
     message: string,
-    readonly code: QuoteRefusalCode
+    readonly code: QuoteRefusalCode,
+    readonly endpoint: QuoteEndpoint = 'inicio_swap_eta'
   ) {
     super(message);
   }
@@ -34,23 +37,26 @@ class QuoteRefusal extends Error {
 
 export function swapQuoteRefusal(error: unknown) {
   if (!(error instanceof QuoteRefusal)) return undefined;
-  const endpoint: QuoteEndpoint =
-    error.code === 'quote_price_stale' || error.code === 'quote_price_clock_skew'
-      ? 'inicio_pair_price'
-      : 'inicio_swap_eta';
-  return { errorCode: error.code, endpoint };
+  return { errorCode: error.code, endpoint: error.endpoint };
 }
 
 export function recordTerminalRouteRefusal(
   observe: ObserveNightly,
   attempted: number,
-  refusals: readonly NonNullable<ReturnType<typeof swapQuoteRefusal>>[]
-) {
+  refusals: readonly NonNullable<ReturnType<typeof swapQuoteRefusal>>[],
+  excludedByRouteLimits = 0
+): boolean {
   const [first] = refusals;
-  if (!first || refusals.length !== attempted || refusals.some(refusal => refusal.errorCode !== first.errorCode)) {
-    return;
+  if (first && refusals.length === attempted && refusals.every(refusal => refusal.errorCode === first.errorCode)) {
+    observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
   }
-  observe(undefined, { key: 'quote_availability', origin: 'wallet_assertion', status: 'failed', ...first });
+  return (
+    attempted > 0 &&
+    refusals.length + excludedByRouteLimits === attempted &&
+    refusals.every(
+      refusal => refusal.errorCode !== 'quote_price_stale' && refusal.errorCode !== 'quote_price_clock_skew'
+    )
+  );
 }
 
 export function quotedSwapMinimum(
@@ -86,7 +92,11 @@ export function quotedSwapMinimum(
   if (ageMs > PRICE_MAX_AGE_MS || ageMs < -PRICE_MAX_CLOCK_SKEW_MS) {
     const message = 'Stale, mismatched or invalid mainnet swap price';
     if (body.asOf > 0 && Number.isSafeInteger(ageMs)) {
-      throw new QuoteRefusal(message, ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew');
+      throw new QuoteRefusal(
+        message,
+        ageMs > PRICE_MAX_AGE_MS ? 'quote_price_stale' : 'quote_price_clock_skew',
+        'inicio_pair_price'
+      );
     }
     throw new Error(message);
   }
@@ -103,10 +113,13 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
   const message = 'Mainnet swap is not fully fillable at the exact authorized terms';
   if (
     !record(body) ||
+    amount <= 0n ||
+    minimum <= 0n ||
     body.offeredFaucet !== offer ||
     body.requestedFaucet !== request ||
     body.offeredAmount !== amount.toString() ||
     body.requestedAmount !== minimum.toString() ||
+    typeof body.settlementsRunning !== 'boolean' ||
     !integer(body.fillableOfferedAmount) ||
     !integer(body.fillableRequestedAmount)
   ) {
@@ -115,31 +128,36 @@ export function validateSwapEta(body: unknown, offer: string, request: string, a
   const fillableOffer = BigInt(body.fillableOfferedAmount);
   const fillableRequest = BigInt(body.fillableRequestedAmount);
   const noFill = body.fillStatus === 'none' && fillableOffer === 0n && fillableRequest === 0n;
+  const priced = body.priceBand === 'at_market' || body.priceBand === 'tolerated';
   const canFill = fillableOffer >= amount && fillableRequest >= minimum;
-  if (body.settlementsRunning === false) throw new QuoteRefusal(message, 'quote_settlement_paused');
-  if (body.settlementsRunning === true) {
-    if (noFill && body.reason === 'liquidity' && (body.priceBand === 'at_market' || body.priceBand === 'tolerated')) {
-      throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
-    }
-    if (
-      (body.priceBand === 'off_market' && noFill && body.reason === 'price') ||
-      (body.priceBand === 'tolerated' &&
-        body.reason === null &&
-        ((body.fillStatus === 'full' && canFill) ||
-          (body.fillStatus === 'partial' && !canFill && fillableOffer > 0n && fillableRequest > 0n)))
-    ) {
-      throw new QuoteRefusal(message, 'quote_price_out_of_band');
-    }
-  }
-  if (
-    body.settlementsRunning !== true ||
-    body.fillStatus !== 'full' ||
-    body.priceBand !== 'at_market' ||
-    body.reason !== null ||
-    !canFill
-  ) {
+  const fullFill = priced && body.fillStatus === 'full' && canFill && body.reason === null;
+  const partialFill =
+    priced &&
+    body.fillStatus === 'partial' &&
+    !canFill &&
+    fillableOffer > 0n &&
+    fillableRequest > 0n &&
+    body.reason === null;
+  const insufficientLiquidity = priced && noFill && body.reason === 'liquidity';
+  const offMarket = body.priceBand === 'off_market' && noFill && body.reason === 'price';
+  const missingMarket =
+    body.priceBand === null && noFill && (body.reason === 'no_market' || body.reason === 'no_price');
+  if (!(fullFill || partialFill || insufficientLiquidity || offMarket || missingMarket)) {
     throw new Error(message);
   }
+  if (!body.settlementsRunning) throw new QuoteRefusal(message, 'quote_settlement_paused');
+  if (insufficientLiquidity) throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
+  if (offMarket || (body.priceBand === 'tolerated' && (fullFill || partialFill))) {
+    throw new QuoteRefusal(message, 'quote_price_out_of_band');
+  }
+  if (partialFill) throw new QuoteRefusal(message, 'quote_liquidity_insufficient');
+  if (missingMarket) throw new QuoteRefusal(message, 'quote_unavailable');
+}
+
+class SwapReviewBelowMinimum extends Error {}
+
+export class MainnetSwapFloorUnavailable extends Error {
+  override name = 'MainnetSwapFloorUnavailable';
 }
 
 export function validateSwapReview(
@@ -148,9 +166,8 @@ export function validateSwapReview(
   authorizedOffer: bigint,
   authorizedMinimum: bigint
 ): void {
-  if (offer !== authorizedOffer || minimum < authorizedMinimum || minimum <= 0n) {
-    throw new Error('Live swap review drifted outside its uploaded authorization');
-  }
+  if (offer <= 0n || offer !== authorizedOffer || minimum <= 0n) throw new Error(SWAP_REVIEW_DRIFT);
+  if (minimum < authorizedMinimum) throw new SwapReviewBelowMinimum(SWAP_REVIEW_DRIFT);
 }
 
 export function submitSwapOnce<T>(submit: () => Promise<T>): () => Promise<T> {
@@ -162,10 +179,33 @@ export function submitSwapOnce<T>(submit: () => Promise<T>): () => Promise<T> {
   };
 }
 
-export async function runPreparedSwap<T>(prepare: () => Promise<() => Promise<T>>, unspent: () => void): Promise<T> {
+export async function runPreparedSwap<T>(
+  prepare: () => Promise<() => Promise<T>>,
+  unspent: () => void,
+  reviewRetryDeadline?: number
+): Promise<T> {
   let submit: () => Promise<T>;
   try {
-    submit = await prepare();
+    try {
+      submit = await prepare();
+    } catch (error) {
+      if (
+        !(error instanceof SwapReviewBelowMinimum) ||
+        reviewRetryDeadline === undefined ||
+        !Number.isSafeInteger(reviewRetryDeadline) ||
+        Date.now() >= reviewRetryDeadline
+      ) {
+        throw error;
+      }
+      try {
+        submit = await prepare();
+      } catch (retryError) {
+        if (retryError instanceof SwapReviewBelowMinimum && Date.now() < reviewRetryDeadline) {
+          throw new MainnetSwapFloorUnavailable(SWAP_REVIEW_DRIFT);
+        }
+        throw retryError;
+      }
+    }
   } catch (error) {
     unspent();
     throw error;
@@ -220,25 +260,41 @@ export function swapDisplayAmount(amount: bigint, decimals: number): string {
   return `${amount / scale}${fraction ? `.${fraction}` : ''}`;
 }
 
-export async function swapJson(url: URL | string, onResponse?: (status: number) => void): Promise<unknown> {
+export async function swapJson(
+  url: URL | string,
+  onResponse?: (status: number) => void,
+  endpoint?: QuoteEndpoint
+): Promise<unknown> {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(QUOTE_REQUEST_TIMEOUT_MS),
     headers: { Accept: 'application/json' }
   });
   onResponse?.(response.status);
-  if (!response.ok) throw new Error(`Live swap read failed: HTTP ${response.status}`);
+  if (!response.ok) {
+    if (endpoint === 'inicio_pair_price' && response.status === 503) {
+      const body: unknown = await response.json().catch(() => undefined);
+      if (record(body) && body.error === 'no_market' && typeof body.message === 'string' && body.message.trim()) {
+        throw new QuoteRefusal('No solver market for this pair', 'quote_unavailable', endpoint);
+      }
+    }
+    throw new Error(`Live swap read failed: HTTP ${response.status}`);
+  }
   return response.json();
 }
 
 async function readSolverQuote(url: URL, endpoint: QuoteEndpoint, observe?: ObserveNightly): Promise<unknown> {
-  if (!observe) return swapJson(url);
+  if (!observe) return swapJson(url, undefined, endpoint);
   const timing = nightlyDuration();
   let httpStatus: number | undefined;
   const details = { key: 'quote_request', origin: 'provider', endpoint, timeoutMs: QUOTE_REQUEST_TIMEOUT_MS } as const;
   try {
-    const body = await swapJson(url, status => {
-      httpStatus = status;
-    });
+    const body = await swapJson(
+      url,
+      status => {
+        httpStatus = status;
+      },
+      endpoint
+    );
     observe(undefined, { ...details, status: 'passed', httpStatus, ...timing() });
     return body;
   } catch (error) {
@@ -393,10 +449,11 @@ export async function prepareMainnetSwapReview(
   if (!accepted) throw new Error('The wallet quote request failed');
   const quoted = await observedQuoteAvailability(observe, 'inicio_swap_eta', async () => {
     const verdict: unknown = await response.json();
-    if (!record(verdict) || !integer(verdict.requestedAmount))
-      throw new Error('The wallet quote has no requested amount');
-    validateSwapEta(verdict, offered.hex, requested.hex, amount, BigInt(verdict.requestedAmount));
-    return verdict.requestedAmount;
+    const requestedAmount = new URL(response.url()).searchParams.get('requested_amount');
+    if (!integer(requestedAmount)) throw new Error('The wallet quote request has no valid requested amount');
+    const quotedAmount = BigInt(requestedAmount);
+    validateSwapEta(verdict, offered.hex, requested.hex, amount, quotedAmount);
+    return quotedAmount;
   });
   await receive.waitFor({ state: 'visible' });
   // The response event can precede React's committed quote projection.
@@ -409,7 +466,7 @@ export async function prepareMainnetSwapReview(
       );
       return input?.value === value;
     },
-    { value: swapDisplayAmount(BigInt(quoted), requested.decimals), isCommand },
+    { value: swapDisplayAmount(quoted, requested.decimals), isCommand },
     { timeout: 30_000 }
   );
   const actualOffer = units(await pay.inputValue(), offered.decimals);
@@ -417,8 +474,10 @@ export async function prepareMainnetSwapReview(
     isCommand ? ((await receive.textContent()) ?? '') : await receive.inputValue(),
     requested.decimals
   );
+  if (actualOffer === amount && actualMinimum > 0n) {
+    await checkLiveSwapEta(service, offered, requested, actualOffer, actualMinimum, observe);
+  }
   validateSwapReview(actualOffer, actualMinimum, amount, minimum);
-  await checkLiveSwapEta(service, offered, requested, actualOffer, actualMinimum, observe);
   await page.getByTestId('swap-review-submit').click();
   await page.getByTestId('swap-submit').waitFor({ state: 'visible' });
   const autoConsume = page.getByTestId('swap-auto-consume');

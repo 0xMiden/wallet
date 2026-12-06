@@ -79,6 +79,8 @@ concurrency:
 jobs:
   mobile-usdcx-live:
     name: USDCx bridge-IN E2E (iOS, live testnets)
+    outputs:
+      simulator-app-attempt: ${{ steps.upload-simulator-app.outputs.artifact-id && github.run_attempt }}
     # Every run but a dispatch that names one executor source chain; a push and the nightly have no inputs.
     if: ${{ !inputs.legs || inputs.legs == 'all' || inputs.legs == 'arc' }}
     # macos-26 matches build-mobile.yml (iOS 26 SDK symbols in dapp-browser's
@@ -100,8 +102,6 @@ jobs:
       USDCX_FAUCET_ACCOUNT_ID: ${{ vars.USDCX_FAUCET_ACCOUNT_ID }}
       USDCX_RELAYER_ACCOUNT_ID: ${{ vars.USDCX_RELAYER_ACCOUNT_ID }}
       USDCX_CIRCLE_ATTESTER_PUBLIC_KEY: ${{ vars.USDCX_CIRCLE_ATTESTER_PUBLIC_KEY }}
-      # Optional: a relay projectId of the counterparty's own. See e2e-bridge-in.yml.
-      WC_COUNTERPARTY_PROJECT_ID: ${{ secrets.WC_COUNTERPARTY_PROJECT_ID }}
     steps:
       # The spec skips itself without this key, and a skipped spec passes the job, so a run that tested nothing
       # would read green. Fail first instead.
@@ -293,11 +293,31 @@ jobs:
             yarn test:e2e:mobile:build
           }
 
+      # Linked dependency heads are resolved per job, so those jobs build their own app.
+      - name: Archive simulator app
+        id: archive-simulator-app
+        if: inputs.legs != 'arc' && steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'
+        continue-on-error: true
+        run: bash scripts/ios-e2e-app-archive.sh pack
+
+      - name: Upload simulator app
+        id: upload-simulator-app
+        if: steps.archive-simulator-app.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: usdcx-simulator-app-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-e2e-app.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Run USDCx bridge-IN E2E (mobile, live testnets)
         # NO retries: a retry sends a second real deposit, and past the deposit leg it also burns again and Circle pays
         # out again. A failed run is read, not repeated.
         env:
           USDCX_LIVE_EVM_PRIVATE_KEY: ${{ secrets.USDCX_LIVE_EVM_PRIVATE_KEY }}
+          WC_COUNTERPARTY_PROJECT_ID: ${{ secrets.WC_COUNTERPARTY_PROJECT_ID }}
         run: yarn test:e2e:mobile:usdcx-live:run usdcx-live-deposit.ios
 
       - name: Upload artifacts
@@ -343,8 +363,6 @@ jobs:
       E2E_NETWORK: testnet
       # NO E2E_EVM_RPC_URL: the wallet reads the source chain and Arc through their real RPCs.
       # NO USDCX_LIVE_EVM_PRIVATE_KEY either: it is set only on the two steps that read it.
-      # Optional: a relay projectId of the counterparty's own. See e2e-bridge-in.yml.
-      WC_COUNTERPARTY_PROJECT_ID: ${{ secrets.WC_COUNTERPARTY_PROJECT_ID }}
     steps:
       # The spec skips itself without this key, and a skipped spec passes the job. Fail first instead.
       - name: Require the live deposit key
@@ -475,7 +493,26 @@ jobs:
         env:
           E2E_FIXTURE_PRELAUNCH_TESTNET: 'true'
 
+      - name: Download simulator app
+        id: download-simulator-app
+        if: >-
+          needs.mobile-usdcx-live.outputs.simulator-app-attempt == github.run_attempt
+          && steps.inject-web-sdk.outputs.patched == 'false'
+          && steps.inject-guardian.outputs.patched == 'false'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: usdcx-simulator-app-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Restore simulator app
+        id: restore-simulator-app
+        if: steps.download-simulator-app.outcome == 'success'
+        continue-on-error: true
+        run: bash scripts/ios-e2e-app-archive.sh restore
+
       - name: Build iOS app
+        if: steps.restore-simulator-app.outcome != 'success'
         # Self-heal the recurring GitHub macOS-runner SwiftPM cache corruption:
         # on a failed build, wipe the SwiftPM cache + derived data and retry once.
         run: |
@@ -489,6 +526,7 @@ jobs:
         # NO retries: a retry sends a second real deposit, and past the deposit leg it also burns again.
         env:
           USDCX_LIVE_EVM_PRIVATE_KEY: ${{ secrets.USDCX_LIVE_EVM_PRIVATE_KEY }}
+          WC_COUNTERPARTY_PROJECT_ID: ${{ secrets.WC_COUNTERPARTY_PROJECT_ID }}
           # The spec defines this source chain's test alone; a slug that names none fails the file.
           USDCX_LIVE_SOURCE: ${{ matrix.source }}
         run: yarn test:e2e:mobile:usdcx-live:run usdcx-live-executor-deposit.ios

@@ -68,6 +68,7 @@ export interface OnboardingFlowProps {
   /** The last Guardian lookup failure's display text, or `null`. */
   guardianLookupFailure?: string | null;
   guardianLookupFailureId?: UserErrorId | null;
+  failedGuardianEndpoint?: string;
   /** Registration/recovery failure text to surface on the confirmation step (#630). */
   recoveryError?: string | null;
   recoveryErrorId?: UserErrorId | null;
@@ -100,8 +101,10 @@ export interface OnboardingFlowProps {
    * wallet is being created, or already exists). Welcome never shows it: nothing comes before it.
    */
   canGoBack?: boolean;
+  replacesExistingWallet?: boolean;
   onBiometricChange?: (value: boolean) => void;
   onAction?: (action: OnboardingAction) => void;
+  onCancel?: () => void;
 }
 
 const STEP_TO_PROGRESS: Partial<Record<OnboardingStep, number>> = {
@@ -168,6 +171,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
   biometricError = null,
   guardianLookupFailure = null,
   guardianLookupFailureId,
+  failedGuardianEndpoint,
   recoveryError = null,
   recoveryErrorId,
   guardianProbe,
@@ -176,8 +180,10 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
   importViaKey = false,
   canCreateWithPhrase = false,
   canGoBack = true,
+  replacesExistingWallet = false,
   onBiometricChange,
-  onAction
+  onAction,
+  onCancel
 }) => {
   const reduceMotion = useReducedMotion();
   const [navigationDirection, setNavigationDirection] = useState<'forward' | 'backward'>('forward');
@@ -384,6 +390,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
           <ImportRecoveryMethodScreen
             error={guardianLookupFailure}
             errorId={guardianLookupFailureId}
+            failedGuardianEndpoint={failedGuardianEndpoint}
             probe={guardianProbe}
             guardianOnly={importViaKey}
             network={guardianNetwork}
@@ -405,8 +412,10 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
             recoveryError={recoveryError}
             recoveryErrorId={recoveryErrorId}
             creating={confirmCreating}
+            replacesExistingWallet={replacesExistingWallet}
             onboardingType={onboardingType ?? undefined}
             onSubmit={onConfirmSubmit}
+            onCancel={onCancel}
             onSwitchToPassword={onSwitchToPassword}
           />
         );
@@ -432,6 +441,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
     biometricError,
     guardianLookupFailure,
     guardianLookupFailureId,
+    failedGuardianEndpoint,
     recoveryError,
     recoveryErrorId,
     // Without this the recovery-method screen keeps rendering the first probe
@@ -439,9 +449,11 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
     guardianProbe,
     guardianNetwork,
     confirmCreating,
+    replacesExistingWallet,
     importViaKey,
     canCreateWithPhrase,
-    onboardingType
+    onboardingType,
+    onCancel
   ]);
 
   // A step moves like a pushed page (the `page` preset): going forward it slides in from the right

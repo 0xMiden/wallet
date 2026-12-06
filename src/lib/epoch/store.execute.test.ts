@@ -1,6 +1,8 @@
 import { RelayApiError, RelayStillPendingError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
 import { reportOpenRelayJob } from 'lib/evm-relay/open-jobs';
 import type { RelayJobRef } from 'lib/evm-relay/types';
+import type { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
+import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import type { EVMToMidenQuote } from './bridge';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -24,8 +26,12 @@ jest.mock('./client', () => ({
   getEvmSourceConnection: (...args: unknown[]) => mockConnection(...args),
   switchWebWalletChain: (...args: unknown[]) => mockSwitchWebWalletChain(...args)
 }));
-const mockGetEpochSdk = jest.fn(async (_opts?: { allocatorUrl?: string }) => ({}));
-jest.mock('./sdk', () => ({ getEpochSdk: (opts?: { allocatorUrl?: string }) => mockGetEpochSdk(opts) }));
+type MockSdkOptions = {
+  allocatorUrl?: string;
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+};
+const mockGetEpochSdk = jest.fn(async (_opts?: MockSdkOptions) => ({}));
+jest.mock('./sdk', () => ({ getEpochSdk: (opts?: MockSdkOptions) => mockGetEpochSdk(opts) }));
 let mockDocumentAllocator = 'https://allocator.document';
 jest.mock('lib/remote-config/values', () => ({ getEpochAllocatorUrl: () => mockDocumentAllocator }));
 jest.mock('./intent-status', () => ({ readEpochIntentStatus: async () => [] }));
@@ -33,9 +39,9 @@ jest.mock('lib/miden/activity/bridge-in', () => ({
   registerPendingBridgeIn: (...args: unknown[]) => mockRegister(...args),
   resolveBridgeInNoteId: jest.fn()
 }));
-const mockUpdatePhase = jest.fn(async (..._args: unknown[]) => undefined);
+const mockUpdatePhase = jest.fn(async (..._args: Parameters<typeof updateBridgedReceivePhase>) => undefined);
 jest.mock('lib/miden/transaction/complete', () => ({
-  updateBridgedReceivePhase: (...a: unknown[]) => mockUpdatePhase(...a)
+  updateBridgedReceivePhase: (...args: Parameters<typeof updateBridgedReceivePhase>) => mockUpdatePhase(...args)
 }));
 jest.mock('lib/miden/repo', () => ({ transactions: { get: (...args: unknown[]) => mockGetRow(...args) } }));
 
@@ -170,6 +176,63 @@ it('fails the tracking row at the solve, with what failed it, when the Epoch SDK
     failure: { step: 'epoch_solve', cause: refusal, requestClient: 'wagmi' }
   });
   expect(mockSwitchWebWalletChain).not.toHaveBeenCalled();
+});
+
+it('requires the live native send observation to classify an unconfirmed wallet reply', async () => {
+  const cause = 'An unknown RPC error occurred. Details: Request expired';
+  mockBuildIntent.mockResolvedValue({
+    taskTypeString: 'bridge',
+    intentData: {},
+    error: cause,
+    nativeFailure: {
+      nativeOrigin: 'request_expired',
+      requestAge: 'over_300s',
+      published: 'confirmed',
+      backgrounded: 'yes'
+    }
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockBuildIntent).toHaveBeenCalledTimes(1);
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  expect(mockRegister).not.toHaveBeenCalled();
+  expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+    error: cause,
+    failure: expect.objectContaining({ step: 'epoch_solve', cause, requestClient: 'native_reown' })
+  });
+});
+
+it('uses scoped native expiry for the row when the Epoch SDK drops the original cause', async () => {
+  const error = 'The request failed';
+  const failure: ReownNativeFailure = {
+    nativeOrigin: 'request_expired',
+    requestAge: 'over_300s',
+    published: 'confirmed',
+    backgrounded: 'yes'
+  };
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    reportNativeSendFailure: () => opts?.onNativeSendFailure?.(failure)
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { reportNativeSendFailure: () => void }) => {
+    sdk.reportNativeSendFailure();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockBuildIntent).toHaveBeenCalledTimes(1);
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  expect(mockRegister).not.toHaveBeenCalled();
+  expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+    errorId: 'bridgeWalletReplyUnconfirmed',
+    failure: expect.objectContaining({ step: 'epoch_solve', requestClient: 'native_reown' })
+  });
+  const diagnosticsCause = mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause;
+  expect(readReownNativeFailure(diagnosticsCause)).toEqual(failure);
+  expect(diagnosticsCause).toHaveProperty('message', error);
 });
 
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {

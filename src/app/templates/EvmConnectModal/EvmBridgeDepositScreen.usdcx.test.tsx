@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Dexie from 'dexie';
 import { toFunctionSelector } from 'viem';
 
@@ -157,7 +157,8 @@ jest.mock('lib/miden/sdk/helpers', () => ({
 const USDCX_FAUCET_ID_BECH32 = 'mtst1usdcxnative';
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual<typeof import('lib/miden-chain/native-asset')>('lib/miden-chain/native-asset'),
-  getNativeAssetId: async () => 'mtst1usdcxnative'
+  getNativeAssetId: async () => 'mtst1usdcxnative',
+  getNativeAssetIdSync: () => 'mtst1usdcxnative'
 }));
 
 jest.mock('lib/usdcx/deposit', () => ({
@@ -447,39 +448,54 @@ jest.mock('./EvmSwitchWalletDrawer', () => ({
   EvmSwitchWalletDrawer: () => null
 }));
 
-jest.mock('./EvmBridgeUsdcxRoute', () => ({
-  EvmBridgeUsdcxRoute: ({
+let mockRealUsdcxRoute = false;
+jest.mock('./EvmBridgeUsdcxRoute', () => {
+  type RouteProps = React.ComponentProps<typeof import('./EvmBridgeUsdcxRoute').EvmBridgeUsdcxRoute>;
+  const stub = ({
     confirmDisabled,
     onConfirm,
     fee,
+    payout,
     notice,
     sourceChainId,
-    fast
-  }: {
-    confirmDisabled?: boolean;
-    onConfirm: () => void;
-    fee?: string;
-    notice?: string;
-    sourceChainId: number;
-    fast?: { onSelect: () => void };
-  }) => (
+    fast,
+    onSelectCircle
+  }: RouteProps) => (
     <div>
       {fee && <span data-testid="usdcx-route-fee">{fee}</span>}
+      {payout && <span data-testid="usdcx-route-payout">{payout.amount}</span>}
       <span data-testid="usdcx-route-notice">{notice}</span>
       <span data-testid="usdcx-route-source">{String(sourceChainId)}</span>
       {fast && (
-        <button data-testid="circle-fast" onClick={fast.onSelect}>
-          fast
-        </button>
+        <>
+          <button data-testid="circle-fast" aria-pressed={fast.selected} onClick={fast.onSelect}>
+            fast
+          </button>
+          <button data-testid="circle-direct" aria-pressed={!fast.selected} onClick={onSelectCircle}>
+            Circle
+          </button>
+        </>
       )}
       <button data-testid="usdcx-route-confirm" disabled={confirmDisabled} onClick={onConfirm}>
         usdcx
       </button>
     </div>
-  )
-}));
+  );
+  return {
+    EvmBridgeUsdcxRoute: (props: RouteProps) =>
+      mockRealUsdcxRoute
+        ? React.createElement(
+            jest.requireActual<typeof import('./EvmBridgeUsdcxRoute')>('./EvmBridgeUsdcxRoute').EvmBridgeUsdcxRoute,
+            props
+          )
+        : stub(props)
+  };
+});
 
 jest.mock('screens/send-flow/Route', () => ({
+  get RouteCard() {
+    return jest.requireActual<typeof import('screens/send-flow/Route')>('screens/send-flow/Route').RouteCard;
+  },
   Route: ({
     onConfirm,
     onRouteChange,
@@ -523,14 +539,30 @@ const settle = () =>
   });
 
 const mockCloseDeposit = jest.fn();
-const depositScreen = (evmAddress = '0x1111111111111111111111111111111111111111') => (
-  <EvmBridgeDepositScreen
-    evmAddress={evmAddress}
-    midenAccount={midenAccount as never}
-    onConnectAnother={jest.fn()}
-    onClose={mockCloseDeposit}
-  />
-);
+const REVIEWED_EVM_ADDRESS = '0x1111111111111111111111111111111111111111';
+const NEXT_EVM_ADDRESS = '0x2222222222222222222222222222222222222222';
+let mockReviewedEvmAddress = REVIEWED_EVM_ADDRESS;
+let mockLiveEvmAddress: string | undefined;
+
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => ({
+    address: mockLiveEvmAddress ?? mockReviewedEvmAddress,
+    isNative: mockNativeAvailable,
+    chainId: 5042002
+  })
+}));
+
+const depositScreen = (evmAddress = REVIEWED_EVM_ADDRESS) => {
+  mockReviewedEvmAddress = evmAddress;
+  return (
+    <EvmBridgeDepositScreen
+      evmAddress={evmAddress}
+      midenAccount={midenAccount as never}
+      onConnectAnother={jest.fn()}
+      onClose={mockCloseDeposit}
+    />
+  );
+};
 
 const renderScreen = () => render(depositScreen());
 
@@ -601,6 +633,7 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
     jest.mocked(usdcxRemoteRecipientFor).mockImplementation(actualUsdcxRemoteRecipientFor);
     jest.mocked(quoteExecutorBurn).mockRejectedValue(new Error('no quote in tests'));
     mockNativeAvailable = false;
+    mockLiveEvmAddress = undefined;
     // A case that fails mid-flow leaves its queued wallet answers behind; each case starts from the plain ones.
     mockWriteContract.mockReset().mockResolvedValue(`0x${'2'.repeat(64)}`);
     mockNativeSend.mockReset().mockResolvedValue({ hash: `0x${'2'.repeat(64)}` });
@@ -849,6 +882,50 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
     await settle();
 
     expect(screen.getByTestId('review-symbols')).toHaveTextContent('USDC->USDCx');
+  });
+
+  it.each([
+    ['wagmi', false],
+    ['native', true]
+  ])('fails the admitted USDCx row without a %s signature when the live signer changes', async (_wallet, native) => {
+    mockNativeAvailable = native;
+    let resolveRow!: (value: string) => void;
+    jest.mocked(initiateBridgedReceiveTransaction).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveRow = resolve;
+      })
+    );
+    renderScreen();
+    await reachUsdcxRoute();
+    fireEvent.click(screen.getByTestId('usdcx-route-confirm'));
+    await settle();
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    await settle();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    mockLiveEvmAddress = NEXT_EVM_ADDRESS;
+
+    await act(async () => resolveRow('bridge-tx'));
+    await settle();
+
+    expect(runUsdcxDeposit).not.toHaveBeenCalled();
+    expect(native ? mockNativeSend : mockWriteContract).not.toHaveBeenCalled();
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith('bridge-tx', 'failed', expect.any(Object));
+  });
+
+  it('binds the USDCx wagmi signer to the reviewed account', async () => {
+    jest.mocked(runUsdcxDeposit).mockImplementationOnce(async (_id, _amount, _recipient, deps) => {
+      return deps.signer.approve('0x3333333333333333333333333333333333333333', 1_500_000n);
+    });
+    renderScreen();
+    await reachUsdcxRoute();
+    fireEvent.click(screen.getByTestId('usdcx-route-confirm'));
+    await settle();
+    fireEvent.click(screen.getByTestId('confirm-deposit'));
+    await settle();
+
+    expect(mockWriteContract).toHaveBeenCalledWith(
+      expect.objectContaining({ account: REVIEWED_EVM_ADDRESS, functionName: 'approve' })
+    );
   });
 
   it('creates a usdcx tracking row and runs the EVM leg with the encoded recipient', async () => {
@@ -1181,6 +1258,90 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
     fireEvent.click(screen.getByTestId('usdcx-route-confirm'));
     await settle();
     expect(screen.getByTestId('review-fee')).toHaveTextContent('0.031908');
+  });
+
+  const displayQuoteDeadline = 1_800_000_005;
+  it.each<{ name: string; expiry: Pick<CctpBurnQuote, 'expiresAt' | 'expiry'>; unavailable: boolean }>([
+    {
+      name: 'shows the Circle fee as unavailable at timestamp expiry without requesting another quote',
+      expiry: { expiresAt: displayQuoteDeadline, expiry: { mode: 'TIMESTAMP', expiresAt: displayQuoteDeadline } },
+      unavailable: true
+    },
+    {
+      name: 'keeps a Circle fee with only block expiry current as time passes',
+      expiry: { expiry: { mode: 'BLOCK_NUMBER', expiresAtBlock: 400 } },
+      unavailable: false
+    }
+  ])('$name', async ({ expiry, unavailable }) => {
+    jest.useFakeTimers({ now: 1_800_000_000_000, advanceTimers: true });
+    mockRealUsdcxRoute = true;
+    jest.mocked(quoteExecutorBurn).mockResolvedValue({ ...FEE_QUOTE, ...expiry });
+    const view = renderScreen();
+    try {
+      await reachBaseSepoliaRoute();
+      const card = screen.getByTestId('bridge-route-usdcx');
+      expect(card).toHaveTextContent('0.031908');
+      expect(card).toHaveTextContent('1.5 USDCx');
+      expect(quoteExecutorBurn).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(displayQuoteDeadline * 1000 - Date.now() + 1);
+      });
+
+      expect(quoteExecutorBurn).toHaveBeenCalledTimes(1);
+      expect(card).toHaveAttribute('aria-pressed', 'true');
+      expect({
+        busy: card.getAttribute('aria-busy'),
+        unavailable: within(card).queryByText('unavailable') !== null,
+        fee: card.textContent?.includes('0.031908'),
+        payout: card.textContent?.includes('1.5 USDCx')
+      }).toEqual({ busy: 'false', unavailable, fee: !unavailable, payout: !unavailable });
+    } finally {
+      view.unmount();
+      mockRealUsdcxRoute = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it('retains the current Circle executor fee when switching to an eligible Epoch route', async () => {
+    const snapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
+    const config = snapshot.config!;
+    const chain = config.supportedEvmChains['base-sepolia']!;
+    const token = chain.bridges.usdcx!.tokens.USDC!;
+    const epoch = config.supportedEvmChains.sepolia!.bridges.epoch!;
+    const derived = snapshot.derived!;
+    const epochReads = derived.chains[11155111]!.epoch;
+    mockBridgeSnapshot = {
+      ...snapshot,
+      config: {
+        ...config,
+        supportedEvmChains: {
+          ...config.supportedEvmChains,
+          'base-sepolia': {
+            ...chain,
+            bridges: {
+              ...chain.bridges,
+              epoch: {
+                ...epoch,
+                tokens: { USDC: { ...epoch.tokens.USDC!, contractAddress: token.contractAddress } }
+              }
+            }
+          }
+        }
+      },
+      derived: { ...derived, chains: { ...derived.chains, 84532: { ...derived.chains[84532]!, epoch: epochReads } } }
+    };
+    jest.mocked(quoteExecutorBurn).mockResolvedValue({ signedQuote: '0x01', feeTotalAmount: 31_908n });
+    renderScreen();
+    await reachBaseSepoliaRoute();
+    expect(screen.getByTestId('usdcx-route-fee')).toHaveTextContent('0.031908');
+
+    fireEvent.click(screen.getByTestId('circle-fast'));
+    await settle();
+
+    expect(screen.getByTestId('usdcx-route-fee')).toHaveTextContent('0.031908');
+    expect(screen.getByTestId('usdcx-route-payout')).toHaveTextContent(/^1\.5$/);
+    expect(quoteExecutorBurn).toHaveBeenCalledTimes(1);
   });
 
   // A burst of keystrokes asks Circle once, for the amount the user settled on; a fee quoted for another amount
@@ -1850,6 +2011,45 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
     await backToAmount();
     await pickToken('pick-usdc');
     expect(screen.getByTestId('form-token')).toHaveTextContent(/^USDC$/);
+  });
+
+  it('preselects Fast for a current Receive quote and preserves a manual Circle choice', async () => {
+    mockBridgeSnapshot = withSepoliaEpochUsdc('0x1c7d4b196cb0c7b01d743fbc6116a902379c7238');
+    const previousQuote = { status: epochState.status, flow: epochState.flow, quote: epochState.quote };
+    const view = renderScreen();
+    try {
+      await settle();
+      await pickNetwork('sepolia');
+      await reachRouteStep();
+      expect(screen.getByTestId('circle-direct')).toHaveAttribute('aria-pressed', 'true');
+
+      expect(epochState.quoteEVMToMiden).toHaveBeenCalledWith(
+        expect.objectContaining({ evmTokenAddress: CIRCLE_SEPOLIA_USDC, isNative: false }),
+        QUOTE_ACCOUNT
+      );
+      const [params] = epochState.quoteEVMToMiden.mock.lastCall!;
+      const publishQuote = async (scope: object, tokenIn = '1000000') => {
+        Object.assign(epochState, {
+          status: 'quoted',
+          flow: 'evm-to-miden',
+          quote: { params: scope, quoteResult: { tokenIn, tokenOut: '1000000' } }
+        });
+        view.rerender(depositScreen());
+        await settle();
+      };
+
+      await publishQuote({ ...params, minTokenOut: '2000000' });
+      expect(screen.getByTestId('circle-direct')).toHaveAttribute('aria-pressed', 'true');
+
+      await publishQuote(params);
+      expect(screen.getByTestId('circle-fast')).toHaveAttribute('aria-pressed', 'true');
+
+      fireEvent.click(screen.getByTestId('circle-direct'));
+      await publishQuote(params, '1050000');
+      expect(screen.getByTestId('circle-direct')).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      Object.assign(epochState, previousQuote);
+    }
   });
 
   // An Epoch token keyed ETH at another contract is its own row. Native ETH then has no Fast route.

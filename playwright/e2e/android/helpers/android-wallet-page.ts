@@ -3,14 +3,19 @@ import type { EmulatorControl } from './emulator-control';
 import { ACTIVITY_PENDING_PATH } from '../../../../src/app/pages/activity-paths';
 import type { TimelineRecorder } from '../../harness/timeline-recorder';
 import { buildBalanceTotalScript } from '../../helpers/balance-script';
-import { claimFromPendingList } from '../../helpers/claim-drain';
+import { claimFromPendingList, injectTestMetadataForFaucets } from '../../helpers/claim-drain';
 import { SEPOLIA_NETWORK } from '../../helpers/contact-network';
 import {
   CONFIRMATION_SUBMIT,
   CREATED_WALLET_STATE_JS,
   pollCreatedWalletReady
 } from '../../helpers/created-wallet-ready';
-import { selectSendNetworkByScript } from '../../helpers/send-flow-scripts';
+import {
+  buildSelectSendTokenScript,
+  buildSendTokenReadyScript,
+  SEND_FLOW,
+  selectSendNetworkByScript
+} from '../../helpers/send-flow-scripts';
 import { dismissTelemetryConsent } from '../../helpers/telemetry-consent';
 import type { GuardianAuthInfo, WalletPage, SendTokensParams } from '../../helpers/wallet-page';
 
@@ -223,9 +228,12 @@ export class AndroidWalletPage implements WalletPage {
     await this.pollForSelector('[data-testid="receive-page"]', 15_000);
 
     const address = await this.cdp.eval<string>(
-      `var c = document.querySelector('[data-testid="receive-page"]'); ` +
+      `var full = document.querySelector('[data-testid="receive-address-full"]'); ` +
+        `var fullText = full ? (full.textContent || '').trim() : ''; ` +
+        `if (/^m[a-z]{1,4}1[0-9a-z_]+$/.test(fullText)) return fullText; ` +
+        `var c = document.querySelector('[data-testid="receive-page"]'); ` +
         `if (!c) return ''; ` +
-        `var m = (c.textContent || '').match(/m[a-z]{1,4}1\\S+/); ` +
+        `var m = (c.textContent || '').match(/m[a-z]{1,4}1[0-9a-z_]+/); ` +
         `return m ? m[0] : '';`
     );
     if (!address) throw new Error('AndroidWalletPage.getAccountAddress: no miden-prefixed address found');
@@ -235,10 +243,10 @@ export class AndroidWalletPage implements WalletPage {
 
   // ── Balance ───────────────────────────────────────────────────────────────
 
-  async getBalance(tokenSymbol?: string): Promise<number> {
+  async getBalance(tokenSymbol?: string, accountPublicKey?: string): Promise<number> {
     await this.navigateHome();
     await sleep(1_000);
-    return this.cdp.eval<number>(buildBalanceTotalScript(tokenSymbol));
+    return this.cdp.eval<number>(buildBalanceTotalScript(tokenSymbol, accountPublicKey));
   }
 
   async triggerSync(): Promise<void> {
@@ -249,57 +257,50 @@ export class AndroidWalletPage implements WalletPage {
 
   // ── Claim ─────────────────────────────────────────────────────────────────
 
-  async claimAllNotes(timeoutMs: number = 120_000): Promise<void> {
-    // No location.reload() on mobile — would drop the in-memory vault
+  async claimAllNotes(timeoutMs: number = 120_000, knownFaucetIds: string[] = []): Promise<void> {
+    // No location.reload() on mobile - would drop the in-memory vault
     // decryption key (no service worker like Chrome has). Stay in-session.
     // Incoming transfers live on the Activity tab's Pending filter (`AllHistory` reads the
-    // filter off the location). The old /pending-notes page (which mounted the claim UI
-    // directly).
+    // filter off the location).
     await this.navigateTo(ACTIVITY_PENDING_PATH);
-    await sleep(3_000);
+    await sleep(10_000);
 
-    await claimFromPendingList(this, { label: 'AndroidWalletPage.claimAllNotes', firstClickMs: 60_000, timeoutMs });
+    if (knownFaucetIds.length > 0) {
+      await injectTestMetadataForFaucets(js => this.cdp.eval(js), knownFaucetIds);
+    }
+
+    await claimFromPendingList(this, { label: 'AndroidWalletPage.claimAllNotes', firstClickMs: 120_000, timeoutMs });
   }
 
   // ── Send Flow ─────────────────────────────────────────────────────────────
 
   async sendTokens(params: SendTokensParams): Promise<void> {
+    const sendFlow = SEND_FLOW;
     await this.navigateTo('/send');
-    await this.pollForSelector('[data-testid="send-flow"]', 15_000);
+    await this.pollForSelector(sendFlow, 15_000);
 
-    await this.fillInput('[data-testid="send-recipient-input"]', params.recipientAddress);
+    await this.fillInput(`${sendFlow} [data-testid="send-recipient-input"]`, params.recipientAddress);
     if (params.recipientAddress.trim().startsWith('0x')) {
       await selectSendNetworkByScript(this, SEPOLIA_NETWORK, 15_000, POLL_INTERVAL_MS);
     }
-    await this.clickWhenEnabled('[data-testid="send-recipient-confirm"]', 30_000);
+    await this.clickWhenEnabled(`${sendFlow} [data-testid="send-recipient-confirm"]`, 30_000);
 
-    await this.pollForSelector('[data-testid="send-token-selector"]', 15_000);
-    await this.click('[data-testid="send-token-selector"]');
+    await this.pollForSelector(`${sendFlow} [data-testid="send-token-selector"]`, 15_000);
+    await this.click(`${sendFlow} [data-testid="send-token-selector"]`);
 
     if (params.tokenSymbol) {
       await this.pollForSelector(`[data-testid="send-token-${params.tokenSymbol}"]`, 30_000);
     } else {
-      await this.pollForCondition(`return !!document.querySelector('[data-testid^="send-token-"]');`, 15_000);
+      await this.pollForCondition(buildSendTokenReadyScript(), 15_000);
     }
-    const clickedToken = await this.cdp.eval<boolean>(
-      `var symbol = ${JSON.stringify(params.tokenSymbol ?? '')}; ` +
-        `if (symbol) { ` +
-        `  var want = document.querySelector('[data-testid="send-token-' + symbol + '"]'); ` +
-        `  if (want) { want.click(); return true; } ` +
-        `} ` +
-        `var rows = Array.from(document.querySelectorAll('[data-testid^="send-token-"]')); ` +
-        `var skip = ['send-token-selector', 'send-token-search', 'send-token-USDCX']; ` +
-        `var pick = rows.find(function(r) { return skip.indexOf(r.getAttribute('data-testid') || '') === -1; }); ` +
-        `if (!pick) pick = rows[0]; ` +
-        `if (!pick) return false; pick.click(); return true;`
-    );
+    const clickedToken = await this.cdp.eval<boolean>(buildSelectSendTokenScript(params.tokenSymbol));
     if (!clickedToken) {
       throw new Error('AndroidWalletPage.sendTokens: no token row to select');
     }
 
-    await this.pollForSelector('[data-testid="send-amount-input"]', 30_000);
-    await this.fillInput('[data-testid="send-amount-input"]', params.amount);
-    await this.clickWhenEnabled('[data-testid="send-amount-confirm"]', 45_000);
+    await this.pollForSelector(`${sendFlow} [data-testid="send-amount-input"]`, 30_000);
+    await this.fillInput(`${sendFlow} [data-testid="send-amount-input"]`, params.amount);
+    await this.clickWhenEnabled(`${sendFlow} [data-testid="send-amount-confirm"]`, 45_000);
 
     await this.pollForCondition(`return typeof window.__TEST_SET_SHARE_PRIVATELY__ === 'function';`, 15_000);
     await this.cdp.eval(`window.__TEST_SET_SHARE_PRIVATELY__(${params.isPrivate ? 'true' : 'false'}); return null;`);
@@ -307,20 +308,25 @@ export class AndroidWalletPage implements WalletPage {
     await this.pollForSelector('[data-testid="send-review-submit"]', 45_000);
     await this.click('[data-testid="send-review-submit"]');
 
-    await this.pollForCondition(`return !document.querySelector('[data-testid="send-review-submit"]');`, 120_000).catch(
-      () => {}
-    );
-    await sleep(2_000);
-
-    await this.pollForCondition(
-      `var bd = document.body; return bd && /transaction.*initiated|transaction.*success|successfully/i.test(bd.textContent || '');`,
+    const submitAccepted = await this.pollForCondition(
+      `return !document.querySelector('[data-testid="send-review-submit"]');`,
       120_000
-    ).catch(async () => {
-      const body = await this.locatorText('body');
-      if (body && /error|failed/i.test(body)) {
-        throw new Error(`Send transaction appears to have failed. Page text: ${body.slice(0, 500)}`);
-      }
-    });
+    )
+      .then(() => true)
+      .catch(() => false);
+    if (!submitAccepted) {
+      const body = (await this.locatorText('body').catch(() => null)) ?? '';
+      const rendersError =
+        /error|failed/i.test(body) && !/generating|processing|initiated|submitting|pending/i.test(body);
+      throw new Error(
+        rendersError
+          ? `AndroidWalletPage.sendTokens: the wallet rendered an error surface after submit. ` +
+              `On-screen text (first 800): ${body.slice(0, 800)}`
+          : `AndroidWalletPage.sendTokens: the review screen's submit button was still attached 120s after ` +
+              `clicking it, so the send was never dispatched. On-screen text (first 800): ${body.slice(0, 800)}`
+      );
+    }
+    await sleep(2_000);
   }
 
   // ── Balance Waiting ───────────────────────────────────────────────────────
@@ -329,7 +335,8 @@ export class AndroidWalletPage implements WalletPage {
     minBalance: number,
     timeoutMs: number,
     timeline?: TimelineRecorder,
-    tokenSymbol?: string
+    tokenSymbol?: string,
+    accountPublicKey?: string
   ): Promise<number> {
     const intervalMs = 5_000;
     const deadline = Date.now() + timeoutMs;
@@ -343,7 +350,7 @@ export class AndroidWalletPage implements WalletPage {
 
       attempt += 1;
       await this.triggerSync();
-      lastBalance = await this.getBalance(tokenSymbol);
+      lastBalance = await this.getBalance(tokenSymbol, accountPublicKey);
 
       if (timeline) {
         timeline.emit({

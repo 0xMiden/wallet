@@ -16,6 +16,7 @@ import {
   RelayProviderRpcError
 } from './errors';
 import type { RelayReviewedFee } from './guards';
+import { sameHex } from './parse';
 import { RELAY_READ_METHODS, relayRpcRead } from './rpc';
 import {
   createRelaySubmitter,
@@ -89,10 +90,6 @@ function unsupported(method: string): RelayProviderRpcError {
   return new RelayProviderRpcError(RELAY_PROVIDER_UNSUPPORTED_METHOD, `relay provider: ${method} is not supported`);
 }
 
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
 function quantity(value: unknown, what: string): bigint {
   if (typeof value !== 'string' || !QUANTITY.test(value)) throw invalidParams(`${what} is not a hex quantity`);
   const parsed = BigInt(value);
@@ -112,8 +109,9 @@ function calldata(value: unknown): Hex {
 }
 
 /**
- * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign`, `onJob` and `fee` go to
- * each `submit`, so a flow that uses the provider also gets the review check and the durable job reference. With
+ * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign` and `onJob` go to each
+ * `submit`, so a flow that uses the provider also gets the review check and the durable job reference. A provider
+ * `fee` pays only the send that uses its quoted sequence; use `feeFor` when a flow sends more than once. With
  * `feeFor`, each send asks it for its own reviewed fee first. Throws a `TypeError` when both `fee` and `feeFor` are
  * given. See the module comment.
  */
@@ -130,6 +128,7 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     fee: options.fee
   };
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
+  let sendQueue: Promise<void> = Promise.resolve();
 
   /** The call of an `eth_sendTransaction`. Gas fields are ignored: the relayer sets the gas. */
   function transactionCall(params: unknown): BatchCall {
@@ -170,12 +169,20 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * parameter error. Every relay error goes to the caller as it is (viem keeps it as the `cause` of its own error).
    */
   async function sendCalls(calls: BatchCall[]): Promise<Hash> {
-    try {
-      return (await submitter.submit(calls, await sendOptions(calls))).hash;
-    } catch (error) {
-      if (error instanceof TypeError) throw invalidParams(error.message);
-      throw error;
-    }
+    const send = async (): Promise<Hash> => {
+      try {
+        return (await submitter.submit(calls, await sendOptions(calls))).hash;
+      } catch (error) {
+        if (error instanceof TypeError) throw invalidParams(error.message);
+        throw error;
+      }
+    };
+    const result = sendQueue.then(send, send);
+    sendQueue = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
   }
 
   function switchChain(params: unknown): null {

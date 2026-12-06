@@ -166,6 +166,14 @@ jest.mock('app/providers/DappBrowserProvider', () => ({
   useHideForegroundDappWhileOpen: jest.fn()
 }));
 
+let mockForceUpdateRequired = false;
+jest.mock('app/ForceUpdateGate', () => ({
+  ForceUpdateGate: ({ children }: { children?: React.ReactNode }) => {
+    if (mockForceUpdateRequired) return <div data-testid="force-update-gate" />;
+    return <div data-testid="force-update-gate-open">{children}</div>;
+  }
+}));
+
 jest.mock('app/providers/UpdateNotificationProvider', () => ({
   UpdateNotificationProvider: ({ children }: { children?: React.ReactNode }) => (
     <div data-testid="update-notification-provider">{children}</div>
@@ -283,6 +291,7 @@ describe('app/App', () => {
 
   beforeEach(() => {
     mockBackupRequired = false;
+    mockForceUpdateRequired = false;
     // Silence the diagnostic `[AppProvider] Rendering ...` log.
     jest.spyOn(console, 'log').mockImplementation(() => {});
     // Reset to the "extension, not mobile, not desktop" baseline; each test
@@ -301,6 +310,32 @@ describe('app/App', () => {
     act(() => backgroundLockPending.set(false));
     jest.clearAllMocks();
   });
+
+  it.each(['extension', 'mobile', 'desktop', 'confirmation'])(
+    'blocks %s surfaces behind ForceUpdateGate when a forced update is active',
+    async surface => {
+      mockForceUpdateRequired = true;
+      mockIsExtension.mockReturnValue(surface === 'extension' || surface === 'confirmation');
+      mockIsMobile.mockReturnValue(surface === 'mobile');
+      mockIsDesktop.mockReturnValue(surface === 'desktop');
+      const view = await renderApp({ windowType: WindowType.FullPage, confirmWindow: surface === 'confirmation' });
+      expect(view.getByTestId('force-update-gate')).toBeInTheDocument();
+      for (const id of [
+        'page-router',
+        'confirm-page',
+        'desktop-dapp-handler',
+        'desktop-confirm-modal',
+        'dapp-browser-provider',
+        'update-notification-provider',
+        'pin-extension-prompt',
+        'dialogs',
+        'open-link-prompt',
+        'bread-connect-prompt'
+      ]) {
+        expect(view.queryByTestId(id)).not.toBeInTheDocument();
+      }
+    }
+  );
 
   it.each(['extension', 'mobile', 'desktop', 'confirmation'])(
     'blocks %s controls during required backup',

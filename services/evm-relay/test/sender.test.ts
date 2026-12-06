@@ -120,7 +120,6 @@ describe('RelaySender', () => {
       sent_hashes: JSON.stringify([keccak256(raw)]),
       cancel_hashes: '[]',
       raw_tx: raw,
-      request: JSON.stringify({ to: ADDRESS_A, data: '0xdeadbeef', gas: '240000', authorization: null }),
       nonce: 5,
       max_fee: '2100000000',
       max_priority_fee: '100000000',
@@ -160,9 +159,7 @@ describe('RelaySender', () => {
     expect(transaction.to).toBe(ADDRESS_A);
     expect(transaction.authorizationList).toEqual([{ ...authorization, v: BigInt(authorization.yParity) + 27n }]);
     await expect(transactionSigner(raw)).resolves.toBe(TEST_EXECUTOR);
-    expect(rows(db)[0]?.request).toBe(
-      JSON.stringify({ to: ADDRESS_A, data: '0xdeadbeef', gas: '240000', authorization })
-    );
+    expect(rows(db)[0]).not.toHaveProperty('request');
   });
 
   it('returns the stored relay for the same id: one row, one signature, one broadcast', async () => {
@@ -248,9 +245,9 @@ describe('RelaySender', () => {
     await sender.submit(job());
     const insert = (id: Hex, address: Hex, nonce: number, relayer: Hex = TEST_EXECUTOR): void => {
       db.run(
-        `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, raw_tx, request, nonce, max_fee,
+        `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, raw_tx, nonce, max_fee,
           max_priority_fee, deadline, state, attempts, created_at, signed_at, updated_at)
-          VALUES (?, ?, ?, '0x', '[]', '0x', '{}', ?, '1', '1', 1, 'pending', 1, 1, 1, 1)`,
+          VALUES (?, ?, ?, '0x', '[]', '0x', ?, '1', '1', 1, 'pending', 1, 1, 1, 1)`,
         id,
         address,
         relayer,
@@ -269,14 +266,14 @@ describe('RelaySender', () => {
     const { db, sender } = setup();
     await sender.submit(job());
     expect(() => db.run('UPDATE inflight SET raw_tx = NULL')).toThrow(/CHECK/);
-    expect(() => db.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL, request = NULL")).not.toThrow();
+    expect(() => db.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL")).not.toThrow();
   });
 
   it('allows the four states and refuses another state in SQL', async () => {
     const { db, sender } = setup();
     await sender.submit(job());
-    expect(() => db.run("UPDATE inflight SET state = 'cancelled', raw_tx = NULL, request = NULL")).toThrow(/CHECK/);
-    expect(() => db.run("UPDATE inflight SET state = 'expired', raw_tx = NULL, request = NULL")).not.toThrow();
+    expect(() => db.run("UPDATE inflight SET state = 'cancelled', raw_tx = NULL")).toThrow(/CHECK/);
+    expect(() => db.run("UPDATE inflight SET state = 'expired', raw_tx = NULL")).not.toThrow();
     expect(sender.get(idOf('01'))?.state).toBe('expired');
     db.run("UPDATE inflight SET state = 'reverted'");
     expect(sender.get(idOf('01'))?.state).toBe('reverted');

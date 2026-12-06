@@ -1,0 +1,380 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+
+import {
+  registerSidebarHomeCache,
+  SIDEBAR_HOME_PORT,
+  SIDEBAR_HOME_REFRESH,
+  sidebarVaultKey
+} from './sidebar-home-cache';
+
+const origin = 'chrome-extension://wallet';
+const vaultKey = '["faucet","1234"]';
+const model = {
+  accountId: 'account-one',
+  visual: { tag: 'main', attributes: {}, children: ['Savings', '12.34 USD'] }
+};
+
+function setup() {
+  const canRead = jest.fn().mockResolvedValue(true);
+  let invalidate!: (revokePublishers?: boolean) => void;
+  let scope: { accountId: string; session: object; network: string } | null = {
+    accountId: model.accountId,
+    session: {},
+    network: 'testnet'
+  };
+  const runtime = {
+    id: 'wallet',
+    getURL: (path: string) => `${origin}/${path}`
+  };
+
+  const originalChrome = globalThis.chrome;
+  globalThis.chrome = { runtime } as unknown as typeof chrome;
+  const connect = registerSidebarHomeCache(
+    () => scope,
+    listener => (invalidate = listener),
+    canRead
+  );
+
+  return {
+    canRead,
+    port(url: string, id = runtime.id, name = SIDEBAR_HOME_PORT) {
+      let onMessage: ((message: unknown) => Promise<void>) | undefined;
+      const postMessage = jest.fn();
+      const ready = connect({
+        name,
+        sender: { id, url },
+        postMessage,
+        onDisconnect: { addListener: jest.fn() },
+        onMessage: { addListener: (listener: typeof onMessage) => (onMessage = listener) }
+      } as unknown as chrome.runtime.Port);
+      return {
+        ready,
+        send: (message: object) => onMessage?.({ vaultKey, visibilityKey: '[]', ...message }),
+        postMessage
+      };
+    },
+    replaceScope(next: Partial<NonNullable<typeof scope>> | null) {
+      scope = next && scope ? { ...scope, ...next } : null;
+    },
+    invalidate,
+    restore: () => {
+      globalThis.chrome = originalChrome;
+    }
+  };
+}
+
+let fixture: ReturnType<typeof setup>;
+const read = (url = `${origin}/sidepanel.html`) => fixture.port(url, undefined, 'sidebar-home-read');
+beforeEach(() => {
+  fixture = setup();
+});
+afterEach(() => fixture.restore());
+
+it('serves only validated display fields to the extension sidebar', async () => {
+  const sender = fixture.port(`${origin}/sidepanel.html`);
+  sender.send({ ...model, ignored: 'extra data' });
+  const reader = read();
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(model);
+  const outside = read('https://example.test/sidepanel.html');
+  await outside.ready;
+  expect(outside.postMessage).not.toHaveBeenCalled();
+});
+
+it('authorizes a dedicated Home reader as soon as its port connects', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+
+  const reader = read();
+
+  expect(fixture.canRead).toHaveBeenCalledTimes(1);
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(model);
+});
+
+it('keeps the complete Home when a hidden live view cannot produce a snapshot', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  const visual = { tag: 'main', attributes: {}, children: ['Settled Home'] };
+  await publisher.send({ ...model, visual });
+  await publisher.send({ ...model, visual: null });
+
+  const reader = read();
+  await reader.ready;
+
+  expect(reader.postMessage).toHaveBeenCalledWith({ ...model, visual });
+});
+
+it.each([{ accountId: 'another-account' }, { session: {} }, { network: 'mainnet' }, null])(
+  'refuses a previously cached balance after scope changes to %p',
+  async scope => {
+    await fixture.port(`${origin}/sidepanel.html`).send(model);
+    fixture.replaceScope(scope);
+
+    const reader = read();
+    await reader.ready;
+    expect(reader.postMessage).toHaveBeenCalledWith(null);
+  }
+);
+
+it('invalidates the cached model and notifies the connected sidebar', async () => {
+  await fixture.port(`${origin}/sidepanel.html`).send(model);
+  const reader = read();
+  await reader.ready;
+  reader.postMessage.mockClear();
+
+  fixture.invalidate();
+
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+  const nextReader = read();
+  await nextReader.ready;
+  expect(nextReader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('refuses an expired sidebar read while the worker still has an unlocked model', async () => {
+  await fixture.port(`${origin}/sidepanel.html`).send(model);
+  fixture.canRead.mockResolvedValue(false);
+
+  const reader = read();
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('will not publish a waiting response after the wallet changes accounts', async () => {
+  await fixture.port(`${origin}/sidepanel.html`).send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+  const reader = read();
+  fixture.replaceScope({ accountId: 'another-account' });
+  finishRead(true);
+
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('does not deliver a newer wallet snapshot to a reader that started before invalidation', async () => {
+  await fixture.port(`${origin}/sidepanel.html`).send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+  const reader = read();
+
+  fixture.invalidate();
+  fixture.replaceScope({ accountId: 'another-account' });
+  const newPublisher = fixture.port(`${origin}/sidepanel.html`);
+  await newPublisher.send({
+    ...model,
+    accountId: 'another-account',
+    visual: { ...model.visual, children: ['22.00 USD'] }
+  });
+  reader.postMessage.mockClear();
+  finishRead(true);
+  await reader.ready;
+
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('refuses a stale publisher after the same account opens in a new unlock session', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  fixture.invalidate();
+  fixture.replaceScope({ session: {} });
+  await publisher.send(model);
+
+  const reader = read();
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('accepts a new Home snapshot from the same scope after a wallet update', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  const reader = read();
+  await reader.ready;
+
+  fixture.invalidate(false);
+  expect(reader.postMessage).toHaveBeenLastCalledWith(null);
+  expect(publisher.postMessage).toHaveBeenLastCalledWith(SIDEBAR_HOME_REFRESH);
+
+  const refreshed = { ...model, visual: { ...model.visual, children: ['22.00 USD'] } };
+  await publisher.send(refreshed);
+  const reopened = read();
+  await reopened.ready;
+  expect(reopened.postMessage).toHaveBeenCalledWith(refreshed);
+});
+
+it('retires a publisher when an ordinary wallet update changes the unlock session', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+
+  fixture.replaceScope({ session: {} });
+  fixture.invalidate(false);
+  await publisher.send(model);
+
+  const reopened = read();
+  await reopened.ready;
+  expect(publisher.postMessage).not.toHaveBeenCalled();
+  expect(reopened.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('checks the published holdings before showing cached Home and keeps those holdings in the worker', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  fixture.canRead.mockImplementation(async (_account, publishedVault) => publishedVault === '["faucet","1500"]');
+
+  const stale = read();
+  await stale.ready;
+  expect(fixture.canRead).toHaveBeenCalledWith(model.accountId, vaultKey, '[]');
+  expect(stale.postMessage).toHaveBeenCalledWith(null);
+
+  await publisher.send({ ...model, vaultKey: '["faucet","1500"]' });
+  const current = read();
+  await current.ready;
+  expect(current.postMessage).toHaveBeenCalledWith(model);
+});
+
+it('does not return a different vault model after the read has begun', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  let finishRead!: (value: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (finishRead = resolve)));
+
+  const reader = read();
+  await publisher.send({ ...model, vaultKey: '["faucet","1500"]' });
+  finishRead(true);
+
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('normalizes vault ordering and omits zero display rows without changing nonzero amounts', () => {
+  expect(
+    sidebarVaultKey([
+      ['a', '0'],
+      ['c', '200'],
+      ['b', '01']
+    ])
+  ).toBe(
+    sidebarVaultKey([
+      ['b', '1'],
+      ['c', '200']
+    ])
+  );
+  expect(sidebarVaultKey([['b', undefined]])).toBeNull();
+});
+
+it('waits for a Home reply when an unrelated intercom message arrives first', async () => {
+  const startup = readFileSync(resolve(__dirname, '../../../public/sidebar-cache-start.js'), 'utf8');
+  let deliver!: (message: unknown) => void;
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn() },
+    onMessage: { addListener: (listener: typeof deliver) => (deliver = listener) }
+  };
+  const browserWindow: { chrome: { runtime: object }; sidebarHomeRequest?: Promise<{ model: unknown }> } = {
+    chrome: { runtime: { id: 'wallet', connect: () => port } }
+  };
+
+  runInNewContext(startup, {
+    window: Object.assign(browserWindow, { setTimeout: () => 1 }),
+    chrome: browserWindow.chrome,
+    document: { documentElement: { hasAttribute: () => false } },
+    location: { pathname: '/sidepanel.html', hash: '' },
+    clearTimeout: jest.fn()
+  });
+  const request = browserWindow.sidebarHomeRequest!;
+  const replies: unknown[] = [];
+  void request.then(reply => replies.push(reply.model));
+
+  deliver({ type: 'INTERCOM_SUBSCRIPTION', data: { type: 'SYNC_COMPLETED' } });
+  await Promise.resolve();
+  expect(replies).toEqual([]);
+
+  deliver(model);
+  await expect(request).resolves.toMatchObject({ model });
+  deliver(null);
+  expect((await request).model).toBeNull();
+  expect(port.disconnect).not.toHaveBeenCalled();
+});
+
+it('answers a cold sidebar cache reader before the worker installs the cache service', () => {
+  const wrapper = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
+  const prefix = wrapper.slice(0, wrapper.indexOf('// Load the Vite-built background bundle'));
+  let connect!: (port: chrome.runtime.Port) => void;
+  const self = { addEventListener: jest.fn() };
+  runInNewContext(prefix, {
+    self,
+    chrome: {
+      runtime: {
+        id: 'wallet',
+        getURL: (path: string) => `${origin}/${path}`,
+        onConnect: { addListener: (listener: typeof connect) => (connect = listener) },
+        onInstalled: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() }
+      }
+    }
+  });
+
+  const postMessage = jest.fn();
+  connect({
+    name: 'sidebar-home-read',
+    sender: { id: 'wallet', url: `${origin}/sidepanel.html` },
+    postMessage
+  } as unknown as chrome.runtime.Port);
+
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  expect(postMessage).toHaveBeenCalledWith(null);
+  postMessage.mockClear();
+  connect({
+    name: 'sidebar-home-read',
+    sender: { id: 'another-extension', url: `${origin}/sidepanel.html` },
+    postMessage
+  } as unknown as chrome.runtime.Port);
+  expect(postMessage).not.toHaveBeenCalled();
+});
+
+it('refuses the cached visual when the hidden selection changes with the same holdings', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  let savedSelection = '[]';
+  fixture.canRead.mockImplementation(
+    async (_accountId: string, _vaultKey: string, visibilityKey?: string) =>
+      visibilityKey === undefined || visibilityKey === savedSelection
+  );
+  await publisher.send(model);
+
+  const initial = read();
+  await initial.ready;
+  expect(initial.postMessage).toHaveBeenCalledWith(model);
+
+  savedSelection = '["faucet"]';
+  const stale = read();
+  await stale.ready;
+  expect(stale.postMessage).toHaveBeenCalledWith(null);
+
+  const fresh = { ...model, visual: { ...model.visual, children: ['Hidden token excluded'] } };
+  await publisher.send({ ...fresh, visibilityKey: savedSelection });
+  const reopened = read();
+  await reopened.ready;
+  expect(reopened.postMessage).toHaveBeenCalledWith(fresh);
+});
+
+it('does not reuse a pending cache approval after the publisher changes visibility', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  let approve!: (allowed: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(
+    new Promise<boolean>(resolve => {
+      approve = resolve;
+    })
+  );
+
+  const reader = read();
+  await publisher.send({
+    ...model,
+    visual: { ...model.visual, children: ['Hidden token excluded'] },
+    visibilityKey: '["faucet"]'
+  });
+  approve(true);
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
+});
