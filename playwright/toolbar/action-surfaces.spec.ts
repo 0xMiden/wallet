@@ -21,6 +21,8 @@ for (const theme of ['light', 'dark'] as const) {
     expect(sidebarSource).toContain('<div id="root"');
     const cacheScript = '<script src="/sidebar-cache-start.js"></script>';
     expect(sidebarSource).toContain(cacheScript);
+    expect(sidebarSource).toContain('<link rel="preload" href="/static/styles/main.css" as="style">');
+    expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
     expect(sidebarSource.indexOf(cacheScript)).toBeLessThan(sidebarSource.indexOf('<script src="/globals.js"'));
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
