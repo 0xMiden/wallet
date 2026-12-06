@@ -65,8 +65,9 @@ export function hasTransactionIndex(
 
 /** Yields one macrotask turn so queued IndexedDB readwrite transactions can run between read chunks. */
 export function yieldToEventLoop(): Promise<void> {
-  if (typeof MessageChannel === 'function') {
-    return new Promise<void>(resolve => {
+  // Keep the live-query observation scope when the cursor resumes in the next chunk.
+  return new Dexie.Promise<void>(resolve => {
+    if (typeof MessageChannel === 'function') {
       const channel = new MessageChannel();
       channel.port1.onmessage = () => {
         channel.port1.onmessage = null;
@@ -75,9 +76,10 @@ export function yieldToEventLoop(): Promise<void> {
         resolve();
       };
       channel.port2.postMessage(undefined);
-    });
-  }
-  return new Promise<void>(resolve => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
 }
 
 export function isHistoryIndexRow(value: unknown): value is ITransaction {
