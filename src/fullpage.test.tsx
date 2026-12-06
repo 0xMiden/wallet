@@ -18,6 +18,8 @@
  */
 import React from 'react';
 
+import { waitFor } from '@testing-library/react';
+
 // ---------------------------------------------------------------------------
 // Mock collaborators. Every name is `mock`-prefixed so the jest hoister lets
 // the (hoisted) `jest.mock` factories close over them. The factories are only
@@ -27,6 +29,9 @@ import React from 'react';
 const mockInitTheme = jest.fn();
 const mockRender = jest.fn();
 const mockCreateRoot = jest.fn(() => ({ render: mockRender }));
+const mockLockReady = jest.fn<Promise<void>, []>();
+
+jest.mock('lib/lock-up/run-checks', () => Object.assign(mockLockReady(), { __esModule: true }));
 
 // Side-effect-only CSS import — replace with an empty module so swc doesn't try
 // to transform the stylesheet as JS.
@@ -63,6 +68,7 @@ const loadFullPage = () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLockReady.mockResolvedValue(undefined);
   mockCreateRoot.mockReturnValue({ render: mockRender });
   document.body.innerHTML = '<div id="root"></div>';
 });
@@ -77,12 +83,29 @@ describe('fullpage entry point', () => {
     expect(mockInitTheme).toHaveBeenCalledTimes(1);
   });
 
-  it('mounts <App/> into #root as a full page', () => {
+  it('waits for the required lock before mounting', async () => {
+    let acknowledge!: () => void;
+    mockLockReady.mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        acknowledge = resolve;
+      })
+    );
+
+    loadFullPage();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockCreateRoot).not.toHaveBeenCalled();
+
+    acknowledge();
+    await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
+    expect(mockCreateRoot).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts <App/> into #root as a full page', async () => {
     loadFullPage();
 
     // Rendered into the real #root container.
     const container = document.getElementById('root');
-    expect(mockCreateRoot).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockCreateRoot).toHaveBeenCalledTimes(1));
     expect(mockCreateRoot).toHaveBeenCalledWith(container);
 
     // Rendered exactly one <App/> element with the FullPage window type.
@@ -106,7 +129,7 @@ describe('fullpage entry point', () => {
     expect((globalThis as { Buffer?: unknown }).Buffer).toBe(existing);
   });
 
-  it('installs the Buffer polyfill when globalThis.Buffer is absent', () => {
+  it('installs the Buffer polyfill when globalThis.Buffer is absent', async () => {
     // Drive the right-hand (falsy) arm of `globalThis.Buffer || Buffer` by
     // re-evaluating the module with Buffer unset.
     const saved = (globalThis as { Buffer?: unknown }).Buffer;
@@ -125,7 +148,7 @@ describe('fullpage entry point', () => {
     }
 
     // And it still rendered normally under that condition.
-    expect(mockCreateRoot).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockCreateRoot).toHaveBeenCalledTimes(1));
     expect(mockRender).toHaveBeenCalledTimes(1);
   });
 });

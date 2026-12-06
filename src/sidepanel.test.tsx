@@ -8,7 +8,7 @@
  *   1. A Buffer polyfill: `(globalThis).Buffer = (globalThis).Buffer || Buffer`
  *      (the `||` is the file's only branch — both arms are exercised below).
  *   2. `initTheme()` runs at module scope.
- *   3. It grabs `#root`, `createRoot(container!)`, and
+ *   3. After the lock check and presentation preload, it grabs `#root`, `createRoot(container!)`, and
  *      `root.render(<App env={{ windowType: WindowType.SidePanel }} />)`.
  *
  * We drive it the same way the sibling entry-point suites drive their
@@ -19,6 +19,8 @@
  */
 import React from 'react';
 
+import { waitFor } from '@testing-library/react';
+
 // ---------------------------------------------------------------------------
 // Mock control fns. Each is `mock`-prefixed so the hoisted `jest.mock`
 // factories may close over them (they are only *invoked* lazily when
@@ -27,17 +29,14 @@ import React from 'react';
 const mockInitTheme = jest.fn();
 const mockRender = jest.fn();
 const mockCreateRoot = jest.fn<{ render: typeof mockRender }, unknown[]>(() => ({ render: mockRender }));
-const mockRunChecks = jest.fn();
+const mockRunChecks = jest.fn<Promise<void>, []>();
+const mockPreloadAppPresentation = jest.fn<Promise<void>, []>();
 
 // Side-effect-only CSS import — empty module so swc doesn't parse the stylesheet
 // as JS.
 jest.mock('./main.css', () => ({}));
 
-// Side-effect-only lock-up self-check — no-op probe.
-jest.mock('lib/lock-up/run-checks', () => {
-  mockRunChecks();
-  return {};
-});
+jest.mock('lib/lock-up/run-checks', () => Object.assign(mockRunChecks(), { __esModule: true }));
 
 // `initTheme()` runs at module scope; keep it a no-op probe.
 jest.mock('lib/settings/theme', () => ({
@@ -49,7 +48,8 @@ jest.mock('lib/settings/theme', () => ({
 // actually rendered.
 jest.mock('app/App', () => ({
   __esModule: true,
-  default: () => null
+  default: () => null,
+  preloadAppPresentation: () => mockPreloadAppPresentation()
 }));
 
 // Faithful WindowType so the `windowType: WindowType.SidePanel` payload is real
@@ -75,6 +75,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   document.body.innerHTML = '<div id="root"></div>';
   mockCreateRoot.mockReturnValue({ render: mockRender });
+  mockRunChecks.mockResolvedValue(undefined);
+  mockPreloadAppPresentation.mockResolvedValue(undefined);
 });
 
 describe('src/sidepanel.tsx', () => {
@@ -102,9 +104,9 @@ describe('src/sidepanel.tsx', () => {
     }
   });
 
-  it('runs the lock-up self-checks (side-effect import)', () => {
+  it('runs the lock-up self-checks (side-effect import)', async () => {
     loadModule();
-    expect(mockRunChecks).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockRunChecks).toHaveBeenCalledTimes(1));
   });
 
   it('calls initTheme() at module scope', () => {
@@ -112,16 +114,35 @@ describe('src/sidepanel.tsx', () => {
     expect(mockInitTheme).toHaveBeenCalledTimes(1);
   });
 
-  it('mounts <App/> into #root as a side panel', () => {
+  it.each(['lock', 'presentation'] as const)('waits for both startup gates when %s resolves first', async first => {
+    let finishLock!: () => void;
+    let finishPresentation!: () => void;
+    mockRunChecks.mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finishLock = resolve;
+      })
+    );
+    mockPreloadAppPresentation.mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finishPresentation = resolve;
+      })
+    );
     loadModule();
 
-    // createRoot received the real #root container.
+    await waitFor(() => expect(mockRunChecks).toHaveBeenCalledTimes(1));
+    expect(mockPreloadAppPresentation).toHaveBeenCalledTimes(1);
+    expect(mockRender).not.toHaveBeenCalled();
+    const gates = { lock: finishLock, presentation: finishPresentation };
+    gates[first]();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockCreateRoot).not.toHaveBeenCalled();
+    gates[first === 'lock' ? 'presentation' : 'lock']();
+    await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
+
     const container = document.getElementById('root');
     expect(mockCreateRoot).toHaveBeenCalledTimes(1);
     expect(mockCreateRoot).toHaveBeenCalledWith(container);
 
-    // A single render of <App/> with the SidePanel window type.
-    expect(mockRender).toHaveBeenCalledTimes(1);
     const element = mockRender.mock.calls[0][0] as React.ReactElement<{
       env: { windowType: number };
     }>;

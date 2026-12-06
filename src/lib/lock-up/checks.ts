@@ -1,12 +1,10 @@
 import browser from 'webextension-polyfill';
 
-import { CHECK_PAGES_EXIST, WALLET_AUTOLOCK_TIME } from 'lib/fixed-times';
+import { CHECK_PAGES_EXIST, WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { hasExtensionRuntime, reloadInPlace } from 'lib/platform';
 
 import { getIsLockUpEnabled } from './index';
 import { requestLock } from './lock-request';
-
-const CLOSURE_STORAGE_KEY = 'last-page-closure-timestamp';
 
 const isSinglePageOpened = () => getOpenedMidenPagesN() === 1;
 
@@ -21,10 +19,8 @@ const needsLocking = async () => {
 };
 
 /**
- * Locks the wallet when this page is the first to open after the auto-lock time, or when the closure time cannot be
- * read or is not a number, then keeps the closure timestamp fresh while any wallet page is open. A failed storage
- * read or write, or a failed lock request, never rejects it: the popup, side panel and options pages await it before
- * they render.
+ * If this page needs to auto-lock, wait for the worker to confirm it before rendering or refreshing the closure
+ * timestamp. A failed lock request retries while the extension runtime is live.
  */
 export async function runLockUpChecks(): Promise<void> {
   // An extension reload or update orphans this page: every extension API throws from then on, and only a reload
@@ -50,7 +46,16 @@ export async function runLockUpChecks(): Promise<void> {
 
 async function startLockUpChecks(reloadIfOrphaned: () => boolean): Promise<void> {
   if (await needsLocking()) {
-    requestLock().catch(err => console.warn('[lock-up] Auto-lock request failed:', err));
+    while (!reloadIfOrphaned()) {
+      try {
+        await requestLock();
+        break;
+      } catch (error) {
+        console.warn('[lock-up] Auto-lock request failed:', error);
+        await new Promise(resolve => setTimeout(resolve, CHECK_PAGES_EXIST));
+      }
+    }
+    if (reloadIfOrphaned()) return;
   }
 
   // Establish background connection. sw.js will update timestamp on close
@@ -96,11 +101,12 @@ async function startLockUpChecks(reloadIfOrphaned: () => boolean): Promise<void>
 }
 
 function getOpenedMidenPagesN() {
-  return browser.extension.getViews().length;
+  // The offscreen prover can outlive every visible wallet page.
+  return browser.extension.getViews().filter(view => view.location.pathname !== '/offscreen.html').length;
 }
 
 async function getLastClosedTimeOrNow(): Promise<number> {
-  const stored: unknown = (await browser.storage.local.get(CLOSURE_STORAGE_KEY))[CLOSURE_STORAGE_KEY];
+  const stored: unknown = (await browser.storage.local.get(WALLET_LAST_PAGE_CLOSURE_KEY))[WALLET_LAST_PAGE_CLOSURE_KEY];
   // A missing key is a fresh install, which never locks.
   if (stored === undefined || stored === null) return Date.now();
   const lastClosedTime = Number(stored);
@@ -113,7 +119,7 @@ async function getLastClosedTimeOrNow(): Promise<number> {
 
 async function updateClosureTimestamp() {
   try {
-    await browser.storage.local.set({ [CLOSURE_STORAGE_KEY]: Date.now().toString() });
+    await browser.storage.local.set({ [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString() });
   } catch {
     // the next tick writes it again
   }

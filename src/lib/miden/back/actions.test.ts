@@ -1878,11 +1878,11 @@ describe('actions', () => {
       expect(mockRunBackupRefresh).toHaveBeenCalledWith('contacts-changed');
     });
 
-    it('does not refresh the backup when the settings carry no contacts', async () => {
-      mockVault.updateSettings.mockResolvedValueOnce({});
-
+    it('leaves wallet state and backup unchanged for an empty settings update', async () => {
       await updateSettings({});
 
+      expect(mockVault.updateSettings).not.toHaveBeenCalled();
+      expect(mockSettingsUpdated).not.toHaveBeenCalled();
       expect(mockRunBackupRefresh).not.toHaveBeenCalled();
     });
 
