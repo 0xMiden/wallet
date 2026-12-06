@@ -17,7 +17,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
              throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
          }
-@@ -353,11 +360,49 @@
+@@ -353,11 +360,55 @@
       * base it has moved past, and a proposal on one it has not cannot execute.
       */
      async resolveProposalLabel(method, options, legacyArgs = []) {
@@ -45,8 +45,8 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +        if (typeof accounts.list !== 'function') {
 +            return null;
 +        }
-+        // The full read remains the fallback if the header list is unavailable.
-+        const headers = await retryRpcRead(() => accounts.list(), this.rpcConfig).catch(() => []);
++        const headers = await retryRpcRead(() => accounts.list(), this.rpcConfig);
++        let trapped = false;
 +        try {
 +            for (const header of headers) {
 +                const id = header.id();
@@ -63,38 +63,52 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +            }
 +            return null;
 +        }
++        catch (error) {
++            trapped = error instanceof WebAssembly.RuntimeError;
++            throw error;
++        }
 +        finally {
-+            for (const header of headers) {
-+                header.free?.();
++            if (!trapped) {
++                for (const header of headers) {
++                    header.free?.();
++                }
 +            }
 +        }
      }
      /**
       * Read the current ordered signer public-key commitments from account
-@@ -741,9 +786,21 @@
+@@ -740,11 +791,27 @@
+      * on the cache. With no store record the cache, last read from the store or
       * the loaded snapshot, is kept.
       */
-     async refreshConfigFromStore() {
+-    async refreshConfigFromStore() {
++    async refreshConfigFromStore(useSnapshot = false) {
 +        const cached = this.storeConfig;
 +        if (cached) {
 +            const commitment = await this.withStoreAccountHeader(header => this.readAccountCommitment(header));
 +            if (this.storeConfig === cached && commitment === cached.commitment) {
 +                this.applyDetectedConfig(cached.detected);
-+                return;
++                return commitment;
 +            }
 +        }
          const account = await this.readStoreAccount();
++        if (!account && !useSnapshot) {
++            this.storeConfig = undefined;
++            return null;
++        }
++        const selected = account ?? this.account;
++        const detected = this.adoptConfigFromAccount(selected);
++        const commitment = this.readAccountCommitment(selected);
          if (account) {
 -            this.adoptConfigFromAccount(account);
-+            const detected = this.adoptConfigFromAccount(account);
-+            this.storeConfig = { commitment: this.readAccountCommitment(account), detected };
+-        }
++            this.storeConfig = { commitment, detected };
 +        }
-+        else {
-+            this.storeConfig = undefined;
-         }
++        return commitment;
      }
      /**
-@@ -769,10 +826,16 @@
+      * Refresh the cache from `account` where a stale cache is tolerable (a
+@@ -769,10 +836,16 @@
      adoptConfigFromAccount(account) {
          const detected = AccountInspector.fromAccount(account);
          assertCompleteDetectedConfig(detected);
@@ -113,3 +127,25 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          this.guardianCommitment = detected.guardianCommitment;
          this.guardianScheme = detected.guardianScheme;
          this.procedureThresholds = new Map(detected.procedureThresholds);
+@@ -2232,9 +2305,7 @@
+         const normalizedProposalId = normalizeHexWord(proposalId);
+         // The binding probe re-executes the producer's request at the store's sync height.
+         await this.syncChain();
+-        const storeAccount = await this.getStoreAccount();
+-        this.adoptConfigFromAccount(storeAccount);
+-        const localCommitment = normalizeHexWord(storeAccount.to_commitment().toHex());
++        const localCommitment = await this.refreshConfigFromStore(true);
+         const delta = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
+         const existing = this.getLocalProposal(proposalId);
+         const proposal = this.proposalFactory().fromDelta(delta, normalizedProposalId, existing?.metadata, existing?.signatures ?? []);
+@@ -2426,9 +2497,7 @@
+         // Verification and execution run at the store's sync height.
+         await this.syncChain();
+         await this.verifyProposalMetadataBinding(proposal);
+-        const storeAccount = await this.getStoreAccount();
+-        this.adoptConfigFromAccount(storeAccount);
+-        const localCommitment = normalizeHexWord(storeAccount.to_commitment().toHex());
++        const localCommitment = await this.refreshConfigFromStore(true);
+         const metadata = proposal.metadata;
+         // Reject custom proposals before any advice assembly or GUARDIAN ack push:
+         // the SDK cannot rebuild an opaque custom transaction, and the rejection
