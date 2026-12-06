@@ -1384,10 +1384,10 @@ describe('MidenClientProxy balance vault snapshots', () => {
       durationMs: 1
     }));
 
-    const rejected = expect(midenClientProxy.getBalanceVaultSnapshot('acc-1')).rejects.toThrow();
+    const result = midenClientProxy.getBalanceVaultSnapshot('acc-1');
     await flush();
     fireReady();
-    await rejected;
+    await expect(result).rejects.toThrow();
   });
 });
 
