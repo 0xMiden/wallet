@@ -4206,6 +4206,41 @@ describe('MultisigService', () => {
       expect(multisig.signProposal).not.toHaveBeenCalled();
     });
 
+    it('labels a Guardian proposal from the persisted header without loading the full account', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const accountId = '0x000000000000000000000000000001';
+      const commitment = `0x${'11'.repeat(32)}`;
+      const header = {
+        id: () => ({ toString: () => accountId }),
+        nonce: () => ({ asInt: () => 6n }),
+        to_commitment: () => ({ toHex: () => commitment })
+      };
+      const get = jest.fn(async () => header);
+      const list = jest.fn(async () => [header]);
+      const client = { accounts: { get, list } };
+      const multisig = new Multisig(
+        header as never,
+        { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
+        {} as never,
+        { commitment, scheme: 'falcon' } as never,
+        client as never,
+        accountId,
+        'https://node.test'
+      );
+      const labeler = multisig as unknown as {
+        resolveProposalLabel(method: string, options: object): Promise<{ nonce: number; baseCommitment: string }>;
+      };
+
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+        nonce: 7,
+        baseCommitment: commitment
+      });
+      expect(get).not.toHaveBeenCalled();
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+
     it('signs an imported switch proposal from the SDK cache without listing pending proposals', async () => {
       const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
         '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
