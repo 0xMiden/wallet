@@ -464,6 +464,44 @@ test('runReleaseE2eGate observes a successful retry of the same child before the
   assert.deepEqual(polls.filter(([id]) => id === 1001).map(([, time]) => time), [0, 10, 20]);
 });
 
+test('runReleaseE2eGate rechecks a failure discovered during the last active poll pass', async () => {
+  const failure = { headSha: TARGET_SHA, status: 'completed', conclusion: 'failure' };
+  const success = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' };
+  const active = { headSha: TARGET_SHA, status: 'in_progress', conclusion: null };
+  const runCase = (...retryViews) => {
+    const views = new Map([[1001, [failure, ...retryViews]], [1002, [success]]]);
+    return runDispatchFixture({
+      responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+      pollIntervalMs: 10,
+      readChildStatus: id => {
+        const view = views.get(id)?.shift();
+        assert.ok(view, `Unexpected view of ${id}`);
+        if (view instanceof Error) throw view;
+        return view;
+      }
+    });
+  };
+
+  const retried = await runCase(active, success);
+  assert.deepEqual(retried.polls, [[1001, 0], [1002, 0], [1001, 0], [1001, 10]]);
+  assert.equal(retried.result.passed, true);
+
+  const terminalPolls = [[1001, 0], [1002, 0], [1001, 0]];
+  const failed = await runCase(failure);
+  assert.deepEqual(failed.polls, terminalPolls);
+  assert.equal(failed.result.failures[0]?.status, 'failure');
+
+  const wrongSha = await runCase({ ...success, headSha: OTHER_SHA });
+  assert.deepEqual(wrongSha.polls, terminalPolls);
+  assert.equal(wrongSha.result.failures[0]?.status, 'sha mismatch');
+
+  const unavailable = await runCase(new Error('gh: Service Unavailable (HTTP 503)'));
+  assert.deepEqual(unavailable.polls, terminalPolls);
+  assert.equal(unavailable.result.failures[0]?.status, 'failure');
+  assert.equal(unavailable.result.failures[0]?.detail, 'conclusion=failure');
+  assert.doesNotMatch(unavailable.result.summary, /run lookup failed|timed out|HTTP 503/);
+});
+
 test('runReleaseE2eGate includes setup and dispatch in its total deadline', async () => {
   const { result, elapsed, timeouts } = await runDispatchFixture({
     responses: [{ workflow_run_id: 1001 }],
