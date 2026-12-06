@@ -4247,7 +4247,9 @@ describe('MultisigService', () => {
 
       const stopped = [
         new WasmClientPoisonedError('watchdog'),
-        new Error('Header read aborted', { cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' }) }),
+        new Error('Header read aborted', {
+          cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' })
+        }),
         new Error('WebClient terminated')
       ];
       for (const error of stopped) {
