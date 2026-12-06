@@ -460,7 +460,18 @@ function SidebarHomePublisher({
     const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
     port.onDisconnect.addListener(() => void chrome.runtime.lastError);
     const publish = () => {
-      if (!view.querySelector('[data-sidebar-home-prompts-ready]')) return;
+      if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const layers = view.querySelectorAll('[data-page-layer]');
+      const layer = layers[0];
+      if (
+        layers.length !== 1 ||
+        layer?.getAttribute('data-page-layer') !== '/' ||
+        layer.getAttribute('aria-hidden') === 'true' ||
+        layer.hasAttribute('inert') ||
+        !layer.querySelector('[data-sidebar-home-prompts-ready]')
+      ) {
+        return;
+      }
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
       if (visual) port.postMessage({ accountId, visual, vaultKey, visibilityKey });
     };
@@ -473,7 +484,12 @@ function SidebarHomePublisher({
       if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
     });
     const observer = new MutationObserver(schedulePublish);
-    observer.observe(view, { childList: true, subtree: true, characterData: true });
+    observer.observe(view, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+    });
     observer.observe(root, { attributeFilter: ['hidden'] });
     return () => {
       observer.disconnect();
