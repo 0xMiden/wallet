@@ -243,7 +243,7 @@ const feeFor: RelaySendFee = async calls => {
   if (quote.fee > reviewedLimit) throw new Error('the fee is above the review'); // nothing is signed
   return relayQuoteFee(quote);
 };
-buildRelayWalletClient(source, chainId, { beforeSign, onJob, feeFor });
+buildRelayProvider(source, chainId, { beforeSign, onJob, feeFor });
 ```
 
 The provider queues each send's quote and relay together. The quote of the second send runs after the first send is
@@ -302,7 +302,6 @@ relaySourceOf(account): RelaySource | null          // null: no valid relayEvmAd
 findRelaySource(address: string): RelaySource | null // an account of the store whose relay address it is (case ignored)
 relayServesChain(chainId: number): boolean           // relay entry + base URL + a wallet chain definition with an RPC
 buildRelayProvider(source, chainId, hooks?): RelayProvider
-buildRelayWalletClient(source, chainId, hooks?): WalletClient
 buildRelaySubmitter(source, chainId): RelaySubmitter  // for `check` and `resume` of a stored job
 ```
 
