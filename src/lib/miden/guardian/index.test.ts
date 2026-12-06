@@ -4239,6 +4239,11 @@ describe('MultisigService', () => {
       });
       expect(get).not.toHaveBeenCalled();
       expect(list).toHaveBeenCalledTimes(1);
+
+      const trap = new WebAssembly.RuntimeError('synthetic header read trap');
+      list.mockRejectedValueOnce(trap);
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
+      expect(get).not.toHaveBeenCalled();
     });
 
     it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
@@ -4278,12 +4283,16 @@ describe('MultisigService', () => {
         { threshold: 1, signerCommitments: [firstSigner], guardianCommitment: firstSigner },
         {} as never,
         { commitment: firstSigner, scheme: 'falcon' } as never,
-        { accounts: { get, list } } as never,
+        { accounts: { get, list }, syncChain: jest.fn(async () => {}) } as never,
         accountId,
         'https://node.test'
       );
-      const refresh = () =>
-        (multisig as unknown as { refreshConfigFromStore(): Promise<void> }).refreshConfigFromStore();
+      const sdk = multisig as unknown as {
+        refreshConfigFromStore(): Promise<void>;
+        getLocalProposal(id: string): { accountId: string; metadata: { proposalType: string } };
+        verifyProposalMetadataBinding(proposal: unknown): Promise<void>;
+      };
+      const refresh = () => sdk.refreshConfigFromStore();
 
       try {
         await refresh();
@@ -4303,6 +4312,20 @@ describe('MultisigService', () => {
         multisig.signerCommitments = [secondSigner];
         await refresh();
         expect(multisig.signerCommitments).toEqual([firstSigner]);
+
+        const lookup = jest
+          .spyOn(sdk, 'getLocalProposal')
+          .mockReturnValue({ accountId, metadata: { proposalType: 'custom' } });
+        const verify = jest.spyOn(sdk, 'verifyProposalMetadataBinding').mockResolvedValue(undefined);
+        try {
+          await expect(multisig.createTransactionProposalRequest(firstSigner)).rejects.toThrow(
+            'Cannot execute a custom proposal via executeProposal'
+          );
+          expect(get).toHaveBeenCalledTimes(3);
+        } finally {
+          lookup.mockRestore();
+          verify.mockRestore();
+        }
       } finally {
         inspect.mockRestore();
       }
