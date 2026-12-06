@@ -41,7 +41,7 @@ jest.mock('lib/miden/back/defaults', () => ({
 
 jest.mock('lib/miden/back/store', () => ({
   store: {
-    getState: () => ({ vault: null, currentAccount: null }),
+    getState: () => (globalThis as any).__mainTest.sidebarStoreState ?? { vault: null, currentAccount: null },
     watch: jest.fn(),
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
   },
@@ -245,12 +245,13 @@ jest.mock('lib/miden/back/actions', () => ({
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
+import { TEST_BRIDGE_CONFIG_SNAPSHOT } from 'lib/epoch/testing/bridge-config';
 import type { MessageSenderLike } from 'lib/intercom/sender';
 import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { WalletMessageType } from 'lib/shared/types';
+import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
@@ -380,6 +381,54 @@ describe('main.start', () => {
     expect(Actions.init).toHaveBeenCalled();
     expect(mockOnRequest).toHaveBeenCalledTimes(1);
     expect(mockStoreWatch).toHaveBeenCalled();
+  });
+
+  it('requests a fresh Home snapshot from a mounted publisher after a same-scope config update', async () => {
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest.spyOn(bridge, 'getBridgeConfigSnapshot').mockReturnValue(TEST_BRIDGE_CONFIG_SNAPSHOT);
+    let notify!: () => void;
+    const subscription = jest.spyOn(bridge, 'subscribeBridgeConfig').mockImplementation(listener => {
+      notify = listener;
+      return () => undefined;
+    });
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } }
+    } as unknown as typeof chrome;
+    _g.__mainTest.sidebarStoreState = {
+      initialized: true,
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: 'account-one' }
+    };
+
+    try {
+      await start();
+      const connect: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+      expect(typeof connect).toBe('function');
+      if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+      const postMessage = jest.fn();
+      await connect({
+        name: 'sidebar-home',
+        sender: { id: 'wallet', url },
+        onConnect: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() },
+        onDisconnect: { addListener: jest.fn() },
+        postMessage
+      });
+
+      notify();
+      expect(postMessage).toHaveBeenCalledWith('refresh');
+    } finally {
+      snapshot.mockRestore();
+      subscription.mockRestore();
+      globalThis.chrome = chromeBefore;
+      Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+      delete _g.__mainTest.sidebarStoreState;
+    }
   });
 
   it('broadcasts StateUpdated when the front store changes', () => {
