@@ -698,7 +698,7 @@ describe('doSync', () => {
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     // The read's own hold is the second one, so let the sync's build through and evict
     // during the read's.
     let builds = 0;
@@ -757,13 +757,13 @@ describe('doSync', () => {
   it('stops the note read at the FIRST WASM call after an eviction mid-read (#777)', async () => {
     // The build is not the only parking await in this hold: the consumable-note read is
     // itself a network round trip, and an eviction during it releases the mutex while
-    // this callback carries on to `getAccount`. One guard after the build covered the
+    // this callback carries on to the vault read. One guard after the build covered the
     // first of the read's calls and none of the rest.
     jest.spyOn(console, 'warn').mockImplementation();
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     mockClient.getConsumableNoteDtos.mockImplementationOnce(async () => {
       evictSwLockHold();
       return [];
@@ -772,14 +772,14 @@ describe('doSync', () => {
     await doSync();
 
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledTimes(1);
-    // The account read is more WASM on a hold that is no longer ours, so it must not run.
-    expect(mockClient.getAccount).not.toHaveBeenCalled();
+    // The vault read is more WASM on a hold that is no longer ours, so it must not run.
+    expect(mockGetBalanceVaultSnapshot).not.toHaveBeenCalled();
 
-    // Falsifier: with the hold intact the same read goes on to the account.
+    // Falsifier: with the hold intact the same read goes on to the vault.
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     await doSync();
-    expect(mockClient.getAccount).toHaveBeenCalled();
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalled();
     jest.restoreAllMocks();
   });
 
@@ -995,7 +995,7 @@ describe('doSync', () => {
 
   it('does not throw when broadcast fails in the main happy-path branch', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce([]);
     mockBroadcast.mockImplementationOnce(() => {
       throw new Error('no ports');
@@ -1310,7 +1310,7 @@ describe('doSync — note metadata branches', () => {
 
   it('handles when no account exists in client (assets array stays empty)', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     await doSync();
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({
