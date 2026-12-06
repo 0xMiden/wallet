@@ -449,7 +449,12 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
-        writeFileSync(sidebarHtml, sidebarSource.replace('<html', '<html data-sidebar-startup-probe'));
+        const cssPreload = '<link rel="preload" href="/static/styles/main.css" as="style">';
+        expect(sidebarSource).toContain(cssPreload);
+        expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
+        const cssPreloaded = testInfo.repeatEachIndex === (theme === 'dark' ? 1 : 0);
+        const measuredSource = cssPreloaded ? sidebarSource : sidebarSource.replace(cssPreload, '');
+        writeFileSync(sidebarHtml, measuredSource.replace('<html', '<html data-sidebar-startup-probe'));
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
@@ -524,7 +529,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
           const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
           expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
-          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, nativeTiming });
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, cssPreloaded, nativeTiming });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));

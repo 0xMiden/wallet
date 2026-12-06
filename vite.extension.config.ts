@@ -409,7 +409,8 @@ export default defineConfig({
           out = out
             .replace(
               '<head>',
-              '<head>\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
+              '<head>\n    <link rel="preload" href="/static/styles/main.css" as="style">' +
+                '\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
                 '\n    <link rel="preload" href="/globals.js" as="script">' +
                 '\n    <script src="/sidebar-cache-start.js"></script>'
             )
