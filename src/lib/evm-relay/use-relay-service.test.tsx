@@ -104,6 +104,56 @@ describe('useRelayService', () => {
   });
 });
 
+describe('useRelayService after the relay config changes', () => {
+  const OTHER_EXECUTOR = '0x00000000000000000000000000000000000000ee';
+  const changes: [string, () => RelayConfig][] = [
+    ['another executor', () => ({ ...relayConfig(BASE), executor: OTHER_EXECUTOR })],
+    ['another base URL', () => relayConfig('https://other-relay.example.workers.dev')]
+  ];
+
+  it.each(changes)('does not give the answer of the old config as ready while %s is read', async (_name, next) => {
+    const { result, rerender } = renderService(true);
+    await waitFor(() => expect(result.current[0]).toEqual({ status: 'ready', service: SERVICE }));
+
+    mockFetchRelayService.mockImplementation(() => new Promise<RelayService>(() => undefined));
+    mockRelay = next();
+    rerender();
+    await flush();
+
+    expect(result.current[0]).toEqual({ status: 'loading' });
+  });
+
+  it.each(changes)('gives a failed read for %s as unreachable, never the old answer', async (_name, next) => {
+    const { result, rerender } = renderService(true);
+    await waitFor(() => expect(result.current[0]).toEqual({ status: 'ready', service: SERVICE }));
+
+    mockFetchRelayService.mockRejectedValue(new RelayUnavailableError('network', 'relay /v1/chains: failed'));
+    mockRelay = next();
+    rerender();
+
+    await waitFor(() => expect(result.current[0].status).toBe('unreachable'));
+  });
+
+  it('keeps the answer of the same config while the page is off screen', async () => {
+    const cache = new Map();
+    let active = true;
+    const { result, rerender } = renderHook(() => useRelayService(true), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ provider: () => cache }}>
+          <PageActiveContext.Provider value={active}>{children}</PageActiveContext.Provider>
+        </SWRConfig>
+      )
+    });
+    await waitFor(() => expect(result.current).toEqual({ status: 'ready', service: SERVICE }));
+
+    active = false;
+    rerender();
+
+    expect(result.current).toEqual({ status: 'ready', service: SERVICE });
+    expect(mockFetchRelayService).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('relayServiceStateOf', () => {
   it('keeps a good answer over a later error', () => {
     expect(relayServiceStateOf(true, SERVICE, new Error('later'))).toEqual({ status: 'ready', service: SERVICE });
