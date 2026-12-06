@@ -68,6 +68,7 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
 import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import {
   ReportTelemetryEventRequest,
@@ -243,8 +244,10 @@ export async function start() {
         const stored = await chrome.storage.local.get([
           WALLET_LAST_PAGE_CLOSURE_KEY,
           SIDEBAR_SYNC_VAULT_KEY,
+          PLATFORM_RESET_STORAGE_KEY,
           hiddenKey
         ]);
+        if (stored[PLATFORM_RESET_STORAGE_KEY] !== undefined) return false;
         // Older stores have no compact proof until the next successful sync write.
         const proof: ReturnType<typeof sidebarVaultProof> =
           stored[SIDEBAR_SYNC_VAULT_KEY] === undefined
@@ -598,7 +601,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
   switch (req?.type) {
     case WalletMessageType.PlatformResetRequest: {
       const { performAuthorizedExtensionReset } = await import('lib/miden/platform-reset');
-      await performAuthorizedExtensionReset(req.nonce);
+      let resetStarted = false;
+      try {
+        await performAuthorizedExtensionReset(req.nonce, () => {
+          resetStarted = true;
+          locksPending++;
+          sidebarHomeInvalidation?.();
+        });
+      } finally {
+        if (resetStarted) locksPending--;
+      }
       if (!intercom.isConnected(_port)) (await import('webextension-polyfill')).default.runtime.reload();
       return { type: WalletMessageType.PlatformResetResponse };
     }

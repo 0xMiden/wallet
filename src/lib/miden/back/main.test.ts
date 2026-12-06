@@ -254,6 +254,7 @@ import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
@@ -531,6 +532,7 @@ describe('reset transport authority', () => {
     const accountId = 'account-one';
     const model = { accountId, visual: { tag: 'main', attributes: {}, children: ['Settled Home'] } };
     const vaultKey = 'fixture-vault-key';
+    let resetMarker: { nonce: string } | undefined;
     const port = {
       sender: { id: 'wallet', url },
       onDisconnect: { addListener: jest.fn() }
@@ -544,6 +546,7 @@ describe('reset transport authority', () => {
           ...chromeBefore.storage?.local,
           get: jest.fn(async () => ({
             [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+            [PLATFORM_RESET_STORAGE_KEY]: resetMarker,
             [SIDEBAR_SYNC_VAULT_KEY]: { accountId, rpcUrl: 'rpc', effectiveNetwork: 'devnet', vaultKey }
           }))
         }
@@ -573,10 +576,12 @@ describe('reset transport authority', () => {
       let release!: () => void;
       const started = new Promise<void>(resolve => (enter = resolve));
       const lock = new Promise<void>(resolve => (release = resolve));
-      mockPerformReset.mockImplementationOnce(async (_nonce, beforePendingReset) => {
+      mockPerformReset.mockImplementationOnce(async (nonce, beforePendingReset) => {
         beforePendingReset?.();
+        resetMarker = { nonce };
         enter();
         await lock;
+        throw new Error('Reset interrupted');
       });
       const reset = dispatch({ type: WalletMessageType.PlatformResetRequest, nonce: 'A'.repeat(43) });
       try {
@@ -587,8 +592,15 @@ describe('reset transport authority', () => {
         expect(newReader).toHaveBeenCalledWith(null);
       } finally {
         release();
-        await reset;
+        await expect(reset).rejects.toThrow('Reset interrupted');
       }
+
+      await connect({ ...port, name: 'sidebar-home', onMessage: { addListener: publisherListener } });
+      expect(publisherListener).toHaveBeenCalledTimes(2);
+      publisherListener.mock.calls[1][0]({ ...model, vaultKey, visibilityKey: '[]' });
+      const afterFailureReader = jest.fn();
+      await connect({ ...port, name: 'sidebar-home-read', postMessage: afterFailureReader });
+      expect(afterFailureReader).toHaveBeenCalledWith(null);
     } finally {
       snapshot.mockRestore();
       globalThis.chrome = chromeBefore;
