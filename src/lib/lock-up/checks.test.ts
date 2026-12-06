@@ -109,7 +109,7 @@ describe('runLockUpChecks', () => {
 
     await runLockUpChecks();
 
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     // A throwing assertResponse reaches only the silenced warn spy, so assert it stayed silent.
     expect(warnSpy).not.toHaveBeenCalled();
   });
@@ -120,7 +120,7 @@ describe('runLockUpChecks', () => {
 
     await runLockUpChecks();
 
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
   });
 
   it('does not lock within the auto-lock time, or with another page open', async () => {
@@ -140,7 +140,7 @@ describe('runLockUpChecks', () => {
     mockGet.mockRejectedValue(new Error('get failed'));
 
     await expect(runLockUpChecks()).resolves.toBeUndefined();
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     expect(warnSpy).toHaveBeenCalledWith('[lock-up] Could not read the closure time; locking:', expect.any(Error));
 
     mockGet.mockClear();
@@ -157,7 +157,7 @@ describe('runLockUpChecks', () => {
     mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: 'garbage' });
 
     await runLockUpChecks();
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     expect(warnSpy).toHaveBeenCalledWith('[lock-up] The closure time is not a number; locking:', 'garbage');
 
     mockRequest.mockClear();
