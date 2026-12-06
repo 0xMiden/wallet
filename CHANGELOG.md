@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
 - [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
 
 ## 1.19.1 (2026-12-06)
