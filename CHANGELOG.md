@@ -1,12 +1,12 @@
 # Changelog
 
-## 1.19.1 (TBD)
+## 1.19.2 (TBD)
 
 - [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
 
 ## 1.18.4 (TBD)
 
-- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
 - [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FIX][all] Estimate the relay fee for Circle deposits and apply the signed relay fee when the wallet sizes the burn.
