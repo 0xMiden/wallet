@@ -2021,12 +2021,13 @@ export class MidenClientInterface {
     accountId: string,
     assertLive: AssertLive
   ): Promise<{ nonce: bigint; commitment: string } | null> {
-    const client = await getRealmReaderClient();
-    assertLive('after reader initialization');
-    const id = walletAccountIdToSdk(accountId);
-    let reader: Awaited<ReturnType<typeof client.accountReader>> | undefined;
+    let id: ReturnType<typeof walletAccountIdToSdk> | undefined;
+    let reader: Awaited<ReturnType<WasmWebClient['accountReader']>> | undefined;
     let stopped = false;
     try {
+      const client = await getRealmReaderClient();
+      assertLive('after reader initialization');
+      id = walletAccountIdToSdk(accountId);
       reader = await client.accountReader(id);
       assertLive('after account reader acquisition');
       const header = await reader.header();
@@ -2036,13 +2037,15 @@ export class MidenClientInterface {
         commitment: readWasmHandle(value.to_commitment(), commitment => commitment.toHex()).toLowerCase()
       }));
     } catch (error) {
-      stopped = error instanceof WebAssembly.RuntimeError || isPipelineKillLink(error);
-      if (stopped) throw error;
+      stopped = true;
+      if (isClientFault(error)) throw error;
+      assertLive('after periodic header probe failure');
+      stopped = false;
       return null;
     } finally {
       if (!stopped) {
         reader?.free();
-        id.free();
+        id?.free();
       }
     }
   }

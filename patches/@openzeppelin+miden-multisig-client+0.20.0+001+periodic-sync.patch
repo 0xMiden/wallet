@@ -1,30 +1,49 @@
 diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
 --- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
 +++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
-@@ -603,7 +603,22 @@
+@@ -603,11 +603,39 @@
       * refreshed from the resulting account so callers reading `Multisig.account`
       * (e.g. the UI) observe the current state instead of a stale snapshot.
       */
 -    async syncState() {
 +    async syncState(readLocalHead) {
++        const guardian = this.guardian;
++        const accountId = this._accountId;
++        let observed;
 +        if (readLocalHead && this.account) {
 +            const snapshot = this.account;
 +            const before = await readLocalHead(snapshot);
 +            if (before) {
-+                const head = await this.guardian.getCanonicalNonce(this._accountId);
-+                const after = await readLocalHead(snapshot);
++                const head = await guardian.getCanonicalNonce(accountId);
++                observed = { before, head };
 +                const guardianNonce = BigInt(head.nonce);
-+                if (this.account === snapshot && after?.commitment === before.commitment &&
-+                    (guardianNonce < before.nonce ||
-+                        (guardianNonce === before.nonce && normalizeHexWord(head.commitment) === before.commitment))) {
-+                    this.refreshConfigFromAccount(snapshot);
-+                    return { source: 'local', localNonce: before.nonce, guardianNonce };
++                if (guardianNonce < before.nonce ||
++                    (guardianNonce === before.nonce && normalizeHexWord(head.commitment) === before.commitment)) {
++                    const after = await readLocalHead(snapshot);
++                    if (this.account === snapshot && this.guardian === guardian && this._accountId === accountId &&
++                        after?.commitment === before.commitment && after.nonce === before.nonce) {
++                        this.refreshConfigFromAccount(snapshot);
++                        return { source: 'local', localNonce: before.nonce, guardianNonce };
++                    }
 +                }
 +            }
 +        }
          const localAccount = await this.readStoreAccount();
          if (localAccount) {
-             const head = await this.guardian.getCanonicalNonce(this._accountId);
+-            const head = await this.guardian.getCanonicalNonce(this._accountId);
+-            const localNonce = localAccount.nonce().asInt();
++            let head;
++            if (observed && this.guardian === guardian && this._accountId === accountId) {
++                const commitment = localAccount.to_commitment();
++                const matches = normalizeHexWord(commitment.toHex()) === observed.before.commitment;
++                commitment.free();
++                if (matches) head = observed.head;
++            }
++            head ??= await this.guardian.getCanonicalNonce(this._accountId);
++            const localNonce = localAccount.nonce().asInt();
+             const guardianNonce = BigInt(head.nonce);
+             if (this.guardianIsNotAhead(localAccount, localNonce, head.commitment, guardianNonce)) {
+                 this.refreshConfigFromAccount(localAccount);
 diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
 --- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
 +++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts

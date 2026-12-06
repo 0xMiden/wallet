@@ -1375,6 +1375,7 @@ export class MultisigService {
                   const header = await client.getPeriodicGuardianSyncHead(this.accountId, step =>
                     assertWasmHoldCurrent(hold, 'periodic Guardian sync header', step)
                   );
+                  assertWasmHoldCurrent(hold, 'after the periodic Guardian header read');
                   return header?.commitment === commitment ? header : null;
                 })
               : await this.multisig.syncState();
