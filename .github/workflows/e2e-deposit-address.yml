@@ -1,7 +1,15 @@
 name: E2E Deposit Address
 
 # Runs the deposit-address E2E suite (playwright/e2e/tests/deposit-address) when
-# Release E2E dispatches it, or by hand. Real Miden testnet and Ethereum Sepolia:
+# Release E2E dispatches it, or by hand. Real Miden testnet and Ethereum Sepolia,
+# in this order (the projects of playwright.deposit-address.config.ts):
+#   - deposit-address-epoch: a new Guardian wallet opens Deposit in the
+#     deposit-address form, picks the Epoch USDC of Sepolia and shows its relay
+#     address; the suite key mints Epoch's test USDC into it (any account can
+#     mint that token, so the key pays only gas); the evm-relay Worker sends one
+#     EIP-7702 batch that deposits the token in The Compact and pays its fee in
+#     the token. The spec checks that transaction on Sepolia, then waits until
+#     the Epoch solver delivers on Miden and the wallet claims it (up to 20 min).
 #   - deposit-address-agglayer: a new Guardian wallet opens Deposit in the
 #     deposit-address form, picks Sepolia ETH and shows its relay address; the
 #     suite key pays the typed amount into it; the evm-relay Worker sends one
@@ -24,13 +32,26 @@ name: E2E Deposit Address
 # key that funds each deposit; its Sepolia account needs ETH for the deposit and
 # the gas. While the secret is not set, the gate job writes a warning and the
 # suite job is skipped, so Release E2E stays green. A run spends real Sepolia
-# ETH, so it never retries, and one run goes at a time (the key's nonces).
+# ETH, so it never retries, and one run goes at a time (the key's nonces). A
+# failed route does not stop the next one: the routes use different services.
+#
+# The `route` input runs one relay route alone (`epoch` or `agglayer`). The
+# default, `all`, runs both routes and the deposit-mode specs.
 
 on:
   workflow_dispatch:
     inputs:
+      route:
+        description: 'The relay route to run: all (both routes and the deposit-mode specs), epoch alone, or agglayer alone'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - epoch
+          - agglayer
       amount:
-        description: 'Sepolia ETH to deposit through the deposit address (at most 0.05)'
+        description: 'Sepolia ETH to deposit through the AggLayer route (at most 0.05)'
         required: false
         default: '0.005'
         type: string
@@ -72,10 +93,11 @@ jobs:
     if: needs.gate.outputs.ready == 'true'
     runs-on: warp-ubuntu-latest-x64-8x
     # A cold cache (yarn, the miden-client CLI, Playwright and the extension build,
-    # about 20 min), the three deposit-mode specs, the AggLayer spec up to the relay
-    # (up to 25 min) and its wait for the arrival on Miden (up to 60 min). A dispatch
-    # may first build a linked web-sdk PR and the CLI from source.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 120 }}
+    # about 20 min), the Epoch spec (up to 25 min to the relay and 20 min to the
+    # arrival on Miden), the AggLayer spec (up to 25 min to the relay and 60 min to
+    # the arrival) and the three deposit-mode specs. A dispatch may first build a
+    # linked web-sdk PR and the CLI from source.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 195 || 165 }}
     env:
       E2E_NETWORK: testnet
       # Baked into the app bundle at BUILD time (vite defines); the fixture serves and
@@ -162,7 +184,20 @@ jobs:
         env:
           E2E_TESTNET_RELAY_EVM_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
           E2E_DEPOSIT_ADDRESS_AMOUNT: ${{ inputs.amount }}
-        run: xvfb-run -a yarn test:e2e:deposit-address:run --retries=0
+          ROUTE: ${{ inputs.route }}
+        # The input reaches the shell only as an environment value, and only a known
+        # value selects a project. An empty value (a dispatch with no input) is `all`.
+        run: |
+          case "$ROUTE" in
+            epoch) set -- --project=epoch ;;
+            agglayer) set -- --project=agglayer ;;
+            all | '') set -- ;;
+            *)
+              echo "::error::The route '$ROUTE' is not all, epoch or agglayer."
+              exit 1
+              ;;
+          esac
+          xvfb-run -a yarn test:e2e:deposit-address:run --retries=0 "$@"
 
       - name: Upload artifacts
         if: always()

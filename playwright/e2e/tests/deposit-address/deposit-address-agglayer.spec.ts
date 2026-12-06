@@ -3,6 +3,7 @@ import { type Address, formatEther, parseEther, zeroAddress } from 'viem';
 import { getEnvironmentConfig } from '../../config/environments';
 import { expect, SEPOLIA_CHAIN_ID, test } from '../../fixtures/testnet-deposit-address';
 import { bridgeReceiveState } from '../../helpers/bridge';
+import { waitForArrivalOnMiden } from '../../helpers/deposit-address-arrival';
 import {
   midenTestnetAccountUrl,
   reportFact,
@@ -19,7 +20,6 @@ import {
   reviewAndShowAddress,
   waitForRelayedReceive
 } from '../../helpers/deposit-address-ui';
-import { ensureFeeFunded } from '../../helpers/fee-funding';
 import { depositAddressMoneyProblems, relayedBatchFacts } from '../../helpers/mainnet-deposit-address-plan';
 import { shownDepositAddress } from '../../helpers/mainnet-deposit-address-ui';
 import {
@@ -53,7 +53,6 @@ const MAX_AMOUNT = parseEther('0.05');
 const PREFLIGHT_GAS = 21_000n + 600_000n;
 /** AggLayer needs Sepolia finality and its own claim before the note reaches Miden. */
 const MIDEN_ARRIVAL_TIMEOUT_MS = 60 * 60_000;
-const ARRIVAL_POLL_MS = 30_000;
 const BASE_TIMEOUT_MS = 25 * 60_000;
 
 test.describe.configure({ mode: 'serial', retries: 0 });
@@ -182,26 +181,11 @@ test('ETH through the deposit address: a relayed EIP-7702 bridgeAsset to the acc
 
   // The arrival: the note reaches the account on Miden, and the wallet claims it (the claim pays a Miden fee). The
   // spec does not end before the row is `received`.
-  await ensureFeeFunded(midenCli, walletA, midenAddress);
-  const waitStart = Date.now();
-  const deadline = waitStart + MIDEN_ARRIVAL_TIMEOUT_MS;
-  const minutesWaited = (): string => ((Date.now() - waitStart) / 60_000).toFixed(1);
-  let phase = state.phase;
-  reportFact('Row phase after the relay', phase ?? 'none');
-  while (phase !== 'received' && Date.now() < deadline) {
-    await walletA.triggerSync(true);
-    await walletA.claimAllNotes().catch(() => {
-      // No note yet; the row read below decides.
-    });
-    const current = await bridgeReceiveState(walletA, row.id);
-    if (current.phase === 'failed') throw new Error(`The bridged receive failed: ${current.error ?? 'no reason'}`);
-    if (current.phase !== phase) {
-      reportFact('Row phase', `${current.phase ?? 'none'} after ${minutesWaited()} minutes`);
-    }
-    phase = current.phase;
-    // A poll spacer for the external AggLayer delivery; the loop reads the row again.
-    if (phase !== 'received') await page.waitForTimeout(ARRIVAL_POLL_MS);
-  }
-  expect(phase, `the deposit did not arrive on Miden in ${MIDEN_ARRIVAL_TIMEOUT_MS / 60_000} minutes`).toBe('received');
-  reportFact('Arrived on Miden', `after ${minutesWaited()} minutes`, midenTestnetAccountUrl(midenAddress));
+  await waitForArrivalOnMiden({
+    wallet: walletA,
+    midenCli,
+    midenAddress,
+    rowId: row.id,
+    timeoutMs: MIDEN_ARRIVAL_TIMEOUT_MS
+  });
 });

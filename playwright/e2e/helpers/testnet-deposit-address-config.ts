@@ -44,12 +44,32 @@ export interface DepositDocumentPlan {
 /** The variable of the key that runs the relay and funds each deposit. */
 export const SUITE_KEY_VARIABLE = 'E2E_TESTNET_RELAY_EVM_KEY';
 
-/** The suite key from the environment, or null when the variable is empty. An error never shows the value. */
+/** The length of a private key in hex digits, and the length of an address, which a person can paste by mistake. */
+const KEY_HEX_DIGITS = 64;
+const ADDRESS_HEX_DIGITS = 40;
+
+/** Why `hex` is not a key, from its length and its kind of characters only. The text never holds a part of the value. */
+function suiteKeyProblem(hex: string): string {
+  if (!/^[0-9a-fA-F]*$/.test(hex)) {
+    return 'it has characters that are not hex digits (look for quotes, spaces or a placeholder text)';
+  }
+  if (hex.length === ADDRESS_HEX_DIGITS) {
+    return `it has ${ADDRESS_HEX_DIGITS} hex digits, which is the length of an address; a private key has ${KEY_HEX_DIGITS}`;
+  }
+  return `it has ${hex.length} hex digits; a private key has ${KEY_HEX_DIGITS}`;
+}
+
+/**
+ * The suite key from the environment, or null when the variable is empty. An error says what is wrong with the value
+ * (its length, or its kind of characters) and never shows the value.
+ */
 export function suiteKeyOf(value: string | undefined): Hex | null {
   const text = (value ?? '').trim();
   if (text === '') return null;
   const hex = text.startsWith('0x') ? text.slice(2) : text;
-  if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error(`${SUITE_KEY_VARIABLE} is not a 32-byte hex key`);
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(`${SUITE_KEY_VARIABLE} is not a 32-byte hex key: ${suiteKeyProblem(hex)}`);
+  }
   return `0x${hex.toLowerCase()}`;
 }
 
@@ -130,6 +150,22 @@ export function sepoliaAggLayerRoute(config: BridgeConfig): { contractAddress: A
   if (route === undefined) throw new Error('The testnet document has no Sepolia AggLayer route');
   if (!route.depositEnabled) throw new Error('The testnet document has the Sepolia AggLayer deposit off');
   return { contractAddress: route.contractAddress, midenBridgeId: route.midenBridgeId };
+}
+
+/** The key of the Epoch USDC in the Sepolia Epoch route of the document. */
+export const EPOCH_USDC_KEY = 'USDC';
+
+/**
+ * The Sepolia Epoch route of the document: the contract of its USDC. On testnet this is Epoch's test token, which any
+ * account can mint (`mint(address,uint256)`), not Circle's USDC.
+ */
+export function sepoliaEpochRoute(config: BridgeConfig): { tokenAddress: Address } {
+  const route = config.supportedEvmChains.sepolia?.bridges.epoch;
+  if (route === undefined) throw new Error('The testnet document has no Sepolia Epoch route');
+  if (!route.depositEnabled) throw new Error('The testnet document has the Sepolia Epoch deposit off');
+  const token = route.tokens[EPOCH_USDC_KEY];
+  if (token === undefined) throw new Error(`The Sepolia Epoch route has no ${EPOCH_USDC_KEY} token`);
+  return { tokenAddress: token.contractAddress };
 }
 
 // ── The AggLayer destination of a Miden account ─────────────────────────────

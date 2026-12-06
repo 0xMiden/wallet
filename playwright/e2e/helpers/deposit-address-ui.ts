@@ -110,12 +110,49 @@ export async function chooseDepositToken(page: Page, choiceId: string): Promise<
   await expect(sheet).toBeHidden({ timeout: STEP_TIMEOUT_MS });
 }
 
-/** Type `amount`, open the review, and slide to show the address. Ends on the address step, waiting for funds. */
-export async function reviewAndShowAddress(page: Page, amount: string): Promise<void> {
-  await page.getByTestId('deposit-amount-input').fill(amount);
+/** The time that one more entry of the amount waits for its quote. */
+const QUOTE_ATTEMPT_TIMEOUT_MS = 30_000;
+/** The amount input waits this long before it asks for a quote, so a cleared input needs this time to be seen. */
+const AMOUNT_SETTLE_MS = 2_000;
+
+/**
+ * Type `amount` until the Review button is enabled. With `attempts` above 1, an entry whose quote does not come is
+ * cleared and typed again: the wallet asks for a new quote only when the amount changes. The last entry waits the
+ * full step time and fails the test when the button stays disabled.
+ *
+ * More than one attempt is for a route whose quote comes from an external test service that can fail its first
+ * requests after an idle time (the Epoch testnet allocator: "Miden faucet ID ... could not be resolved", then "A
+ * quote isn't available", then normal answers). Each entry that failed goes to the log.
+ */
+async function typeAmountUntilReviewOpens(page: Page, amount: string, attempts: number): Promise<void> {
+  const input = page.getByTestId('deposit-amount-input');
   const review = page.getByTestId('deposit-amount-review');
+  for (let attempt = 1; attempt < attempts; attempt += 1) {
+    await input.fill(amount);
+    const opened = await expect(review)
+      .toBeEnabled({ timeout: QUOTE_ATTEMPT_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false
+      );
+    if (opened) return;
+    console.log(`[deposit-address] Amount entry ${attempt} of ${attempts} got no quote; typing the amount again`);
+    await input.fill('');
+    // The page must see the empty input before the next entry, or the amount does not change for it.
+    await page.waitForTimeout(AMOUNT_SETTLE_MS);
+  }
+  await input.fill(amount);
   // The relay fee estimate must answer before the review opens in `deduct` mode.
   await expect(review).toBeEnabled({ timeout: STEP_TIMEOUT_MS });
+}
+
+/**
+ * Type `amount`, open the review, and slide to show the address. Ends on the address step, waiting for funds.
+ * `quoteAttempts` is how many times the amount is typed before a missing quote fails the test (the default is 1).
+ */
+export async function reviewAndShowAddress(page: Page, amount: string, quoteAttempts = 1): Promise<void> {
+  await typeAmountUntilReviewOpens(page, amount, quoteAttempts);
+  const review = page.getByTestId('deposit-amount-review');
   await review.click();
   // `deduct` mode: the review names the relay fee (an estimate before the funds arrive).
   await expect(page.getByTestId(/^deposit-review-relay-fee(-estimate)?$/).first()).toBeVisible({

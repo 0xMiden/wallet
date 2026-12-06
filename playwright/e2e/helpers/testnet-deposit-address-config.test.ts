@@ -14,6 +14,7 @@ import {
   publishedTestnetVersion,
   RELAY_DOCUMENT_BASE_URL,
   sepoliaAggLayerRoute,
+  sepoliaEpochRoute,
   suiteKeyOf,
   type TestnetRelayValues
 } from './testnet-deposit-address-config';
@@ -106,6 +107,13 @@ describe('the testnet document overlay', () => {
     const config = checkedTestnetDocument(overlayTestnetDepositAddressConfig(publishedStandIn(), ON, RELAY, 20), ON);
     expect(sepoliaAggLayerRoute(config).midenBridgeId).toBe('0x187cabbc404359d16be94954ca9879');
   });
+
+  it('reads the USDC of the Sepolia Epoch route', () => {
+    const config = checkedTestnetDocument(overlayTestnetDepositAddressConfig(publishedStandIn(), ON, RELAY, 20), ON);
+    const expected = config.supportedEvmChains.sepolia?.bridges.epoch?.tokens.USDC?.contractAddress;
+    expect(expected).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(sepoliaEpochRoute(config).tokenAddress).toBe(expected);
+  });
 });
 
 describe('the suite key', () => {
@@ -128,6 +136,13 @@ describe('the suite key', () => {
       message = error instanceof Error ? error.message : '';
     }
     expect(message).not.toContain('cdcd');
+  });
+
+  it('says what is wrong with the value: its length, an address, or characters that are not hex', () => {
+    expect(() => suiteKeyOf(`0x${'cd'.repeat(31)}`)).toThrow('it has 62 hex digits; a private key has 64');
+    expect(() => suiteKeyOf(`0x${'cd'.repeat(20)}`)).toThrow('which is the length of an address');
+    expect(() => suiteKeyOf(`"0x${'cd'.repeat(32)}"`)).toThrow('characters that are not hex digits');
+    expect(() => suiteKeyOf('<a Sepolia test key>')).toThrow('characters that are not hex digits');
   });
 });
 
