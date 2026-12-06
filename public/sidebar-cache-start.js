@@ -17,6 +17,12 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
     }, 100);
     let firstReply = true;
     port.onMessage.addListener(model => {
+      if (
+        model !== null &&
+        (typeof model?.accountId !== 'string' || !model.accountId || !model.visual || typeof model.visual !== 'object')
+      ) {
+        return;
+      }
       if (firstReply && document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
         performance.mark('sidebar-startup:home-cache-reply');
       }
