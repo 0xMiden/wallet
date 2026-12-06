@@ -8,7 +8,7 @@
  */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react-swc';
-import { appendFileSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
 import { resolve, join, sep } from 'path';
 import { build, defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
@@ -78,7 +78,7 @@ async function bundleSidebarPainter(outDir: string): Promise<void> {
   const bundled = Array.isArray(built) ? built[0] : built;
   const painter = bundled && 'output' in bundled && bundled.output[0];
   if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
-  appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+  writeFileSync(join(outDir, 'sidebar-home-painter.js'), painter.code);
 }
 
 function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
@@ -412,9 +412,14 @@ export default defineConfig({
               '<head>\n    <link rel="preload" href="/static/styles/main.css" as="style">' +
                 '\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
                 '\n    <link rel="preload" href="/globals.js" as="script">' +
+                '\n    <link rel="preload" href="/sidebar-home-painter.js" as="script">' +
                 '\n    <script src="/sidebar-cache-start.js"></script>'
             )
-            .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+            .replace(
+              entry,
+              '<script src="/globals.js" data-sidebar-entry="$1"></script>\n' +
+                '    <script async src="/sidebar-home-painter.js"></script>'
+            );
         } else {
           // Inject process global via external script (inline scripts blocked by CSP)
           out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');

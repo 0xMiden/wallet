@@ -26,6 +26,9 @@ for (const theme of ['light', 'dark'] as const) {
     expect(sidebarSource).toContain('<link rel="preload" href="/static/styles/main.css" as="style">');
     expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
     expect(sidebarSource.indexOf(cacheScript)).toBeLessThan(sidebarSource.indexOf('<script src="/globals.js"'));
+    const painterScript = '<script async src="/sidebar-home-painter.js"></script>';
+    expect(sidebarSource).toContain(painterScript);
+    expect(sidebarSource.indexOf('<script src="/globals.js"')).toBeLessThan(sidebarSource.indexOf(painterScript));
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
