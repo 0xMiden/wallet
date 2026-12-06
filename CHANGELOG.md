@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.2 (TBD)
+
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
 ## 1.19.1 (2026-12-06)
 
 - [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
@@ -15,7 +19,6 @@
 - [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
 - [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
-- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
 
 ## 1.19.0 (TBD)
 
