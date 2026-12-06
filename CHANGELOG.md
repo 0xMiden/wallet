@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.2 (TBD)
+
+- [FIX][all] Avoid reloading unchanged Guardian account storage during proposal and signature checks (#2557).
+
 ## 1.19.1 (2026-12-06)
 
 - [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.

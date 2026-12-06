@@ -17,50 +17,99 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
              throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
          }
-@@ -353,11 +360,42 @@
+@@ -353,11 +360,49 @@
       * base it has moved past, and a proposal on one it has not cannot execute.
       */
      async resolveProposalLabel(method, options, legacyArgs = []) {
 -        const account = await this.getStoreAccount();
 -        return {
--            nonce: await this.resolveProposalNonce(method, options, legacyArgs, account),
++        const label = async (account) => ({
+             nonce: await this.resolveProposalNonce(method, options, legacyArgs, account),
 -            baseCommitment: normalizeHexWord(account.to_commitment().toHex()),
-+        const label = async (account) => {
-+            const nonce = await this.resolveProposalNonce(method, options, legacyArgs, account);
-+            const commitment = account.to_commitment();
-+            try {
-+                return { nonce, baseCommitment: normalizeHexWord(commitment.toHex()) };
-+            }
-+            finally {
-+                commitment.free?.();
-+            }
-         };
+-        };
++            baseCommitment: this.readAccountCommitment(account),
++        });
++        return (await this.withStoreAccountHeader(label)) ?? label(await this.getStoreAccount());
++    }
++    readAccountCommitment(account) {
++        const commitment = account.to_commitment();
++        try {
++            return normalizeHexWord(commitment.toHex());
++        }
++        finally {
++            commitment.free?.();
++        }
++    }
++    async withStoreAccountHeader(read) {
 +        const accounts = this.midenClient.accounts;
-+        if (typeof accounts.list === 'function') {
-+            // The full read remains the fallback if the header list is unavailable.
-+            const headers = await retryRpcRead(() => accounts.list(), this.rpcConfig).catch(() => []);
-+            try {
-+                for (const header of headers) {
-+                    const id = header.id();
-+                    let matches;
-+                    try {
-+                        matches = id.toString() === this._accountId;
-+                    }
-+                    finally {
-+                        id.free?.();
-+                    }
-+                    if (matches) {
-+                        return await label(header);
-+                    }
++        if (typeof accounts.list !== 'function') {
++            return null;
++        }
++        // The full read remains the fallback if the header list is unavailable.
++        const headers = await retryRpcRead(() => accounts.list(), this.rpcConfig).catch(() => []);
++        try {
++            for (const header of headers) {
++                const id = header.id();
++                let matches;
++                try {
++                    matches = id.toString() === this._accountId;
++                }
++                finally {
++                    id.free?.();
++                }
++                if (matches) {
++                    return await read(header);
 +                }
 +            }
-+            finally {
-+                for (const header of headers) {
-+                    header.free?.();
-+                }
++            return null;
++        }
++        finally {
++            for (const header of headers) {
++                header.free?.();
 +            }
 +        }
-+        return label(await this.getStoreAccount());
      }
      /**
       * Read the current ordered signer public-key commitments from account
+@@ -741,9 +786,21 @@
+      * the loaded snapshot, is kept.
+      */
+     async refreshConfigFromStore() {
++        const cached = this.storeConfig;
++        if (cached) {
++            const commitment = await this.withStoreAccountHeader(header => this.readAccountCommitment(header));
++            if (this.storeConfig === cached && commitment === cached.commitment) {
++                this.applyDetectedConfig(cached.detected);
++                return;
++            }
++        }
+         const account = await this.readStoreAccount();
+         if (account) {
+-            this.adoptConfigFromAccount(account);
++            const detected = this.adoptConfigFromAccount(account);
++            this.storeConfig = { commitment: this.readAccountCommitment(account), detected };
++        }
++        else {
++            this.storeConfig = undefined;
+         }
+     }
+     /**
+@@ -769,10 +826,16 @@
+     adoptConfigFromAccount(account) {
+         const detected = AccountInspector.fromAccount(account);
+         assertCompleteDetectedConfig(detected);
++        this.storeConfig = undefined;
+         this.account = account;
++        this.applyDetectedConfig(detected);
++        return detected;
++    }
++    applyDetectedConfig(detected) {
+         this.threshold = detected.threshold;
+-        this.signerCommitments = detected.signerCommitments;
+-        this.signers = detected.signers;
++        // The Wallet can change the public signer list between refreshes.
++        this.signerCommitments = [...detected.signerCommitments];
++        this.signers = detected.signers.map(signer => ({ ...signer }));
+         this.guardianCommitment = detected.guardianCommitment;
+         this.guardianScheme = detected.guardianScheme;
+         this.procedureThresholds = new Map(detected.procedureThresholds);
