@@ -4272,6 +4272,23 @@ describe('MultisigService', () => {
       });
       expect(get).toHaveBeenCalledTimes(1);
       expect(get).toHaveBeenCalledWith(accountId);
+
+      const readTrap = () => {
+        throw trap;
+      };
+      const free = jest.fn(() => {
+        throw new Error('synthetic cleanup failure after WASM trap');
+      });
+      const trappedHeaders = [
+        { ...header, id: () => ({ toString: readTrap, free }) },
+        { ...header, nonce: () => ({ asInt: readTrap, free }) },
+        { ...header, to_commitment: () => ({ toHex: readTrap, free }) }
+      ];
+      for (const trappedHeader of trappedHeaders) {
+        list.mockResolvedValueOnce([trappedHeader]);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
+      }
+      expect(free).not.toHaveBeenCalled();
     });
 
     it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
