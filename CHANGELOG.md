@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.2 (TBD)
+
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
 ## 1.19.1 (2026-12-06)
 
 - [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
