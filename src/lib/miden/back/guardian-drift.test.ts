@@ -183,7 +183,9 @@ it('self-heals a stranded account (commitment already advanced to on-chain, but 
   expect(identifyGuardianOperator).not.toHaveBeenCalled();
 });
 
-it('does not write anything when the baseline matches on-chain and status is already in-sync (true no-op)', async () => {
+it('keeps an unchanged Guardian drift check read-only without loading the full account', async () => {
+  const getAccount = jest.fn(async () => ({}));
+  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount });
   (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('abc');
   const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc', guardianSyncStatus: 'in-sync' });
 
@@ -191,6 +193,7 @@ it('does not write anything when the baseline matches on-chain and status is alr
 
   expect(vault.setGuardianSyncStatus).not.toHaveBeenCalled();
   expect(vault.updateGuardianBinding).not.toHaveBeenCalled();
+  expect(getAccount).not.toHaveBeenCalled();
 });
 
 it('auto-resolves on first-ever check, when no baseline commitment is stored yet', async () => {
