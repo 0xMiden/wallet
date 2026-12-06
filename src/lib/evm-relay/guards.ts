@@ -10,14 +10,7 @@ import type { RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
 import { lowerAddress, sameHex } from './parse';
-import type {
-  RelayAccount,
-  RelayFeeEstimate,
-  RelayFeeQuoteProof,
-  RelayJob,
-  RelayQuote,
-  RelayService
-} from './types';
+import type { RelayAccount, RelayFeeEstimate, RelayFeeQuoteProof, RelayJob, RelayQuote, RelayService } from './types';
 
 /**
  * The only recipient that the wallet pays a `deduct` fee to: the `feeRecipient` of the chain config, else its
