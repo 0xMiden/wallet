@@ -2,6 +2,7 @@
 
 ## 1.19.1 (2026-12-06)
 
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
 - [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
 - [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
 - [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.

@@ -308,8 +308,10 @@ test('runReleaseE2eGate rejects commits/${ref} errors even after the gate deadli
 async function runDispatchFixture({
   responses,
   childStatus = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' },
+  readChildStatus = () => childStatus,
   setupMs = 0,
   firstPollMs = 0,
+  pollIntervalMs = 100,
   expectedDispatches = responses.length
 }) {
   const repo = '0xMiden/wallet';
@@ -374,7 +376,8 @@ async function runDispatchFixture({
       if (runId) {
         polls.push([Number(runId), elapsed]);
         if (polls.length === 1) elapsed += firstPollMs;
-        const status = Number(runId) < 9001 ? childStatus : { ...childStatus, headSha: TARGET_SHA };
+        const observed = readChildStatus(Number(runId), elapsed);
+        const status = Number(runId) < 9001 ? observed : { ...observed, headSha: TARGET_SHA };
         return output({ ...status, head_sha: status.headSha });
       }
       unexpected.push(args);
@@ -387,7 +390,7 @@ async function runDispatchFixture({
     log: () => {},
     warn: () => {},
     dispatchDelayMs: 0,
-    pollIntervalMs: 100,
+    pollIntervalMs,
     waitTimeoutMs: 100
   });
 
@@ -442,6 +445,23 @@ test('runReleaseE2eGate rejects the same run ID returned for distinct dispatches
   assert.equal(result.passed, false);
   assert.deepEqual(polls, [[1001, 0]]);
   assert.match(result.summary, /\| e2e-telemetry\.yml \| - \| \*\*not dispatched\*\*/);
+});
+
+test('runReleaseE2eGate observes a successful retry of the same child before the other suites finish', async () => {
+  const { result, polls } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+    pollIntervalMs: 10,
+    readChildStatus: (id, elapsed) => ({
+      headSha: TARGET_SHA,
+      ...(elapsed === 0 && id === 1001
+        ? { status: 'completed', conclusion: 'failure' }
+        : elapsed < 20
+          ? { status: 'in_progress', conclusion: null }
+          : { status: 'completed', conclusion: 'success' })
+    })
+  });
+  assert.equal(result.passed, true);
+  assert.deepEqual(polls.filter(([id]) => id === 1001).map(([, time]) => time), [0, 10, 20]);
 });
 
 test('runReleaseE2eGate includes setup and dispatch in its total deadline', async () => {
