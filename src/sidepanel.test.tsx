@@ -29,18 +29,14 @@ import { waitFor } from '@testing-library/react';
 const mockInitTheme = jest.fn();
 const mockRender = jest.fn();
 const mockCreateRoot = jest.fn<{ render: typeof mockRender }, unknown[]>(() => ({ render: mockRender }));
-const mockRunChecks = jest.fn();
+const mockRunChecks = jest.fn<Promise<void>, []>();
 const mockPreloadAppPresentation = jest.fn<Promise<void>, []>();
 
 // Side-effect-only CSS import — empty module so swc doesn't parse the stylesheet
 // as JS.
 jest.mock('./main.css', () => ({}));
 
-// Side-effect-only lock-up self-check — no-op probe.
-jest.mock('lib/lock-up/run-checks', () => {
-  mockRunChecks();
-  return {};
-});
+jest.mock('lib/lock-up/run-checks', () => Object.assign(mockRunChecks(), { __esModule: true }));
 
 // `initTheme()` runs at module scope; keep it a no-op probe.
 jest.mock('lib/settings/theme', () => ({
@@ -79,6 +75,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   document.body.innerHTML = '<div id="root"></div>';
   mockCreateRoot.mockReturnValue({ render: mockRender });
+  mockRunChecks.mockResolvedValue(undefined);
   mockPreloadAppPresentation.mockResolvedValue(undefined);
 });
 
@@ -117,8 +114,14 @@ describe('src/sidepanel.tsx', () => {
     expect(mockInitTheme).toHaveBeenCalledTimes(1);
   });
 
-  it('starts the lock check while preloading presentation, then mounts the side panel', async () => {
+  it.each(['lock', 'presentation'] as const)('waits for both startup gates when %s resolves first', async first => {
+    let finishLock!: () => void;
     let finishPresentation!: () => void;
+    mockRunChecks.mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finishLock = resolve;
+      })
+    );
     mockPreloadAppPresentation.mockReturnValueOnce(
       new Promise<void>(resolve => {
         finishPresentation = resolve;
@@ -129,7 +132,11 @@ describe('src/sidepanel.tsx', () => {
     await waitFor(() => expect(mockRunChecks).toHaveBeenCalledTimes(1));
     expect(mockPreloadAppPresentation).toHaveBeenCalledTimes(1);
     expect(mockRender).not.toHaveBeenCalled();
-    finishPresentation();
+    const gates = { lock: finishLock, presentation: finishPresentation };
+    gates[first]();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockCreateRoot).not.toHaveBeenCalled();
+    gates[first === 'lock' ? 'presentation' : 'lock']();
     await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
 
     const container = document.getElementById('root');
