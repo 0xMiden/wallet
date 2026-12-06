@@ -4244,6 +4244,25 @@ describe('MultisigService', () => {
       list.mockRejectedValueOnce(trap);
       await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
       expect(get).not.toHaveBeenCalled();
+
+      const stopped = [
+        new WasmClientPoisonedError('watchdog'),
+        new Error('Header read aborted', { cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' }) }),
+        new Error('WebClient terminated')
+      ];
+      for (const error of stopped) {
+        list.mockRejectedValueOnce(error);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(error);
+      }
+      expect(get).not.toHaveBeenCalled();
+
+      list.mockRejectedValueOnce(new Error('Invalid header for another account'));
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+        nonce: 7,
+        baseCommitment: commitment
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledWith(accountId);
     });
 
     it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
