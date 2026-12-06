@@ -1,0 +1,66 @@
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+@@ -336,7 +336,14 @@
+             return options.nonce;
+         }
+         const labelled = account ?? (await this.getStoreAccount());
+-        const next = labelled.nonce().asInt() + 1n;
++        const nonce = labelled.nonce();
++        let next;
++        try {
++            next = nonce.asInt() + 1n;
++        }
++        finally {
++            nonce.free?.();
++        }
+         if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
+             throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
+         }
+@@ -353,11 +360,42 @@
+      * base it has moved past, and a proposal on one it has not cannot execute.
+      */
+     async resolveProposalLabel(method, options, legacyArgs = []) {
+-        const account = await this.getStoreAccount();
+-        return {
+-            nonce: await this.resolveProposalNonce(method, options, legacyArgs, account),
+-            baseCommitment: normalizeHexWord(account.to_commitment().toHex()),
++        const label = async (account) => {
++            const nonce = await this.resolveProposalNonce(method, options, legacyArgs, account);
++            const commitment = account.to_commitment();
++            try {
++                return { nonce, baseCommitment: normalizeHexWord(commitment.toHex()) };
++            }
++            finally {
++                commitment.free?.();
++            }
+         };
++        const accounts = this.midenClient.accounts;
++        if (typeof accounts.list === 'function') {
++            // The full read remains the fallback if the header list is unavailable.
++            const headers = await retryRpcRead(() => accounts.list(), this.rpcConfig).catch(() => []);
++            try {
++                for (const header of headers) {
++                    const id = header.id();
++                    let matches;
++                    try {
++                        matches = id.toString() === this._accountId;
++                    }
++                    finally {
++                        id.free?.();
++                    }
++                    if (matches) {
++                        return await label(header);
++                    }
++                }
++            }
++            finally {
++                for (const header of headers) {
++                    header.free?.();
++                }
++            }
++        }
++        return label(await this.getStoreAccount());
+     }
+     /**
+      * Read the current ordered signer public-key commitments from account
