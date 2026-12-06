@@ -57,6 +57,7 @@ for (const path of [resolve('public/sw.js'), resolve(built, 'background.js')]) {
       console: { debug() {}, warn() {}, error() {} },
       chrome: {
         runtime: {
+          id: 'fixture',
           onInstalled: event('installed'),
           onConnect: event('connect'),
           onMessage: event('message'),
@@ -97,6 +98,14 @@ for (const path of [resolve('public/sw.js'), resolve(built, 'background.js')]) {
     await assert.rejects(module.evaluate(), error => error === stop);
     assert.equal(typeof handlers.installed, 'function');
     assert.equal(typeof handlers.connect, 'function');
+    const cacheReplies = [];
+    handlers.connect({
+      name: 'sidebar-home-read',
+      sender: { id: 'fixture', url: 'chrome-extension://fixture/sidepanel.html' },
+      postMessage: value => cacheReplies.push(value)
+    });
+    assert.deepEqual(cacheReplies, [null], 'cold cache reads get an immediate miss before reset readiness');
+    assert.equal(writes.length, 0);
     handlers.installed({ reason: 'install' });
     let disconnected;
     handlers.connect({

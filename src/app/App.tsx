@@ -4,8 +4,8 @@ import { MotionConfig } from 'framer-motion';
 
 // Lock-up checks are extension-only - skip on mobile
 
-import AwaitFonts from 'app/a11y/AwaitFonts';
-import AwaitI18N from 'app/a11y/AwaitI18N';
+import AwaitFonts, { preloadFonts } from 'app/a11y/AwaitFonts';
+import AwaitI18N, { preloadI18N } from 'app/a11y/AwaitI18N';
 import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
@@ -63,6 +63,12 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.SidePanel]: 'sidepanel'
 };
 
+const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
+
+export function preloadAppPresentation() {
+  return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
+}
+
 const App: FC<AppProps> = ({ env }) => {
   useEffect(() => {
     recordRelaySurface(env.confirmWindow ? 'confirm' : RELAY_SURFACE[env.windowType]);
@@ -93,12 +99,12 @@ const App: FC<AppProps> = ({ env }) => {
           <Suspense fallback={<RootSuspenseFallback />}>
             <AwaitI18N />
             <RuntimeSupportGate>
-              <WalletAccessGate>
+              <WalletAccessGate preloadDisplayMetadata={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
                 <ForceUpdateGate>
                   <AppProvider env={env}>
                     <DisableOutlinesForClick />
 
-                    <AwaitFonts name="Inter" weights={[300, 400, 500, 600]} className="antialiased font-inter">
+                    <AwaitFonts {...APP_FONT}>
                       <BootAnimation>
                         {/* Vaul's shouldScaleBackground scales the element carrying
                         data-vaul-drawer-wrapper while a bottom sheet is open

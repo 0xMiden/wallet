@@ -450,6 +450,123 @@ describe('Explore', () => {
     consoleErrorSpy.mockRestore();
   });
 
+  describe('sidebar Home publisher', () => {
+    const extensionOrigin = 'chrome-extension://wallet/';
+    const postMessage = jest.fn();
+    let receive!: (message: unknown) => void;
+    let root: HTMLDivElement;
+    let view: HTMLDivElement;
+    let amount: HTMLSpanElement;
+    let mount: HTMLDivElement;
+    let unmount: (() => void) | undefined;
+    let originalPath: string;
+    let originalChrome: typeof chrome;
+    let visibility: PropertyDescriptor | undefined;
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(async () => {
+      jest.useFakeTimers();
+      mockPlatform.isMobile = false;
+      originalPath = window.location.href;
+      window.history.replaceState(null, '', '/sidepanel.html');
+      originalChrome = globalThis.chrome;
+      globalThis.chrome = {
+        runtime: {
+          id: 'wallet',
+          getURL: () => extensionOrigin,
+          connect: () => ({
+            postMessage,
+            disconnect: jest.fn(),
+            onDisconnect: { addListener: jest.fn() },
+            onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+          })
+        }
+      } as unknown as typeof chrome;
+      visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
+      Object.defineProperty(Element.prototype, 'checkVisibility', { value: () => true, configurable: true });
+
+      root = document.createElement('div');
+      root.id = 'root';
+      view = document.createElement('div');
+      view.dataset.sidebarHomeView = '';
+      const home = document.createElement('div');
+      home.dataset.pageLayer = '/';
+      const ready = document.createElement('span');
+      ready.dataset.sidebarHomePromptsReady = '';
+      ready.hidden = true;
+      amount = document.createElement('span');
+      amount.textContent = '100 USD';
+      mount = document.createElement('div');
+      home.append(ready, amount, mount);
+      view.appendChild(home);
+      root.appendChild(view);
+      document.body.appendChild(root);
+      await act(async () => {
+        ({ unmount } = render(<Explore />, { container: mount }));
+      });
+      await advance(200);
+    });
+
+    afterEach(() => {
+      unmount?.();
+      unmount = undefined;
+      root.remove();
+      if (visibility) Object.defineProperty(Element.prototype, 'checkVisibility', visibility);
+      else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+      globalThis.chrome = originalChrome;
+      window.history.replaceState(null, '', originalPath);
+      jest.useRealTimers();
+    });
+
+    it('publishes only after the departing slide is gone from the Home capture', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const slide = document.createElement('section');
+      slide.dataset.pageLayer = '/activity/group/category';
+      slide.textContent = 'Outgoing route';
+      act(() => {
+        delete view.dataset.sidebarHomeView;
+        view.appendChild(slide);
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => {
+        view.dataset.sidebarHomeView = '';
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => slide.remove());
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).not.toContain('Outgoing route');
+    });
+
+    it('publishes the settled amount once instead of publishing each animated text update', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const balance = amount;
+      for (const text of ['101 USD', '102 USD', '103 USD']) {
+        act(() => {
+          balance.textContent = text;
+        });
+        await advance(17);
+      }
+
+      expect(postMessage).not.toHaveBeenCalled();
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+  });
+
   describe('dust tokens', () => {
     const listedIds = () => screen.queryAllByTestId('asset-row').map(row => row.getAttribute('data-token'));
     const quote = (price: number) => ({ price, change24h: 0, percentageChange24h: 0 });

@@ -288,7 +288,14 @@ export async function runReleaseE2eGate({
     const pending = entries.filter(isPending);
     if (pending.length === 0) break;
 
-    for (const entry of pending) {
+    const isRetryable = entry =>
+      !entry.shaMismatch && entry.run?.status === 'completed' && entry.run.conclusion === 'failure';
+    function* pollTargets() {
+      yield* [...pending, ...entries.filter(isRetryable)];
+      // An earlier failure could have been rerun while the last pending suite was still active.
+      if (!entries.some(isPending)) yield* pending.slice(0, -1).filter(isRetryable);
+    }
+    for (const entry of pollTargets()) {
       if (remainingMs() === 0) break;
       try {
         const { stdout } = await runGh([
