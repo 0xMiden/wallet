@@ -120,6 +120,64 @@ for (const theme of ['light', 'dark'] as const) {
         });
       });
 
+    const refreshMountedHome = async () => {
+      const network = document.documentElement.dataset.network;
+      if (!network) throw new Error('Sidebar network unavailable');
+      const derivationKey = `bridge_config_derived_v2:${network}`;
+      const stored: unknown = (await chrome.storage.local.get(derivationKey))[derivationKey];
+      if (!stored || typeof stored !== 'object' || !('derivedAt' in stored) || typeof stored.derivedAt !== 'number') {
+        throw new Error('Current bridge configuration derivation unavailable');
+      }
+      const derivation = { ...stored, derivedAt: Math.max(Date.now(), stored.derivedAt + 1) };
+      const isHome = (message: unknown) =>
+        Boolean(message && typeof message === 'object' && 'accountId' in message && 'visual' in message);
+
+      await new Promise<void>((done, reject) => {
+        const reader = chrome.runtime.connect({ name: 'sidebar-home-read' });
+        let writing = false;
+        let committed = false;
+        let invalidated = false;
+        const finish = (error?: unknown) => {
+          clearTimeout(timeout);
+          reader.disconnect();
+          if (error) reject(error);
+          else done();
+        };
+        const timeout = window.setTimeout(() => finish(new Error('Mounted Home was not invalidated')), 3000);
+        reader.onMessage.addListener(message => {
+          if (!writing && isHome(message)) {
+            writing = true;
+            void chrome.storage.local.set({ [derivationKey]: derivation }).then(() => {
+              committed = true;
+              if (invalidated) finish();
+            }, finish);
+          } else if (writing && message === null) {
+            invalidated = true;
+            if (committed) finish();
+          }
+        });
+      });
+
+      const deadline = performance.now() + 3000;
+      while (performance.now() < deadline) {
+        const refilled = await new Promise<boolean>(done => {
+          const reader = chrome.runtime.connect({ name: 'sidebar-home-read' });
+          const finish = (home: boolean) => {
+            clearTimeout(timeout);
+            reader.disconnect();
+            done(home);
+          };
+          const timeout = window.setTimeout(() => finish(false), 200);
+          reader.onMessage.addListener(message => {
+            if (message === null || isHome(message)) finish(isHome(message));
+          });
+        });
+        if (refilled) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error('The mounted sidebar did not republish Home after the configuration refresh');
+    };
+
     const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
@@ -521,6 +579,14 @@ for (const theme of ['light', 'dark'] as const) {
           .toBeLessThan(stateRequest!.startTime);
       });
       await capture('settled-warm-reopen');
+      await test.step('reopens cached Home after a configuration refresh while mounted', async () => {
+        expect((await sidebarSnapshot(refreshMountedHome)).present).toBe(true);
+        activate();
+        await expect.poll(panelCount).toBe(0);
+        const clickedAt = activate();
+        await expect.poll(panelCount).toBe(1);
+        await verifyWarmReopen(clickedAt, settled, 'after-config-refresh');
+      });
       await test.step('keeps the cached wallet visible during delayed background state', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
