@@ -288,7 +288,11 @@ export async function runReleaseE2eGate({
     const pending = entries.filter(isPending);
     if (pending.length === 0) break;
 
-    for (const entry of pending) {
+    // A failed child may be rerun under the same run ID while the other suites are still active.
+    const retryable = entries.filter(
+      entry => !entry.shaMismatch && entry.run?.status === 'completed' && entry.run.conclusion === 'failure'
+    );
+    for (const entry of [...pending, ...retryable]) {
       if (remainingMs() === 0) break;
       try {
         const { stdout } = await runGh([
