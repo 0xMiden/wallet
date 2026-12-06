@@ -113,6 +113,12 @@ const evictSwLockHold = () => {
 let watchdogEvictSwLockHold: (() => void) | null = null;
 // Overridable so a test can evict the hold from INSIDE the client build, which on the
 // inline path is the long await the read's liveness guard exists for.
+const mockRunsWasmInThisRealm = jest.fn(() => true);
+jest.mock('./miden-client-proxy', () => ({
+  ...jest.requireActual('./miden-client-proxy'),
+  runsWasmInThisRealm: () => mockRunsWasmInThisRealm()
+}));
+
 const mockGetMidenClient = jest.fn(async () => mockClient);
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: () => mockGetMidenClient(),
@@ -308,7 +314,6 @@ import {
 } from 'lib/miden/sync-backoff';
 import { SerializedConsumableNote, SyncData, WalletMessageType } from 'lib/shared/types';
 
-import * as midenClientProxyModule from './miden-client-proxy';
 import { computeSyncBackoffMs, doSync, setupSyncManager } from './sync-manager';
 import { startTransactionProcessing } from './transaction-processor';
 import { ITransaction, ITransactionStatus } from '../db/types';
@@ -634,14 +639,11 @@ describe('doSync', () => {
   });
 
   it('labels both offscreen sync holds without setting the inline watchdog', async () => {
-    const realm = jest.spyOn(midenClientProxyModule, 'runsWasmInThisRealm').mockReturnValue(false);
+    mockRunsWasmInThisRealm.mockReturnValueOnce(false);
     lockOptionsSeen.length = 0;
-    try {
-      await doSync();
-      expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read' }]);
-    } finally {
-      realm.mockRestore();
-    }
+    await doSync();
+
+    expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read' }]);
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {
