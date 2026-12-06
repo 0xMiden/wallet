@@ -1540,6 +1540,17 @@ export const midenClientProxy = {
     return JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))) as TransactionCommitState;
   },
 
+  async getPeriodicGuardianCommitment(accountId: string, assertLive: AssertLive): Promise<string | undefined> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).getPeriodicGuardianCommitment(accountId, assertLive);
+    }
+    const result = await this.call('getPeriodicGuardianCommitment', [accountId], { deadlineMs: READ_DEADLINE_MS });
+    if (result == null) return undefined;
+    const commitment = new TextDecoder().decode(b64ToBytes(result));
+    if (!/^[\da-f]{64}$/i.test(commitment)) throw new Error('Invalid offscreen Guardian commitment');
+    return commitment;
+  },
+
   /**
    * Read consumable notes as plain {@link ConsumableNoteDto}s (issue #260, slice 4).
    *

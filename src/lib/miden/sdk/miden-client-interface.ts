@@ -33,6 +33,7 @@ import {
   type SignCallback,
   WasmWebClient
 } from '@miden-sdk/miden-sdk/lazy';
+import { getProcedureRoot } from '@openzeppelin/miden-multisig-client';
 import { Buffer } from 'buffer';
 import Dexie from 'dexie';
 
@@ -2014,6 +2015,60 @@ export class MidenClientInterface {
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getPeriodicGuardianCommitment(accountId: string, assertLive: AssertLive): Promise<string | undefined> {
+    const wasm = await getWasmOrThrow();
+    assertLive('after WASM readiness');
+    const client = await getRealmReaderClient();
+    assertLive('after reader initialization');
+    const id = walletAccountIdToSdk(accountId);
+    let reader: Awaited<ReturnType<typeof client.accountReader>> | undefined;
+    let key: InstanceType<typeof wasm.Word> | undefined;
+    let skipFree = false;
+    const wordHex = (word: InstanceType<typeof wasm.Word>) => readWasmHandle(word, value => value.toHex());
+
+    try {
+      const code = await client.getAccountCode(id);
+      assertLive('after account code read');
+      if (!code) return undefined;
+      const pinnedCode = readWasmHandle(code, value =>
+        value.hasProcedure(wasm.Word.fromHex(getProcedureRoot('auth_tx'))) ? wordHex(value.commitment()) : undefined
+      );
+      if (!pinnedCode) return undefined;
+
+      const openedReader = await client.accountReader(id);
+      reader = openedReader;
+      assertLive('after account reader acquisition');
+      const readHeader = async () => {
+        const header = await openedReader.header();
+        assertLive('after account header read');
+        return readWasmHandle(header, value => ({
+          code: wordHex(value.codeCommitment()),
+          state: wordHex(value.to_commitment())
+        }));
+      };
+      const before = await readHeader();
+      if (before.code !== pinnedCode) return undefined;
+      key = wasm.Word.fromHex('0x' + '0'.repeat(64));
+      const value = await openedReader.getStorageMapItem('miden::standards::auth::guardian::pub_key', key);
+      assertLive('after Guardian commitment read');
+      const commitment = wordHex(value).replace(/^0x/i, '');
+      const after = await readHeader();
+      if (before.state !== after.state || !/^[\da-f]{64}$/i.test(commitment) || /^0+$/.test(commitment)) {
+        return undefined;
+      }
+      return commitment;
+    } catch (error) {
+      skipFree = error instanceof WebAssembly.RuntimeError || isPipelineKillLink(error);
+      throw error;
+    } finally {
+      if (!skipFree) {
+        key?.free();
+        reader?.free();
+        id.free();
+      }
+    }
   }
 
   async importAccountById(accountId: string) {

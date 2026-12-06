@@ -5428,7 +5428,8 @@ describe('MidenClientInterface', () => {
     createClient: jest.Mock,
     getRpcUrl: () => string = () => 'https://rpc.example',
     getFeeFaucetId: () => string | undefined = () => '0xfee',
-    accountFromBech32: jest.Mock = fromBech32
+    accountFromBech32: jest.Mock = fromBech32,
+    wasmOverrides: Record<string, unknown> = {}
   ) {
     // The real backoff curve with no jitter, on a test clock (as the sync-backoff tests drive it).
     const clock = { now: 0 };
@@ -5446,7 +5447,8 @@ describe('MidenClientInterface', () => {
         feeSponsorship: () => ({ root: () => ({ toHex: () => '0xsponsorship' }) })
       },
       getWasmOrThrow: jest.fn(async () => ({
-        AccountId: { fromBech32: accountFromBech32, fromHex: jest.fn() }
+        AccountId: { fromBech32: accountFromBech32, fromHex: jest.fn() },
+        ...wasmOverrides
       })),
       WasmWebClient: { createClient }
     }));
@@ -5565,6 +5567,54 @@ describe('MidenClientInterface', () => {
       undefined,
       '0xfee'
     );
+  });
+
+  it.each([false, true])('reads one Guardian slot and ignores changed account state (%s)', async changed => {
+    const word = (hex: string) => ({ toHex: () => hex, free: jest.fn() });
+    const id = { free: jest.fn() };
+    const header = (state: string) => ({
+      codeCommitment: () => word('0xcode'),
+      to_commitment: () => word(state),
+      free: jest.fn()
+    });
+    const reader = {
+      header: jest
+        .fn()
+        .mockResolvedValueOnce(header('0xstate'))
+        .mockResolvedValueOnce(header(changed ? '0xupdated' : '0xstate')),
+      getStorageMapItem: jest.fn(async () => word('0x' + 'ab'.repeat(32))),
+      free: jest.fn()
+    };
+    const code = { hasProcedure: jest.fn(() => true), commitment: () => word('0xcode'), free: jest.fn() };
+    readerDoMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      walletAccountIdToSdk: () => id
+    }));
+    readerDoMock('@openzeppelin/miden-multisig-client', () => ({
+      ...jest.requireActual('@openzeppelin/miden-multisig-client'),
+      getProcedureRoot: () => '0xauth'
+    }));
+    const { makeClient } = await importWithReader(
+      jest.fn(async () => ({
+        getAccountCode: async () => code,
+        accountReader: async () => reader
+      })),
+      undefined,
+      undefined,
+      undefined,
+      { Word: { fromHex: word } }
+    );
+
+    await expect(makeClient().getPeriodicGuardianCommitment('mtst1account', jest.fn())).resolves.toBe(
+      changed ? undefined : 'ab'.repeat(32)
+    );
+    expect(code.hasProcedure).toHaveBeenCalledTimes(1);
+    expect(reader.getStorageMapItem).toHaveBeenCalledWith(
+      'miden::standards::auth::guardian::pub_key',
+      expect.objectContaining({ toHex: expect.any(Function) })
+    );
+    expect(reader.free).toHaveBeenCalledTimes(1);
+    expect(id.free).toHaveBeenCalledTimes(1);
   });
 
   // The SDK's static P2IDE check reads an absent reclaim height as 0 and answers the reclaimer (usually the sender)

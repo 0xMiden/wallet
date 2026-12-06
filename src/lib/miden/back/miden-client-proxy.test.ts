@@ -1278,6 +1278,26 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
     expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
+  it('routes the periodic Guardian commitment read as a scalar offscreen response', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const commitment = 'ab'.repeat(32);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(commitment).toString('base64'),
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getPeriodicGuardianCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).resolves.toBe(commitment);
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getPeriodicGuardianCommitment', argsB64: ['s:"acc-1"'] })
+    );
+  });
+
   it('flag ON → getConsumableNotes routes offscreen and JSON-parses the DTO array back', async () => {
     const { midenClientProxy } = await loadProxy(true);
     // The offscreen side runs the reclaim gate against ITS OWN (sync-running)

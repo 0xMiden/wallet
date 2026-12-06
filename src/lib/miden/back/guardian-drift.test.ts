@@ -119,7 +119,10 @@ beforeEach(async () => {
   // and the silent-drift run is PERSISTED (it has to survive a realm restart), so
   // clearing it is async and has to be awaited or it leaks into the next case.
   await __resetGuardianDriftProbeCooldownForTest();
-  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount: jest.fn(async () => ({})) });
+  (getMidenClient as jest.Mock).mockResolvedValue({
+    getAccount: jest.fn(async () => ({})),
+    getPeriodicGuardianCommitment: async () => (getGuardianCommitmentFromAccount as jest.Mock)({})
+  });
 });
 
 it('stays in-sync when on-chain commitment equals the stored baseline', async () => {
@@ -185,8 +188,8 @@ it('self-heals a stranded account (commitment already advanced to on-chain, but 
 
 it('keeps an unchanged Guardian drift check read-only without loading the full account', async () => {
   const getAccount = jest.fn(async () => ({}));
-  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount });
-  (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('abc');
+  const getPeriodicGuardianCommitment = jest.fn(async () => 'abc');
+  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount, getPeriodicGuardianCommitment });
   const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc', guardianSyncStatus: 'in-sync' });
 
   expect(await resolveGuardianDrift(vault as never, 'pk')).toEqual({ status: 'in-sync', changed: false });
@@ -194,6 +197,7 @@ it('keeps an unchanged Guardian drift check read-only without loading the full a
   expect(vault.setGuardianSyncStatus).not.toHaveBeenCalled();
   expect(vault.updateGuardianBinding).not.toHaveBeenCalled();
   expect(getAccount).not.toHaveBeenCalled();
+  expect(getPeriodicGuardianCommitment).toHaveBeenCalledWith('pk', expect.any(Function));
 });
 
 it('auto-resolves on first-ever check, when no baseline commitment is stored yet', async () => {
@@ -976,7 +980,7 @@ it('returns in-sync without any reads or writes when the account is not in the v
 });
 
 it('returns in-sync without writes when the account has no on-chain SDK record', async () => {
-  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount: jest.fn(async () => undefined) });
+  (getMidenClient as jest.Mock).mockResolvedValue({ getPeriodicGuardianCommitment: jest.fn(async () => undefined) });
   const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc' });
 
   expect(await resolveGuardianDrift(vault as never, 'pk')).toEqual({ status: 'in-sync', changed: false });
@@ -1510,6 +1514,10 @@ describe('post-await liveness guards refuse a hold the mutex has moved on from',
       getAccount: async () => {
         currentWasmHold = {};
         return {};
+      },
+      getPeriodicGuardianCommitment: async () => {
+        currentWasmHold = {};
+        return 'abc';
       }
     });
 

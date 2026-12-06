@@ -765,6 +765,13 @@ const DISPATCH: Record<string, DispatchFn> = {
   // carrying every field each caller reads (the live `InputNoteRecord` — with no
   // serializer and callers reaching through to `.id()/.metadata()/…` — cannot
   // itself cross the boundary; the reduced DTO can).
+  getPeriodicGuardianCommitment: async (context, client, accountId: string) => {
+    const commitment = await client.getPeriodicGuardianCommitment(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getPeriodicGuardianCommitment', step)
+    );
+    return commitment ? new TextEncoder().encode(commitment) : null;
+  },
+
   getConsumableNotes: async (context, client, accountId: string) => {
     // The listing runs on the realm's separate reader client, but the reads around
     // it are calls on this shared client (and the reader lookup itself must not be
