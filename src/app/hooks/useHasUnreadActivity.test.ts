@@ -23,17 +23,30 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 
 // Counts the live query's deliveries, so a test can wait for a read to land rather than a timer.
 const mockDeliveries = { value: 0 };
+const mockReadSettled: { first?: () => void } = {};
 jest.mock('lib/dexie-live-query', () => {
   const actual = jest.requireActual('lib/dexie-live-query');
   return {
     subscribeToLiveQuery: (query: () => unknown, observer: { next: (value: unknown) => void; error: () => void }) =>
-      actual.subscribeToLiveQuery(query, {
-        ...observer,
-        next: (value: unknown) => {
-          observer.next(value);
-          mockDeliveries.value += 1;
+      actual.subscribeToLiveQuery(
+        () => {
+          const onSettled = mockReadSettled.first;
+          mockReadSettled.first = undefined;
+          return onSettled
+            ? Promise.resolve(query()).then(value => {
+                onSettled();
+                return value;
+              })
+            : query();
+        },
+        {
+          ...observer,
+          next: (value: unknown) => {
+            observer.next(value);
+            mockDeliveries.value += 1;
+          }
         }
-      })
+      )
   };
 });
 
@@ -350,42 +363,51 @@ describe('useHasUnreadActivity - the account feed rows', () => {
         })
       )
     );
+    const result = await renderUnread();
+    expect(result.current).toBe(false);
+
+    await transactions.add(
+      tx('a-generating', {
+        accountId: A,
+        status: ITransactionStatus.GeneratingTransaction,
+        completedAt: undefined,
+        initiatedAt: 500
+      })
+    );
+    await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
+  });
+
+  it('lets a transaction write commit before the unread history read settles', async () => {
+    const completed = Array.from({ length: 150 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
+    await transactions.bulkAdd(completed);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const order: string[] = [];
     const origOpenCursor = transactions.core.openCursor.bind(transactions.core);
-    const origQuery = transactions.core.query.bind(transactions.core);
-    const origCount = transactions.core.count.bind(transactions.core);
-    const seenReadTx = new Set<object>();
-    transactions.core.openCursor = req => {
-      seenReadTx.add(req.trans);
-      return origOpenCursor(req);
-    };
-    transactions.core.query = req => {
-      seenReadTx.add(req.trans);
-      return origQuery(req);
-    };
-    transactions.core.count = req => {
-      seenReadTx.add(req.trans);
-      return origCount(req);
-    };
+    let signalCursor = () => {};
+    const cursorEntered = new Promise<void>(resolve => {
+      signalCursor = resolve;
+    });
+    const cursor = jest.spyOn(transactions.core, 'openCursor').mockImplementation(request => {
+      signalCursor();
+      return origOpenCursor(request);
+    });
+    mockReadSettled.first = () => order.push('read settled');
+
+    // Register the writer outside the live query's readonly scope.
+    const write = cursorEntered.then(async () => {
+      await transactions.add(tx('new', { completedAt: 500 }));
+      order.push('write committed');
+    });
     try {
       const result = await renderUnread();
-      expect(result.current).toBe(false);
-      expect(seenReadTx.size).toBe(1);
-
-      seenReadTx.clear();
-      await transactions.add(
-        tx('a-generating', {
-          accountId: A,
-          status: ITransactionStatus.GeneratingTransaction,
-          completedAt: undefined,
-          initiatedAt: 500
-        })
-      );
+      expect(cursor).toHaveBeenCalled();
+      await write;
+      expect(order).toEqual(['write committed', 'read settled']);
       await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
-      expect(seenReadTx.size).toBe(1);
     } finally {
-      transactions.core.openCursor = origOpenCursor;
-      transactions.core.query = origQuery;
-      transactions.core.count = origCount;
+      cursor.mockRestore();
+      mockReadSettled.first = undefined;
     }
   });
 });
