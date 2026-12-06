@@ -241,6 +241,18 @@ describe('useHasUnreadActivity - the account feed rows', () => {
     await waitFor(() => expect(result.current).toBe(true));
   });
 
+  it('clears an unread queued row when it completes outside the recent window', async () => {
+    const completed = Array.from({ length: 70 }, (_, i) => tx(`recent-${i}`, { completedAt: 200 + i }));
+    const queued = tx('queued', { initiatedAt: 10, completedAt: undefined, status: ITransactionStatus.Queued });
+    await transactions.bulkAdd([queued, ...completed]);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const result = await renderUnread();
+    expect(result.current).toBe(true);
+    await transactions.update(queued.id, { status: ITransactionStatus.Completed, completedAt: 20 });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
   it('keeps the newest 50 visible rows when a timestamp tie spans pages', async () => {
     const visible = Array.from({ length: 51 }, (_, i) => tx(`row-${String(i).padStart(3, '0')}`));
     const hidden = Array.from({ length: 55 }, (_, i) =>
