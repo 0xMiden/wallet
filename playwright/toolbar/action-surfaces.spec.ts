@@ -15,7 +15,7 @@ for (const theme of ['light', 'dark'] as const) {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
     cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
-    const suppressLateFontSwap = theme === 'light' ? testInfo.repeatEachIndex !== 1 : testInfo.repeatEachIndex === 1;
+    const suppressLateFontSwap = theme === 'light' ? testInfo.repeatEachIndex === 1 : testInfo.repeatEachIndex !== 1;
     if (suppressLateFontSwap) {
       const stylesheet = join(extension, 'static/styles/main.css');
       const css = readFileSync(stylesheet, 'utf8');
