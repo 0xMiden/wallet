@@ -593,8 +593,33 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
+          const trace =
+            captureStartupMarks && testInfo.repeatEachIndex === 1
+              ? (await context.browser()?.newBrowserCDPSession()) ?? (await context.newCDPSession(context.pages()[0]))
+              : undefined;
+          const events: unknown[] = [];
+          if (trace) {
+            trace.on('Tracing.dataCollected', event => {
+              for (const item of event.value) events.push(item);
+            });
+            await trace.send('Tracing.start', {
+              transferMode: 'ReportEvents',
+              traceConfig: {
+                recordMode: 'recordUntilFull',
+                includedCategories: ['blink.user_timing', 'loading', 'devtools.timeline', 'renderer.scheduler', 'cc', 'viz']
+              }
+            });
+          }
           const clickedAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
+          if (trace) {
+            const traceComplete = new Promise<void>(resolveTrace => trace.once('Tracing.tracingComplete', () => resolveTrace()));
+            await trace.send('Tracing.end');
+            await traceComplete;
+            await trace.detach();
+            expect(events.length, 'native trace captured events').toBeGreaterThan(0);
+            await persistDiagnostic('recorded-reopen-chrome-trace', { clickedAt, events });
+          }
           const { present, summary, nativeTiming } = await sidebarSnapshot({ captureNativeTiming: true });
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
