@@ -51,7 +51,7 @@ function setup() {
         onDisconnect: { addListener: jest.fn() },
         onMessage: { addListener: (listener: typeof onMessage) => (onMessage = listener) }
       } as unknown as chrome.runtime.Port);
-      return { ready, send: (message: object) => onMessage?.({ vaultKey, ...message }), postMessage };
+      return { ready, send: (message: object) => onMessage?.({ vaultKey, visibilityKey: '[]', ...message }), postMessage };
     },
     replaceScope(next: Partial<NonNullable<typeof scope>> | null) {
       scope = next && scope ? { ...scope, ...next } : null;
@@ -331,4 +331,48 @@ it('answers a cold sidebar cache reader before the worker installs the cache ser
     postMessage
   } as unknown as chrome.runtime.Port);
   expect(postMessage).not.toHaveBeenCalled();
+});
+
+
+it('refuses the cached visual when the hidden selection changes with the same holdings', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  let savedSelection = '[]';
+  fixture.canRead.mockImplementation(async (_accountId: string, _vaultKey: string, visibilityKey?: string) =>
+    visibilityKey === undefined || visibilityKey === savedSelection
+  );
+  await publisher.send(model);
+
+  const initial = read();
+  await initial.ready;
+  expect(initial.postMessage).toHaveBeenCalledWith(model);
+
+  savedSelection = '["faucet"]';
+  const stale = read();
+  await stale.ready;
+  expect(stale.postMessage).toHaveBeenCalledWith(null);
+
+  const fresh = { ...model, visual: { ...model.visual, children: ['Hidden token excluded'] } };
+  await publisher.send({ ...fresh, visibilityKey: savedSelection });
+  const reopened = read();
+  await reopened.ready;
+  expect(reopened.postMessage).toHaveBeenCalledWith(fresh);
+});
+
+it('does not reuse a pending cache approval after the publisher changes visibility', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  await publisher.send(model);
+  let approve!: (allowed: boolean) => void;
+  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => {
+    approve = resolve;
+  }));
+
+  const reader = read();
+  await publisher.send({
+    ...model,
+    visual: { ...model.visual, children: ['Hidden token excluded'] },
+    visibilityKey: '["faucet"]'
+  });
+  approve(true);
+  await reader.ready;
+  expect(reader.postMessage).toHaveBeenCalledWith(null);
 });
