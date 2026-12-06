@@ -442,7 +442,7 @@ export default defineConfig({
         }
       }
     } satisfies Plugin,
-    copyPublicAssets(resolve(__dirname, OUTPUT_DIR), bundleSidebarPainter)
+    copyPublicAssets(resolve(__dirname, OUTPUT_DIR), TARGET_BROWSER === 'chrome' ? bundleSidebarPainter : undefined)
   ],
 
   // Disable Vite's built-in public dir handling -- our copyPublicAssets plugin
