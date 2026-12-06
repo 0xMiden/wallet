@@ -350,6 +350,8 @@ Recovery (`initateDepositWithdrawal`, `disableForcedWithdrawal`, `withdrawToken`
 `writeContract`, which is `eth_chainId` and one `eth_sendTransaction`. No call of these paths needs a signature that
 the relay key cannot give. The relay does not answer EIP-5792 on purpose: after a failed `wallet_sendCalls` the SDK
 sends the same calls again one by one, which can run a deposit twice when the batch outcome is not known.
+Recovery entry points accept an optional `{ relayFeeFor }` callback for relay sponsors. In `deduct` mode it supplies
+the reviewed fee for each recovery send before signing; external-wallet sponsors do not use it.
 
 The Compact, the deposit token and the Compact's `register` are targets of the batch: a chain whose `allowedTargets`
 is not null must name them.
