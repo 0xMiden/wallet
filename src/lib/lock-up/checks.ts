@@ -19,10 +19,8 @@ const needsLocking = async () => {
 };
 
 /**
- * Locks the wallet when this page is the first to open after the auto-lock time, or when the closure time cannot be
- * read or is not a number, then keeps the closure timestamp fresh while any wallet page is open. A failed storage
- * read or write, or a failed lock request, never rejects it: the popup, side panel and options pages await it before
- * they render.
+ * If this page needs to auto-lock, wait for the worker to confirm it before rendering or refreshing the closure
+ * timestamp. A failed lock request retries while the extension runtime is live.
  */
 export async function runLockUpChecks(): Promise<void> {
   // An extension reload or update orphans this page: every extension API throws from then on, and only a reload
@@ -48,7 +46,16 @@ export async function runLockUpChecks(): Promise<void> {
 
 async function startLockUpChecks(reloadIfOrphaned: () => boolean): Promise<void> {
   if (await needsLocking()) {
-    requestLock().catch(err => console.warn('[lock-up] Auto-lock request failed:', err));
+    while (!reloadIfOrphaned()) {
+      try {
+        await requestLock();
+        break;
+      } catch (error) {
+        console.warn('[lock-up] Auto-lock request failed:', error);
+        await new Promise(resolve => setTimeout(resolve, CHECK_PAGES_EXIST));
+      }
+    }
+    if (reloadIfOrphaned()) return;
   }
 
   // Establish background connection. sw.js will update timestamp on close
