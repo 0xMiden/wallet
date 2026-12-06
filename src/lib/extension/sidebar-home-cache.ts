@@ -120,15 +120,21 @@ export function registerSidebarHomeCache(
     const connectedGeneration = generation;
     const connectedScope = getScope();
     if (reading) {
+      const timings: unknown = Reflect.get(globalThis, '__toolbarSidebarCacheReads');
+      const connectedAt = Array.isArray(timings) ? performance.timeOrigin + performance.now() : 0;
       readers.add(port);
       port.onDisconnect.addListener(() => readers.delete(port));
       const snapshot = cached;
       const allowed = snapshot && (await canRead(snapshot.model.accountId, snapshot.vaultKey).catch(() => false));
+      const checkedAt = connectedAt ? performance.timeOrigin + performance.now() : 0;
       if (!readers.has(port)) return;
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
       const matches =
         snapshot?.vaultKey === cached?.vaultKey && sameScope(connectedScope, scope) && sameScope(cached?.scope, scope);
       port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      if (Array.isArray(timings)) {
+        timings.push({ connectedAt, checkedAt, postedAt: performance.timeOrigin + performance.now() });
+      }
       return;
     }
 

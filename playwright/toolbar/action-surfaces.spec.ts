@@ -521,6 +521,7 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
+          await worker.evaluate(() => Reflect.set(globalThis, '__toolbarSidebarCacheReads', []));
           const clickedAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
           const { present, summary, nativeTiming } = await sidebarSnapshot({ captureNativeTiming: true });
@@ -529,7 +530,8 @@ for (const theme of ['light', 'dark'] as const) {
           expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
           const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
           expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
-          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, cssPreloaded, nativeTiming });
+          const workerReads = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarSidebarCacheReads'));
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, cssPreloaded, nativeTiming, workerReads });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
