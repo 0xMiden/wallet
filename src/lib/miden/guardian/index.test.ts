@@ -4241,6 +4241,73 @@ describe('MultisigService', () => {
       expect(list).toHaveBeenCalledTimes(1);
     });
 
+    it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const { AccountInspector } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/inspector.js'
+      );
+      const accountId = '0x000000000000000000000000000001';
+      const firstSigner = `0x${'11'.repeat(32)}`;
+      const secondSigner = `0x${'22'.repeat(32)}`;
+      const makeState = (commitment: string, signer: string) => ({
+        account: { to_commitment: () => ({ toHex: () => commitment }) },
+        header: { id: () => ({ toString: () => accountId }), to_commitment: () => ({ toHex: () => commitment }) },
+        signer
+      });
+      const first = makeState(`0x${'33'.repeat(32)}`, firstSigner);
+      const replacement = makeState(`0x${'44'.repeat(32)}`, secondSigner);
+      let stored = first;
+      const get = jest.fn(async () => stored.account);
+      const list = jest.fn(async () => [stored.header]);
+      const inspect = jest.spyOn(AccountInspector, 'fromAccount').mockImplementation(account => {
+        const signer = Object.is(account, first.account) ? first.signer : replacement.signer;
+        return {
+          threshold: 1,
+          numSigners: 1,
+          signerCommitments: [signer],
+          signers: [{ commitment: signer, scheme: 'falcon' }],
+          guardianCommitment: firstSigner,
+          guardianScheme: 'falcon',
+          procedureThresholds: new Map()
+        } as ReturnType<typeof AccountInspector.fromAccount>;
+      });
+      const multisig = new Multisig(
+        first.account as never,
+        { threshold: 1, signerCommitments: [firstSigner], guardianCommitment: firstSigner },
+        {} as never,
+        { commitment: firstSigner, scheme: 'falcon' } as never,
+        { accounts: { get, list } } as never,
+        accountId,
+        'https://node.test'
+      );
+      const refresh = () =>
+        (multisig as unknown as { refreshConfigFromStore(): Promise<void> }).refreshConfigFromStore();
+
+      try {
+        await refresh();
+        await refresh();
+        expect(get).toHaveBeenCalledTimes(1);
+
+        stored = replacement;
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([secondSigner]);
+        expect(get).toHaveBeenCalledTimes(2);
+
+        stored = first;
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([firstSigner]);
+        expect(get).toHaveBeenCalledTimes(3);
+
+        multisig.signerCommitments = [secondSigner];
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([firstSigner]);
+      } finally {
+        inspect.mockRestore();
+      }
+    });
+
     it('signs an imported switch proposal from the SDK cache without listing pending proposals', async () => {
       const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
         '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
