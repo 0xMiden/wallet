@@ -15,6 +15,18 @@ for (const theme of ['light', 'dark'] as const) {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
     cpSync(resolve('dist/chrome_unpacked'), extension, { recursive: true });
+    const suppressLateFontSwap = theme === 'light' ? testInfo.repeatEachIndex !== 1 : testInfo.repeatEachIndex === 1;
+    if (suppressLateFontSwap) {
+      const stylesheet = join(extension, 'static/styles/main.css');
+      const css = readFileSync(stylesheet, 'utf8');
+      const diagnosticCss = css.replace(/@font-face\s*\{[^}]*}/g, rule =>
+        /font-family:\s*["']?(?:Inter|Nunito)\b/.test(rule)
+          ? rule.replace(/font-display:\s*swap\b/, 'font-display:optional')
+          : rule
+      );
+      expect(diagnosticCss, 'the diagnostic disables late swaps for packaged wallet fonts').not.toBe(css);
+      writeFileSync(stylesheet, diagnosticCss);
+    }
     const manifestPath = join(extension, 'manifest.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
@@ -519,7 +531,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true' && testInfo.repeatEachIndex !== 2;
+      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true';
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
@@ -601,7 +613,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
           const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
           expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
-          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, captureStartupMarks, nativeTiming });
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, captureStartupMarks, suppressLateFontSwap, nativeTiming });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
