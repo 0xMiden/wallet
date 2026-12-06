@@ -385,7 +385,9 @@ describe('main.start', () => {
 
   it('requests a fresh Home snapshot from a mounted publisher after a same-scope config update', async () => {
     const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
-    const snapshot = jest.spyOn(bridge, 'getBridgeConfigSnapshot').mockReturnValue(TEST_BRIDGE_CONFIG_SNAPSHOT);
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
     let notify!: () => void;
     const subscription = jest.spyOn(bridge, 'subscribeBridgeConfig').mockImplementation(listener => {
       notify = listener;
@@ -399,7 +401,6 @@ describe('main.start', () => {
       runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } }
     } as unknown as typeof chrome;
     _g.__mainTest.sidebarStoreState = {
-      initialized: true,
       status: WalletStatus.Ready,
       vault: {},
       currentAccount: { publicKey: 'account-one' }
@@ -411,15 +412,16 @@ describe('main.start', () => {
       expect(typeof connect).toBe('function');
       if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
       const postMessage = jest.fn();
+      const addPublisherListener = jest.fn();
       await connect({
         name: 'sidebar-home',
         sender: { id: 'wallet', url },
-        onConnect: { addListener: jest.fn() },
-        onMessage: { addListener: jest.fn() },
+        onMessage: { addListener: addPublisherListener },
         onDisconnect: { addListener: jest.fn() },
         postMessage
       });
 
+      expect(addPublisherListener).toHaveBeenCalledTimes(1);
       notify();
       expect(postMessage).toHaveBeenCalledWith('refresh');
     } finally {

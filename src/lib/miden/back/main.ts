@@ -230,7 +230,7 @@ export async function start() {
         sidebarHomeInvalidation = invalidate;
         store.watch(() => invalidate(false));
         subscribeEffectiveEndpoints(invalidate);
-        subscribeBridgeConfig(() => invalidate(false));
+        subscribeBridgeConfig(invalidate);
         chrome.storage?.onChanged?.addListener((changes, area) => {
           const accountId = store.getState().currentAccount?.publicKey;
           if (area === 'local' && accountId && hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) in changes) {
