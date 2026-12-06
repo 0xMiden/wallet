@@ -284,9 +284,16 @@ describe('a relay source', () => {
   const RELAY = '0x00000000000000000000000000000000000000aa';
   const relayQuote: EVMToMidenQuote = { ...quote, params: { ...quote.params, evmSourceAddress: RELAY } };
   const relayConnection = { address: RELAY, chainId: 11155111, isNative: false, isRelay: true };
+  /** The tracking row: it names the reviewed source, as the execute requires. */
+  const rowFrom = (sourceAddress: string) => ({
+    id: 'row-1',
+    type: 'bridged-receive',
+    extraInputs: { provider: 'epoch', phase: 'submitting', sourceAddress }
+  });
 
   beforeEach(() => {
     mockConnection.mockReset().mockResolvedValue(relayConnection);
+    mockGetRow.mockResolvedValue(rowFrom(RELAY));
   });
 
   it('reads the reviewed source, switches no wallet chain, and binds the SDK to the relay address', async () => {
@@ -315,10 +322,16 @@ describe('a relay source', () => {
   });
 
   it('gives no relay hooks to the SDK of an external wallet', async () => {
+    mockGetRow.mockResolvedValue(rowFrom('0xowner'));
     mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
     await useEpochStore.getState().executeEVMToMiden('row-1', { relayFeeFor: jest.fn() });
-    expect(mockGetEpochSdk).toHaveBeenCalledWith({ chainId: 11155111, allocatorUrl: 'https://allocator.document' });
+    expect(mockGetEpochSdk).toHaveBeenCalledWith({
+      chainId: 11155111,
+      allocatorUrl: 'https://allocator.document',
+      account: '0xowner',
+      onNativeSendFailure: expect.any(Function)
+    });
   });
 
   it('reports a refused solve with no wallet request client', async () => {
@@ -458,17 +471,27 @@ describe('a relay source', () => {
     });
   });
 
-  it('binds no account for an external wallet, and none for a source that is not an address', async () => {
+  it('binds only the reviewed account, with no relay binding, for an external wallet and for a source that is not an address', async () => {
+    mockGetRow.mockResolvedValue(rowFrom('0xowner'));
     mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
     await useEpochStore.getState().executeEVMToMiden('row-1');
-    expect(mockGetEpochSdk).toHaveBeenCalledWith({ chainId: 11155111, allocatorUrl: 'https://allocator.document' });
+    expect(mockGetEpochSdk).toHaveBeenCalledWith({
+      chainId: 11155111,
+      allocatorUrl: 'https://allocator.document',
+      account: '0xowner',
+      onNativeSendFailure: expect.any(Function)
+    });
 
     mockGetEpochSdk.mockClear();
     mockConnection.mockResolvedValue({ ...relayConnection, address: '0xowner' });
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
     await useEpochStore.getState().executeEVMToMiden('row-1');
-    expect(mockGetEpochSdk).toHaveBeenCalledWith({ chainId: 11155111, allocatorUrl: 'https://allocator.document' });
+    expect(mockGetEpochSdk).toHaveBeenCalledWith({
+      chainId: 11155111,
+      allocatorUrl: 'https://allocator.document',
+      account: '0xowner'
+    });
   });
 });
 
