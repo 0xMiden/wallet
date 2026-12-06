@@ -295,3 +295,40 @@ it('waits for a Home reply when an unrelated intercom message arrives first', as
   expect((await request).model).toBeNull();
   expect(port.disconnect).not.toHaveBeenCalled();
 });
+
+
+it('answers a cold sidebar cache reader before the worker installs the cache service', () => {
+  const wrapper = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
+  const prefix = wrapper.slice(0, wrapper.indexOf('// Load the Vite-built background bundle'));
+  let connect!: (port: chrome.runtime.Port) => void;
+  const self = { addEventListener: jest.fn() };
+  runInNewContext(prefix, {
+    self,
+    chrome: {
+      runtime: {
+        id: 'wallet',
+        getURL: (path: string) => `${origin}/${path}`,
+        onConnect: { addListener: (listener: typeof connect) => (connect = listener) },
+        onInstalled: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() }
+      }
+    }
+  });
+
+  const postMessage = jest.fn();
+  connect({
+    name: 'sidebar-home-read',
+    sender: { id: 'wallet', url: `${origin}/sidepanel.html` },
+    postMessage
+  } as unknown as chrome.runtime.Port);
+
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  expect(postMessage).toHaveBeenCalledWith(null);
+  postMessage.mockClear();
+  connect({
+    name: 'sidebar-home-read',
+    sender: { id: 'another-extension', url: `${origin}/sidepanel.html` },
+    postMessage
+  } as unknown as chrome.runtime.Port);
+  expect(postMessage).not.toHaveBeenCalled();
+});
