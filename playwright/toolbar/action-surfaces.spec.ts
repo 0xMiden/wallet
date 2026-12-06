@@ -82,6 +82,7 @@ for (const theme of ['light', 'dark'] as const) {
       rootFallback: boolean;
       routeFallback: boolean;
       rootEmpty: boolean;
+      documentBackground: string;
       bodyBackground: string | null;
       unlock: boolean;
       wallet: boolean;
@@ -314,6 +315,9 @@ for (const theme of ['light', 'dark'] as const) {
         }
       }
       const expectedBackground = theme === 'dark' ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)';
+      expect(frames[0]?.documentBackground, 'the first observed wallet document matches the selected theme').toBe(
+        expectedBackground
+      );
       const documentFrames = frames.filter(frame => frame.bodyBackground !== null);
       expect(
         [...new Set(documentFrames.map(frame => frame.bodyBackground))],
@@ -538,7 +542,12 @@ for (const theme of ['light', 'dark'] as const) {
           expect(status, errors || 'native recording finalized').toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
-        const compositor: { firstOpenFrame: number; firstContentFrame: number; blankFrames: number[] } = JSON.parse(
+        const compositor: {
+          firstOpenFrame: number;
+          firstContentFrame: number;
+          firstDocumentBackground: { frame: number; x: number; y: number; rgb: [number, number, number] };
+          blankFrames: number[];
+        } = JSON.parse(
           execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath, String(captureLeft)], {
             encoding: 'utf8',
             timeout: 15000
@@ -547,6 +556,12 @@ for (const theme of ['light', 'dark'] as const) {
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
         console.info(`Native sidebar ${theme}: ${blankFrames} blank frames`);
+        const expectedChannel = theme === 'dark' ? 25 : 255;
+        const background = compositor.firstDocumentBackground;
+        expect.soft(
+          Math.max(...background.rgb.map(channel => Math.abs(channel - expectedChannel))),
+          `earliest identifiable wallet document uses the selected theme (frame ${background.frame})`
+        ).toBeLessThanOrEqual(12);
         expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
