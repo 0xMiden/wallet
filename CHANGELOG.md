@@ -3,6 +3,7 @@
 ## 1.19.1 (TBD)
 
 - [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [CHORE][ci] Add a testnet Deposit address E2E suite (Epoch and AggLayer through a local relay Worker on Sepolia) to Release E2E, and a deposit-address job to the mainnet nightly that stays off until a mainnet relay is configured.
 
 ## 1.18.4 (TBD)
 
