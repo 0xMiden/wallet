@@ -4256,6 +4256,13 @@ describe('MultisigService', () => {
       }
       expect(get).not.toHaveBeenCalled();
 
+      const abort = new DOMException('The operation was cancelled.', 'AbortError');
+      const beforeAbort = list.mock.calls.length;
+      list.mockRejectedValueOnce(abort);
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(abort);
+      expect(list).toHaveBeenCalledTimes(beforeAbort + 1);
+      expect(get).not.toHaveBeenCalled();
+
       list.mockRejectedValueOnce(new Error('Invalid header for another account'));
       await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
         nonce: 7,
