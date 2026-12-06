@@ -74,7 +74,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +        }
 +        let headers;
 +        try {
-+            headers = await retryRpcRead(() => accounts.list(), this.rpcConfig);
++            headers = await accounts.list();
 +        }
 +        catch (error) {
 +            if (isStoppedAccountRead(error)) {
