@@ -18,7 +18,7 @@ function header(id = ACCOUNT, vaultRoot = ROOT) {
 }
 
 function vault(vaultRoot = ROOT) {
-  const assets = [asset('0x01', 9007199254740993n), asset('0x02', 3n)];
+  const assets = [asset('0x01', 9007199254740993n), asset('0x02', 3n)] as const;
   return owned({ root: jest.fn(() => word(vaultRoot)), fungibleAssets: jest.fn(() => assets) });
 }
 
