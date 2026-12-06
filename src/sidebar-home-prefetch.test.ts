@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 
+export {};
+
 const origin = 'chrome-extension://wallet/';
 const model = {
   accountId: 'account-one',
