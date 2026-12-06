@@ -150,6 +150,16 @@ test.describe('Home network naming', () => {
       },
       usd_price_cache: { ETH: { priceMicro: '2000000', fetchedAt: Math.floor(Date.now() / 1000) } }
     });
+    const marketCacheEvidence = () =>
+      worker.evaluate(async network => {
+        const key = `display_feed_v1:${network}`;
+        const stored = await chrome.storage.local.get([key, 'usd_price_cache']);
+        return {
+          displayPrice: stored[key]?.quotes?.ETH?.price ?? null,
+          legacyPriceMicro: stored.usd_price_cache?.ETH?.priceMicro ?? null
+        };
+      }, network);
+    console.log('fixture market cache before sidebar', await marketCacheEvidence());
     const sidebar = await openPopup(extensionContext, extensionId, 'en', fixture, 'sidepanel');
     await expect(sidebar.locator('html'))
       .toHaveAttribute('data-first-balance', /^14\.5(?:0)?$/)
@@ -157,6 +167,7 @@ test.describe('Home network naming', () => {
         const amount = sidebar.getByTestId('balance-card-currency').filter({ visible: true });
         const current = await amount.evaluate(node => node.previousElementSibling?.textContent).catch(() => null);
         const assetVisible = await sidebar.getByText(metadata.name, { exact: true }).first().isVisible();
+        console.log('fixture market cache on mismatch', await marketCacheEvidence());
         throw new Error(
           `Sidebar cached balance: current=${current ?? 'missing'}, fixture asset visible=${assetVisible}`,
           {
