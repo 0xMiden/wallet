@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+
 import {
   registerSidebarHomeCache,
   SIDEBAR_HOME_PORT,
@@ -255,4 +259,39 @@ it('normalizes vault ordering and omits zero display rows without changing nonze
     ])
   );
   expect(sidebarVaultKey([['b', undefined]])).toBeNull();
+});
+
+
+it('waits for a Home reply when an unrelated intercom message arrives first', async () => {
+  const startup = readFileSync(resolve(__dirname, '../../../public/sidebar-cache-start.js'), 'utf8');
+  let deliver!: (message: unknown) => void;
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn() },
+    onMessage: { addListener: (listener: typeof deliver) => (deliver = listener) }
+  };
+  const browserWindow: { chrome: { runtime: object }; sidebarHomeRequest?: Promise<{ model: unknown }> } = {
+    chrome: { runtime: { id: 'wallet', connect: () => port } }
+  };
+
+  runInNewContext(startup, {
+    window: Object.assign(browserWindow, { setTimeout: () => 1 }),
+    chrome: browserWindow.chrome,
+    document: { documentElement: { hasAttribute: () => false } },
+    location: { pathname: '/sidepanel.html', hash: '' },
+    clearTimeout: jest.fn()
+  });
+  const request = browserWindow.sidebarHomeRequest!;
+  const replies: unknown[] = [];
+  void request.then(reply => replies.push(reply.model));
+
+  deliver({ type: 'INTERCOM_SUBSCRIPTION', data: { type: 'SYNC_COMPLETED' } });
+  await Promise.resolve();
+  expect(replies).toEqual([]);
+
+  deliver(model);
+  await expect(request).resolves.toMatchObject({ model });
+  deliver(null);
+  expect((await request).model).toBeNull();
+  expect(port.disconnect).not.toHaveBeenCalled();
 });
