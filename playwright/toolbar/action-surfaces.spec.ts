@@ -20,6 +20,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    const cssPreloaded = testInfo.repeatEachIndex === (theme === 'dark' ? 1 : 0);
     expect(sidebarSource).toContain('<div id="root"');
     const cacheScript = '<script src="/sidebar-cache-start.js"></script>';
     expect(sidebarSource).toContain(cacheScript);
@@ -452,7 +453,6 @@ for (const theme of ['light', 'dark'] as const) {
         const cssPreload = '<link rel="preload" href="/static/styles/main.css" as="style">';
         expect(sidebarSource).toContain(cssPreload);
         expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
-        const cssPreloaded = testInfo.repeatEachIndex === (theme === 'dark' ? 1 : 0);
         const measuredSource = cssPreloaded ? sidebarSource : sidebarSource.replace(cssPreload, '');
         writeFileSync(sidebarHtml, measuredSource.replace('<html', '<html data-sidebar-startup-probe'));
         activate();
