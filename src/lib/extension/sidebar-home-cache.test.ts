@@ -220,7 +220,7 @@ it('checks the published holdings before showing cached Home and keeps those hol
 
   const stale = read();
   await stale.ready;
-  expect(fixture.canRead).toHaveBeenCalledWith(model.accountId, vaultKey);
+  expect(fixture.canRead).toHaveBeenCalledWith(model.accountId, vaultKey, '[]');
   expect(stale.postMessage).toHaveBeenCalledWith(null);
 
   await publisher.send({ ...model, vaultKey: '["faucet","1500"]' });
