@@ -64,6 +64,7 @@ const PULL_TO_REFRESH_THRESHOLD = 72;
 const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
+const SIDEBAR_CAPTURE_QUIET_MS = 100;
 
 interface PullGesture {
   startX: number;
@@ -458,7 +459,7 @@ function SidebarHomePublisher({
     if (!root || !view) return;
 
     const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
-    port.onDisconnect.addListener(() => void chrome.runtime.lastError);
+    let published = false;
     const publish = () => {
       if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
       const layers = view.querySelectorAll('[data-page-layer]');
@@ -473,9 +474,13 @@ function SidebarHomePublisher({
         return;
       }
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
-      if (visual) port.postMessage({ accountId, visual, vaultKey, visibilityKey });
+      if (visual) {
+        port.postMessage({ accountId, visual, vaultKey, visibilityKey });
+        published = true;
+      }
     };
     let frame = requestAnimationFrame(publish);
+    let captureTimer: number | undefined;
     const schedulePublish = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
@@ -483,7 +488,14 @@ function SidebarHomePublisher({
     port.onMessage.addListener(message => {
       if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
     });
-    const observer = new MutationObserver(schedulePublish);
+    const observer = new MutationObserver(() => {
+      if (!published) {
+        schedulePublish();
+        return;
+      }
+      clearTimeout(captureTimer);
+      captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
+    });
     observer.observe(view, {
       childList: true,
       subtree: true,
@@ -491,9 +503,17 @@ function SidebarHomePublisher({
       attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
-    return () => {
+    const stopPublishing = () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+    };
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      stopPublishing();
+    });
+    return () => {
+      stopPublishing();
       port.disconnect();
     };
   }, [accountId, vaultKey, visibilityKey]);
