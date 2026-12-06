@@ -471,8 +471,8 @@ describe('Explore', () => {
     beforeEach(async () => {
       jest.useFakeTimers();
       mockPlatform.isMobile = false;
-      originalPath = location.href;
-      history.replaceState(null, '', '/sidepanel.html');
+      originalPath = window.location.href;
+      window.history.replaceState(null, '', '/sidepanel.html');
       originalChrome = globalThis.chrome;
       globalThis.chrome = {
         runtime: {
@@ -509,8 +509,6 @@ describe('Explore', () => {
         ({ unmount } = render(<Explore />, { container: mount }));
       });
       await advance(200);
-      expect(postMessage).toHaveBeenCalled();
-      postMessage.mockClear();
     });
 
     afterEach(() => {
@@ -520,11 +518,13 @@ describe('Explore', () => {
       if (visibility) Object.defineProperty(Element.prototype, 'checkVisibility', visibility);
       else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
       globalThis.chrome = originalChrome;
-      history.replaceState(null, '', originalPath);
+      window.history.replaceState(null, '', originalPath);
       jest.useRealTimers();
     });
 
     it('publishes only after the departing slide is gone from the Home capture', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
       const slide = document.createElement('section');
       slide.dataset.pageLayer = '/activity/group/category';
       slide.textContent = 'Outgoing route';
@@ -550,9 +550,12 @@ describe('Explore', () => {
     });
 
     it('publishes the settled amount once instead of publishing each animated text update', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const balance = amount;
       for (const text of ['101 USD', '102 USD', '103 USD']) {
         act(() => {
-          amount.textContent = text;
+          balance.textContent = text;
         });
         await advance(17);
       }
