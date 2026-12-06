@@ -23,14 +23,17 @@ function callerOf(request: Request): string {
   return request.headers.get('CF-Connecting-IP') ?? 'unknown';
 }
 
-/** Charge GET /v1/chains, GET /v1/account and GET /v1/relay/{id} to `read:<caller IP>`. */
+/**
+ * Charge GET /v1/chains, GET /v1/account, POST /v1/quote, POST /v1/estimate and GET /v1/relay/{id} to
+ * `read:<caller IP>`.
+ */
 export function limitRead({ request, env }: RequestContext): Promise<void> {
   return charge(env.READ_RATE_LIMIT, `read:${callerOf(request)}`);
 }
 
 /**
- * Charge GET /v1/account also to `read-address:<address>` on the read binding. Many caller IPs that poll one address
- * then share one budget of chain reads.
+ * Charge GET /v1/account, POST /v1/quote and POST /v1/estimate also to `read-address:<address>` on the read binding.
+ * Many caller IPs that poll one address then share one budget of chain reads.
  */
 export function limitReadAddress({ env }: RequestContext, address: string): Promise<void> {
   return charge(env.READ_RATE_LIMIT, `read-address:${address}`);
