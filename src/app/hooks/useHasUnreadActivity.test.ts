@@ -391,13 +391,10 @@ describe('useHasUnreadActivity - the account feed rows', () => {
         if (writeTimer !== undefined) return;
         // Leave Dexie's live-query scope before creating the independent writer.
         writeTimer = setTimeout(() => {
-          transactions.add(tx('new', { completedAt: 1000 })).then(
-            () => {
-              order.push('write committed');
-              resolve();
-            },
-            reject
-          );
+          transactions.add(tx('new', { completedAt: 1000 })).then(() => {
+            order.push('write committed');
+            resolve();
+          }, reject);
         }, 0);
       };
     });
