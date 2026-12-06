@@ -270,7 +270,7 @@ describe('the SDK bound to an expected account', () => {
 
 describe('the SDK of a relay source', () => {
   const RELAY = '0x00000000000000000000000000000000000000aa';
-  // A new object for each call: the SDK cache compares the relay entry by identity.
+  // A new object for each call, as the real `getRelayChain` gives: the SDK cache compares the relay entry by value.
   const relayChain = (): RelayChainConfig => ({ ...CHAIN, key: 'sepolia', chainId: 11155111 });
 
   beforeEach(() => {
@@ -315,13 +315,28 @@ describe('the SDK of a relay source', () => {
     expect(await getEpochSdk({ account: RELAY, chainId: 11155111 })).toBe(cached);
   });
 
+  it('reuses the SDK for an equal relay entry that the config gives as a new object on each read', async () => {
+    jest.mocked(getRelayChain).mockImplementation(() => relayChain());
+
+    const first = await getEpochSdk({ account: RELAY, chainId: 11155111 });
+
+    expect(await getEpochSdk({ account: RELAY, chainId: 11155111 })).toBe(first);
+    expect(EpochIntentSDK).toHaveBeenCalledTimes(1);
+  });
+
   it('builds again for another allocator, chain or relay entry of the config', async () => {
     const first = await getEpochSdk({ account: RELAY, chainId: 11155111 });
     const otherAllocator = await getEpochSdk({ account: RELAY, chainId: 11155111, allocatorUrl: 'https://moved.test' });
     expect(otherAllocator).not.toBe(first);
-    jest.mocked(getRelayChain).mockReturnValue(relayChain());
-    expect(await getEpochSdk({ account: RELAY, chainId: 11155111 })).not.toBe(first);
-    expect(EpochIntentSDK).toHaveBeenCalledTimes(3);
+    const afterAllocator = await getEpochSdk({ account: RELAY, chainId: 11155111 });
+    jest
+      .mocked(getRelayChain)
+      .mockReturnValue({ ...relayChain(), executor: '0x00000000000000000000000000000000000000ee' });
+    const otherExecutor = await getEpochSdk({ account: RELAY, chainId: 11155111 });
+    expect(otherExecutor).not.toBe(afterAllocator);
+    jest.mocked(getRelayChain).mockReturnValue({ ...relayChain(), maxFeeMicroUsd: 1 });
+    expect(await getEpochSdk({ account: RELAY, chainId: 11155111 })).not.toBe(otherExecutor);
+    expect(EpochIntentSDK).toHaveBeenCalledTimes(5);
   });
 
   it('gives nothing when the relay does not serve the chain', async () => {

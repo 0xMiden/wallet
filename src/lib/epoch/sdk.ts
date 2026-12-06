@@ -24,9 +24,15 @@ let defaultCache: SdkCache | null = null;
 let midenCache: SdkCache | null = null;
 let readOnlyCache: SdkCache | null = null;
 let signingCache: SdkCache | null = null;
-// The SDK of a relay source. Its relay provider keeps the relay entry of the config that it was built with, so a new
-// relay entry (a new document) builds a new SDK.
-let relayCache: (SdkCache & { relayChain: RelayChainConfig }) | null = null;
+// The SDK of a relay source. Its relay provider keeps the relay entry of the config that it was built with, so a relay
+// entry with another value (a new document) builds a new SDK. `getRelayChain` gives a new object on each read, so the
+// cache keeps the entry's value (`relayChainKey`), never the object.
+let relayCache: (SdkCache & { relayChainKey: string }) | null = null;
+
+/** The value of a relay entry, for the cache: every field, so any change of the entry builds a new SDK. */
+function relayChainKeyOf(relayChain: RelayChainConfig): string {
+  return JSON.stringify(relayChain);
+}
 
 async function buildSdk(
   address: `0x${string}`,
@@ -114,17 +120,18 @@ async function getRelaySdk(
   if (relayChain === null || !relayServesChain(chainId)) return null;
   const apiBaseUrl = allocatorUrl ?? getEpochAllocatorUrl();
   if (relayHooks !== undefined) return buildSdk(address, apiBaseUrl, { chainOverride: chainId, relayHooks });
+  const relayChainKey = relayChainKeyOf(relayChain);
   const cached = relayCache;
   if (
     cached?.address === address &&
     cached.chainId === chainId &&
     cached.apiBaseUrl === apiBaseUrl &&
-    cached.relayChain === relayChain
+    cached.relayChainKey === relayChainKey
   ) {
     return cached.sdk;
   }
   const sdk = await buildSdk(address, apiBaseUrl, { chainOverride: chainId });
-  relayCache = { address, chainId, apiBaseUrl, relayChain, sdk };
+  relayCache = { address, chainId, apiBaseUrl, relayChainKey, sdk };
   return sdk;
 }
 
