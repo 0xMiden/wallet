@@ -308,6 +308,7 @@ import {
 } from 'lib/miden/sync-backoff';
 import { SerializedConsumableNote, SyncData, WalletMessageType } from 'lib/shared/types';
 
+import * as midenClientProxyModule from './miden-client-proxy';
 import { computeSyncBackoffMs, doSync, setupSyncManager } from './sync-manager';
 import { startTransactionProcessing } from './transaction-processor';
 import { ITransaction, ITransactionStatus } from '../db/types';
@@ -630,6 +631,17 @@ describe('doSync', () => {
     // backstop it held this realm's only WASM mutex for 300s on top of [Lock 1]'s
     // 120s — worse than the 30s timeout it replaced (#777).
     expect(lockOptionsSeen[1]).toEqual({ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' });
+  });
+
+  it('labels both offscreen sync holds without setting the inline watchdog', async () => {
+    const realm = jest.spyOn(midenClientProxyModule, 'runsWasmInThisRealm').mockReturnValue(false);
+    lockOptionsSeen.length = 0;
+    try {
+      await doSync();
+      expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read' }]);
+    } finally {
+      realm.mockRestore();
+    }
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {
