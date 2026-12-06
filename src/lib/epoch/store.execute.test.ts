@@ -1,5 +1,6 @@
 import { RelayApiError, RelayStillPendingError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
 import { reportOpenRelayJob } from 'lib/evm-relay/open-jobs';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
@@ -29,7 +30,7 @@ jest.mock('./client', () => ({
 type MockSdkOptions = {
   allocatorUrl?: string;
   onNativeSendFailure?: (failure: ReownNativeFailure) => void;
-  relayHooks?: { onJob?: (job: RelayJobRef) => Promise<void> };
+  relayHooks?: RelaySendHooks;
 };
 const mockGetEpochSdk = jest.fn(async (_opts?: MockSdkOptions) => ({}));
 jest.mock('./sdk', () => ({ getEpochSdk: (opts?: MockSdkOptions) => mockGetEpochSdk(opts) }));
