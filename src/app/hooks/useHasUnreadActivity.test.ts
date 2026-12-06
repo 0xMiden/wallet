@@ -378,15 +378,28 @@ describe('useHasUnreadActivity - the account feed rows', () => {
   });
 
   it('lets a transaction write commit before the unread history read settles', async () => {
-    const completed = Array.from({ length: 150 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
+    const completed = Array.from({ length: 500 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
     await transactions.bulkAdd(completed);
     setRead(...completed.map(row => txKey(row.id)));
 
     const order: string[] = [];
     const origOpenCursor = transactions.core.openCursor.bind(transactions.core);
     let signalCursor = () => {};
-    const cursorEntered = new Promise<void>(resolve => {
-      signalCursor = resolve;
+    let writeTimer: ReturnType<typeof setTimeout> | undefined;
+    const write = new Promise<void>((resolve, reject) => {
+      signalCursor = () => {
+        if (writeTimer !== undefined) return;
+        // Leave Dexie's live-query scope before creating the independent writer.
+        writeTimer = setTimeout(() => {
+          transactions.add(tx('new', { completedAt: 1000 })).then(
+            () => {
+              order.push('write committed');
+              resolve();
+            },
+            reject
+          );
+        }, 0);
+      };
     });
     const cursor = jest.spyOn(transactions.core, 'openCursor').mockImplementation(request => {
       signalCursor();
@@ -394,18 +407,13 @@ describe('useHasUnreadActivity - the account feed rows', () => {
     });
     mockReadSettled.first = () => order.push('read settled');
 
-    // Register the writer outside the live query's readonly scope.
-    const write = cursorEntered.then(async () => {
-      await transactions.add(tx('new', { completedAt: 500 }));
-      order.push('write committed');
-    });
     try {
-      const result = await renderUnread();
+      const [result] = await Promise.all([renderUnread(), write]);
       expect(cursor).toHaveBeenCalled();
-      await write;
       expect(order).toEqual(['write committed', 'read settled']);
       await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
     } finally {
+      clearTimeout(writeTimer);
       cursor.mockRestore();
       mockReadSettled.first = undefined;
     }
