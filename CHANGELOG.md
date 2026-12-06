@@ -9,6 +9,7 @@
 - [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
 - [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
 - [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
+- [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.
 - [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
 - [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
