@@ -131,12 +131,15 @@ export function registerSidebarHomeCache(
     const connectedGeneration = generation;
     const connectedScope = getScope();
     if (reading) {
+      const timings: unknown = Reflect.get(globalThis, '__toolbarSidebarCacheReads');
+      const connectedAt = Array.isArray(timings) ? performance.timeOrigin + performance.now() : 0;
       readers.add(port);
       port.onDisconnect.addListener(() => readers.delete(port));
       const snapshot = cached;
       const allowed =
         snapshot &&
         (await canRead(snapshot.model.accountId, snapshot.vaultKey, snapshot.visibilityKey).catch(() => false));
+      const checkedAt = connectedAt ? performance.timeOrigin + performance.now() : 0;
       if (!readers.has(port)) return;
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
       const matches =
@@ -144,7 +147,9 @@ export function registerSidebarHomeCache(
         snapshot?.visibilityKey === cached?.visibilityKey &&
         sameScope(connectedScope, scope) &&
         sameScope(cached?.scope, scope);
+      const postedAt = connectedAt ? performance.timeOrigin + performance.now() : 0;
       port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      if (Array.isArray(timings)) timings.push({ connectedAt, checkedAt, postedAt });
       return;
     }
 

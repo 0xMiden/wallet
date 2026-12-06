@@ -3,10 +3,7 @@ import subprocess
 
 import pyatspi
 
-windows = subprocess.check_output(
-    ['xdotool', 'search', '--onlyvisible', '--class', '^([Cc]hromium|[Gg]oogle-chrome)$'],
-    timeout=5,
-).decode().splitlines()
+windows = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--class', 'chromium'], timeout=5).decode().splitlines()
 if not windows:
     raise RuntimeError('Native Chromium window unavailable')
 geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', windows[0]], timeout=5).decode()

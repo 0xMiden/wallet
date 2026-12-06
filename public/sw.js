@@ -41,6 +41,9 @@ chrome.runtime.onConnect.addListener(function (port) {
     });
   }
   if (port.name !== 'sidebar-home-read' && port.name !== 'sidebar-home') return;
+  if (port.name === 'sidebar-home-read' && Array.isArray(self.__toolbarSidebarConnectEvents)) {
+    self.__toolbarSidebarConnectEvents.push(performance.timeOrigin + performance.now());
+  }
   if (typeof self.__midenSidebarHomeConnect === 'function') {
     self.__midenSidebarHomeConnect(port);
   } else if (
