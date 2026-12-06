@@ -1330,20 +1330,20 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync(): Promise<void> {
+  sync(periodic = false): Promise<void> {
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(periodic).finally(() => {
       this.syncInFlight = null;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(periodic: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1366,7 +1366,18 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const result: SyncStateResult | undefined = periodic
+              ? await this.multisig.syncState(async snapshot => {
+                  assertWasmHoldCurrent(hold, 'before the periodic Guardian header read');
+                  const commitment = readWasmHandle(snapshot.to_commitment(), word => word.toHex()).toLowerCase();
+                  const client = await getMidenClient();
+                  assertWasmHoldCurrent(hold, 'after resolving the periodic Guardian client');
+                  const header = await client.getPeriodicGuardianSyncHead(this.accountId, step =>
+                    assertWasmHoldCurrent(hold, 'periodic Guardian sync header', step)
+                  );
+                  return header?.commitment === commitment ? header : null;
+                })
+              : await this.multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;

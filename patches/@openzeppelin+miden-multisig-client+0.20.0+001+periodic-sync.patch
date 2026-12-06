@@ -1,0 +1,39 @@
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+@@ -603,7 +603,22 @@
+      * refreshed from the resulting account so callers reading `Multisig.account`
+      * (e.g. the UI) observe the current state instead of a stale snapshot.
+      */
+-    async syncState() {
++    async syncState(readLocalHead) {
++        if (readLocalHead && this.account) {
++            const snapshot = this.account;
++            const before = await readLocalHead(snapshot);
++            if (before) {
++                const head = await this.guardian.getCanonicalNonce(this._accountId);
++                const after = await readLocalHead(snapshot);
++                const guardianNonce = BigInt(head.nonce);
++                if (this.account === snapshot && after?.commitment === before.commitment &&
++                    (guardianNonce < before.nonce ||
++                        (guardianNonce === before.nonce && normalizeHexWord(head.commitment) === before.commitment))) {
++                    this.refreshConfigFromAccount(snapshot);
++                    return { source: 'local', localNonce: before.nonce, guardianNonce };
++                }
++            }
++        }
+         const localAccount = await this.readStoreAccount();
+         if (localAccount) {
+             const head = await this.guardian.getCanonicalNonce(this._accountId);
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
+@@ -352,7 +352,7 @@
+      * refreshed from the resulting account so callers reading `Multisig.account`
+      * (e.g. the UI) observe the current state instead of a stale snapshot.
+      */
+-    syncState(): Promise<SyncStateResult>;
++    syncState(readLocalHead?: (snapshot: Account) => Promise<{ nonce: bigint; commitment: string } | null>): Promise<SyncStateResult>;
+     /**
+      * The pre-check decision: GUARDIAN has nothing newer when its canonical
+      * nonce is below the local nonce, or equal to it at the same commitment.

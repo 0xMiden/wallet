@@ -2017,6 +2017,36 @@ export class MidenClientInterface {
     return await this.client.accounts.get(accountId);
   }
 
+  async getPeriodicGuardianSyncHead(
+    accountId: string,
+    assertLive: AssertLive
+  ): Promise<{ nonce: bigint; commitment: string } | null> {
+    const client = await getRealmReaderClient();
+    assertLive('after reader initialization');
+    const id = walletAccountIdToSdk(accountId);
+    let reader: Awaited<ReturnType<typeof client.accountReader>> | undefined;
+    let stopped = false;
+    try {
+      reader = await client.accountReader(id);
+      assertLive('after account reader acquisition');
+      const header = await reader.header();
+      assertLive('after account header read');
+      return readWasmHandle(header, value => ({
+        nonce: readWasmHandle(value.nonce(), nonce => nonce.asInt()),
+        commitment: readWasmHandle(value.to_commitment(), commitment => commitment.toHex()).toLowerCase()
+      }));
+    } catch (error) {
+      stopped = error instanceof WebAssembly.RuntimeError || isPipelineKillLink(error);
+      if (stopped) throw error;
+      return null;
+    } finally {
+      if (!stopped) {
+        reader?.free();
+        id.free();
+      }
+    }
+  }
+
   async getPeriodicGuardianCommitment(accountId: string, assertLive: AssertLive): Promise<string | undefined> {
     const wasm = await getWasmOrThrow();
     assertLive('after WASM readiness');

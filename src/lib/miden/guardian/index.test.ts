@@ -4219,14 +4219,19 @@ describe('MultisigService', () => {
         free: jest.fn()
       };
       const get = jest.fn(async () => account);
-      const list = jest.fn(async () => [account]);
+      const readLocalHead = jest.fn(
+        async (): Promise<{ nonce: bigint; commitment: string } | null> => ({
+          nonce: 7n,
+          commitment
+        })
+      );
       const guardian = { getCanonicalNonce: jest.fn(async () => ({ nonce: '7', commitment })) };
       const multisig = new Multisig(
         account as never,
         { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
         guardian as never,
         { commitment, scheme: 'falcon' } as never,
-        { accounts: { get, list } } as never,
+        { accounts: { get } } as never,
         accountId,
         'https://node.test'
       );
@@ -4235,10 +4240,22 @@ describe('MultisigService', () => {
         .mockImplementation(() => undefined);
 
       try {
-        await expect(multisig.syncState()).resolves.toEqual({ source: 'local', localNonce: 7n, guardianNonce: 7n });
+        await expect(multisig.syncState(readLocalHead)).resolves.toEqual({
+          source: 'local',
+          localNonce: 7n,
+          guardianNonce: 7n
+        });
+        expect(readLocalHead).toHaveBeenCalledTimes(2);
         expect(refresh).toHaveBeenCalledWith(account);
         expect(guardian.getCanonicalNonce).toHaveBeenCalledTimes(1);
         expect(get).not.toHaveBeenCalled();
+
+        readLocalHead.mockResolvedValueOnce({ nonce: 7n, commitment }).mockResolvedValueOnce(null);
+        await expect(multisig.syncState(readLocalHead)).resolves.toMatchObject({ source: 'local' });
+        expect(get).toHaveBeenCalledTimes(1);
+
+        await expect(multisig.syncState()).resolves.toMatchObject({ source: 'local' });
+        expect(get).toHaveBeenCalledTimes(2);
       } finally {
         refresh.mockRestore();
       }
