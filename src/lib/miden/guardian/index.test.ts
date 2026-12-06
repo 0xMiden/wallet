@@ -4206,6 +4206,44 @@ describe('MultisigService', () => {
       expect(multisig.signProposal).not.toHaveBeenCalled();
     });
 
+    it('short-circuits unchanged Guardian sync from a matching stored header', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const accountId = '0x000000000000000000000000000001';
+      const commitment = `0x${'11'.repeat(32)}`;
+      const account = {
+        id: () => ({ toString: () => accountId, free: jest.fn() }),
+        nonce: () => ({ asInt: () => 7n, free: jest.fn() }),
+        to_commitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+        free: jest.fn()
+      };
+      const get = jest.fn(async () => account);
+      const list = jest.fn(async () => [account]);
+      const guardian = { getCanonicalNonce: jest.fn(async () => ({ nonce: '7', commitment })) };
+      const multisig = new Multisig(
+        account as never,
+        { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
+        guardian as never,
+        { commitment, scheme: 'falcon' } as never,
+        { accounts: { get, list } } as never,
+        accountId,
+        'https://node.test'
+      );
+      const refresh = jest
+        .spyOn(multisig as unknown as { refreshConfigFromAccount(account: unknown): void }, 'refreshConfigFromAccount')
+        .mockImplementation(() => undefined);
+
+      try {
+        await expect(multisig.syncState()).resolves.toEqual({ source: 'local', localNonce: 7n, guardianNonce: 7n });
+        expect(refresh).toHaveBeenCalledWith(account);
+        expect(guardian.getCanonicalNonce).toHaveBeenCalledTimes(1);
+        expect(get).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
+    });
+
     it('signs an imported switch proposal from the SDK cache without listing pending proposals', async () => {
       const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
         '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
