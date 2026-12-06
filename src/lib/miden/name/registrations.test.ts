@@ -4,6 +4,7 @@ import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { ITransaction, ITransactionStatus, MidenNamePhase, RegisterNameTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
+import { setMidenNameDeployment } from './deployment';
 import {
   listMidenNameRegistrations,
   phaseOf,
@@ -11,6 +12,7 @@ import {
   useMidenNameRegistrations,
   useOwnedMidenName
 } from './registrations';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 
 jest.mock('lib/dexie-live-query', () => {
   const actual = jest.requireActual<typeof import('lib/dexie-live-query')>('lib/dexie-live-query');
@@ -24,6 +26,7 @@ let mockNetwork = 'testnet';
 let mockSupported = true;
 const endpointListeners = new Set<() => void>();
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveRpcUrl: () => 'https://rpc-a.example',
   getEffectiveNetworkName: () => mockNetwork,
   subscribeEffectiveEndpoints: (listener: () => void) => {
     endpointListeners.add(listener);
@@ -59,8 +62,8 @@ function registerRow(
     accountId,
     label,
     network,
-    paymentFaucetId: 'mtst1miden',
-    registryAccountId: 'mtst1registry',
+    paymentFaucetId: TESTNET_MIDEN_NAME_DEPLOYMENT.paymentFaucetIdHex,
+    registryAccountId: TESTNET_MIDEN_NAME_DEPLOYMENT.registryAccountIdHex,
     priceBaseUnits: 20_000_000n,
     networkFeeBaseUnits: 210n,
     requestBytes: new Uint8Array([1]),
@@ -92,6 +95,10 @@ beforeEach(async () => {
   mockNetwork = 'testnet';
   mockSupported = true;
   await Repo.transactions.clear();
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('phaseOf', () => {
@@ -302,6 +309,7 @@ describe('useMidenNameRegistrations / useOwnedMidenName', () => {
   });
 
   it('clears rows and owned name on the transition frame when the network changes while support stays true', async () => {
+    setMidenNameDeployment('devnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
     await Repo.transactions.bulkAdd([
       registerRow('alice', { phase: 'owned', status: ITransactionStatus.Completed }),
       registerRow('bob', { phase: 'owned', status: ITransactionStatus.Completed, network: 'devnet' })

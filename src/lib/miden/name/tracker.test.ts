@@ -9,12 +9,15 @@ import {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
+import { setMidenNameDeployment } from './deployment';
 import type { RegistrationNoteState, RegistryDeliveryScan } from './reads';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import { reconcileMidenNameRegistrations } from './tracker';
 
 let mockNetwork = 'testnet';
 let mockSupported = true;
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveRpcUrl: () => 'https://rpc-a.example',
   getEffectiveNetworkName: () => mockNetwork
 }));
 jest.mock('./config', () => ({
@@ -172,8 +175,8 @@ function registerRow(
     accountId: ACCOUNT,
     label,
     network: 'testnet',
-    paymentFaucetId: 'mtst1miden',
-    registryAccountId: 'mtst1registry',
+    paymentFaucetId: TESTNET_MIDEN_NAME_DEPLOYMENT.paymentFaucetIdHex,
+    registryAccountId: TESTNET_MIDEN_NAME_DEPLOYMENT.registryAccountIdHex,
     priceBaseUnits: 20_000_000n,
     networkFeeBaseUnits: 210n,
     requestBytes: new Uint8Array([1]),
@@ -236,6 +239,10 @@ beforeEach(async () => {
       return id;
     }
   );
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('transition 1b: register row Unconfirmed with no verdict pending', () => {

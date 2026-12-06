@@ -4,6 +4,7 @@ import {
   putToStorage,
   type StorageChangeSubscription
 } from 'lib/miden/front/storage';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { BoundedJsonFailure } from 'lib/remote-json';
@@ -150,6 +151,7 @@ function publish(state: NetworkState): void {
   // The Guardian operators follow the accepted document. With no document there is nothing to follow, so a list this
   // realm already took stays.
   if (state.stored) setDocumentGuardians(state.network, state.stored.config.guardians);
+  setMidenNameDeployment(state.network, state.stored?.config.midenName);
   logUnavailable(state);
   listeners.forEach(listener => listener());
   arm();
@@ -183,7 +185,10 @@ async function readPair(network: string): Promise<Pick<NetworkState, 'stored' | 
 }
 
 function forgetAll(): void {
-  states.forEach(state => state.subscriptions.forEach(unsubscribe => unsubscribe()));
+  states.forEach(state => {
+    state.subscriptions.forEach(unsubscribe => unsubscribe());
+    setMidenNameDeployment(state.network, undefined);
+  });
   states.clear();
   clearTimer();
   listeners.forEach(listener => listener());

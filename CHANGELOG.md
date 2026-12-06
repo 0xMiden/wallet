@@ -34,6 +34,7 @@
 - [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
 - [FIX][all] Match the divider below the Home action bar to the other wallet tabs (#2501).
 - [ADD][ci] Record per-wallet Reown RPC attempt totals by EVM chain in Chrome E2E artifacts (#2498).
+- [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.
 - [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.
 - [FIX][ci] Serialize Release E2E runs and report child run lookup failures with a safe diagnostic.
 - [ADD][ci] Add an opt-in one-way wallet canary that records on-chain orders and spendable receipts and reconciles interrupted runs without submitting again.
