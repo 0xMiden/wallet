@@ -5569,6 +5569,35 @@ describe('MidenClientInterface', () => {
     );
   });
 
+  it('falls back when the optional periodic Guardian reader cannot initialize', async () => {
+    const { makeClient } = await importWithReader(jest.fn().mockRejectedValue(new Error('store unavailable')));
+
+    await expect(makeClient().getPeriodicGuardianSyncHead('mtst1account', jest.fn())).resolves.toBeNull();
+  });
+
+  it('stops periodic Guardian sync when a failed header read lost its hold', async () => {
+    const id = { free: jest.fn() };
+    readerDoMock('./helpers', () => ({ ...jest.requireActual('./helpers'), walletAccountIdToSdk: () => id }));
+    const stopped = new Error('hold ended');
+    let live = true;
+    const reader = {
+      header: jest.fn(async () => {
+        live = false;
+        throw new Error('store unavailable');
+      }),
+      free: jest.fn()
+    };
+    const { makeClient } = await importWithReader(jest.fn(async () => ({ accountReader: async () => reader })));
+
+    await expect(
+      makeClient().getPeriodicGuardianSyncHead('mtst1account', () => {
+        if (!live) throw stopped;
+      })
+    ).rejects.toBe(stopped);
+    expect(reader.free).not.toHaveBeenCalled();
+    expect(id.free).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('reads one Guardian slot and ignores changed account state (%s)', async changed => {
     const word = (hex: string) => ({ toHex: () => hex, free: jest.fn() });
     const id = { free: jest.fn() };

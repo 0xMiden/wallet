@@ -4250,6 +4250,15 @@ describe('MultisigService', () => {
         expect(guardian.getCanonicalNonce).toHaveBeenCalledTimes(1);
         expect(get).not.toHaveBeenCalled();
 
+        guardian.getCanonicalNonce.mockClear().mockResolvedValueOnce({ nonce: '8', commitment });
+        const state = { commitment, stateDataBase64: '' } as Awaited<ReturnType<typeof multisig.fetchState>>;
+        const fetchState = jest.spyOn(multisig, 'fetchState').mockResolvedValueOnce(state);
+        await expect(multisig.syncState(readLocalHead)).resolves.toEqual({ source: 'guardian', state });
+        expect(fetchState).toHaveBeenCalledTimes(1);
+        expect(guardian.getCanonicalNonce).toHaveBeenCalledTimes(1);
+        fetchState.mockRestore();
+        get.mockClear();
+
         readLocalHead.mockResolvedValueOnce({ nonce: 7n, commitment }).mockResolvedValueOnce(null);
         await expect(multisig.syncState(readLocalHead)).resolves.toMatchObject({ source: 'local' });
         expect(get).toHaveBeenCalledTimes(1);
