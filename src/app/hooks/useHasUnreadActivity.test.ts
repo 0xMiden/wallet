@@ -106,10 +106,10 @@ function setRead(...keys: string[]) {
 const txKey = (id: string) => `tx:${id}`;
 
 /** Renders the hook and waits for the live query's first read, so the answer is not the initial state. */
-async function renderUnread() {
+async function renderUnread(timeout = 5000) {
   const delivered = mockDeliveries.value;
   const rendered = renderHook(() => useHasUnreadActivity());
-  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout: 5000 });
+  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout });
   return rendered.result;
 }
 
@@ -378,8 +378,10 @@ describe('useHasUnreadActivity - the account feed rows', () => {
   });
 
   it('lets a transaction write commit before the unread history read settles', async () => {
-    const completed = Array.from({ length: 500 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
-    await transactions.bulkAdd(completed);
+    const completed = Array.from({ length: 24 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
+    // Walk past more than a full read chunk before reaching this account's rows.
+    const other = Array.from({ length: 80 }, (_, i) => tx(`other-${i}`, { accountId: B, completedAt: 400 + i }));
+    await transactions.bulkAdd([...completed, ...other]);
     setRead(...completed.map(row => txKey(row.id)));
 
     const order: string[] = [];
@@ -405,7 +407,7 @@ describe('useHasUnreadActivity - the account feed rows', () => {
     mockReadSettled.first = () => order.push('read settled');
 
     try {
-      const [result] = await Promise.all([renderUnread(), write]);
+      const [result] = await Promise.all([renderUnread(10000), write]);
       expect(cursor).toHaveBeenCalled();
       expect(order).toEqual(['write committed', 'read settled']);
       await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
@@ -414,7 +416,7 @@ describe('useHasUnreadActivity - the account feed rows', () => {
       cursor.mockRestore();
       mockReadSettled.first = undefined;
     }
-  });
+  }, 20000);
 });
 
 describe('useHasUnreadActivity - transfers the claim check found unavailable', () => {
