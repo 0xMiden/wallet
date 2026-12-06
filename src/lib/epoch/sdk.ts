@@ -4,8 +4,11 @@ import { EpochIntentSDK } from '@epoch-protocol/epoch-intents-sdk';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { sepolia } from 'viem/chains';
 
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
+import { findRelaySource, relayServesChain } from 'lib/evm-relay/source';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { getEpochAllocatorUrl } from 'lib/remote-config/values';
+import type { RelayChainConfig } from 'lib/remote-config/schema';
+import { getEpochAllocatorUrl, getRelayChain } from 'lib/remote-config/values';
 import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { buildEpochReadOnlyWalletClient, buildEpochWalletClient, epochChain, getEvmConnection } from './client';
@@ -21,6 +24,9 @@ let defaultCache: SdkCache | null = null;
 let midenCache: SdkCache | null = null;
 let readOnlyCache: SdkCache | null = null;
 let signingCache: SdkCache | null = null;
+// The SDK of a relay source. Its relay provider keeps the relay entry of the config that it was built with, so a new
+// relay entry (a new document) builds a new SDK.
+let relayCache: (SdkCache & { relayChain: RelayChainConfig }) | null = null;
 
 async function buildSdk(
   address: `0x${string}`,
@@ -43,14 +49,28 @@ async function buildSdk(
  * `account` is the EVM address that the caller verified and expects to sign. When it is given and the connected
  * address is another one (the comparison ignores letter case), return null and leave every cache as it is. When it
  * matches, build the SDK for that account.
+ *
+ * When `account` is the relay address of an account of this wallet (and the flow is not `forMidenFlow`), no external
+ * wallet takes part: the SDK sends through the relay provider on `chainId` (`buildEpochWalletClient`), and it is cached
+ * under its own key. It is null when the relay does not serve `chainId`. `relayHooks` (a relay source only) go to each
+ * relay send of that SDK, for example the fee of each send in `deduct` mode; an SDK with hooks is built for the call
+ * and is not cached.
  */
 export async function getEpochSdk(opts?: {
   forMidenFlow?: boolean;
   chainId?: number;
   allocatorUrl?: string;
   account?: `0x${string}`;
+  relayHooks?: RelaySendHooks;
   onNativeSendFailure?: (failure: ReownNativeFailure) => void;
 }): Promise<EpochIntentSDK | null> {
+  if (opts?.account !== undefined && !opts.forMidenFlow) {
+    await initBridgeConfig();
+    const relay = findRelaySource(opts.account);
+    if (relay !== null) {
+      return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl, opts.relayHooks);
+    }
+  }
   const onNativeSendFailure = opts?.onNativeSendFailure;
   const { address } = await getEvmConnection();
   if (!address) {
@@ -77,6 +97,34 @@ export async function getEpochSdk(opts?: {
   } else {
     defaultCache = entry;
   }
+  return sdk;
+}
+
+/**
+ * The SDK of the relay address `address` on `chainId`, or null when the relay does not serve that chain. With
+ * `relayHooks`, a new SDK whose relay sends use them, which the cache does not keep.
+ */
+async function getRelaySdk(
+  address: `0x${string}`,
+  chainId: number,
+  allocatorUrl: string | undefined,
+  relayHooks: RelaySendHooks | undefined
+): Promise<EpochIntentSDK | null> {
+  const relayChain = getRelayChain(chainId);
+  if (relayChain === null || !relayServesChain(chainId)) return null;
+  const apiBaseUrl = allocatorUrl ?? getEpochAllocatorUrl();
+  if (relayHooks !== undefined) return buildSdk(address, apiBaseUrl, { chainOverride: chainId, relayHooks });
+  const cached = relayCache;
+  if (
+    cached?.address === address &&
+    cached.chainId === chainId &&
+    cached.apiBaseUrl === apiBaseUrl &&
+    cached.relayChain === relayChain
+  ) {
+    return cached.sdk;
+  }
+  const sdk = await buildSdk(address, apiBaseUrl, { chainOverride: chainId });
+  relayCache = { address, chainId, apiBaseUrl, relayChain, sdk };
   return sdk;
 }
 
@@ -195,6 +243,7 @@ export function resetEpochSdk(): void {
   midenCache = null;
   readOnlyCache = null;
   signingCache = null;
+  relayCache = null;
 }
 
 /**

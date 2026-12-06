@@ -2517,5 +2517,7 @@
   "authReasonRemoveDevice": "移除裝置",
   "authReasonSwitchGuardian": "切換您的Guardian",
   "authReasonSetUp": "設定錢包安全性",
-  "encryptedWalletFileDescriptionExportAuth": "建立檔案時，系統將要求您進行身分驗證。"
+  "encryptedWalletFileDescriptionExportAuth": "建立檔案時，系統將要求您進行身分驗證。",
+  "depositFlowRelayReverted": "該存款交易在鏈上失敗，因此並未進行跨鏈轉移。您的資金仍存於您的存款地址中。",
+  "depositFlowRelayExpired": "該筆存款未在時限內發送。您的資金仍存於存款地址中。請重新嘗試。"
 }

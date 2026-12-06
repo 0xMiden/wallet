@@ -19,6 +19,7 @@ import {
   type RelayFeeTokenValue,
   type RelayReviewedFee
 } from './guards';
+import type { RelaySource } from './source';
 import type { RelayFeeEstimate, RelayQuote } from './types';
 
 /**
@@ -59,7 +60,7 @@ export interface QuoteRelayFeeOptions {
  * Submit the signed quote before its `validUntil` time. The relay checks the gas estimate against the quote.
  */
 export async function quoteRelayFee(
-  from: { address: Address } | Address,
+  from: RelaySource | Address,
   chainId: number,
   calls: readonly BatchCall[],
   feeToken: RelayFeeAsset,
