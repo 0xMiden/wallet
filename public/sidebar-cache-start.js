@@ -3,6 +3,12 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
   window.sidebarHomeRequest = new Promise(resolve => {
     if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
       performance.mark('sidebar-startup:home-cache-read-request');
+      document.addEventListener('load', event => {
+        const link = event.target;
+        if (link instanceof HTMLLinkElement && link.rel === 'stylesheet') {
+          performance.mark(`sidebar-startup:stylesheet-loaded:${new URL(link.href).pathname}`);
+        }
+      }, true);
     }
     const port = chrome.runtime.connect({ name: 'sidebar-home-read' });
     const response = { port, model: null };

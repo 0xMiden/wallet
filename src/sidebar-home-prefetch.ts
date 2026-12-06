@@ -58,6 +58,9 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     port.disconnect();
   }, 3000);
   markSidebarStartup('cached-home-inserted');
+  if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+    requestAnimationFrame(() => markSidebarStartup('cached-home-next-frame'));
+  }
 }
 
 declare global {
