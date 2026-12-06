@@ -1,9 +1,9 @@
 /** @jest-environment jsdom */
 
-export {};
+import type { SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
 
 const origin = 'chrome-extension://wallet/';
-const model = {
+const model: SidebarHomeModel = {
   accountId: 'account-one',
   visual: { tag: 'main', attributes: {}, children: ['Settled Home'] }
 };
