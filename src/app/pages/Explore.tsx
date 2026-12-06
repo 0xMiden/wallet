@@ -100,7 +100,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
 
   const address = account.publicKey;
 
-  const { isHidden, unhide, loaded: hiddenReady } = useHiddenTokens(address);
+  const { isHidden, unhide, loaded: hiddenReady, visibilityKey } = useHiddenTokens(address);
   const hideDust = useHideDustTokens();
 
   const [pullDistance, setPullDistance] = useState(0);
@@ -397,6 +397,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             account={account}
             balancesLoading={balancesLoading}
             hiddenReady={hiddenReady}
+            visibilityKey={visibilityKey}
             balanceAction={balanceAction}
             claimableNotes={manuallyClaimableNotes}
             // A faucet baseline has to be a LIVE list: the hook serves the list
@@ -426,15 +427,30 @@ interface HomeOverviewProps {
   account: WalletAccount;
   balancesLoading: boolean;
   hiddenReady: boolean;
+  visibilityKey: string | null;
   balanceAction?: React.ReactNode;
   claimableNotes: readonly PendingNoteValue[] | undefined;
   fundingNotes: readonly PendingNoteValue[] | undefined;
 }
 
-function SidebarHomePublisher({ accountId, balances }: { accountId: string; balances: TokenBalanceData[] }) {
+function SidebarHomePublisher({
+  accountId,
+  balances,
+  visibilityKey
+}: {
+  accountId: string;
+  balances: TokenBalanceData[];
+  visibilityKey: string | null;
+}) {
   const vaultKey = useMemo(() => sidebarVaultKey(balances.map(row => [row.tokenId, row.balanceBaseUnits])), [balances]);
   useEffect(() => {
-    if (vaultKey === null || !isExtension() || window.location.pathname !== '/sidepanel.html' || !chrome.runtime?.id) {
+    if (
+      vaultKey === null ||
+      visibilityKey === null ||
+      !isExtension() ||
+      window.location.pathname !== '/sidepanel.html' ||
+      !chrome.runtime?.id
+    ) {
       return;
     }
     const root = document.getElementById('root');
@@ -446,7 +462,7 @@ function SidebarHomePublisher({ accountId, balances }: { accountId: string; bala
     const publish = () => {
       if (!view.querySelector('[data-sidebar-home-prompts-ready]')) return;
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
-      if (visual) port.postMessage({ accountId, visual, vaultKey });
+      if (visual) port.postMessage({ accountId, visual, vaultKey, visibilityKey });
     };
     let frame = requestAnimationFrame(publish);
     const schedulePublish = () => {
@@ -464,7 +480,7 @@ function SidebarHomePublisher({ accountId, balances }: { accountId: string; bala
       cancelAnimationFrame(frame);
       port.disconnect();
     };
-  }, [accountId, vaultKey]);
+  }, [accountId, vaultKey, visibilityKey]);
 
   return null;
 }
@@ -483,6 +499,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   account,
   balancesLoading,
   hiddenReady,
+  visibilityKey,
   balanceAction,
   claimableNotes,
   fundingNotes
@@ -517,7 +534,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         {(balance, change) => (
           <>
             {balance !== null && totalReady && !balancesLoading && (
-              <SidebarHomePublisher accountId={account.publicKey} balances={balances} />
+              <SidebarHomePublisher accountId={account.publicKey} balances={balances} visibilityKey={visibilityKey} />
             )}
             <BalanceCard
               accountNumber={truncateAddress(address, false, 8)}

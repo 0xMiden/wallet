@@ -1,7 +1,13 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
-import { registerSidebarHomeCache, SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from 'lib/extension/sidebar-home-cache';
+import {
+  hiddenTokenStorageKey,
+  registerSidebarHomeCache,
+  SIDEBAR_SYNC_VAULT_KEY,
+  sidebarVaultProof,
+  sidebarVisibilityKey
+} from 'lib/extension/sidebar-home-cache';
 import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
@@ -225,9 +231,16 @@ export async function start() {
         store.watch(() => invalidate(false));
         subscribeEffectiveEndpoints(invalidate);
         subscribeBridgeConfig(invalidate);
+        chrome.storage?.onChanged?.addListener((changes, area) => {
+          const accountId = store.getState().currentAccount?.publicKey;
+          if (area === 'local' && accountId && hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) in changes) {
+            invalidate(false);
+          }
+        });
       },
-      async (accountId, vaultKey) => {
-        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY]);
+      async (accountId, vaultKey, visibilityKey) => {
+        const hiddenKey = hiddenTokenStorageKey(getEffectiveNetworkName(), accountId);
+        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY, hiddenKey]);
         // Older stores have no compact proof until the next successful sync write.
         const proof: ReturnType<typeof sidebarVaultProof> =
           stored[SIDEBAR_SYNC_VAULT_KEY] === undefined
@@ -242,7 +255,8 @@ export async function start() {
           age < WALLET_AUTOLOCK_TIME &&
           proof?.accountId === accountId &&
           `${proof.rpcUrl}|${proof.effectiveNetwork}` === cacheScope() &&
-          proof.vaultKey === vaultKey
+          proof.vaultKey === vaultKey &&
+          sidebarVisibilityKey(stored[hiddenKey]) === visibilityKey
         );
       }
     );
