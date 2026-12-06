@@ -1,6 +1,6 @@
 import React, { type ReactNode } from 'react';
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
 import { PageActiveContext } from 'app/layouts/page-active';
@@ -30,10 +30,10 @@ const mockFetchRelayService = jest.fn(async (): Promise<RelayService> => SERVICE
 jest.mock('./client', () => ({ fetchRelayService: () => mockFetchRelayService() }));
 
 /** One SWR cache for every hook of a render, so two readers share one read. */
-function renderService(enabled: boolean, active = true, dedupe?: number) {
+function renderService(enabled: boolean, active = true) {
   const cache = new Map();
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <SWRConfig value={{ provider: () => cache, ...(dedupe === undefined ? {} : { dedupingInterval: dedupe }) }}>
+    <SWRConfig value={{ provider: () => cache }}>
       <PageActiveContext.Provider value={active}>{children}</PageActiveContext.Provider>
     </SWRConfig>
   );
@@ -66,8 +66,49 @@ describe('useRelayService', () => {
     expect(mockFetchRelayService).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the answer for a short time', () => {
-    expect(RELAY_SERVICE_CACHE_MS).toBe(60_000);
+  it('keeps the answer for a minute: a page that opens again in that time reads nothing, later it reads again', async () => {
+    jest.useFakeTimers();
+    try {
+      // The app's SWR cache stays mounted; only the page that reads the service closes and opens again.
+      const cache = new Map();
+      let state: RelayServiceState | undefined;
+      const Reader = () => {
+        state = useRelayService(true);
+        return null;
+      };
+      const page = (open: boolean) => (
+        <SWRConfig value={{ provider: () => cache }}>
+          <PageActiveContext.Provider value={true}>{open ? <Reader /> : null}</PageActiveContext.Provider>
+        </SWRConfig>
+      );
+      const { rerender } = render(page(true));
+      await waitFor(() => expect(state).toEqual({ status: 'ready', service: SERVICE }));
+      rerender(page(false));
+
+      // SWR's own reuse ends after 2 s: only the hook's interval keeps the answer this long.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(RELAY_SERVICE_CACHE_MS - 5_000);
+      });
+      rerender(page(true));
+      // SWR revalidates a mount with a kept answer in the next animation frame.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+      expect(state).toEqual({ status: 'ready', service: SERVICE });
+      expect(mockFetchRelayService).toHaveBeenCalledTimes(1);
+      rerender(page(false));
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      rerender(page(true));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+      expect(mockFetchRelayService).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each<[string, boolean, boolean, RelayConfig | null, string]>([
@@ -95,12 +136,20 @@ describe('useRelayService', () => {
     ['a network failure', new RelayUnavailableError('network', 'relay /v1/chains: the request failed (network)')],
     ['a timeout', new RelayUnavailableError('timeout', 'relay /v1/chains: the request failed (timeout)')]
   ])('gives %s as unreachable and does not read again on its own', async (_name, error) => {
-    mockFetchRelayService.mockRejectedValue(error);
-    const { result } = renderService(true);
+    jest.useFakeTimers();
+    try {
+      mockFetchRelayService.mockRejectedValue(error);
+      const { result } = renderService(true);
 
-    await waitFor(() => expect(result.current[0]).toEqual({ status: 'unreachable', error }));
-    await flush();
-    expect(mockFetchRelayService).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(result.current[0]).toEqual({ status: 'unreachable', error }));
+      // Well past SWR's error retry delay (about 5 s for the first retry, doubling).
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(mockFetchRelayService).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
