@@ -87,7 +87,8 @@ export function registerSidebarHomeCache(
   subscribeState: (invalidate: (revokePublishers?: boolean) => void) => void,
   canRead: (accountId: string, vaultKey: string, visibilityKey: string) => Promise<boolean>
 ) {
-  let cached: { scope: SidebarHomeScope; model: SidebarHomeModel; vaultKey: string; visibilityKey: string } | null = null;
+  let cached: { scope: SidebarHomeScope; model: SidebarHomeModel; vaultKey: string; visibilityKey: string } | null =
+    null;
   const readers = new Set<chrome.runtime.Port>();
   const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
@@ -134,7 +135,8 @@ export function registerSidebarHomeCache(
       port.onDisconnect.addListener(() => readers.delete(port));
       const snapshot = cached;
       const allowed =
-        snapshot && (await canRead(snapshot.model.accountId, snapshot.vaultKey, snapshot.visibilityKey).catch(() => false));
+        snapshot &&
+        (await canRead(snapshot.model.accountId, snapshot.vaultKey, snapshot.visibilityKey).catch(() => false));
       if (!readers.has(port)) return;
       const scope = allowed && generation === connectedGeneration ? getScope() : null;
       const matches =

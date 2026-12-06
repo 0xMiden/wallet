@@ -49,7 +49,11 @@ function setup() {
         onDisconnect: { addListener: jest.fn() },
         onMessage: { addListener: (listener: typeof onMessage) => (onMessage = listener) }
       } as unknown as chrome.runtime.Port);
-      return { ready, send: (message: object) => onMessage?.({ vaultKey, visibilityKey: '[]', ...message }), postMessage };
+      return {
+        ready,
+        send: (message: object) => onMessage?.({ vaultKey, visibilityKey: '[]', ...message }),
+        postMessage
+      };
     },
     replaceScope(next: Partial<NonNullable<typeof scope>> | null) {
       scope = next && scope ? { ...scope, ...next } : null;
@@ -259,7 +263,6 @@ it('normalizes vault ordering and omits zero display rows without changing nonze
   expect(sidebarVaultKey([['b', undefined]])).toBeNull();
 });
 
-
 it('waits for a Home reply when an unrelated intercom message arrives first', async () => {
   const startup = readFileSync(resolve(__dirname, '../../../public/sidebar-cache-start.js'), 'utf8');
   let deliver!: (message: unknown) => void;
@@ -293,7 +296,6 @@ it('waits for a Home reply when an unrelated intercom message arrives first', as
   expect((await request).model).toBeNull();
   expect(port.disconnect).not.toHaveBeenCalled();
 });
-
 
 it('answers a cold sidebar cache reader before the worker installs the cache service', () => {
   const wrapper = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
@@ -331,12 +333,12 @@ it('answers a cold sidebar cache reader before the worker installs the cache ser
   expect(postMessage).not.toHaveBeenCalled();
 });
 
-
 it('refuses the cached visual when the hidden selection changes with the same holdings', async () => {
   const publisher = fixture.port(`${origin}/sidepanel.html`);
   let savedSelection = '[]';
-  fixture.canRead.mockImplementation(async (_accountId: string, _vaultKey: string, visibilityKey?: string) =>
-    visibilityKey === undefined || visibilityKey === savedSelection
+  fixture.canRead.mockImplementation(
+    async (_accountId: string, _vaultKey: string, visibilityKey?: string) =>
+      visibilityKey === undefined || visibilityKey === savedSelection
   );
   await publisher.send(model);
 
@@ -360,9 +362,11 @@ it('does not reuse a pending cache approval after the publisher changes visibili
   const publisher = fixture.port(`${origin}/sidepanel.html`);
   await publisher.send(model);
   let approve!: (allowed: boolean) => void;
-  fixture.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => {
-    approve = resolve;
-  }));
+  fixture.canRead.mockReturnValueOnce(
+    new Promise<boolean>(resolve => {
+      approve = resolve;
+    })
+  );
 
   const reader = read();
   await publisher.send({

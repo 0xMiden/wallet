@@ -240,7 +240,11 @@ export async function start() {
       },
       async (accountId, vaultKey, visibilityKey) => {
         const hiddenKey = hiddenTokenStorageKey(getEffectiveNetworkName(), accountId);
-        const stored = await chrome.storage.local.get([WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY, hiddenKey]);
+        const stored = await chrome.storage.local.get([
+          WALLET_LAST_PAGE_CLOSURE_KEY,
+          SIDEBAR_SYNC_VAULT_KEY,
+          hiddenKey
+        ]);
         // Older stores have no compact proof until the next successful sync write.
         const proof: ReturnType<typeof sidebarVaultProof> =
           stored[SIDEBAR_SYNC_VAULT_KEY] === undefined

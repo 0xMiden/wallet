@@ -84,7 +84,6 @@ it('still refuses a missing dedicated project for the existing OneClick build', 
   ).toThrow('dedicated WALLETCONNECT_PROJECT_ID');
 });
 
-
 it.each(['chrome', 'firefox', 'safari'])('ships the Home painter only for Chrome (%s)', async target => {
   const root = fs.mkdtempSync(join(tmpdir(), 'sidebar-painter-target-'));
   directory.push(root);
