@@ -325,8 +325,8 @@ buildRelaySubmitter(source, chainId): RelaySubmitter  // for `check` and `resume
   `address` is a relay source, else the native Reown shim on mobile, else the wagmi wallet. A relay address never
   falls back to an external wallet.
 - `getEvmSourceConnection(sourceAddress, chainId)` gives a relay connection (`isRelay: true`, on `chainId`) for a relay
-  source that the relay serves, else the connected external wallet. `executeEVMToMiden`, `quoteEVMToMiden`, `poll`
-  and `connectSponsorSdk` (locked-deposit recovery) read the source through it, so they skip every wallet chain
+  source that the relay serves, else the connected external wallet. `executeEVMToMiden`, `quoteEVMToMiden`,
+  `quoteEVMToMidenSend`, `poll` and `connectSponsorSdk` (locked-deposit recovery) read the source through it, so they skip every wallet chain
   switch for a relay source. Every identity check keeps its meaning: the source address must still be the reviewed
   `evmAddress` (`assertOwnedCurrent`) and the sponsor of the lock.
 - `getEpochSdk({ account })` builds an SDK for a relay source with no wallet connection, cached under its own key

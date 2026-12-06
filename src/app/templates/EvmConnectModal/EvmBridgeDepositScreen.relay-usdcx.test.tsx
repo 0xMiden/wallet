@@ -194,12 +194,13 @@ interface MockEpochState {
   status: string;
   flow: string | null;
   quote: {
-    params: { minTokenOut: string; sourceChainId?: number };
+    params: { minTokenOut: string; tokenInAmount?: string; sourceChainId?: number };
     quoteResult: { tokenIn: string; tokenOut: string };
   } | null;
   error: string | null;
   compactWatchClosed: boolean;
   quoteEVMToMiden: jest.Mock;
+  quoteEVMToMidenSend: jest.Mock;
   executeEVMToMiden: jest.Mock;
   poll: jest.Mock;
   reset: jest.Mock;
@@ -211,6 +212,7 @@ const mockEpochState: MockEpochState = {
   error: null,
   compactWatchClosed: false,
   quoteEVMToMiden: jest.fn(),
+  quoteEVMToMidenSend: jest.fn(),
   executeEVMToMiden: jest.fn(),
   poll: jest.fn(),
   reset: jest.fn()
@@ -231,17 +233,25 @@ jest.mock('lib/epoch', () => ({
     { getState: () => mockEpochState }
   )
 }));
-/** The allocator's reverse quote: the deposit for `minTokenOut` out is that amount plus a flat `fee` (same decimals). */
+/**
+ * The allocator's forward quote: what arrives for a deposit of `tokenInAmount` is that deposit less a flat `fee` (same
+ * decimals). The quote's params hold it as `minTokenOut`.
+ */
 const quoteWith = (fee: bigint) => {
-  mockEpochState.quoteEVMToMiden.mockImplementation(async (params: { minTokenOut: string; sourceChainId: number }) => {
-    const tokenIn = BigInt(params.minTokenOut) + fee;
-    Object.assign(mockEpochState, {
-      status: 'quoted',
-      flow: 'evm-to-miden',
-      quote: { params, quoteResult: { tokenIn: tokenIn.toString(), tokenOut: params.minTokenOut } }
-    });
-    mockBump();
-  });
+  mockEpochState.quoteEVMToMidenSend.mockImplementation(
+    async (params: { tokenInAmount: string; sourceChainId: number }) => {
+      const minTokenOut = (BigInt(params.tokenInAmount) - fee).toString();
+      Object.assign(mockEpochState, {
+        status: 'quoted',
+        flow: 'evm-to-miden',
+        quote: {
+          params: { ...params, minTokenOut },
+          quoteResult: { tokenIn: params.tokenInAmount, tokenOut: minTokenOut }
+        }
+      });
+      mockBump();
+    }
+  );
 };
 
 jest.mock('lib/miden/activity', () => ({
