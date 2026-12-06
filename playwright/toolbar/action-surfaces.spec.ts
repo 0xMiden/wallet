@@ -19,13 +19,22 @@ for (const theme of ['light', 'dark'] as const) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.action.default_popup).toBeUndefined();
     const sidebarHtml = join(extension, 'sidepanel.html');
-    const sidebarSource = readFileSync(sidebarHtml, 'utf8');
+    let sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
     const cacheScript = '<script src="/sidebar-cache-start.js"></script>';
     expect(sidebarSource).toContain(cacheScript);
     expect(sidebarSource).toContain('<link rel="preload" href="/static/styles/main.css" as="style">');
     expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
     expect(sidebarSource.indexOf(cacheScript)).toBeLessThan(sidebarSource.indexOf('<script src="/globals.js"'));
+    const combinedBootstrap = theme === 'light' ? testInfo.repeatEachIndex !== 1 : testInfo.repeatEachIndex === 1;
+    if (combinedBootstrap) {
+      const globalsTag = sidebarSource.match(/<script src="\/globals\.js" data-sidebar-entry="[^"]+"><\/script>/)?.[0];
+      expect(globalsTag, 'the packaged sidebar has one entry loader').toBeDefined();
+      const globalsFile = join(extension, 'globals.js');
+      const requestSource = readFileSync(join(extension, 'sidebar-cache-start.js'), 'utf8');
+      writeFileSync(globalsFile, requestSource + '\n' + readFileSync(globalsFile, 'utf8'));
+      sidebarSource = sidebarSource.replace(globalsTag!, '').replace(cacheScript, globalsTag!);
+    }
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
@@ -519,7 +528,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true' && testInfo.repeatEachIndex !== 2;
+      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true';
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
@@ -601,7 +610,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
           const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
           expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
-          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, captureStartupMarks, nativeTiming });
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, captureStartupMarks, combinedBootstrap, nativeTiming });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
