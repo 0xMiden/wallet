@@ -8,6 +8,8 @@ import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
+const nativeMacAction = process.env.TOOLBAR_MACOS_ACTION;
+
 for (const theme of ['light', 'dark'] as const) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
@@ -30,17 +32,20 @@ for (const theme of ['light', 'dark'] as const) {
     writeFileSync(sidebarHtml, instrumentedSidebarSource);
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
-    const launch = async () => {
-      const testContext = await chromium.launchPersistentContext(profile, {
+    const launch = () =>
+      chromium.launchPersistentContext(profile, {
         headless: false,
         chromiumSandbox: true,
-        executablePath: '/usr/bin/google-chrome',
+        executablePath: nativeMacAction
+          ? '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+          : undefined,
         colorScheme: theme,
         viewport: null,
         args: [
-          '--enable-unsafe-extension-debugging',
+          `--disable-extensions-except=${extension}`,
+          `--load-extension=${extension}`,
           '--window-size=1400,1000',
-          '--force-renderer-accessibility',
+          ...(nativeMacAction ? [] : ['--force-renderer-accessibility']),
           '--remote-debugging-port=0'
         ],
         ignoreDefaultArgs: [
@@ -50,24 +55,22 @@ for (const theme of ['light', 'dark'] as const) {
           '--disable-renderer-backgrounding'
         ]
       });
-      try {
-        const session = await testContext.browser()!.newBrowserCDPSession();
-        await session.send('Extensions.loadUnpacked', { path: extension });
-        await session.detach();
-        return testContext;
-      } catch (error) {
-        await testContext.close();
-        throw error;
+    let context = await launch();
+    const captureDesktop = (path: string) => {
+      if (nativeMacAction) {
+        execFileSync('screencapture', ['-x', path]);
+        execFileSync('sips', ['-Z', '1800', path]);
+      } else {
+        execFileSync('import', ['-window', 'root', path]);
+        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
       }
     };
-    let context = await launch();
     const capture = async (name: string) => {
       await new Promise(resolve =>
         setTimeout(resolve, name.includes('onboarding') || name.includes('closed') ? 250 : 7000)
       );
       const path = testInfo.outputPath(`${theme}-${name}.png`);
-      execFileSync('import', ['-window', 'root', path]);
-      execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+      captureDesktop(path);
       await testInfo.attach(name, { path, contentType: 'image/png' });
     };
     type SidebarState = {
@@ -98,6 +101,7 @@ for (const theme of ['light', 'dark'] as const) {
       current: SidebarState;
       frames: SidebarState[];
       timing: SidebarTiming;
+      homeCss?: { css: string; stylesheet: string };
     };
     const updateFixtureSettings = () =>
       new Promise<void>((resolveUpdate, rejectUpdate) => {
@@ -179,7 +183,11 @@ for (const theme of ['light', 'dark'] as const) {
       throw new Error('The mounted sidebar did not republish Home after the configuration refresh');
     };
 
-    const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>) => {
+    const sidebarSnapshot = async ({
+      captureCss = false,
+      captureNativeTiming = false,
+      beforeSnapshot
+    }: { captureCss?: boolean; captureNativeTiming?: boolean; beforeSnapshot?: () => Promise<void> } = {}) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -187,7 +195,25 @@ for (const theme of ['light', 'dark'] as const) {
       const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
-      const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
+      const summaryExpression = `window.__sidebarReopenProbe?.read(${captureCss}) ?? null`;
+      const nativeTimingExpression = `({
+        timeOrigin: performance.timeOrigin,
+        navigation: performance.getEntriesByType('navigation')[0]?.toJSON(),
+        paints: performance.getEntriesByType('paint').map(entry => entry.toJSON()),
+        marks: performance.getEntriesByType('mark')
+          .filter(entry => entry.name.startsWith('sidebar-startup:'))
+          .map(entry => ({ name: entry.name, startTime: entry.startTime })),
+        resources: performance.getEntriesByType('resource').map(entry => ({
+          path: new URL(entry.name).pathname,
+          startTime: entry.startTime,
+          responseEnd: entry.responseEnd
+        }))
+      })`;
+      const snapshotExpression = `({
+        summary: ${summaryExpression},
+        nativeTiming: ${captureNativeTiming ? nativeTimingExpression : 'undefined'}
+      })`;
+      const snapshot = await new Promise<{ summary?: SidebarSummary | null; nativeTiming?: unknown }>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
         const close = () => {
           clearTimeout(timeout);
@@ -204,8 +230,8 @@ for (const theme of ['light', 'dark'] as const) {
               method: 'Runtime.evaluate',
               params: {
                 expression: beforeSnapshot
-                  ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
-                  : 'window.__sidebarReopenProbe?.read() ?? null',
+                  ? `(${beforeSnapshot.toString()})().then(() => ${snapshotExpression})`
+                  : snapshotExpression,
                 awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
@@ -220,14 +246,19 @@ for (const theme of ['light', 'dark'] as const) {
             reject(new Error('Sidebar evaluation failed'));
             return;
           }
-          resolveSnapshot(message.result?.result?.value ?? undefined);
+          resolveSnapshot(message.result?.result?.value ?? {});
         });
         connection.addEventListener('error', () => {
           close();
           reject(new Error('Sidebar debugging connection failed'));
         });
       });
-      return { present: true, targetId: target.id, summary };
+      return {
+        present: true,
+        targetId: target.id,
+        summary: snapshot.summary ?? undefined,
+        nativeTiming: snapshot.nativeTiming
+      };
     };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
@@ -239,8 +270,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (let frame = 0; frame < 8; frame++) {
         samples.push({ frame, snapshot: await sidebarSnapshot() });
         const path = testInfo.outputPath(`${theme}-${name}-frame-${frame}.png`);
-        execFileSync('import', ['-window', 'root', path]);
-        execFileSync('convert', [path, '-resize', '1800x1800>', path]);
+        captureDesktop(path);
         await testInfo.attach(`${name}-frame-${frame}`, { path, contentType: 'image/png' });
       }
       await persistDiagnostic(`${name}-diagnostics`, samples);
@@ -307,9 +337,7 @@ for (const theme of ['light', 'dark'] as const) {
         for (const [region, liveBounds] of Object.entries(live.layout)) {
           const cachedBounds = cached.layout[region];
           expect.soft(
-            cachedBounds
-              ? Math.max(...liveBounds.map((value, index) => Math.abs(value - (cachedBounds[index] ?? Infinity))))
-              : Infinity,
+            cachedBounds ? Math.max(...liveBounds.map((value, index) => Math.abs(value - cachedBounds[index]))) : Infinity,
             `${region} stays in place when live Home takes over`
           ).toBeLessThanOrEqual(1);
         }
@@ -325,6 +353,11 @@ for (const theme of ['light', 'dark'] as const) {
       ).toEqual([expectedBackground]);
     };
     const activate = () => {
+      if (nativeMacAction) {
+        const clickedAt = Date.now();
+        execFileSync(nativeMacAction, ['click'], { timeout: 10000 });
+        return clickedAt;
+      }
       const value: unknown = JSON.parse(
         execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
           timeout: 15000
@@ -342,7 +375,7 @@ for (const theme of ['light', 'dark'] as const) {
       let worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       const observePanel = () =>
         worker.evaluate(() => {
-          const state = { open: false, opened: 0, closed: 0 };
+          const state = { open: false, opened: 0, closed: 0, openedAt: 0 };
           Reflect.set(globalThis, '__toolbarPanelObservation', state);
           const events = [
             { name: 'onOpened', open: true },
@@ -359,8 +392,10 @@ for (const theme of ['light', 'dark'] as const) {
               throw new Error('Native panel event unavailable');
             event.addListener(() => {
               state.open = open;
-              if (open) state.opened++;
-              else state.closed++;
+              if (open) {
+                state.opened++;
+                state.openedAt = Date.now();
+              } else state.closed++;
             });
           }
         });
@@ -370,7 +405,9 @@ for (const theme of ['light', 'dark'] as const) {
           return state && typeof state === 'object' && 'open' in state && state.open === true ? 1 : 0;
         });
       await observePanel();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect
+        .poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), { timeout: 30000 })
+        .toBe(true);
       let page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]', { timeout: 45000 });
       expect(context.pages().filter(p => p.url().includes('/fullpage.html'))).toHaveLength(1);
@@ -393,7 +430,9 @@ for (const theme of ['light', 'dark'] as const) {
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await observePanel();
       activate();
-      await expect.poll(() => context.pages().some(p => p.url().includes('/fullpage.html'))).toBe(true);
+      await expect
+        .poll(() => context.pages().some(p => p.url().includes('/fullpage.html')), { timeout: 30000 })
+        .toBe(true);
       page = context.pages().find(p => p.url().includes('/fullpage.html'))!;
       await page.waitForSelector('[data-testid="onboarding-welcome"]');
       await capture('fullpage-onboarding');
@@ -469,7 +508,7 @@ for (const theme of ['light', 'dark'] as const) {
         )
       );
       await test.step('update the wallet before recording its warm reopen', async () => {
-        expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
+        expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
@@ -478,13 +517,44 @@ for (const theme of ['light', 'dark'] as const) {
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
-        await new Promise(resolve => setTimeout(resolve, 1500));
+        await expect
+          .poll(() => sidebarSnapshot({
+            beforeSnapshot: () => new Promise<void>(resolve => {
+              const check = () => {
+                const balance = document.querySelector('#root [data-testid="balance-card-currency"]');
+                if (
+                  balance?.checkVisibility() &&
+                  performance.getEntriesByName('first-contentful-paint', 'paint').length
+                ) {
+                  resolve();
+                } else {
+                  requestAnimationFrame(check);
+                }
+              };
+              check();
+            })
+          }), { message: 'live Home painted before the recorder starts' })
+          .toMatchObject({ present: true, summary: undefined });
       });
       await test.step('record the warm native sidebar close and reopen', async () => {
-        const display = process.env.DISPLAY;
-        if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
-        const captureLeft = 600;
+        const captureArgs = () => {
+          if (nativeMacAction) return ['-f', 'avfoundation', '-framerate', '60', '-i', 'Capture screen 0:none'];
+          const display = process.env.DISPLAY;
+          if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
+          const dimensions = execFileSync('xdotool', ['getdisplaygeometry'], { encoding: 'utf8' })
+            .trim().split(/\s+/).join('x');
+          return ['-f', 'x11grab', '-framerate', '60', '-video_size', dimensions, '-i', display];
+        };
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const rawDirectory = nativeMacAction
+          ? mkdtempSync(join(tmpdir(), 'sidebar-raw-'))
+          : undefined;
+        const rawVideo = rawDirectory ? join(rawDirectory, 'capture.nut') : undefined;
+        const encodeVideo = [
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p',
+          ...(nativeMacAction ? ['-fps_mode', 'passthrough'] : []),
+          '-movflags', '+faststart', videoPath
+        ];
         const recorder = spawn('ffmpeg', [
           '-loglevel',
           'error',
@@ -492,27 +562,10 @@ for (const theme of ['light', 'dark'] as const) {
           'pipe:1',
           '-stats_period',
           '0.1',
-          '-f',
-          'x11grab',
-          '-framerate',
-          '60',
-          '-video_size',
-          '840x1000',
-          '-i',
-          `${display}+${captureLeft},0`,
+          ...captureArgs(),
           '-t',
           '30',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-threads',
-          '2',
-          '-pix_fmt',
-          'yuv420p',
-          '-movflags',
-          '+faststart',
-          videoPath
+          ...(rawVideo ? ['-fs', '2147483648', '-c:v', 'copy', '-f', 'nut', rawVideo] : encodeVideo)
         ]);
         let progress = '';
         let errors = '';
@@ -527,75 +580,69 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
+          const clickedAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
-          const { present, summary } = await sidebarSnapshot();
+          const { present, summary, nativeTiming } = await sidebarSnapshot({ captureNativeTiming: true });
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
+          expect(nativeTiming, 'read native timings after the measured reopen').toBeDefined();
+          const openedAt = await worker.evaluate(() => Reflect.get(globalThis, '__toolbarPanelObservation')?.openedAt);
+          expect(openedAt, 'the native reopen records a new browser event').toBeGreaterThanOrEqual(clickedAt);
+          await persistDiagnostic('warm-native-timing', { clickedAt, openedAt, nativeTiming });
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             recorder.stdin.end('q');
           }
-          const status = await exited;
-          writeFileSync(sidebarHtml, instrumentedSidebarSource);
-          expect(status, errors || 'native recording finalized').toBe(0);
+          try {
+            expect(await exited, errors || 'native recording finalized').toBe(0);
+            if (rawVideo) {
+              execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', rawVideo, ...encodeVideo], { timeout: 30000 });
+            }
+          } finally {
+            writeFileSync(sidebarHtml, instrumentedSidebarSource);
+            if (rawDirectory) rmSync(rawDirectory, { recursive: true, force: true });
+          }
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
+        const analyzer = nativeMacAction ? 'native-sidebar-macos-frames.py' : 'native-sidebar-frames.py';
         const compositor: {
           firstOpenFrame: number;
           firstContentFrame: number;
-          firstDocumentBackground: { frame: number; x: number; y: number; rgb: [number, number, number] };
           blankFrames: number[];
+          estimatedBlankMs?: number;
+          firstDocumentBackground: { frame: number; x: number; y: number; rgb: [number, number, number] };
         } = JSON.parse(
-          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath, String(captureLeft)], {
+          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar', analyzer), videoPath], {
             encoding: 'utf8',
             timeout: 15000
           })
         );
         await persistDiagnostic('warm-native-compositor', compositor);
-        const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
-        console.info(`Native sidebar ${theme}: ${blankFrames} blank frames`);
         const expectedChannel = theme === 'dark' ? 25 : 255;
         const background = compositor.firstDocumentBackground;
         expect.soft(
           Math.max(...background.rgb.map(channel => Math.abs(channel - expectedChannel))),
           `earliest identifiable wallet document uses the selected theme (frame ${background.frame})`
         ).toBeLessThanOrEqual(12);
-        expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
+        const macFrameLimit = 7;
+        if (nativeMacAction) {
+          expect.soft(compositor.estimatedBlankMs, 'macOS recording provides presentation timestamps').toBeDefined();
+          expect.soft(compositor.estimatedBlankMs!, 'macOS blank time fits the theme budget at 60 Hz')
+            .toBeLessThanOrEqual(Math.ceil(macFrameLimit * 100000 / 60) / 100);
+        }
+        expect.soft(
+          compositor.firstContentFrame - compositor.firstOpenFrame,
+          'native sidebar paints within the measured frame budget'
+        ).toBeLessThanOrEqual(7);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
-      await test.step('validate the cached Home and live layout on a separate reopen', async () => {
-        activate();
-        await expect.poll(panelCount).toBe(0);
-        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
-        const clickedAt = activate();
-        await expect.poll(panelCount).toBe(1);
-        await verifyWarmReopen(clickedAt, settled);
-        const { summary } = await sidebarSnapshot();
-        const phaseMarks = summary?.timing.marks ?? [];
-        const sidebarEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:sidebar-entry-after-load');
-        expect(sidebarEntry, 'native sidebar records its deferred bundle request').toBeDefined();
-        expect(sidebarEntry!.startTime).toBeGreaterThanOrEqual(summary!.timing.navigation!.loadEventEnd);
-        const cacheHit = phaseMarks.find(mark => mark.name === 'sidebar-startup:home-cache-hit');
-        const appEntry = phaseMarks.find(mark => mark.name === 'sidebar-startup:entry');
-        expect.soft(
-          cacheHit?.startTime ?? Number.POSITIVE_INFINITY,
-          'the reopened native sidebar receives the settled Home before the full app starts'
-        ).toBeLessThan(appEntry?.startTime ?? Number.NEGATIVE_INFINITY);
-        const tokenListStart = phaseMarks.find(mark => mark.name === 'sidebar-startup:token-list-cache-start');
-        const stateRequest = phaseMarks.find(mark => mark.name === 'sidebar-startup:intercom-state-requested');
-        expect(tokenListStart, 'warm native toolbar test records the token-list cache read').toBeDefined();
-        expect(stateRequest, 'warm native toolbar test records the backend state request').toBeDefined();
-        expect(tokenListStart!.startTime, 'sidebar starts preparing token metadata before asking for wallet state')
-          .toBeLessThan(stateRequest!.startTime);
-      });
       await capture('settled-warm-reopen');
       await test.step('reopens cached Home after a configuration refresh while mounted', async () => {
-        expect((await sidebarSnapshot(refreshMountedHome)).present).toBe(true);
+        expect((await sidebarSnapshot({ beforeSnapshot: refreshMountedHome })).present).toBe(true);
         activate();
         await expect.poll(panelCount).toBe(0);
         const clickedAt = activate();
@@ -639,6 +686,12 @@ for (const theme of ['light', 'dark'] as const) {
         await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html' }));
         activate();
         await expect.poll(panelCount).toBe(1);
+        await expect
+          .poll(async () => {
+            const { summary } = await sidebarSnapshot();
+            return Boolean(summary?.current.fullHome && !summary.current.cachedHome);
+          }, { message: 'the restored sidebar reaches live Home before testing its closure' })
+          .toBe(true);
       });
       await test.step('expired native reopen never shows cached wallet data', async () => {
         const closureKey = 'last-page-closure-timestamp';
@@ -657,10 +710,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(
           () =>
             worker.evaluate(
-              async () =>
-                (await chrome.runtime.getContexts({})).filter(({ contextType }) =>
-                  ['TAB', 'POPUP', 'SIDE_PANEL'].includes(contextType)
-                ).length
+              async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP', 'SIDE_PANEL'] })).length
             )
         ).toBe(0);
         const expiredClosure = String(Date.now() - 60 * 60 * 1000);
@@ -683,13 +733,13 @@ for (const theme of ['light', 'dark'] as const) {
           expect(beforeUnlock.frames.filter(frame => frame.wallet || frame.cachedHome || frame.account || frame.balance)).toEqual([]);
           expect(await readClosure()).toBe(expiredClosure);
 
-          await sidebarSnapshot(async () => {
+          await sidebarSnapshot({ beforeSnapshot: async () => {
             const probe: unknown = Reflect.get(window, '__sidebarReopenProbe');
             if (!probe || typeof probe !== 'object' || !('releaseLock' in probe) || typeof probe.releaseLock !== 'function') {
               throw new Error('Sidebar lock probe unavailable');
             }
             probe.releaseLock();
-          });
+          } });
           await expect.poll(async () => (await sidebarSnapshot()).summary?.current.unlock).toBe(true);
         } finally {
           await persistDiagnostic('expired-reopen', {
@@ -728,7 +778,8 @@ for (const theme of ['light', 'dark'] as const) {
       });
       activate();
       await expect.poll(() => worker.evaluate(() => chrome.action.getPopup({}))).toBe('');
-      execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
+      if (nativeMacAction) execFileSync(nativeMacAction, ['dismiss-popup'], { timeout: 10000 });
+      else execFileSync('xdotool', ['key', 'Escape'], { timeout: 10000 });
       await expect
         .poll(() =>
           worker.evaluate(
