@@ -589,9 +589,26 @@ for (const theme of ['light', 'dark'] as const) {
         });
         expect(await readClosure()).toBe(expiredClosure);
 
+        await worker.evaluate(() => chrome.sidePanel.setOptions({ path: 'sidepanel.html?toolbar-hold-lock' }));
         const clickedAt = activate();
         try {
           await expect.poll(panelCount).toBe(1);
+          await expect.poll(async () => {
+            const { summary } = await sidebarSnapshot();
+            const held = summary?.timing.marks.find(mark => mark.name === 'sidebar-startup:toolbar-lock-held');
+            return held !== undefined && summary?.frames.some(frame => !frame.hidden && frame.at >= held.startTime);
+          }).toBe(true);
+          const beforeUnlock = (await sidebarSnapshot()).summary!;
+          expect(beforeUnlock.frames.filter(frame => frame.wallet || frame.cachedHome || frame.account || frame.balance)).toEqual([]);
+          expect(await readClosure()).toBe(expiredClosure);
+
+          await sidebarSnapshot(async () => {
+            const probe: unknown = Reflect.get(window, '__sidebarReopenProbe');
+            if (!probe || typeof probe !== 'object' || !('releaseLock' in probe) || typeof probe.releaseLock !== 'function') {
+              throw new Error('Sidebar lock probe unavailable');
+            }
+            probe.releaseLock();
+          });
           await expect.poll(async () => (await sidebarSnapshot()).summary?.current.unlock).toBe(true);
         } finally {
           await persistDiagnostic('expired-reopen', {
@@ -607,6 +624,12 @@ for (const theme of ['light', 'dark'] as const) {
         const locked = await sidebarSnapshot();
         const summary = locked.summary!;
         const opened = summary.frames.filter(frame => !frame.hidden && summary.timeOrigin + frame.at >= clickedAt);
+        const held = summary.timing.marks.find(mark => mark.name === 'sidebar-startup:toolbar-lock-held');
+        const forwarded = summary.timing.marks.find(mark => mark.name === 'sidebar-startup:toolbar-lock-forwarded');
+        const acknowledged = summary.timing.marks.find(mark => mark.name === 'sidebar-startup:toolbar-lock-acknowledged');
+        expect(held).toBeDefined();
+        expect(forwarded?.startTime ?? -1).toBeGreaterThan(held!.startTime);
+        expect(acknowledged?.startTime ?? -1).toBeGreaterThanOrEqual(forwarded!.startTime);
         expect(
           opened.some(frame => frame.unlock),
           'expired reopen shows Unlock in a visible native document frame'

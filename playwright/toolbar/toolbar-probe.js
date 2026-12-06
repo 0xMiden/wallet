@@ -1,26 +1,34 @@
 document.documentElement.setAttribute('data-sidebar-startup-probe', '');
-if (location.search === '?toolbar-delayed-refresh') {
+const holdLock = location.search === '?toolbar-hold-lock';
+let releaseLock;
+if (holdLock || location.search === '?toolbar-delayed-refresh') {
+  const requestType = holdLock ? 'LOCK_REQUEST' : 'GET_STATE_REQUEST';
+  const responseType = holdLock ? 'LOCK_RESPONSE' : 'GET_STATE_RESPONSE';
+  const phase = holdLock ? 'lock' : 'state';
+  const responseMark = holdLock ? 'lock-acknowledged' : 'state-received';
   const connect = chrome.runtime.connect.bind(chrome.runtime);
   chrome.runtime.connect = (...args) => {
     const port = connect(...args);
     if (port.name !== 'INTERCOM') return port;
     const delayedRequests = new Set();
     port.onMessage.addListener(message => {
-      if (message?.type === 'INTERCOM_RESPONSE' && message.data?.type === 'GET_STATE_RESPONSE' && delayedRequests.delete(message.reqId)) {
-        performance.mark('sidebar-startup:toolbar-state-received');
+      if (message?.type === 'INTERCOM_RESPONSE' && message.data?.type === responseType && delayedRequests.delete(message.reqId)) {
+        performance.mark(`sidebar-startup:toolbar-${responseMark}`);
       }
     });
     const post = port.postMessage.bind(port);
     port.postMessage = message => {
-      if (message?.type !== 'INTERCOM_REQUEST' || message.data?.type !== 'GET_STATE_REQUEST') {
+      if (message?.type !== 'INTERCOM_REQUEST' || message.data?.type !== requestType) {
         return post(message);
       }
-      performance.mark('sidebar-startup:toolbar-state-held');
-      setTimeout(() => {
+      performance.mark(`sidebar-startup:toolbar-${phase}-held`);
+      const forward = () => {
         delayedRequests.add(message.reqId);
-        performance.mark('sidebar-startup:toolbar-state-forwarded');
+        performance.mark(`sidebar-startup:toolbar-${phase}-forwarded`);
         post(message);
-      }, 500);
+      };
+      if (holdLock) releaseLock = forward;
+      else setTimeout(forward, 500);
     };
     return port;
   };
@@ -120,6 +128,12 @@ function readTiming() {
 }
 
 window.__sidebarReopenProbe = {
-  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() })
+  read: () => ({ timeOrigin: performance.timeOrigin, current: inspect(), frames, timing: readTiming() }),
+  releaseLock: () => {
+    if (!releaseLock) throw new Error('No sidebar lock request is held');
+    const forward = releaseLock;
+    releaseLock = undefined;
+    forward();
+  }
 };
 requestAnimationFrame(sample);
