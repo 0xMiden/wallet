@@ -114,10 +114,18 @@ let watchdogEvictSwLockHold: (() => void) | null = null;
 // Overridable so a test can evict the hold from INSIDE the client build, which on the
 // inline path is the long await the read's liveness guard exists for.
 const mockRunsWasmInThisRealm = jest.fn(() => true);
-jest.mock('./miden-client-proxy', () => ({
-  ...jest.requireActual('./miden-client-proxy'),
-  runsWasmInThisRealm: () => mockRunsWasmInThisRealm()
-}));
+const mockGetBalanceVaultSnapshot = jest.fn();
+jest.mock('./miden-client-proxy', () => {
+  const actual = jest.requireActual('./miden-client-proxy');
+  return {
+    ...actual,
+    runsWasmInThisRealm: () => mockRunsWasmInThisRealm(),
+    midenClientProxy: {
+      ...actual.midenClientProxy,
+      getBalanceVaultSnapshot: (...args: unknown[]) => mockGetBalanceVaultSnapshot(...args)
+    }
+  };
+});
 
 const mockGetMidenClient = jest.fn(async () => mockClient);
 jest.mock('../sdk/miden-client', () => ({
@@ -380,6 +388,7 @@ beforeEach(() => {
   mockClient.syncState.mockResolvedValue(undefined);
   mockClient.getConsumableNoteDtos.mockResolvedValue([]);
   mockClient.getAccount.mockResolvedValue(null);
+  mockGetBalanceVaultSnapshot.mockReset().mockResolvedValue(null);
   mockFetchTokenMetadata.mockResolvedValue({
     decimals: 6,
     symbol: 'TOK',
@@ -447,8 +456,12 @@ describe('doSync', () => {
     expect(mockClient.getConsumableNoteDtos).not.toHaveBeenCalled();
   });
 
-  it('reads notes and vault assets, enriches with metadata, and writes to chrome.storage', async () => {
+  it('publishes the selective vault snapshot with enriched notes and balances without loading the full account', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([fakeNote({ id: 'n1', faucetId: 'f1' })]);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce({
+      accountNonce: '5',
+      vaultAssets: [{ faucetId: 'f2', amountBaseUnits: '200' }]
+    });
     mockClient.getAccount.mockResolvedValueOnce({
       nonce: () => ({ asInt: () => 5n }),
       vault: () => ({
@@ -467,7 +480,8 @@ describe('doSync', () => {
     // The second argument is the sync's own `stillOurs` check, forwarded into the
     // read so the reach-through past its internal await is guarded too.
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledWith('pk-1', expect.any(Function));
-    expect(mockClient.getAccount).toHaveBeenCalledWith('pk-1');
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalledWith('pk-1', expect.any(Function));
+    expect(mockClient.getAccount).not.toHaveBeenCalled();
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f1');
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f2');
     expect(mockStorageSet).toHaveBeenCalledWith(
@@ -491,6 +505,8 @@ describe('doSync', () => {
         miden_sync_data: expect.objectContaining({
           vaultAssets: expect.arrayContaining([
             expect.objectContaining({
+              faucetId: 'f2',
+              amountBaseUnits: '200',
               metadata: expect.objectContaining({ name: 'Token', description: 'A test token' })
             })
           ])
