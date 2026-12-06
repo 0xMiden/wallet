@@ -440,7 +440,9 @@ describe('env', () => {
 
     it.each([true, false])('closes the initiating Chrome sidebar after onboarding handoff (reuse=%s)', async reuse => {
       Object.defineProperty(globalThis, 'chrome', { configurable: true, value: mockChrome });
-      mockTabsQuery.mockResolvedValueOnce(reuse ? [{ id: 42, url: 'chrome-extension://test/fullpage.html' }] : []);
+      mockTabsQuery.mockResolvedValueOnce(
+        reuse ? [{ id: 42, url: 'chrome-extension://test/fullpage.html' }] : []
+      );
       const activate = reuse ? mockTabsUpdate : mockTabsCreate;
       activate.mockImplementationOnce(async () => {
         mockChromeGetCurrent.mockResolvedValue({ id: 99 });
@@ -454,9 +456,7 @@ describe('env', () => {
 
         expect(activate).toHaveBeenCalledTimes(1);
         expect(mockChromeSidePanelClose).toHaveBeenCalledWith({ windowId: 27 });
-        expect(activate.mock.invocationCallOrder[0]).toBeLessThan(
-          mockChromeSidePanelClose.mock.invocationCallOrder[0]!
-        );
+        expect(activate.mock.invocationCallOrder[0]).toBeLessThan(mockChromeSidePanelClose.mock.invocationCallOrder[0]!);
         expect(closeWindow).not.toHaveBeenCalled();
       } finally {
         closeWindow.mockRestore();

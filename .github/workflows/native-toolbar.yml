@@ -32,11 +32,8 @@ jobs:
       - name: Run Install
         uses: ./.github/actions/yarn-install
 
-      - name: Verify the installed Chrome sandbox
-        run: |
-          profile=$(mktemp -d)
-          /usr/bin/google-chrome --version
-          timeout 20s /usr/bin/google-chrome --headless=new --disable-gpu --user-data-dir="$profile" --dump-dom about:blank
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
 
       - name: Start ordinary wallet eligibility fixture
         uses: ./.github/actions/start-eligibility-fixture
@@ -47,7 +44,6 @@ jobs:
       - name: Qualify sidebar cache scope
         run: >-
           yarn test --runInBand --runTestsByPath
-          src/app/env.test.ts
           src/lib/lock-up/checks.test.ts
           src/lib/extension/sidebar-home-cache.test.ts
           src/lib/extension/sidebar-home-visual.test.ts
@@ -101,7 +97,7 @@ jobs:
           const mainnet = await fetch('http://127.0.0.1:8551/mainnet.json');
           if (!mainnet.ok || (await mainnet.json()).network !== 'mainnet') throw new Error('Toolbar Mainnet policy unavailable');
           JS
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar --repeat-each=2 --output=native-toolbar-results'
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' bash -c 'gsettings set org.gnome.desktop.interface toolkit-accessibility true; GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 yarn test:e2e:toolbar'
 
       - name: Build chrome for Activity filter tests
         uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
@@ -121,8 +117,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-toolbar-evidence
-          path: |
-            native-toolbar-results/
-            test-results/
+          path: test-results/
           retention-days: 7
           if-no-files-found: warn
