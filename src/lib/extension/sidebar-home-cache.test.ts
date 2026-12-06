@@ -18,7 +18,6 @@ const model = {
 
 function setup() {
   const canRead = jest.fn().mockResolvedValue(true);
-  let connect!: (port: chrome.runtime.Port) => void | Promise<void>;
   let invalidate!: (revokePublishers?: boolean) => void;
   let scope: { accountId: string; session: object; network: string } | null = {
     accountId: model.accountId,
@@ -27,13 +26,12 @@ function setup() {
   };
   const runtime = {
     id: 'wallet',
-    getURL: (path: string) => `${origin}/${path}`,
-    onConnect: { addListener: (listener: typeof connect) => (connect = listener) }
+    getURL: (path: string) => `${origin}/${path}`
   };
 
   const originalChrome = globalThis.chrome;
   globalThis.chrome = { runtime } as unknown as typeof chrome;
-  registerSidebarHomeCache(
+  const connect = registerSidebarHomeCache(
     () => scope,
     listener => (invalidate = listener),
     canRead

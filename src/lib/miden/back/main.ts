@@ -197,7 +197,7 @@ export async function start() {
   primeNativeAssetId();
 
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
-    registerSidebarHomeCache(
+    const handleSidebarHomeConnect = registerSidebarHomeCache(
       () => {
         const state = store.getState();
         const config = getBridgeConfigSnapshot();
@@ -246,6 +246,7 @@ export async function start() {
         );
       }
     );
+    Reflect.set(globalThis, '__midenSidebarHomeConnect', handleSidebarHomeConnect);
   }
 
   frontStore = store.map(toFront);

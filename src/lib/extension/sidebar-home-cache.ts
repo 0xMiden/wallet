@@ -106,7 +106,7 @@ export function registerSidebarHomeCache(
     }
   });
 
-  chrome.runtime.onConnect.addListener(async port => {
+  return async (port: chrome.runtime.Port) => {
     const reading = port.name === SIDEBAR_HOME_READER_PORT;
     if (
       (!reading && port.name !== SIDEBAR_HOME_PORT) ||
@@ -143,5 +143,5 @@ export function registerSidebarHomeCache(
       const { vaultKey } = message as { vaultKey?: unknown };
       if (typeof vaultKey === 'string') cached = { scope, model, vaultKey };
     });
-  });
+  };
 }
