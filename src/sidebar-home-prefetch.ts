@@ -29,6 +29,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     window.removeEventListener('hashchange', remove);
     page.remove();
     root.hidden = false;
+    port.disconnect();
   };
   const observer = new MutationObserver(() => {
     const balance = root.querySelector('[data-testid="balance-card-currency"]');
@@ -37,10 +38,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
         '[data-testid="force-update-gate"], [role="alertdialog"]'
     );
     const promptsReady = root.querySelector('[data-sidebar-home-prompts-ready]');
-    if (blocked || (balance && promptsReady)) {
-      remove();
-      port.disconnect();
-    }
+    if (blocked || (balance && promptsReady)) remove();
   });
   observer.observe(root, { childList: true, subtree: true });
   port.onMessage.addListener(message => {
@@ -53,10 +51,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   root.before(page);
   window.addEventListener('hashchange', remove, { once: true });
   // Fail open to the normal UI if its error or loading state has no transition marker.
-  timer = window.setTimeout(() => {
-    remove();
-    port.disconnect();
-  }, 3000);
+  timer = window.setTimeout(remove, 3000);
   markSidebarStartup('cached-home-inserted');
 }
 
