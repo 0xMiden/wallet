@@ -211,22 +211,36 @@ function relaySdkAccount(connection: EvmConnection, sourceAddress: string): { ac
   return { account: sourceAddress, chainId: connection.chainId };
 }
 
-/** The relay hooks of a relay source's SDK: the fee of each send in `deduct` mode. Empty for an external wallet. */
-function relaySdkHooks(connection: EvmConnection, feeFor: RelaySendFee | undefined): { relayHooks?: RelaySendHooks } {
-  if (!connection.isRelay || feeFor === undefined) return {};
-  return { relayHooks: { feeFor } };
+/**
+ * The send hooks of a relay source's SDK: `onJob` of this attempt, and the fee of each send in `deduct` mode. Empty
+ * when the SDK is not bound to the relay address (`relaySdkAccount`), so an external wallet's SDK gets none.
+ */
+function relaySdkHooks(
+  connection: EvmConnection,
+  sourceAddress: string,
+  feeFor: RelaySendFee | undefined,
+  onJob: NonNullable<RelaySendHooks['onJob']>
+): { relayHooks?: RelaySendHooks } {
+  if (relaySdkAccount(connection, sourceAddress).account === undefined) return {};
+  return { relayHooks: { onJob, ...(feeFor === undefined ? {} : { feeFor }) } };
 }
 
 /**
  * The relay job that a relay send of this attempt left open (`RelayUnknownOutcomeError`, `RelayStillPendingError`), or
- * undefined. The cause chain of `err` is read first. The Epoch SDK gives a send error back as a new error with the
- * text alone, so the attempt's watch of open jobs is read next; the last job is the last send.
+ * undefined. Only a job that this attempt sent counts (`attemptJobIds`, from its `onJob`): another send from the same
+ * relay address reports to the same watch. The cause chain of `err` is read first. The Epoch SDK gives a send error
+ * back as a new error with the text alone, so the open-job reports of the attempt's watch are read next, the last one
+ * first.
  */
-function openRelayJobOf(err: unknown, watch: OpenRelayJobWatch | undefined): RelayJobRef | undefined {
+function openRelayJobOf(
+  err: unknown,
+  watch: OpenRelayJobWatch | undefined,
+  attemptJobIds: ReadonlySet<string>
+): RelayJobRef | undefined {
   const typed = openRelayJobError(err);
-  if (typed !== undefined) return typed.job;
+  if (typed !== undefined && attemptJobIds.has(typed.job.id)) return typed.job;
   const jobs = watch?.jobs() ?? [];
-  return jobs[jobs.length - 1];
+  return [...jobs].reverse().find(job => attemptJobIds.has(job.id));
 }
 
 function assertOwnedEpochQuote(row: ITransaction, operation: BridgeOperationSnapshot, quote: Quote): void {
@@ -330,6 +344,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
     const request = latestRequest;
     let claimedOperation: BridgeOperationSnapshot | undefined;
     let relayWatch: OpenRelayJobWatch | undefined;
+    const attemptJobIds = new Set<string>();
     try {
       if (tagged && row && operation) {
         assertOwnedEpochQuote(row, operation, quote);
@@ -404,7 +419,14 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         allocatorUrl,
         account: reviewedAddress as `0x${string}`,
         ...relaySdkAccount(connection, reviewedSource),
-        ...relaySdkHooks(connection, opts?.relayFeeFor),
+        // Each relay send gives its job here before its POST: an untagged row keeps it, so a realm that closes before
+        // the solve settles leaves the job for the reconciler. A write that fails stops the send before the POST.
+        ...relaySdkHooks(connection, reviewedSource, opts?.relayFeeFor, async job => {
+          attemptJobIds.add(job.id);
+          if (bridgeReceiveTxId && !tagged) {
+            await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: job });
+          }
+        }),
         ...(connection.isNative ? { onNativeSendFailure } : {})
       });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
@@ -479,7 +501,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           const stranded = intent.strandedDeposit;
           // A relay send whose outcome is not known can still execute, so the row keeps its job and stays open. A
           // deposit that the lock already shows is stranded, and the stranded rule below decides.
-          const openJob = stranded ? undefined : openRelayJobOf(undefined, relayWatch);
+          const openJob = stranded ? undefined : openRelayJobOf(undefined, relayWatch, attemptJobIds);
           if (openJob !== undefined) {
             await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: openJob });
             return;
@@ -563,7 +585,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       if (bridgeReceiveTxId) {
         // A relay send whose outcome is not known can still execute: the row keeps its job and stays open, as a
         // tagged attempt does.
-        const openJob = openRelayJobOf(err, relayWatch);
+        const openJob = openRelayJobOf(err, relayWatch, attemptJobIds);
         if (openJob !== undefined) {
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: openJob }).catch(
             () => undefined

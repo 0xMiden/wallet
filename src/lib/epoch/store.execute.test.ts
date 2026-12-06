@@ -29,6 +29,7 @@ jest.mock('./client', () => ({
 type MockSdkOptions = {
   allocatorUrl?: string;
   onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+  relayHooks?: { onJob?: (job: RelayJobRef) => Promise<void> };
 };
 const mockGetEpochSdk = jest.fn(async (_opts?: MockSdkOptions) => ({}));
 jest.mock('./sdk', () => ({ getEpochSdk: (opts?: MockSdkOptions) => mockGetEpochSdk(opts) }));
@@ -312,13 +313,19 @@ describe('a relay source', () => {
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayQuote });
     await useEpochStore.getState().executeEVMToMiden('row-1', { relayFeeFor });
     expect(mockGetEpochSdk).toHaveBeenCalledWith(
-      expect.objectContaining({ account: RELAY, relayHooks: { feeFor: relayFeeFor } })
+      expect.objectContaining({
+        account: RELAY,
+        relayHooks: expect.objectContaining({ feeFor: relayFeeFor, onJob: expect.any(Function) })
+      })
     );
 
     mockGetEpochSdk.mockClear();
     useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayQuote });
     await useEpochStore.getState().executeEVMToMiden('row-1');
-    expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+    expect(mockGetEpochSdk).toHaveBeenCalledWith(
+      expect.objectContaining({ relayHooks: expect.objectContaining({ onJob: expect.any(Function) }) })
+    );
+    expect(mockGetEpochSdk.mock.calls[0]?.[0]?.relayHooks?.feeFor).toBeUndefined();
   });
 
   it('gives no relay hooks to the SDK of an external wallet', async () => {
@@ -360,9 +367,19 @@ describe('a relay source', () => {
     const JOB: RelayJobRef = { chainId: 11155111, id: `0x${'ab'.repeat(32)}`, deadline: 1_900_000_000 };
     const SDK_TEXT = 'An unknown RPC error occurred.\n\nDetails: relay: the outcome of the batch is not known';
 
+    /**
+     * A send of this attempt: the relay provider gives the job to the attempt's `onJob` hook before the POST. Nothing
+     * when the SDK of this attempt has no hooks (an external wallet).
+     */
+    async function sendOf(job: RelayJobRef): Promise<void> {
+      const calls = mockGetEpochSdk.mock.calls;
+      await calls[calls.length - 1]?.[0]?.relayHooks?.onJob?.(job);
+    }
+
     /** The SDK as it is: the submitter reports the open job, and the SDK gives back its own text alone. */
     function sdkLosesTheCause(job: RelayJobRef, address = RELAY, extra: Record<string, unknown> = {}) {
       mockBuildIntent.mockImplementation(async () => {
+        await sendOf(job);
         reportOpenRelayJob(address, job);
         return { taskTypeString: 'bridge', intentData: {}, error: SDK_TEXT, ...extra };
       });
@@ -377,26 +394,100 @@ describe('a relay source', () => {
 
       await useEpochStore.getState().executeEVMToMiden('row-1');
 
-      expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
-      expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'submitting', { relayJob: JOB });
+      // The job before the POST, then again once the outcome is known not to be known; never a failure.
+      expect(mockUpdatePhase.mock.calls).toEqual([
+        ['row-1', 'submitting', { relayJob: JOB }],
+        ['row-1', 'submitting', { relayJob: JOB }]
+      ]);
       expect(useEpochStore.getState()).toMatchObject({ status: 'failed', error: SDK_TEXT });
       expect(mockRegister).not.toHaveBeenCalled();
+    });
+
+    it('records the job before the send resolves', async () => {
+      mockBuildIntent.mockImplementation(async () => {
+        const onJob = mockGetEpochSdk.mock.calls[0]?.[0]?.relayHooks?.onJob;
+        expect(onJob).toBeDefined();
+        await onJob?.(JOB);
+        expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'submitting', { relayJob: JOB });
+        return { taskTypeString: 'bridge', intentData: {}, error: SDK_TEXT };
+      });
+
+      await useEpochStore.getState().executeEVMToMiden('row-1');
+
+      expect(mockGetEpochSdk).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relayHooks: expect.objectContaining({ onJob: expect.any(Function) })
+        })
+      );
+      expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'submitting', { relayJob: JOB });
+    });
+
+    describe('another send from the same relay address while the attempt runs (a recovery write, another SDK)', () => {
+      const OTHER: RelayJobRef = { ...JOB, id: `0x${'cd'.repeat(32)}` };
+
+      it('keeps the row on its own open job, not on the other send job reported after it', async () => {
+        mockBuildIntent.mockImplementation(async () => {
+          await sendOf(JOB);
+          reportOpenRelayJob(RELAY, JOB);
+          reportOpenRelayJob(RELAY, OTHER);
+          return { taskTypeString: 'bridge', intentData: {}, error: SDK_TEXT };
+        });
+
+        await useEpochStore.getState().executeEVMToMiden('row-1');
+
+        expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'submitting', { relayJob: JOB });
+        expect(mockUpdatePhase).not.toHaveBeenCalledWith('row-1', 'submitting', { relayJob: OTHER });
+      });
+
+      it('fails the row when only the other send left a job open', async () => {
+        mockBuildIntent.mockImplementation(async () => {
+          await sendOf(JOB);
+          reportOpenRelayJob(RELAY, OTHER);
+          return { taskTypeString: 'bridge', intentData: {}, error: SDK_TEXT };
+        });
+
+        await useEpochStore.getState().executeEVMToMiden('row-1');
+
+        expect(mockUpdatePhase).not.toHaveBeenCalledWith('row-1', 'submitting', { relayJob: OTHER });
+        expect(mockUpdatePhase).toHaveBeenLastCalledWith(
+          'row-1',
+          'failed',
+          expect.objectContaining({ error: SDK_TEXT })
+        );
+      });
     });
 
     it.each<[string, Error]>([
       ['a still-pending job', new RelayStillPendingError(JOB, `0x${'c1'.repeat(32)}`)],
       ['a job whose outcome is not known', new RelayUnknownOutcomeError(JOB)]
     ])('keeps the row open for %s in the cause chain of a thrown error', async (_name, relayError) => {
-      mockBuildIntent.mockRejectedValue(new Error('wrapped', { cause: new Error('rpc', { cause: relayError }) }));
+      mockBuildIntent.mockImplementation(async () => {
+        await sendOf(JOB);
+        throw new Error('wrapped', { cause: new Error('rpc', { cause: relayError }) });
+      });
 
       await useEpochStore.getState().executeEVMToMiden('row-1');
 
-      expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
-      expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'submitting', { relayJob: JOB });
+      expect(mockUpdatePhase.mock.calls).toEqual([
+        ['row-1', 'submitting', { relayJob: JOB }],
+        ['row-1', 'submitting', { relayJob: JOB }]
+      ]);
+    });
+
+    it('takes no job from a thrown error that this attempt did not send', async () => {
+      mockBuildIntent.mockRejectedValue(
+        new Error('wrapped', { cause: new Error('rpc', { cause: new RelayUnknownOutcomeError(JOB) }) })
+      );
+
+      await useEpochStore.getState().executeEVMToMiden('row-1');
+
+      expect(mockUpdatePhase).not.toHaveBeenCalledWith('row-1', 'submitting', expect.anything());
+      expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', expect.objectContaining({ error: 'wrapped' }));
     });
 
     it('keeps the row open with the reported job when the build throws with the text alone', async () => {
       mockBuildIntent.mockImplementation(async () => {
+        await sendOf(JOB);
         reportOpenRelayJob(RELAY, JOB);
         throw new Error(SDK_TEXT);
       });
@@ -414,14 +505,15 @@ describe('a relay source', () => {
 
       await useEpochStore.getState().executeEVMToMiden('row-1');
 
-      expect(mockUpdatePhase).toHaveBeenCalledWith(
+      // The job was written before the POST; the stranded rule then fails the row with the lock to recover.
+      expect(mockUpdatePhase).toHaveBeenLastCalledWith(
         'row-1',
         'failed',
         expect.objectContaining({
           epochLockedDeposit: expect.objectContaining({ lockId: '42', sponsorAddress: RELAY })
         })
       );
-      expect(mockUpdatePhase).not.toHaveBeenCalledWith('row-1', 'submitting', expect.anything());
+      expect(mockUpdatePhase).toHaveBeenCalledTimes(2);
     });
 
     it.each<[string, RelayJobRef, string]>([
@@ -437,14 +529,35 @@ describe('a relay source', () => {
 
     it('still fails the row on a relay refusal, thrown or as text', async () => {
       const refusal = new RelayApiError('bad_signature', 400, 'no');
-      mockBuildIntent.mockRejectedValue(new Error('wrapped', { cause: refusal }));
+      mockBuildIntent.mockImplementation(async () => {
+        await sendOf(JOB);
+        throw new Error('wrapped', { cause: refusal });
+      });
 
       await useEpochStore.getState().executeEVMToMiden('row-1');
 
-      expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+      expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
         error: 'wrapped',
         failure: { step: 'epoch_execute', cause: expect.any(Error) }
       });
+    });
+
+    it('fails the row when an earlier send of the attempt ended and a later one was refused', async () => {
+      // The SDK sends `approve` (its job finished) and then the deposit, which the relay refuses: no job is open.
+      const DEPOSIT: RelayJobRef = { ...JOB, id: `0x${'ef'.repeat(32)}` };
+      mockBuildIntent.mockImplementation(async () => {
+        await sendOf(JOB);
+        await sendOf(DEPOSIT);
+        return { taskTypeString: 'bridge', intentData: {}, error: 'relay: the batch was refused' };
+      });
+
+      await useEpochStore.getState().executeEVMToMiden('row-1');
+
+      expect(mockUpdatePhase).toHaveBeenLastCalledWith(
+        'row-1',
+        'failed',
+        expect.objectContaining({ error: 'relay: the batch was refused' })
+      );
     });
 
     it('does not carry an open job of an earlier attempt into the next one', async () => {

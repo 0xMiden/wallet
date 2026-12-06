@@ -338,11 +338,13 @@ The EVM-collateral deposit of `solveIntent` (Epoch SDK 2.0.1) calls these on the
 | Reads (`allowance`, `getCode`, forced-withdrawal status, lock balances, receipt wait with 3 confirmations) | The SDK's own HTTP public clients on `walletClient.chain.rpcUrls.default`, not the wallet client |
 
 The SDK gives a send error back as a new `CompactSDKError` with the text alone, so the typed relay error does not
-reach `executeEVMToMiden`. The store starts a watch of the open jobs of the relay source (`watchOpenRelayJobs`) before
-the solve, and reads the cause chain too (`openRelayJobError`). A solve that failed with an open relay job and with no
-deposit in the lock (the stranded rule of `buildEVMToMidenIntent`) does not fail an untagged row: the row stays
-`submitting` and the store writes the job on it (`relayJob`). A tagged row takes its existing `uncertain` source
-attempt. The store status is `failed` with the SDK text in both cases, as before. The reconciler then reads the job
+reach `executeEVMToMiden`. Each SDK attempt gets its own `onJob` hook. Before each POST, that hook records the job id
+for the attempt and, for an untagged row, writes the job to `relayJob` while the row stays `submitting`. The store
+also watches relay reports and reads the cause chain (`openRelayJobError`), but accepts only a job id that the same
+attempt recorded; reports from overlapping attempts are ignored. A solve that failed with an open relay job and with
+no deposit in the lock (the stranded rule of `buildEVMToMidenIntent`) does not fail an untagged row. A tagged row
+takes its existing `uncertain` source attempt. The store status is `failed` with the SDK text in both cases, as
+before. The reconciler then reads the job
 (see below), and the locked-funds scan of Settings finds a deposit in a lock of The Compact.
 
 Recovery (`initateDepositWithdrawal`, `disableForcedWithdrawal`, `withdrawToken`, the `register` of a retry) uses

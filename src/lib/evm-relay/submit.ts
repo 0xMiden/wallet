@@ -439,7 +439,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       return relay(checked, { ...submitOptions, fee: reviewed });
     };
     const result = queue.then(run, run).catch((error: unknown) => {
-      // A flow that cannot read the typed error (a library that drops the cause) reads the open job from a watch.
+      // A flow that loses the typed cause reads this broadcast from its watch, filtered to ids its onJob recorded.
       const open = openRelayJobError(error);
       if (open !== undefined) reportOpenRelayJob(address, open.job);
       throw error;
