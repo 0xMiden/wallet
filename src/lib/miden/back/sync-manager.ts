@@ -277,7 +277,7 @@ async function runSync(force: boolean): Promise<void> {
           }
           await withTimeout(midenClientProxy.syncState(), SYNC_TIMEOUT_MS);
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : undefined
+        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : { label: 'sw-sync' }
       );
       consecutiveSyncFailures = 0;
       syncSucceededAt = Date.now();
@@ -600,7 +600,7 @@ async function runSync(force: boolean): Promise<void> {
             zeroFillReclaims
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : undefined
+        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : { label: 'sw-notes-read' }
       ).catch((err: unknown) => {
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
