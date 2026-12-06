@@ -200,6 +200,15 @@ for (const theme of ['light', 'dark'] as const) {
         timeOrigin: performance.timeOrigin,
         navigation: performance.getEntriesByType('navigation')[0]?.toJSON(),
         paints: performance.getEntriesByType('paint').map(entry => entry.toJSON()),
+        longFrames: (() => {
+          const type = 'long-animation-frame';
+          if (!PerformanceObserver.supportedEntryTypes.includes(type)) return [];
+          const observer = new PerformanceObserver(() => {});
+          observer.observe({ type, buffered: true });
+          const entries = observer.takeRecords().map(entry => entry.toJSON());
+          observer.disconnect();
+          return entries;
+        })(),
         marks: performance.getEntriesByType('mark')
           .filter(entry => entry.name.startsWith('sidebar-startup:'))
           .map(entry => ({ name: entry.name, startTime: entry.startTime })),
@@ -510,7 +519,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot({ beforeSnapshot: updateFixtureSettings })).present).toBe(true);
       });
-      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true' && testInfo.repeatEachIndex === 2;
+      const captureStartupMarks = process.env.TOOLBAR_NATIVE_TIMING_MARKS === 'true' && testInfo.repeatEachIndex !== 2;
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
