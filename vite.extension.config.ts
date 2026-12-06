@@ -412,7 +412,7 @@ export default defineConfig({
               '<head>\n    <link rel="preload" href="/static/styles/main.css" as="style">' +
                 '\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
                 '\n    <link rel="preload" href="/globals.js" as="script">' +
-                '\n    <script src="/sidebar-cache-start.js"></script>'
+                '\n    <script async src="/sidebar-cache-start.js"></script>'
             )
             .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
         } else {

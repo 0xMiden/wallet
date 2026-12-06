@@ -21,7 +21,7 @@ for (const theme of ['light', 'dark'] as const) {
     const sidebarHtml = join(extension, 'sidepanel.html');
     const sidebarSource = readFileSync(sidebarHtml, 'utf8');
     expect(sidebarSource).toContain('<div id="root"');
-    const cacheScript = '<script src="/sidebar-cache-start.js"></script>';
+    const cacheScript = '<script async src="/sidebar-cache-start.js"></script>';
     expect(sidebarSource).toContain(cacheScript);
     expect(sidebarSource).toContain('<link rel="preload" href="/static/styles/main.css" as="style">');
     expect(sidebarSource).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);

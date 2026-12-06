@@ -28,4 +28,5 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
       finish(null);
     });
   });
+  window.dispatchEvent(new Event('sidebar-home-request-ready'));
 }

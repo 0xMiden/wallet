@@ -108,7 +108,14 @@ async function prefetchHome() {
   }
 }
 
-if (window.sidebarHomeRequest) {
+function startPrefetch() {
+  if (!window.sidebarHomeRequest) return;
   markSidebarStartup('home-cache-bootstrap');
   window.sidebarHomeReady = prefetchHome().catch(() => markSidebarStartup('home-cache-read-refused'));
+}
+
+if (window.sidebarHomeRequest) {
+  startPrefetch();
+} else if (document.currentScript?.hasAttribute('data-sidebar-entry')) {
+  window.addEventListener('sidebar-home-request-ready', startPrefetch, { once: true });
 }
