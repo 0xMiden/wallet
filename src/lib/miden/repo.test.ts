@@ -18,6 +18,7 @@ import {
   createSchemaFor,
   db,
   exportDb,
+  hasSentToRecipient,
   importDb,
   spendingLimits,
   transactions,
@@ -912,7 +913,7 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.6);
+      expect(upgraded.verno).toBe(3.7);
       await expect(upgraded.table(Table.Transactions).get('existing-tx')).resolves.toMatchObject({ accountId: 'a' });
       await expect(upgraded.table(Table.SpendingLimits).get('a')).resolves.toMatchObject({ limit: '10' });
       expect(upgraded.table(Table.PortfolioObservations).schema.primKey.keyPath).toEqual([
@@ -950,7 +951,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(3.6);
+    expect(db.verno).toBe(3.7);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1128,7 +1129,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(3.6);
+    expect(upgraded.verno).toBe(3.7);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1179,7 +1180,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(3.6);
+    expect(upgraded.verno).toBe(3.7);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1226,7 +1227,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.6);
+      expect(upgraded.verno).toBe(3.7);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -2240,7 +2241,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(3.7)
+          .version(3.8)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2272,7 +2273,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(3.7)
+        .version(3.8)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;
@@ -2423,5 +2424,134 @@ describe('bounded transaction history', () => {
       isolated.close();
       await Dexie.delete(name);
     }
+  });
+});
+
+describe('recipient history evidence', () => {
+  const sender = 'mtst1sender';
+  const first = '0x0000000000000000000000000000000000000001';
+  const second = '0x0000000000000000000000000000000000000002';
+  const forged = '0x0000000000000000000000000000000000000003';
+
+  it('promotes new writes behind the migration checkpoint and invalidates partial changes', async () => {
+    await transactions.add({
+      id: 'last-row',
+      accountId: sender,
+      type: 'consume',
+      initiatedAt: 1,
+      status: ITransactionStatus.Completed
+    });
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+
+    await transactions.add({
+      id: 'earlier-row',
+      accountId: sender,
+      type: 'bridged-send',
+      initiatedAt: 2,
+      status: ITransactionStatus.Queued,
+      extraInputs: { destinationAddress: first, destinationNetwork: 1 },
+      recipientEvidence: [sender, forged]
+    });
+    await expect(hasSentToRecipient(sender, forged)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+
+    await transactions.bulkUpdate([{ key: 'earlier-row', changes: { 'extraInputs.destinationAddress': second } }]);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+
+    await transactions.bulkUpdate([{ key: 'earlier-row', changes: { status: ITransactionStatus.Failed } }]);
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
+
+    await transactions.update('earlier-row', { status: ITransactionStatus.Completed });
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+    await transactions.delete('earlier-row');
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
+  });
+
+  it('leaves sends without a recipient unindexed until a partial write supplies one', async () => {
+    await transactions.add({
+      id: 'draft-send',
+      accountId: sender,
+      type: 'send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: 1,
+      secondaryAccountId: '   '
+    });
+    expect((await transactions.get('draft-send'))?.recipientEvidencePending).toBeUndefined();
+
+    await transactions.bulkUpdate([{ key: 'draft-send', changes: { secondaryAccountId: first } }]);
+    expect((await transactions.get('draft-send'))?.recipientEvidencePending).toBe(1);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+  });
+
+  it('does not publish stale evidence after another realm changes or deletes selected rows', async () => {
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    const writer = createSchemaFor(db.name);
+    await writer.open();
+    const writerTransactions = writer.table<ITransaction, string>(Table.Transactions);
+    const write = {
+      accountId: sender,
+      type: 'send',
+      secondaryAccountId: first,
+      initiatedAt: 1,
+      status: ITransactionStatus.Queued
+    } satisfies Omit<ITransaction, 'id'>;
+    await transactions.bulkAdd([
+      { ...write, id: 'change' },
+      { ...write, id: 'delete' }
+    ]);
+    let concurrent: Promise<void> | undefined;
+    const read = transactions.bulkGet.bind(transactions);
+    const spy = jest.spyOn(transactions, 'bulkGet').mockImplementation(keys =>
+      read(keys).then(rows => {
+        if (!concurrent && keys.includes('change')) {
+          concurrent = Dexie.ignoreTransaction(() =>
+            writer.transaction('rw', writerTransactions, async () => {
+              await writerTransactions.update('change', { secondaryAccountId: second });
+              await writerTransactions.delete('delete');
+            })
+          );
+        }
+        return rows;
+      })
+    );
+    try {
+      await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+      expect(concurrent).toBeDefined();
+      await concurrent;
+      await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+      await expect(transactions.get('delete')).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
+  });
+
+  it('neither exports recipient evidence nor accepts it from backups', async () => {
+    await transactions.add({
+      id: 'send',
+      accountId: sender,
+      type: 'send',
+      secondaryAccountId: first,
+      initiatedAt: 1,
+      completedAt: 2,
+      status: ITransactionStatus.Completed
+    });
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+    const [row] = JSON.parse(await exportDb())[Table.Transactions];
+    expect(row).not.toHaveProperty('recipientEvidence');
+    expect(row).not.toHaveProperty('recipientEvidencePending');
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [{ ...row, recipientEvidence: [sender, forged], recipientEvidencePending: 1 }]
+      })
+    );
+    const restored = await transactions.get('send');
+    expect(restored).toMatchObject({ restoredFromBackup: true });
+    expect(restored).not.toHaveProperty('recipientEvidence');
+    expect(restored).not.toHaveProperty('recipientEvidencePending');
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, forged)).resolves.toBe(false);
   });
 });

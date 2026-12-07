@@ -24,12 +24,9 @@ jest.mock('lib/miden/sdk/helpers', () => ({
   sameWalletAccountId: (a: string, b: string) => mockCanonical(a) === mockCanonical(b)
 }));
 
-const mockToArray = jest.fn();
-const mockFilter = jest.fn((predicate: (tx: ITransaction) => boolean) => ({
-  toArray: async () => ((await mockToArray()) as ITransaction[]).filter(predicate)
-}));
+const mockHasSent = jest.fn<Promise<boolean>, [string, string]>();
 jest.mock('lib/miden/repo', () => ({
-  transactions: { filter: (predicate: (tx: ITransaction) => boolean) => mockFilter(predicate) }
+  hasSentToRecipient: (sender: string, key: string) => mockHasSent(sender, key)
 }));
 
 let mockContacts: WalletContact[] = [];
@@ -148,7 +145,7 @@ describe('isNewRecipient', () => {
     expect(check('  ')).toBe(false);
   });
 
-  it('parses the current account and each distinct stored account id once', () => {
+  it('ignores recipient addresses on failed, restored and other account rows', () => {
     const rows = [
       sendRow({ accountId: '0xrestored', secondaryAccountId: 'mtst1restored', restoredFromBackup: true }),
       sendRow({ accountId: '0xfailed', secondaryAccountId: 'mtst1failed', status: ITransactionStatus.Failed }),
@@ -163,44 +160,24 @@ describe('isNewRecipient', () => {
     const parsesOf = (id: string) => mockCanonical.mock.calls.filter(([arg]) => arg === id);
 
     expect(check('mtst1sentalias', rows)).toBe(false);
-    for (const id of ['0xself', ACCOUNT, `${ACCOUNT}_suffix`, 'mtst1someoneelse']) {
-      expect(parsesOf(id)).toHaveLength(1);
-    }
-    // Skipped rows cost nothing, and another account's recipient is never parsed.
     for (const id of ['0xrestored', '0xfailed', 'mtst1sent']) {
       expect(parsesOf(id)).toHaveLength(0);
     }
-    for (const id of ['mtst1other', 'mtst1elsewhere', 'mtst1sent_qr7route', 'mtst1ownform', 'mtst1sentalias']) {
-      expect(parsesOf(id)).toHaveLength(1);
-    }
-    expect(mockCanonical).toHaveBeenCalledTimes(9);
   });
 });
 
 describe('useIsNewRecipient', () => {
   beforeEach(() => {
-    mockToArray.mockReset();
-    mockFilter.mockClear();
+    mockHasSent.mockReset();
     mockCanonical.mockClear();
     mockContacts = [];
   });
 
-  it('reads only non-failed, non-restored send and bridged-send rows via chunked type-index specs', async () => {
-    mockToArray.mockResolvedValue([
-      sendRow({ type: 'consume', secondaryAccountId: 'mtst1sent' }),
-      sendRow({ restoredFromBackup: true, secondaryAccountId: 'mtst1sent' }),
-      sendRow({ status: ITransactionStatus.Failed, secondaryAccountId: 'mtst1sent' }),
-      bridgedRow('0x0000000000000000000000000000000000000001')
-    ]);
-
-    const { result } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
+  it('passes canonical sender and recipient keys to the history lookup', async () => {
+    mockHasSent.mockResolvedValue(false);
+    const { result } = renderHook(() => useIsNewRecipient('0xself', 'mtst1sentalias'));
     await waitFor(() => expect(result.current).toBe(true));
-    expect(mockFilter).toHaveBeenCalledTimes(1);
-
-    const { result: bridgedResult } = renderHook(() =>
-      useIsNewRecipient(ACCOUNT, '0x0000000000000000000000000000000000000001')
-    );
-    await waitFor(() => expect(bridgedResult.current).toBe(false));
+    expect(mockHasSent).toHaveBeenCalledWith(ACCOUNT, 'acct-sent');
   });
 
   it('classifies recipients in a large Dexie history without scanning the transaction type index', async () => {
@@ -252,27 +229,20 @@ describe('useIsNewRecipient', () => {
     });
   });
 
-  it('does not walk the history again when the contacts change', async () => {
-    mockToArray.mockResolvedValue([
-      sendRow({ accountId: 'mtst1someoneelse', secondaryAccountId: 'mtst1other' }),
-      sendRow({ accountId: `${ACCOUNT}_suffix`, secondaryAccountId: 'mtst1sent' })
-    ]);
-    const historyParses = () => mockCanonical.mock.calls.filter(([id]) => id === 'mtst1sent').length;
-
+  it('does not look up history again when contacts change', async () => {
+    mockHasSent.mockResolvedValue(false);
     const { result, rerender } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1fresh'));
     await waitFor(() => expect(result.current).toBe(true));
-    const before = historyParses();
-    expect(before).toBe(1);
 
-    mockContacts = [contact({ address: 'mtst1else' })];
+    mockContacts = [contact({ address: 'mtst1fresh' })];
     rerender();
 
-    expect(historyParses() - before).toBe(0);
-    expect(result.current).toBe(true);
+    expect(result.current).toBe(false);
+    expect(mockHasSent).toHaveBeenCalledTimes(1);
   });
 
   it('answers undefined until the history read lands, then true for a first send', async () => {
-    mockToArray.mockResolvedValue([]);
+    mockHasSent.mockResolvedValue(false);
 
     const { result } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
 
@@ -281,7 +251,7 @@ describe('useIsNewRecipient', () => {
   });
 
   it('reads the history once per recipient, so a send queued during review keeps the tag', async () => {
-    mockToArray.mockResolvedValueOnce([]).mockResolvedValue([sendRow({ status: ITransactionStatus.Queued })]);
+    mockHasSent.mockResolvedValueOnce(false).mockResolvedValue(true);
 
     const { result, rerender } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
     await waitFor(() => expect(result.current).toBe(true));
@@ -289,11 +259,11 @@ describe('useIsNewRecipient', () => {
     rerender();
 
     expect(result.current).toBe(true);
-    expect(mockToArray).toHaveBeenCalledTimes(1);
+    expect(mockHasSent).toHaveBeenCalledTimes(1);
   });
 
   it('reads again for another recipient', async () => {
-    mockToArray.mockResolvedValueOnce([]).mockResolvedValueOnce([sendRow({ secondaryAccountId: 'mtst1second' })]);
+    mockHasSent.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
     const { result, rerender } = renderHook(({ to }) => useIsNewRecipient(ACCOUNT, to), {
       initialProps: { to: 'mtst1sent' }
@@ -304,14 +274,12 @@ describe('useIsNewRecipient', () => {
 
     expect(result.current).toBeUndefined();
     await waitFor(() => expect(result.current).toBe(false));
-    expect(mockToArray).toHaveBeenCalledTimes(2);
+    expect(mockHasSent).toHaveBeenCalledTimes(2);
   });
 
   it('ignores a history read that lands after the recipient changed', async () => {
-    let resolveA: (rows: ITransaction[]) => void = () => undefined;
-    mockToArray
-      .mockReturnValueOnce(new Promise<ITransaction[]>(resolve => (resolveA = resolve)))
-      .mockResolvedValueOnce([]);
+    let resolveA: (known: boolean) => void = () => undefined;
+    mockHasSent.mockReturnValueOnce(new Promise<boolean>(resolve => (resolveA = resolve))).mockResolvedValueOnce(false);
 
     const { result, rerender } = renderHook(({ to }) => useIsNewRecipient(ACCOUNT, to), {
       initialProps: { to: 'mtst1sent' }
@@ -320,7 +288,7 @@ describe('useIsNewRecipient', () => {
     await waitFor(() => expect(result.current).toBe(true));
 
     // The late read would make A known, and it must not leak into B's answer.
-    await act(async () => resolveA([sendRow()]));
+    await act(async () => resolveA(true));
 
     expect(result.current).toBe(true);
   });
@@ -328,7 +296,7 @@ describe('useIsNewRecipient', () => {
   it('stays undefined and warns when the history read fails', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const err = new Error('idb closed');
-    mockToArray.mockRejectedValue(err);
+    mockHasSent.mockRejectedValue(err);
 
     const { result } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
 
@@ -341,6 +309,6 @@ describe('useIsNewRecipient', () => {
     const { result } = renderHook(() => useIsNewRecipient(undefined, 'mtst1sent'));
 
     expect(result.current).toBeUndefined();
-    expect(mockToArray).not.toHaveBeenCalled();
+    expect(mockHasSent).not.toHaveBeenCalled();
   });
 });

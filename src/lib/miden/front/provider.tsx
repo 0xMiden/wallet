@@ -11,6 +11,7 @@ import { BridgeIntentWatcher } from 'lib/miden/activity/BridgeIntentWatcher';
 import { MidenContextProvider, useMidenContext } from 'lib/miden/front/client';
 import { MidenNameWatcher } from 'lib/miden/name/MidenNameWatcher';
 import { prunePortfolioObservations } from 'lib/miden/portfolio-observations';
+import { prepareRecipientHistory } from 'lib/miden/repo';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
@@ -202,6 +203,11 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   const status = useWalletStore(state => state.status);
   const accounts = useWalletStore(state => state.accounts);
   const lastPrunedAccounts = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!ready || status !== WalletStatus.Ready) return;
+    void prepareRecipientHistory().catch(err => console.warn('[recipient-history] preparation failed', err));
+  }, [ready, status]);
 
   useEffect(() => {
     // Setup clears the startup mirror without necessarily remounting this page.
