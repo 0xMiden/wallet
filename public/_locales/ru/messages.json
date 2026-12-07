@@ -6659,12 +6659,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Стоимость",
-    "englishSource": "Cost"
+    "message": "Стоимость по прибытии",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Средняя стоимость",
-    "englishSource": "Average cost"
+    "message": "Среднее значение по прибытии",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ за $symbol$",
@@ -6688,8 +6688,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "С $date$, по платежам, зарегистрированным на этом устройстве",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "С $date$. Используется стоимость в долларах США на момент поступления токенов, основанная на платежах, зарегистрированных на данном устройстве.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6701,8 +6701,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Часть этого остатка поступила до того, как данное устройство начало регистрировать расходы, либо не была здесь зарегистрирована. Прибыль и убытки отображаются после того, как эта часть была потрачена.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Этот баланс может отличаться от зарегистрированной активности данного устройства, либо цена в долларах США на момент поступления может отсутствовать.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Текущая цена этого токена отсутствует.",

@@ -6654,12 +6654,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Maliyet",
-    "englishSource": "Cost"
+    "message": "Varış anındaki değer",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Ortalama maliyet",
-    "englishSource": "Average cost"
+    "message": "Varıştaki ortalama değer",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ / $symbol$",
@@ -6683,8 +6683,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "$date$ tarihinden itibaren, bu cihazda kaydedilen ödemelerden",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "$date$ tarihinden itibaren. Bu cihazda kaydedilen ödemelere dayalı olarak, tokenların geldiği tarihteki USD değerini kullanır.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6696,8 +6696,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Bu bakiyenin bir kısmı, bu cihaz maliyetleri kaydetmeye başlamadan önce gelmiş veya burada kaydedilmemiştir. Kâr ve zarar, bu kısım harcandıktan sonra görünür.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Bu bakiye, bu cihazda kaydedilen faaliyetlerden farklı olabilir veya varış anındaki USD fiyatı eksik olabilir.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Bu token için şu anda bir fiyat bulunmamaktadır.",

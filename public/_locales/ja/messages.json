@@ -6653,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "コスト",
-    "englishSource": "Cost"
+    "message": "到着時の価値",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "平均コスト",
-    "englishSource": "Average cost"
+    "message": "到着時の平均値",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ あたり $symbol$",
@@ -6682,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "$date$以降、このデバイスに記録された支払いのうち",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "$date$以降。このデバイスに記録された支払いに基づき、トークンが到着した時点の米ドル（USD）価値を使用します。",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "この残高の一部は、本デバイスがコストの記録を開始する前に到着したか、あるいはここに記録されていませんでした。その部分が支出されると、損益に反映されます。",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "この残高は、本端末に記録された取引履歴と異なる場合があり、また、到着時の米ドル価格が欠落している場合があります。",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "このトークンには現在の価格はありません。",
