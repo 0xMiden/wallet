@@ -668,6 +668,7 @@ interface RecipientHistoryProgress {
 const recipientHistory = db.table<RecipientHistoryProgress, string>(Table.RecipientHistory);
 const recipientTransactions = db.table<ITransaction, IndexableType>(Table.Transactions);
 const recipientHistoryBatchSize = 16;
+const finishedRecipientHistory = { id: 'history', complete: true } satisfies RecipientHistoryProgress;
 let recipientHistoryPreparation: Promise<void> | undefined;
 
 export function prepareRecipientHistory(): Promise<void> {
@@ -691,10 +692,10 @@ export function prepareRecipientHistory(): Promise<void> {
               ? recipientTransactions.orderBy('id')
               : recipientTransactions.where('id').above(progress.lastId);
           const keys = await pending.limit(recipientHistoryBatchSize).primaryKeys();
-          return { progress, keys, rows: await recipientTransactions.bulkGet(keys) };
+          return { progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
         }
       );
-      if (progress?.complete && !keys.length) return;
+      if (progress?.complete && progress.lastId === undefined && !keys.length) return;
 
       // Decode outside the write transaction so transaction status updates never wait for WASM.
       const candidates = rows.map(row => {
@@ -714,7 +715,7 @@ export function prepareRecipientHistory(): Promise<void> {
             : compareIdbKeys(currentId, priorId) === 0;
         if (current?.complete !== progress?.complete || !sameId) return;
 
-        const latest = await recipientTransactions.bulkGet(keys);
+        const latest = keys.length ? await recipientTransactions.bulkGet(keys) : [];
         const updates = latest.flatMap((row, i) => {
           const candidate = candidates[i];
           if (!row || !candidate) return [];
@@ -742,12 +743,12 @@ export function prepareRecipientHistory(): Promise<void> {
           }
         }
 
-        if (!progress?.complete) {
-          await recipientHistory.put({
-            id: 'history',
-            lastId: keys.at(-1) ?? progress?.lastId,
-            complete: keys.length < recipientHistoryBatchSize
-          });
+        if (!progress?.complete || progress.lastId !== undefined) {
+          await recipientHistory.put(
+            !progress?.complete && keys.length === recipientHistoryBatchSize
+              ? { id: 'history', lastId: keys.at(-1), complete: false }
+              : finishedRecipientHistory
+          );
         }
       });
       await yieldToEventLoop();
@@ -1184,6 +1185,16 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
+export async function replaceTransactionHistory(rows: readonly ITransaction[] = []): Promise<void> {
+  // A failed restore rolls back both the clear and the checkpoint. A finished
+  // marker also invalidates an in-flight scan of the previous history.
+  await db.transaction('rw', [transactions, recipientHistory], async () => {
+    await transactions.clear();
+    await recipientHistory.put(finishedRecipientHistory);
+    if (rows.length) await transactions.bulkAdd(rows);
+  });
+}
+
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
 
@@ -1209,22 +1220,8 @@ export async function importDb(dump: string): Promise<void> {
       return neutralizeUnfinishedTransaction(imported);
     });
 
-    // Replace in ONE transaction rather than `db.delete()` + `bulkAdd`. Deleting
-    // first commits the destruction before a single row is written, so anything
-    // `bulkAdd` rejects on — a dump with duplicate ids, a storage quota, a key
-    // the schema will not accept — leaves the user with no history and nothing
-    // to restore from. Inside a transaction Dexie rolls the `clear` back with
-    // the failed add, so a bad dump costs the user nothing.
-    //
-    // `clear()` only needs to cover `transactions`: `transactionRequests` was dropped in v1.1,
-    // and `spendingLimits` (added in v1.7) is untouched by import - a wallet-file backup restores
-    // transaction history, not local device settings. The rows are written into the current
-    // schema either way.
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
-    await db.transaction('rw', transactions, async () => {
-      await transactions.clear();
-      await transactions.bulkAdd(transactionsToImport);
-    });
+    await replaceTransactionHistory(transactionsToImport);
   }
 }

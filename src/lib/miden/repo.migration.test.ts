@@ -352,7 +352,7 @@ describe('transactions upgrades', () => {
 
       await expect(repo!.hasSentToRecipient(sender, recipient)).resolves.toBe(true);
       const progress = await repo!.db.table(repo!.Table.RecipientHistory).get('history');
-      expect(progress).toMatchObject({ complete: true, lastId: [16] });
+      expect(progress).toEqual({ id: 'history', complete: true });
     } finally {
       spy.mockRestore();
       legacy.close();

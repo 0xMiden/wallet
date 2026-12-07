@@ -20,6 +20,8 @@ import {
   exportDb,
   hasSentToRecipient,
   importDb,
+  prepareRecipientHistory,
+  replaceTransactionHistory,
   spendingLimits,
   transactions,
   Table,
@@ -331,6 +333,9 @@ describe('miden repo export/import', () => {
   // writing anything, so that rejection destroyed the user's history and left
   // nothing to restore from; the replacement has to be atomic.
   it('keeps existing history when the import write itself fails', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    const previous = { id: 'history', complete: false, lastId: 'survivor' };
+    await checkpoints.put(previous);
     await transactions.bulkAdd([
       {
         id: 'survivor',
@@ -350,11 +355,15 @@ describe('miden repo export/import', () => {
       ]
     });
 
-    await expect(importDb(duplicateIdDump)).rejects.toThrow();
-
-    const survivors = await transactions.toArray();
-    expect(survivors.map(tx => tx.id)).toEqual(['survivor']);
-    expect(survivors[0]!.amount).toBe(BigInt(1));
+    try {
+      await expect(importDb(duplicateIdDump)).rejects.toThrow();
+      const survivors = await transactions.toArray();
+      expect(survivors.map(tx => tx.id)).toEqual(['survivor']);
+      expect(survivors[0]!.amount).toBe(BigInt(1));
+      await expect(checkpoints.get('history')).resolves.toEqual(previous);
+    } finally {
+      await checkpoints.delete('history');
+    }
   });
 
   // `safeGenerateTransactionsLoop` drives EVERY queued row through the signer
@@ -2581,5 +2590,60 @@ describe('recipient history evidence', () => {
     );
 
     await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+  });
+
+  it('cleans a finished checkpoint without reading an empty page', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await checkpoints.put({ id: 'history', complete: true, lastId: 'previous-history-row' });
+    const bulkGet = jest.spyOn(transactions, 'bulkGet');
+    try {
+      await prepareRecipientHistory();
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      expect(bulkGet).not.toHaveBeenCalled();
+    } finally {
+      bulkGet.mockRestore();
+      await checkpoints.delete('history');
+    }
+  });
+
+  it('keeps the replacement checkpoint when an earlier history read finishes', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await transactions.clear();
+    await checkpoints.put({ id: 'history', complete: false });
+    await transactions.bulkAdd(
+      Array.from(
+        { length: 16 },
+        (_, i): ITransaction => ({
+          id: `previous-row-${i}`,
+          accountId: sender,
+          type: 'consume',
+          displayIcon: 'RECEIVE',
+          initiatedAt: i,
+          status: ITransactionStatus.Completed
+        })
+      )
+    );
+    const put = jest.spyOn(checkpoints, 'put');
+    const transaction = db.transaction.bind(db);
+    let replaced = false;
+    const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
+      if (mode !== 'rw' || replaced) return Reflect.apply(transaction, db, [mode, ...args]);
+      replaced = true;
+      return Dexie.Promise.resolve(replaceTransactionHistory()).then(() =>
+        Reflect.apply(transaction, db, [mode, ...args])
+      );
+    });
+    try {
+      await prepareRecipientHistory();
+      expect(replaced).toBe(true);
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(transactions.count()).resolves.toBe(0);
+      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true }]);
+    } finally {
+      spy.mockRestore();
+      put.mockRestore();
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
   });
 });
