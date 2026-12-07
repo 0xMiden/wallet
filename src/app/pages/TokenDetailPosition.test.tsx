@@ -69,13 +69,18 @@ it('shows a loss in the negative tone', () => {
   expect(screen.getByTestId('token-detail-pnl-value')).toHaveClass('text-negative-tint-ink');
 });
 
-it('says not known, never a number, when the records do not explain the balance', () => {
-  show(market(2.5), 3n * DOLLAR);
-  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent('Not known');
-  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent(
-    'Profit and loss shows once that part has been spent.'
-  );
+it.each([
+  { direction: 'above', held: 3n * DOLLAR },
+  { direction: 'below', held: DOLLAR }
+])('explains an unknown result when the balance is $direction the recorded quantity', ({ held }) => {
+  show(market(2.5), held);
+  const unknown = screen.getByTestId('token-detail-pnl-unknown');
+  expect(unknown).toHaveTextContent('Not known');
   expect(screen.queryByTestId('token-detail-pnl')).toBeNull();
+  expect(unknown).not.toHaveTextContent('There is no current price for this token.');
+  expect(unknown).toHaveTextContent(
+    "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
+  );
 });
 
 it('explains an unknown result when the recorded arrival has no USD price', () => {
