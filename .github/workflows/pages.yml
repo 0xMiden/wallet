@@ -144,6 +144,23 @@ jobs:
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+      - name: Check out the pinned Pages dependency lock
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: actions/deploy-pages
+          ref: d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+          path: .pages-deploy-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+
+      - name: Install the locked Pages artifact client
+        timeout-minutes: 2
+        working-directory: .pages-deploy-source
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
       - name: Upload Pages artifact
         id: upload
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
@@ -151,29 +168,34 @@ jobs:
           name: ${{ env.PAGES_ARTIFACT_NAME }}
           path: ./_site
 
-      # Successful uploads can take a moment to appear in the run's artifact list.
+      # Pages resolves the name through Actions Results, which can lag the upload and REST listing.
       - name: Wait for the uploaded Pages artifact
         timeout-minutes: 2
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
-          GH_TOKEN: ${{ github.token }}
           PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$PAGES_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
-            echo '::error::Pages upload did not return a valid artifact ID'
-            exit 1
-          fi
-          expected=$(printf '%s\t%s\tfalse' "$PAGES_ARTIFACT_ID" "$PAGES_ARTIFACT_NAME")
-          for attempt in {1..12}; do
-            if artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-              --method GET -f name="$PAGES_ARTIFACT_NAME" \
-              --jq '.artifacts[] | [.id, .name, .expired] | @tsv') && [[ "$artifact" == "$expected" ]]; then
-              exit 0
-            fi
-            if (( attempt < 12 )); then sleep 5; fi
-          done
-          echo "::error::Pages artifact $PAGES_ARTIFACT_ID ($PAGES_ARTIFACT_NAME) did not become uniquely visible"
-          exit 1
+        with:
+          script: |
+            const id = process.env.PAGES_ARTIFACT_ID;
+            const name = process.env.PAGES_ARTIFACT_NAME;
+            if (!/^[1-9][0-9]*$/.test(id ?? '')) {
+              throw new Error('Pages upload did not return a valid artifact ID');
+            }
+            const { DefaultArtifactClient } = require(`${process.env.GITHUB_WORKSPACE}/.pages-deploy-source/node_modules/@actions/artifact`);
+            const { setTimeout: delay } = require('node:timers/promises');
+            const client = new DefaultArtifactClient();
+            for (let attempt = 1; attempt <= 12; attempt++) {
+              let matches = [];
+              try {
+                const { artifacts } = await client.listArtifacts();
+                matches = artifacts.filter(artifact => artifact.name === name);
+              } catch (error) {
+                if (attempt === 12) throw error;
+              }
+              if (matches.length === 1 && String(matches[0].id) === id) return;
+              if (attempt < 12) await delay(Math.min(1000 * 2 ** (attempt - 1), 5000));
+            }
+            throw new Error(`Pages artifact ${id} (${name}) did not become uniquely visible in Actions Results`);
 
       - name: Deploy to GitHub Pages
         id: deploy
