@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CANDIDATE: 01c211df5ede35fc5fcbd6eea1e9ee64b32ae66c
+      CANDIDATE: f778ba1c11944252c40195dc8d302b6feae2bb43
       TOKEN_DETAIL_CAPTURE: after
     steps:
       - name: Check out the QA fixtures
@@ -28,7 +28,7 @@ jobs:
       - name: Check out the candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 01c211df5ede35fc5fcbd6eea1e9ee64b32ae66c
+          ref: f778ba1c11944252c40195dc8d302b6feae2bb43
           persist-credentials: false
 
       - name: Verify the candidate
@@ -53,7 +53,7 @@ jobs:
 
       - name: Capture the four TokenDetail views
         run: |
-          node -e 'const m = require("./public/_locales/en/messages.json"); if (m.tokenDetailPnlCost.message !== "Value at arrival") process.exit(1);'
+          node -e 'const m = require("./public/_locales/en/messages.json"); const en = require("./public/_locales/en/en.json"); if (m.tokenDetailPnlCost.message !== "Value at arrival" || m.tokenDetailPnlIncompleteBody.message !== en.tokenDetailPnlIncompleteBody) process.exit(1);'
           yarn playwright test --config playwright.token-detail-visual.config.ts
 
       - name: Archive screenshots and source revision
