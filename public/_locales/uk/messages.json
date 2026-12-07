@@ -10919,9 +10919,25 @@
     "message": "Релей не надіслав депозит. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Спробуйте ще раз",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Комісія за ретрансляцію наразі недоступна для цього токена. Спробуйте пізніше.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "На вашій адресі для поповнення знаходиться сума, менша за цей депозит, тому нічого не було надіслано. Можливо, ці кошти були використані під час попереднього поповнення. Перегляньте розділ «Активність», перш ніж надсилати ще кошти.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Наразі в цій мережі неможливо здійснювати депозити на адресу. Спробуйте пізніше.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Внесення коштів на адресу наразі недоступне. Послуга внесення коштів не відповідає конфігурації цього гаманця.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Комісія за ретрансляцію зараз перевищує комісію, зазначену у вашому огляді, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",

@@ -10919,9 +10919,25 @@
     "message": "Relay, para yatırma işlemini göndermedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Daha sonra tekrar deneyin.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Tekrar deneyin",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Bu token için şu anda aktarım ücreti mevcut değildir. Daha sonra tekrar deneyin.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "Para yatırma adresinizde bu tutardan daha az bakiye var, bu nedenle hiçbir şey gönderilmedi. Daha önceki bir para yatırma işlemi bu fonları kullanmış olabilir. Daha fazla para göndermeden önce \"Etkinlik\" bölümüne bakın.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Şu anda bu ağda bir adrese para yatırma işlemi yapılamamaktadır. Lütfen daha sonra tekrar deneyin.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Şu anda bir adrese para yatırma işlemi yapılamamaktadır. Para yatırma hizmeti, bu cüzdanın yapılandırmasına uymamaktadır.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Aktarım ücreti şu anda incelemenizdeki ücretten daha yüksek olduğundan, hiçbir şey gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Daha sonra tekrar deneyin.",

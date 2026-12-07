@@ -10921,9 +10921,25 @@
     "message": "Le relais n’a pas envoyé le dépôt. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer plus tard.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Réessayez",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Les frais de relais ne sont pas disponibles pour ce jeton pour le moment. Veuillez réessayer plus tard.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "Votre adresse de dépôt contient un montant inférieur à celui de ce dépôt ; par conséquent, rien n’a été envoyé. Un dépôt antérieur a peut-être utilisé ces fonds. Vérifiez l’historique des transactions avant d’effectuer un nouvel envoi.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Les dépôts vers une adresse ne sont pas disponibles sur ce réseau pour le moment. Veuillez réessayer plus tard.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Les dépôts vers une adresse ne sont pas disponibles pour le moment. Le service de dépôt ne correspond pas à la configuration de ce portefeuille.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Les frais de relais sont désormais supérieurs aux frais indiqués dans votre relevé ; par conséquent, rien n’a été envoyé. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer plus tard.",

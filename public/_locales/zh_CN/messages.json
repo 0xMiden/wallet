@@ -10917,9 +10917,25 @@
     "message": "中继未发送存款。您的资金仍留在您的存款地址中。请稍后重试。",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "请重试",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "该代币目前不支持中继费。请稍后再试。",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "您的充值地址余额不足以完成本次充值，因此未发送任何资金。可能是之前的充值已使用了这些资金。在再次充值前，请查看“交易记录”。",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "目前该网络不支持向该地址存入资金。请稍后再试。",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "目前无法向该地址充值。该充值服务与本钱包的配置不匹配。",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "中继费目前已超过您审核中的费用，因此未发送任何资金。您的资金仍存放在您的存款地址中。请稍后再试。",
