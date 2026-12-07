@@ -340,13 +340,11 @@ jobs:
   ios:
     needs: prepare
     if: ${{ needs.prepare.outputs.build_ios == 'true' }}
-    # Xcode 26.6 is the last verified store-signing toolchain. Restore Xcode 27
-    # before App Store Connect requires the iOS 27 SDK in April 2027.
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: wallet-store-signing
     timeout-minutes: 120
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
       MIDEN_NETWORK: ${{ inputs.network }}
@@ -496,7 +494,7 @@ jobs:
               raise SystemExit('Expected exactly one nonempty signed IPA')
           shutil.copyfile(packages[0], os.environ['ARTIFACT'])
           PY
-          python3 automation/scripts/store-publishing/inspect-artifact.py ios "$ARTIFACT" > "$RUNNER_TEMP/ios-inspection.json"
+          python3 automation/scripts/store-publishing/inspect-artifact.py ios "$ARTIFACT" --minimum-ios-sdk-major 27 > "$RUNNER_TEMP/ios-inspection.json"
           node automation/scripts/store-publishing/create-receipt.mjs receipt \
             --platform ios --version "$VERSION" --network "$NETWORK" --source-sha "$SOURCE_SHA" --build-number "$BUILD_NUMBER" \
             --artifact "$ARTIFACT" --inspection "$RUNNER_TEMP/ios-inspection.json" --output "$ARTIFACT.receipt.json"
