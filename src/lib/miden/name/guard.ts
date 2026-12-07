@@ -6,7 +6,9 @@
 
 import type { IRegisterNameExtraInputs, ITransaction } from 'lib/miden/db/types';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { initBridgeConfig } from 'lib/remote-config/runtime';
 
 import { getMidenNameConfig } from './config';
 import { validateMidenLabel } from './encoding';
@@ -86,19 +88,25 @@ function readRegistrationInputs(tx: ITransaction): LiveRegistrationInputs {
  */
 export async function assertMidenNameRegistrationLive(tx: ITransaction): Promise<void> {
   const inputs = readRegistrationInputs(tx);
+  await initBridgeConfig();
   const config = getMidenNameConfig();
   if (!config || config.network !== inputs.network) {
     throw new MidenNameUnsupportedNetworkError(getEffectiveNetworkName());
   }
+  if (!tx.secondaryAccountId || !tx.faucetId) {
+    throw new MidenNameRegistryMismatchError('the request uses a different registry or payment faucet');
+  }
+  const scope = getMidenNameScope();
+  await ensureSdkWasmReady();
+  if (getMidenNameScope() !== scope) {
+    throw new MidenNameRegistryMismatchError('the deployment changed during the preflight check');
+  }
   if (
-    !tx.secondaryAccountId ||
-    !tx.faucetId ||
     !sameWalletAccountId(tx.secondaryAccountId, config.registryAccountIdHex) ||
     !sameWalletAccountId(tx.faucetId, config.paymentFaucetIdHex)
   ) {
     throw new MidenNameRegistryMismatchError('the request uses a different registry or payment faucet');
   }
-  const scope = getMidenNameScope();
   await assertRegistrationPreconditions(inputs.label, inputs.priceBaseUnits);
   const tip = await getChainTip();
   if (getMidenNameScope() !== scope) {

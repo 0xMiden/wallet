@@ -37,7 +37,9 @@ import * as Repo from 'lib/miden/repo';
 import { patchRegisterNameExtraInputs, promoteLandedRegisterNameRow } from 'lib/miden/transaction/complete';
 import { initiateConsumeTransactionFromId, tagConsumeAsMidenNameClaim } from 'lib/miden/transaction/initiate';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 
 import { isMidenNameSupported } from './config';
@@ -124,6 +126,7 @@ function completedClaimRecoveryCandidate(row: ITransaction, network: string): st
 
 /** Reconcile active registrations and recover their exact completed claims on the effective network. */
 export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps): Promise<void> {
+  await initBridgeConfig();
   if (!isMidenNameSupported()) return;
   const network = getEffectiveNetworkName();
   const scope = getMidenNameScope();
@@ -131,15 +134,15 @@ export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps
   if (getMidenNameScope() !== scope || deployment === undefined || !deployment.enabled) return;
   const registryAccountIdHex = deployment.registryAccountIdHex;
   const paymentFaucetIdHex = deployment.paymentFaucetIdHex;
-  const rows = await Repo.transactions
+  const candidates = await Repo.transactions
     .where('type')
     .equals('register-name')
-    .filter(
-      row =>
-        matchesPassDeployment(row, registryAccountIdHex, paymentFaucetIdHex) &&
-        (needsTracking(row, network) || completedClaimRecoveryCandidate(row, network) !== undefined)
-    )
+    .filter(row => needsTracking(row, network) || completedClaimRecoveryCandidate(row, network) !== undefined)
     .toArray();
+  if (candidates.length === 0) return;
+  await ensureSdkWasmReady();
+  if (getMidenNameScope() !== scope) return;
+  const rows = candidates.filter(row => matchesPassDeployment(row, registryAccountIdHex, paymentFaucetIdHex));
   if (rows.length === 0) return;
 
   let tip: Promise<number> | undefined;

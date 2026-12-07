@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import type { MidenNameQuote } from 'lib/miden/name/reads';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 
 import { MidenNameClaim } from './MidenNameClaim';
@@ -48,8 +49,41 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: (amount: bigint, decimals: number) => String(Number(amount) / 10 ** decimals)
 }));
 
+let mockWasmReady = false;
+const mockEnsureSdkWasmReady = jest.fn(async () => {
+  mockWasmReady = true;
+});
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual('@miden-sdk/miden-sdk/lazy');
+  const map: Record<string, string> = {
+    mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x4cbdcaffe75f0a317482224dae6436',
+    mtst1feeqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0xfeefee00000000000000000000000000',
+    mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x16fb70069eed60110c6207189c8237'
+  };
+  return {
+    ...actual,
+    AccountId: Object.assign(jest.fn(), actual.AccountId, {
+      fromHex: jest.fn((hex: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        return { toString: () => hex.toLowerCase() };
+      })
+    }),
+    Address: Object.assign(jest.fn(), actual.Address, {
+      fromBech32: jest.fn((bech32: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        const hex = map[bech32];
+        if (!hex) throw new Error(`Unknown bech32 address: ${bech32}`);
+        return { accountId: () => ({ toString: () => hex }) };
+      })
+    })
+  };
+});
+
 jest.mock('lib/miden/name/config', () => ({
-  getMidenNameConfig: () => ({ paymentFaucetIdHex: 'mtst1miden' }),
+  getMidenNameConfig: () => ({ paymentFaucetIdHex: '0x4cbdcaffe75f0a317482224dae6436' }),
   MIDEN_NAME_PAYMENT_METADATA: { decimals: 6, symbol: 'USDCX' }
 }));
 
@@ -93,15 +127,17 @@ interface BalanceRow {
   metadata: { decimals?: number; symbol?: string };
 }
 
-const PAYMENT_ROW = { tokenId: 'mtst1miden', balance: 100, metadata: { decimals: 6, symbol: 'USDCX' } };
+const PAYMENT_BECH32 = 'mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const NATIVE_BECH32 = 'mtst1feeqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const PAYMENT_ROW = { tokenId: PAYMENT_BECH32, balance: 100, metadata: { decimals: 6, symbol: 'USDCX' } };
 const FUNDED_PAYMENT = { ...PAYMENT_ROW, balance: 20, balanceBaseUnits: '20000000' };
-const NATIVE_ROW = { tokenId: 'mtst1fee', balance: 1, metadata: { decimals: 3, symbol: 'MIDEN' } };
+const NATIVE_ROW = { tokenId: NATIVE_BECH32, balance: 1, metadata: { decimals: 3, symbol: 'MIDEN' } };
 const FUNDED_NATIVE = { ...NATIVE_ROW, balanceBaseUnits: '3210' };
 const SHORT_NATIVE = { ...NATIVE_ROW, balanceBaseUnits: '3209' };
 
 let mockBalanceRows: BalanceRow[] = [PAYMENT_ROW];
 let mockBalancesLoading = false;
-let mockNativeFeeFaucetId: string | null = 'mtst1miden';
+let mockNativeFeeFaucetId: string | null = PAYMENT_BECH32;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: 'mtst1account', name: 'Account 1' }),
   useAllTokensBaseMetadata: () => ({}),
@@ -183,9 +219,15 @@ describe('MidenNameClaim', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockWasmReady = false;
+    _resetCanonicalWalletAccountIdsForTest();
+    mockEnsureSdkWasmReady.mockReset();
+    mockEnsureSdkWasmReady.mockImplementation(async () => {
+      mockWasmReady = true;
+    });
     mockBalanceRows = [PAYMENT_ROW];
     mockBalancesLoading = false;
-    mockNativeFeeFaucetId = 'mtst1miden';
+    mockNativeFeeFaucetId = PAYMENT_BECH32;
     mockFetchMidenNameQuote.mockResolvedValue(quote('alice'));
     mockAssertPreconditions.mockResolvedValue(quote('alice'));
     mockBuildRequest.mockResolvedValue(REQUEST);
@@ -198,8 +240,11 @@ describe('MidenNameClaim', () => {
     jest.useRealTimers();
   });
 
-  it('shows the rules hint and a disabled CTA before any input', () => {
-    render(<MidenNameClaim />);
+  it('shows the rules hint and a disabled CTA before any input', async () => {
+    await act(async () => {
+      render(<MidenNameClaim />);
+      await Promise.resolve();
+    });
     expect(screen.getByText('midenNameRules')).toBeInTheDocument();
     expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
     expect(screen.getByTestId('miden-name-claim-cta')).toHaveTextContent('midenNameClaimCta');
@@ -275,7 +320,7 @@ describe('MidenNameClaim', () => {
       'notEnoughCurrencyFunds_MIDEN'
     ]
   ])('disables a distinct-asset claim when %s', async (_, rows, shortfall) => {
-    mockNativeFeeFaucetId = 'mtst1fee';
+    mockNativeFeeFaucetId = NATIVE_BECH32;
     mockBalanceRows = rows;
     render(<MidenNameClaim />);
     await typeLabel('alice');
@@ -292,20 +337,20 @@ describe('MidenNameClaim', () => {
   it.each<[string, string | null, boolean, BalanceRow[]]>([
     [
       'the loading same-asset row is a zero placeholder',
-      'mtst1miden',
+      PAYMENT_BECH32,
       true,
       [{ ...PAYMENT_ROW, balance: 0, balanceBaseUnits: '0' }]
     ],
     [
       'the loading native row is a zero placeholder',
-      'mtst1fee',
+      NATIVE_BECH32,
       true,
       [FUNDED_PAYMENT, { ...NATIVE_ROW, balance: 0, balanceBaseUnits: '0' }]
     ],
     ['the native faucet is not known', null, false, [FUNDED_PAYMENT]],
     [
       'the native row has no base units or decimals',
-      'mtst1fee',
+      NATIVE_BECH32,
       false,
       [FUNDED_PAYMENT, { ...NATIVE_ROW, balance: 100, metadata: { symbol: 'MIDEN' } }]
     ]
@@ -330,7 +375,7 @@ describe('MidenNameClaim', () => {
     ['both balances are positive during loading', true, FUNDED_NATIVE],
     ['the native display balance covers the fee at its own decimals', false, { ...NATIVE_ROW, balance: 3.21 }]
   ])('enables a distinct-asset claim when %s', async (_, loading, nativeRow) => {
-    mockNativeFeeFaucetId = 'mtst1fee';
+    mockNativeFeeFaucetId = NATIVE_BECH32;
     mockBalancesLoading = loading;
     mockBalanceRows = [FUNDED_PAYMENT, nativeRow];
     render(<MidenNameClaim />);
@@ -446,7 +491,7 @@ describe('MidenNameClaim', () => {
   });
 
   it('does not queue an authorized claim when the native balance fell below the fee during the challenge', async () => {
-    mockNativeFeeFaucetId = 'mtst1fee';
+    mockNativeFeeFaucetId = NATIVE_BECH32;
     mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
     mockStore.assessSpendingLimit.mockResolvedValue(SPENDING_LIMIT_BREACH);
     const { rerender } = render(<MidenNameClaim />);
@@ -479,7 +524,7 @@ describe('MidenNameClaim', () => {
   });
 
   it('does not queue the first claim when the native balance fell below the fee during spending assessment', async () => {
-    mockNativeFeeFaucetId = 'mtst1fee';
+    mockNativeFeeFaucetId = NATIVE_BECH32;
     mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
     let finishAssessment: () => void = () => undefined;
     mockStore.assessSpendingLimit.mockReturnValueOnce(
@@ -508,5 +553,65 @@ describe('MidenNameClaim', () => {
     expect(mockInitiateRegister).not.toHaveBeenCalled();
     expect(mockRequestSWProcessing).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('treats hex vs bech32 asset funding as unknown until WASM initializes without flashing a false shortfall', async () => {
+    let resolveWasm!: () => void;
+    mockEnsureSdkWasmReady.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveWasm = () => {
+            mockWasmReady = true;
+            resolve();
+          };
+        })
+    );
+    mockBalanceRows = [{ ...PAYMENT_ROW, balance: 20 }];
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+    expect(screen.queryByTestId('miden-name-insufficient')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('miden-name-total')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveWasm();
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('miden-name-insufficient')).toHaveTextContent('notEnoughCurrencyFunds_USDCX')
+    );
+    expect(screen.getByTestId('miden-name-total')).toHaveTextContent('20.00321 USDCX');
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+  });
+
+  it('hides distinct-asset sponsorship fee label until WASM is ready, then enables the claim', async () => {
+    let resolveWasm!: () => void;
+    mockEnsureSdkWasmReady.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveWasm = () => {
+            mockWasmReady = true;
+            resolve();
+          };
+        })
+    );
+    mockNativeFeeFaucetId = NATIVE_BECH32;
+    mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+    expect(screen.queryByTestId('miden-name-network-fee')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('miden-name-total')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveWasm();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByTestId('miden-name-network-fee')).toHaveTextContent('0.21 MIDEN'));
+    expect(screen.getByTestId('miden-name-claim-cta')).toBeEnabled();
   });
 });

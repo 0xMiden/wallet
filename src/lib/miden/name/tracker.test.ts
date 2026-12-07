@@ -8,6 +8,7 @@ import {
   RegisterNameTransaction
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 
 import { setMidenNameDeployment } from './deployment';
 import type { RegistrationNoteState, RegistryDeliveryScan } from './reads';
@@ -16,10 +17,46 @@ import { reconcileMidenNameRegistrations } from './tracker';
 
 let mockNetwork = 'testnet';
 let mockSupported = true;
+let mockWasmReady = false;
+const mockEnsureSdkWasmReady = jest.fn(async () => {
+  mockWasmReady = true;
+});
+const mockInitBridgeConfig = jest.fn(async () => undefined);
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => 'https://rpc-a.example',
   getEffectiveNetworkName: () => mockNetwork
 }));
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  initBridgeConfig: () => mockInitBridgeConfig()
+}));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual('@miden-sdk/miden-sdk/lazy');
+  const map: Record<string, string> = {
+    mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x16fb70069eed60110c6207189c8237',
+    mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x4cbdcaffe75f0a317482224dae6436',
+    mtst1account: '0xaccc0000000000000000000000000001'
+  };
+  return {
+    ...actual,
+    AccountId: Object.assign(jest.fn(), actual.AccountId, {
+      fromHex: jest.fn((hex: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        return { toString: () => hex.toLowerCase() };
+      })
+    }),
+    Address: Object.assign(jest.fn(), actual.Address, {
+      fromBech32: jest.fn((bech32: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        const hex = map[bech32];
+        if (!hex) throw new Error(`Unknown bech32 address: ${bech32}`);
+        return { accountId: () => ({ toString: () => hex }) };
+      })
+    })
+  };
+});
 jest.mock('./config', () => ({
   isMidenNameSupported: () => mockSupported
 }));
@@ -163,6 +200,8 @@ jest.mock('lib/miden/transaction/initiate', () => ({
 }));
 
 const ACCOUNT = 'mtst1account';
+const REGISTRY_BECH32 = 'mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const PAYMENT_BECH32 = 'mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 const startProcessing = jest.fn();
 
 function registerRow(
@@ -175,8 +214,8 @@ function registerRow(
     accountId: ACCOUNT,
     label,
     network: 'testnet',
-    paymentFaucetId: TESTNET_MIDEN_NAME_DEPLOYMENT.paymentFaucetIdHex,
-    registryAccountId: TESTNET_MIDEN_NAME_DEPLOYMENT.registryAccountIdHex,
+    paymentFaucetId: PAYMENT_BECH32,
+    registryAccountId: REGISTRY_BECH32,
     priceBaseUnits: 20_000_000n,
     networkFeeBaseUnits: 210n,
     requestBytes: new Uint8Array([1]),
@@ -221,6 +260,14 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockNetwork = 'testnet';
   mockSupported = true;
+  mockWasmReady = false;
+  _resetCanonicalWalletAccountIdsForTest();
+  mockEnsureSdkWasmReady.mockReset();
+  mockEnsureSdkWasmReady.mockImplementation(async () => {
+    mockWasmReady = true;
+  });
+  mockInitBridgeConfig.mockReset();
+  mockInitBridgeConfig.mockResolvedValue(undefined);
   consumeSeq = 0;
   await Repo.transactions.clear();
   mockChainTip.mockResolvedValue(1100);
@@ -1458,6 +1505,38 @@ describe('deployment rotation during a tracker pass', () => {
       whereSpy.mockRestore();
     }
 
+    expect((await inputsOf(row.id)).phase).toBe('submitted');
+  });
+
+  it('hydrates bridge config and awaits WASM readiness on cold threads before reconciling bech32 rows', async () => {
+    setMidenNameDeployment('testnet', undefined);
+    mockInitBridgeConfig.mockImplementationOnce(async () => {
+      setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+    });
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockFetchState.mockResolvedValue({ status: 'consumed', attemptCount: 1 });
+    mockFetchIssued.mockResolvedValue(true);
+    mockFetchDomainRecordAccount.mockResolvedValue(ACCOUNT);
+
+    await passAndRestoreDeployment();
+
+    expect(mockInitBridgeConfig).toHaveBeenCalledTimes(1);
+    expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
+    expect((await inputsOf(row.id)).phase).toBe('issued');
+  });
+
+  it('skips rows when deployment scope changes while awaiting WASM readiness', async () => {
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockEnsureSdkWasmReady.mockImplementationOnce(async () => {
+      rotateDeployment();
+      mockWasmReady = true;
+    });
+
+    await passAndRestoreDeployment();
+
+    expect(mockFetchState).not.toHaveBeenCalled();
     expect((await inputsOf(row.id)).phase).toBe('submitted');
   });
 });

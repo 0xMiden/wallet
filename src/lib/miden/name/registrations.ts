@@ -18,6 +18,7 @@ import {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import { isMidenNameSupported } from './config';
@@ -87,6 +88,7 @@ export function isRegistrationForDeployment(row: ITransaction, network: string):
   const deployment = getMidenNameDeployment(network);
   return (
     deployment !== undefined &&
+    deployment.enabled &&
     compareAccountIds(row.secondaryAccountId ?? '', deployment.registryAccountIdHex) &&
     compareAccountIds(row.faucetId ?? '', deployment.paymentFaucetIdHex)
   );
@@ -174,17 +176,17 @@ function newestFirst(a: ITransaction, b: ITransaction): number {
 export async function listMidenNameRegistrations(accountId: string): Promise<ITransaction[]> {
   const network = getEffectiveNetworkName();
   const accountBase = accountId.split('_')[0] ?? accountId;
-  const rows = await Repo.transactions
+  // Query Repo.transactions before awaiting WASM so Dexie liveQuery keeps its table subscription.
+  const candidates = await Repo.transactions
     .where('accountId')
     .startsWith(accountBase)
-    .filter(
-      row =>
-        compareAccountIds(row.accountId, accountId) &&
-        isLiveRegistrationRow(row, network) &&
-        isRegistrationForDeployment(row, network)
-    )
+    .filter(row => isLiveRegistrationRow(row, network))
     .toArray();
-  return rows.sort(newestFirst);
+  if (candidates.length === 0) return [];
+  await ensureSdkWasmReady();
+  return candidates
+    .filter(row => compareAccountIds(row.accountId, accountId) && isRegistrationForDeployment(row, network))
+    .sort(newestFirst);
 }
 
 export interface MidenNameRegistrationsState {

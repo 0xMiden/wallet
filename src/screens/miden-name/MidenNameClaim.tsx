@@ -33,6 +33,7 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { initiateRegisterNameTransaction } from 'lib/miden/transaction/initiate';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
@@ -202,6 +203,20 @@ export const MidenNameClaim: FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
   const [challenge, setChallenge] = useState<ChallengeState>();
+  const [wasmReady, setWasmReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void ensureSdkWasmReady().then(
+      () => {
+        if (active) setWasmReady(true);
+      },
+      () => undefined
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   // The request of the last tap. A spending-limit re-submit uses this SAME
   // object: its serial number and fee salt are random and must not change.
   const pendingRef = useRef<PendingRegistration | null>(null);
@@ -219,7 +234,11 @@ export const MidenNameClaim: FC = () => {
   const feeReserve = feeReserveOf(baseFee);
   const quoteForLabel = quote && quote.label === label ? quote : undefined;
   const shownQuote = quoteState.status === 'available' || quoteState.status === 'checking' ? quote : undefined;
-  const sameFeeAsset = compareAccountIds(paymentFaucetId ?? '', nativeFaucetId ?? '');
+  const activePaymentFaucetId = wasmReady ? paymentFaucetId : undefined;
+  const activeNativeFaucetId = wasmReady ? nativeFaucetId : null;
+  const sameFeeAsset = Boolean(
+    activePaymentFaucetId && activeNativeFaucetId && compareAccountIds(activePaymentFaucetId, activeNativeFaucetId)
+  );
   const total =
     shownQuote && sameFeeAsset ? shownQuote.priceBaseUnits + shownQuote.networkFeeBaseUnits + feeReserve : undefined;
   const paymentBalance = knownBaseUnits(
@@ -232,12 +251,20 @@ export const MidenNameClaim: FC = () => {
     shownQuote === undefined
       ? undefined
       : claimFunding(
-          { rows: balances, balancesLoading, paymentFaucetId, nativeFaucetId, baseFee },
+          {
+            rows: balances,
+            balancesLoading,
+            paymentFaucetId: activePaymentFaucetId,
+            nativeFaucetId: activeNativeFaucetId,
+            baseFee
+          },
           shownQuote.priceBaseUnits,
           shownQuote.networkFeeBaseUnits
         );
   const shortfall = claimShortfall(funding);
-  const feeAsset = balances?.find(balance => compareAccountIds(balance.tokenId, nativeFaucetId ?? ''));
+  const feeAsset = activeNativeFaucetId
+    ? balances?.find(balance => compareAccountIds(balance.tokenId, activeNativeFaucetId))
+    : undefined;
   const sponsorshipFee = shownQuote?.networkFeeBaseUnits;
   const sponsorshipFeeLabel =
     sponsorshipFee !== undefined && feeAsset?.metadata.decimals !== undefined && feeAsset.metadata.symbol

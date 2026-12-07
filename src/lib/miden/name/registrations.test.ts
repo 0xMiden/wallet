@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { ITransaction, ITransactionStatus, MidenNamePhase, RegisterNameTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 
 import { setMidenNameDeployment } from './deployment';
 import {
@@ -35,11 +36,47 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
     };
   }
 }));
+let mockWasmReady = false;
+const mockEnsureSdkWasmReady = jest.fn(async () => {
+  mockWasmReady = true;
+});
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual('@miden-sdk/miden-sdk/lazy');
+  const map: Record<string, string> = {
+    mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x16fb70069eed60110c6207189c8237',
+    mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x4cbdcaffe75f0a317482224dae6436',
+    mtst1account: '0xaccc0000000000000000000000000001',
+    mtst1other: '0xaccc0000000000000000000000000002'
+  };
+  return {
+    ...actual,
+    AccountId: Object.assign(jest.fn(), actual.AccountId, {
+      fromHex: jest.fn((hex: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        return { toString: () => hex.toLowerCase() };
+      })
+    }),
+    Address: Object.assign(jest.fn(), actual.Address, {
+      fromBech32: jest.fn((bech32: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        const hex = map[bech32];
+        if (!hex) throw new Error(`Unknown bech32 address: ${bech32}`);
+        return { accountId: () => ({ toString: () => hex }) };
+      })
+    })
+  };
+});
+
 jest.mock('./config', () => ({
   isMidenNameSupported: () => mockSupported
 }));
 
 const ACCOUNT = 'mtst1account';
+const REGISTRY_BECH32 = 'mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const PAYMENT_BECH32 = 'mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 
 let seq = 0;
 function registerRow(
@@ -62,8 +99,8 @@ function registerRow(
     accountId,
     label,
     network,
-    paymentFaucetId: TESTNET_MIDEN_NAME_DEPLOYMENT.paymentFaucetIdHex,
-    registryAccountId: TESTNET_MIDEN_NAME_DEPLOYMENT.registryAccountIdHex,
+    paymentFaucetId: PAYMENT_BECH32,
+    registryAccountId: REGISTRY_BECH32,
     priceBaseUnits: 20_000_000n,
     networkFeeBaseUnits: 210n,
     requestBytes: new Uint8Array([1]),
@@ -94,6 +131,12 @@ function row(overrides: Partial<ITransaction>): ITransaction {
 beforeEach(async () => {
   mockNetwork = 'testnet';
   mockSupported = true;
+  mockWasmReady = false;
+  _resetCanonicalWalletAccountIdsForTest();
+  mockEnsureSdkWasmReady.mockReset();
+  mockEnsureSdkWasmReady.mockImplementation(async () => {
+    mockWasmReady = true;
+  });
   await Repo.transactions.clear();
 });
 
@@ -185,6 +228,34 @@ describe('listMidenNameRegistrations', () => {
     const r = registerRow('alice');
     await Repo.transactions.add(r);
     const rows = await listMidenNameRegistrations(`${ACCOUNT}_suffix`);
+    expect(rows.map(x => x.id)).toEqual([r.id]);
+  });
+
+  it('excludes registrations when the active deployment is disabled', async () => {
+    setMidenNameDeployment('testnet', { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false });
+    await Repo.transactions.add(registerRow('alice'));
+    const rows = await listMidenNameRegistrations(ACCOUNT);
+    expect(rows).toEqual([]);
+  });
+
+  it('awaits ensureSdkWasmReady before matching bech32 rows to hex deployment IDs', async () => {
+    const r = registerRow('alice');
+    await Repo.transactions.add(r);
+    let resolveWasm!: () => void;
+    mockEnsureSdkWasmReady.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveWasm = () => {
+            mockWasmReady = true;
+            resolve();
+          };
+        })
+    );
+    const pending = listMidenNameRegistrations(ACCOUNT);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
+    resolveWasm();
+    const rows = await pending;
     expect(rows.map(x => x.id)).toEqual([r.id]);
   });
 });
@@ -365,6 +436,38 @@ describe('useMidenNameRegistrations / useOwnedMidenName', () => {
     await waitFor(() => expect(result.current.list.loaded).toBe(true));
     expect(result.current.list.rows).toHaveLength(0);
     expect(result.current.owned).toBeUndefined();
+    unmount();
+  });
+
+  it('keeps its Dexie liveQuery subscription intact when WASM readiness resolves asynchronously', async () => {
+    let resolveWasm!: () => void;
+    const pendingWasm = new Promise<void>(resolve => {
+      resolveWasm = () => {
+        mockWasmReady = true;
+        resolve();
+      };
+    });
+    mockEnsureSdkWasmReady.mockImplementation(() => pendingWasm);
+    await Repo.transactions.add(registerRow('alice', { phase: 'claiming', status: ITransactionStatus.Completed }));
+
+    const { result, unmount } = renderHook(() => ({
+      list: useMidenNameRegistrations(ACCOUNT),
+      owned: useOwnedMidenName(ACCOUNT)
+    }));
+
+    await waitFor(() => expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(2));
+    expect(result.current.list.loaded).toBe(false);
+    await act(async () => {
+      resolveWasm();
+      await pendingWasm;
+    });
+    await waitFor(() => expect(result.current.list.loaded).toBe(true));
+    expect(result.current.list.rows).toHaveLength(1);
+
+    await act(async () => {
+      await Repo.transactions.add(registerRow('bob', { phase: 'owned', status: ITransactionStatus.Completed }));
+    });
+    await waitFor(() => expect(result.current.owned).toBe('bob'));
     unmount();
   });
 });
