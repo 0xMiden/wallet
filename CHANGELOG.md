@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
 - [CHANGE][all] Distinguish bottom navigation and Home actions in opt-in screen visit analytics (#1969).
 - [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.
 - [FIX][all] Read vault balances without loading account storage during background sync (#2555).
