@@ -20,6 +20,7 @@ import {
 
 import {
   advanceCursorToTarget,
+  compareIdbKeys,
   historyRowFromCursor,
   RANGE_ANY,
   RANGE_BOUND,
@@ -710,7 +711,7 @@ export function prepareRecipientHistory(): Promise<void> {
         const sameId =
           currentId === undefined || priorId === undefined
             ? currentId === priorId
-            : Dexie.cmp(currentId, priorId) === 0;
+            : compareIdbKeys(currentId, priorId) === 0;
         if (current?.complete !== progress?.complete || !sameId) return;
 
         const latest = await recipientTransactions.bulkGet(keys);

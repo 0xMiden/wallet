@@ -2438,6 +2438,7 @@ describe('recipient history evidence', () => {
       id: 'last-row',
       accountId: sender,
       type: 'consume',
+      displayIcon: 'RECEIVE',
       initiatedAt: 1,
       status: ITransactionStatus.Completed
     });
@@ -2447,6 +2448,7 @@ describe('recipient history evidence', () => {
       id: 'earlier-row',
       accountId: sender,
       type: 'bridged-send',
+      displayIcon: 'SEND',
       initiatedAt: 2,
       status: ITransactionStatus.Queued,
       extraInputs: { destinationAddress: first, destinationNetwork: 1 },
@@ -2473,6 +2475,7 @@ describe('recipient history evidence', () => {
       id: 'draft-send',
       accountId: sender,
       type: 'send',
+      displayIcon: 'SEND',
       status: ITransactionStatus.Queued,
       initiatedAt: 1,
       secondaryAccountId: '   '
@@ -2492,6 +2495,7 @@ describe('recipient history evidence', () => {
     const write = {
       accountId: sender,
       type: 'send',
+      displayIcon: 'SEND',
       secondaryAccountId: first,
       initiatedAt: 1,
       status: ITransactionStatus.Queued
@@ -2532,6 +2536,7 @@ describe('recipient history evidence', () => {
       id: 'send',
       accountId: sender,
       type: 'send',
+      displayIcon: 'SEND',
       secondaryAccountId: first,
       initiatedAt: 1,
       completedAt: 2,
