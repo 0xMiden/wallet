@@ -257,6 +257,8 @@ export class PerpsSignRuleError extends Error {
 }
 
 export interface PerpsBurnerEvmWithdrawTarget {
+  /** Destination CCTP domain of the executor chain (e.g. Arc/Ethereum). Falls back to `midenDomain` if omitted. */
+  executorDomain?: number;
   midenDomain: number;
   executor: Address;
   handler: Address;
@@ -421,7 +423,8 @@ function validateBurnCall(call: BatchCall, ctx: PerpsBurnerEvmSignContext): void
     return;
   }
 
-  if (ctx.withdrawTarget && destinationDomain === ctx.withdrawTarget.midenDomain) {
+  const expectedExecDomain = ctx.withdrawTarget?.executorDomain ?? ctx.withdrawTarget?.midenDomain;
+  if (ctx.withdrawTarget && destinationDomain === expectedExecDomain) {
     const expectedExecutor = addressToBytes32Lower(ctx.withdrawTarget.executor);
     if (lower(mintRecipient) !== expectedExecutor || lower(destinationCaller) !== expectedExecutor) {
       throw new PerpsSignRuleError('cctp-burn', 'mintRecipient/destinationCaller must match Arc executor');

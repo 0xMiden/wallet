@@ -1075,7 +1075,8 @@ async function resolvePerpsWithdrawTarget(
   const arbEntry = Object.values(cfg.supportedEvmChains).find(c => c.chainId === arbitrumChainId);
   const deposit = arbEntry?.bridges.usdcx?.deposit;
   if (deposit?.route !== 'executor') return undefined;
-  const executorCfg = cfg.supportedEvmChains[deposit.executorChain]?.bridges.usdcx?.executor;
+  const execUsdcx = cfg.supportedEvmChains[deposit.executorChain]?.bridges.usdcx;
+  const executorCfg = execUsdcx?.executor;
   if (!executorCfg) return undefined;
   let expectedMidenRecipient: Hex;
   if (/^0x[0-9a-fA-F]{30}$/.test(accountPublicKey)) {
@@ -1085,6 +1086,7 @@ async function resolvePerpsWithdrawTarget(
     expectedMidenRecipient = usdcxRemoteRecipientFor(accountPublicKey);
   }
   return {
+    executorDomain: execUsdcx.domain,
     midenDomain,
     executor: executorCfg.address,
     handler: executorCfg.handler,

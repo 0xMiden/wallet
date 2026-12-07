@@ -1,0 +1,506 @@
+import BigNumber from 'bignumber.js';
+import {
+  encodeAbiParameters,
+  encodeFunctionData,
+  formatUnits,
+  padHex,
+  parseUnits,
+  zeroAddress,
+  type Address,
+  type Hex
+} from 'viem';
+
+import { arbitrum, arbitrumSepolia, mainnet, sepolia } from 'viem/chains';
+
+import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
+import { fetchRelayAccount, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
+import type { RelayAuthorization } from 'lib/evm-relay/types';
+import type { IPerpsTransfer } from 'lib/miden/db/types';
+import {
+  PERPS_HYPERCORE_ACTIVATION_FEE_USD,
+  PERPS_WITHDRAW3_FEE_USD,
+  PERPS_WITHDRAW3_MIN_USD
+} from 'lib/perps/config';
+import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import { formatPerpsDecimal } from 'lib/perps/precision';
+import type { PerpsSignerPort } from 'lib/perps/signing';
+import { perpsTradeAvailability } from 'lib/remote-config/availability';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
+import { selectPerpsConfig, selectPerpsRelayConfig } from 'lib/remote-config/values';
+import type { RelaySignRequest } from 'lib/shared/types';
+import { initiateUsdcxBurn } from 'lib/usdcx/burn';
+import { estimateUsdcxBurnFeeReserve } from 'lib/usdcx/burn-fee';
+import { fetchCctpBurnQuote } from 'lib/usdcx/cctp';
+import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
+import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import {
+  buildDepositForBurnWithHookAndFeesArgs,
+  buildExecutorBurnIntent,
+  encodeHookFrame
+} from 'lib/usdcx/executor';
+import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
+import { midenAccountHexToXReserveRecipient } from 'lib/usdcx/recipient';
+import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
+
+import {
+  buildDexiePerpsTransferStore,
+  type PerpsFundingAdapter,
+  type PerpsFundingDepositInput,
+  type PerpsFundingWithdrawInput,
+  type PerpsTransferStore
+} from './adapter';
+
+export const HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2: Address = '0x1baAbB04529D43a73232B713C0FE471f7c7334d5';
+export const CIRCLE_ARBITRUM_SEPOLIA_USDC: Address = '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d';
+
+const ARBITRUM_CIRCLE_DOMAIN = 3;
+const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
+
+export interface UsdcxCctpArbitrumAdapterDeps {
+  exchangeClient: PerpsExchangeClient;
+  signer: PerpsSignerPort;
+  estimateBurnFee?: typeof estimateUsdcxBurnFeeReserve;
+  initiateBurn?: typeof initiateUsdcxBurn;
+  getUsdcxFaucetId?: typeof requireUsdcxFaucetId;
+  fetchCctpQuote?: (params: {
+    sourceDomain: number;
+    destinationDomain: number;
+    baseUrl: string;
+    amount: bigint;
+    feeToken: Address;
+    destinationCaller: Hex;
+    hookData: Hex;
+  }) => Promise<{ signedQuote: Hex; feeTotalAmount: bigint }>;
+  fetchRelayAccount?: (
+    chain: RelayChainConfig,
+    address: Address,
+    tokens: Address[],
+    relayConfig: RelayConfig
+  ) => Promise<Awaited<ReturnType<typeof fetchRelayAccount>>>;
+  fetchRelayQuote?: (
+    chain: RelayChainConfig,
+    address: Address,
+    feeToken: Address,
+    calls: BatchCall[],
+    relayConfig: RelayConfig
+  ) => Promise<Awaited<ReturnType<typeof fetchRelayQuote>>>;
+  submitRelayFn?: (
+    submission: Parameters<typeof submitRelay>[0],
+    relayConfig: RelayConfig
+  ) => Promise<Awaited<ReturnType<typeof submitRelay>>>;
+  transferStore?: PerpsTransferStore;
+  getRemoteRecipientHex?: (accountPublicKey: string) => Hex;
+  getNow?: () => number;
+}
+
+function assertValidPerpsCctpConfig(snapshot: BridgeConfigSnapshot) {
+  const perps = selectPerpsConfig(snapshot);
+  const cctp = perps?.funding?.cctp;
+  const relay = selectPerpsRelayConfig(snapshot);
+  if (!perps || !cctp || !relay) {
+    throw new Error('Perps Arbitrum CCTP funding is unavailable');
+  }
+  if (cctp.usdc.toLowerCase() === zeroAddress) {
+    throw new Error('Perps Arbitrum CCTP USDC address is unconfigured');
+  }
+  if (perps.isTestnet && cctp.chainId === 421614) {
+    if (cctp.usdc.toLowerCase() === CIRCLE_ARBITRUM_SEPOLIA_USDC.toLowerCase()) {
+      throw new Error(
+        `Arbitrum Sepolia Perps CCTP requires Hyperliquid USDC2 (${HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2}), not Circle testnet USDC`
+      );
+    }
+  }
+  const normalizedCctp = {
+    ...cctp,
+    usdc: cctp.usdc.toLowerCase() as Address,
+    tokenMessengerWithFees: cctp.tokenMessengerWithFees.toLowerCase() as Address,
+    cctpForwarder: cctp.cctpForwarder.toLowerCase() as Address,
+    bridge2: cctp.bridge2.toLowerCase() as Address
+  };
+  const relayChain: RelayChainConfig = {
+    key: 'arbitrum',
+    chainId: normalizedCctp.chainId,
+    executor: relay.executor.toLowerCase() as Address,
+    calibur: { ...relay.calibur, address: relay.calibur.address.toLowerCase() as Address },
+    maxFeeMicroUsd: relay.maxFee.l2,
+    ...(relay.feeRecipient ? { feeRecipient: relay.feeRecipient.toLowerCase() as Address } : {})
+  };
+  return { perps, cctp: normalizedCctp, relay, relayChain };
+}
+
+function resolveRemoteRecipient(accountPublicKey: string): Hex {
+  if (/^0x[0-9a-fA-F]{30}$/.test(accountPublicKey)) {
+    return midenAccountHexToXReserveRecipient(accountPublicKey);
+  }
+  return usdcxRemoteRecipientFor(accountPublicKey);
+}
+
+function resolveArbitrumWithdrawExecutorSource(
+  snapshot: BridgeConfigSnapshot,
+  cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp']
+): UsdcxExecutorSource | null {
+  const cfg = snapshot.config;
+  if (!cfg) return null;
+  const irisUrl = cfg['bridge-providers'].usdcx.irisUrl;
+  const midenDomain = cfg['bridge-providers'].usdcx.midenDomain;
+  const arb = Object.values(cfg.supportedEvmChains).find(c => c.chainId === cctp.chainId);
+  const usdcxOnArb = arb?.bridges.usdcx;
+  if (!irisUrl || typeof midenDomain !== 'number' || usdcxOnArb?.deposit?.route !== 'executor') return null;
+  const execChain = cfg.supportedEvmChains[usdcxOnArb.deposit.executorChain];
+  const execUsdcx = execChain?.bridges.usdcx;
+  const execCfg = execUsdcx?.executor;
+  if (!execChain || !execUsdcx || !execCfg) return null;
+  return {
+    route: 'cctp-executor',
+    chain: cctp.chainId === 421614 ? arbitrumSepolia : arbitrum,
+    domain: usdcxOnArb.domain ?? ARBITRUM_CIRCLE_DOMAIN,
+    irisApi: irisUrl,
+    usdc: cctp.usdc,
+    tokenMessengerWithFees: cctp.tokenMessengerWithFees,
+    target: {
+      executor: execCfg.address.toLowerCase() as Address,
+      handler: execCfg.handler.toLowerCase() as Address,
+      domain: execUsdcx.domain,
+      midenDomain,
+      chain: execChain.chainId === 11155111 ? sepolia : mainnet,
+      attestationApi: cfg['bridge-providers'].usdcx.attestationUrl ?? '',
+      irisApi: irisUrl,
+      xReserve: (
+        execUsdcx.deposit?.route === 'xreserve' ? execUsdcx.deposit.xReserve : execCfg.address
+      ).toLowerCase() as Address,
+      usdc: (execUsdcx.tokens.USDC?.contractAddress ?? cctp.usdc).toLowerCase() as Address
+    }
+  };
+}
+
+export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps): PerpsFundingAdapter {
+  const estimateBurnFee = deps.estimateBurnFee ?? estimateUsdcxBurnFeeReserve;
+  const initiateBurn = deps.initiateBurn ?? initiateUsdcxBurn;
+  const getUsdcxFaucetId = deps.getUsdcxFaucetId ?? requireUsdcxFaucetId;
+  const transferStore = deps.transferStore ?? buildDexiePerpsTransferStore();
+  const getRemoteRecipient = deps.getRemoteRecipientHex ?? resolveRemoteRecipient;
+  const getNow = deps.getNow ?? (() => Date.now());
+
+  const fetchCctp =
+    deps.fetchCctpQuote ??
+    (params =>
+      fetchCctpBurnQuote(params.sourceDomain, params.destinationDomain, {
+        baseUrl: params.baseUrl,
+        amount: params.amount,
+        feeToken: params.feeToken,
+        destinationCaller: params.destinationCaller,
+        hookData: params.hookData,
+        fast: true
+      }));
+  const readRelayAccount =
+    deps.fetchRelayAccount ??
+    ((chain, address, tokens, relay) =>
+      fetchRelayAccount({ chainId: chain.chainId, address, tokens }, { baseUrl: relay.baseUrl }));
+  const readRelayQuote =
+    deps.fetchRelayQuote ??
+    ((chain, address, feeToken, calls, relay) =>
+      fetchRelayQuote(
+        { chainId: chain.chainId, evmAddress: address, feeToken, calls },
+        { baseUrl: relay.baseUrl }
+      ));
+  const postRelay =
+    deps.submitRelayFn ?? ((sub, relay) => submitRelay(sub, { baseUrl: relay.baseUrl }));
+
+  async function relayArbitrumBatch(
+    row: IPerpsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    mode: 'deposit' | 'withdraw'
+  ) {
+    const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
+    const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+    const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay);
+    const balance = account.balances[0]?.balance ?? 0n;
+    const requestedUnits = parseUnits(row.amountUsd, 6);
+    if (balance < 1_000_000n) {
+      return { status: row.status };
+    }
+
+    const irisUrl = snapshot.config?.['bridge-providers'].usdcx.irisUrl ?? 'https://iris-api.circle.com';
+    const burnBaseCalls = async (burnAmount: bigint): Promise<{ approveCall: BatchCall; burnCall: BatchCall }> => {
+      if (mode === 'deposit') {
+        const forwarderBytes32 = padHex(cctp.cctpForwarder.toLowerCase() as Address, { size: 32 }).toLowerCase() as Hex;
+        const hookData = encodeHookFrame(
+          'hypercore-deposit',
+          encodeAbiParameters([{ type: 'address' }], [burnerAddr])
+        );
+        const quote = await fetchCctp({
+          sourceDomain: ARBITRUM_CIRCLE_DOMAIN,
+          destinationDomain: cctp.hyperEvmDomain,
+          baseUrl: irisUrl,
+          amount: burnAmount,
+          feeToken: cctp.usdc,
+          destinationCaller: forwarderBytes32,
+          hookData
+        });
+        const approveData = encodeFunctionData({
+          abi: ERC20_APPROVE_ABI,
+          functionName: 'approve',
+          args: [cctp.tokenMessengerWithFees, burnAmount + quote.feeTotalAmount]
+        });
+        const burnData = encodeFunctionData({
+          abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+          functionName: 'depositForBurnWithHookAndFees',
+          args: [
+            burnAmount,
+            cctp.hyperEvmDomain,
+            forwarderBytes32,
+            cctp.usdc,
+            forwarderBytes32,
+            hookData,
+            { signedQuote: quote.signedQuote, refundAddress: burnerAddr }
+          ]
+        });
+        return {
+          approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
+          burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData }
+        };
+      }
+
+      const source = resolveArbitrumWithdrawExecutorSource(snapshot, cctp);
+      if (!source) throw new Error('Missing Arbitrum xReserve executor config for withdrawal');
+      const remoteRecipient = getRemoteRecipient(row.accountId);
+      const intent = buildExecutorBurnIntent(formatUnits(burnAmount, 6), source, remoteRecipient, burnerAddr);
+      const quote = await fetchCctp({
+        sourceDomain: source.domain,
+        destinationDomain: source.target.domain,
+        baseUrl: source.irisApi,
+        amount: intent.value,
+        feeToken: cctp.usdc,
+        destinationCaller: intent.destinationCaller,
+        hookData: intent.hookData
+      });
+      const args = buildDepositForBurnWithHookAndFeesArgs(
+        source,
+        intent,
+        { signedQuote: quote.signedQuote, feeTotalAmount: quote.feeTotalAmount },
+        burnerAddr
+      );
+      const approveData = encodeFunctionData({
+        abi: ERC20_APPROVE_ABI,
+        functionName: 'approve',
+        args: [cctp.tokenMessengerWithFees, intent.value + quote.feeTotalAmount]
+      });
+      const burnData = encodeFunctionData({
+        abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+        functionName: 'depositForBurnWithHookAndFees',
+        args
+      });
+      return {
+        approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
+        burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData }
+      };
+    };
+
+    // Reserve conservative 0.05 USDC headroom for deduct fee + forward fee if full balance arrived
+    let burnAmount = balance < requestedUnits ? balance : requestedUnits;
+    const probe = await burnBaseCalls(burnAmount);
+    const probeCalls = [probe.approveCall, probe.burnCall];
+
+    let relayQuote: Awaited<ReturnType<typeof fetchRelayQuote>> | undefined;
+    let finalCalls: BatchCall[] = probeCalls;
+    if (account.mode === 'deduct') {
+      relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, probeCalls, relay);
+      if (burnAmount + relayQuote.fee > balance) {
+        burnAmount = balance > relayQuote.fee ? balance - relayQuote.fee : burnAmount;
+      }
+      const rebuilt = await burnBaseCalls(burnAmount);
+      finalCalls = [
+        rebuilt.approveCall,
+        rebuilt.burnCall,
+        buildFeeCall({
+          token: cctp.usdc.toLowerCase() as Address,
+          recipient: relayQuote.recipient.toLowerCase() as Address,
+          amount: relayQuote.fee
+        })
+      ];
+    }
+
+    let authorization: RelayAuthorization | undefined;
+    if (account.needsAuthorization) {
+      const authRes = await deps.signer.perpsSignBurnerEvmOp(row.accountId, row.burnerIndex, {
+        op: 'authorization',
+        chainId: cctp.chainId,
+        nonce: account.authorizationNonce
+      });
+      if (authRes.op !== 'authorization') throw new Error('Expected authorization signature');
+      authorization = authRes.authorization;
+    }
+
+    const batchNonce = batchNonceOf(relayQuote?.sequence ?? account.sequence);
+    const deadlineSec = Math.floor(getNow() / 1000) + DEFAULT_RELAY_DEADLINE_SEC;
+    const signBatchReq: RelaySignRequest = {
+      op: 'batch',
+      chainId: cctp.chainId,
+      calls: finalCalls.map(c => ({ to: c.to, value: c.value.toString(), data: c.data })),
+      batchNonce: batchNonce.toString(),
+      salt: account.salt,
+      deadline: deadlineSec
+    };
+    const signedBatch = await deps.signer.perpsSignBurnerEvmOp(row.accountId, row.burnerIndex, signBatchReq);
+    if (signedBatch.op !== 'batch') throw new Error('Expected batch signature');
+
+    const job = await postRelay(
+      {
+        chainId: cctp.chainId,
+        evmAddress: burnerAddr,
+        calls: finalCalls,
+        batchNonce,
+        salt: account.salt,
+        deadline: BigInt(deadlineSec),
+        signature: signedBatch.signature,
+        ...(authorization ? { authorization } : {}),
+        ...(relayQuote ? { quote: relayQuote } : {})
+      },
+      relay
+    );
+
+    return {
+      status: job.state === 'succeeded' ? ('completed' as const) : job.state === 'pending' ? ('settling' as const) : ('failed' as const),
+      txHash: job.txHash
+    };
+  }
+
+  return {
+    rail: 'usdcx-cctp',
+
+    isAvailable(snapshot, direction) {
+      try {
+        assertValidPerpsCctpConfig(snapshot);
+        if (direction === 'deposit') {
+          return perpsTradeAvailability(snapshot).state === 'available';
+        }
+        return true; // Close-Only safe exits bypass features.relayDeposit
+      } catch {
+        return false;
+      }
+    },
+
+    async quoteDeposit(input: PerpsFundingDepositInput) {
+      const { cctp } = assertValidPerpsCctpConfig(input.snapshot);
+      const feeEst = await estimateBurnFee(input.accountPublicKey, cctp.chainId);
+      if (feeEst.outcome === 'failed') {
+        throw new Error(`Unable to estimate Miden USDCx burn fee: ${feeEst.failure ?? 'unknown'}`);
+      }
+      // Estimate typical Arbitrum L2 USDC deduct relay fee (~0.025 USDC conservative display)
+      const relayFeeUsd = new BigNumber('0.025');
+      const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
+      const gross = new BigNumber(input.amountUsd);
+      const net = BigNumber.max(0, gross.minus(relayFeeUsd).minus(activationFee));
+      return {
+        rail: 'usdcx-cctp',
+        direction: 'deposit',
+        inputAmountUsd: formatPerpsDecimal(gross),
+        feeUsd: formatPerpsDecimal(relayFeeUsd),
+        activationFeeUsd: formatPerpsDecimal(activationFee),
+        estimatedNetUsd: formatPerpsDecimal(net),
+        estimatedSeconds: 90
+      };
+    },
+
+    async executeDeposit(input: PerpsFundingDepositInput) {
+      const { cctp } = assertValidPerpsCctpConfig(input.snapshot);
+      const feeEst = await estimateBurnFee(input.accountPublicKey, cctp.chainId);
+      if (feeEst.outcome !== 'measured') {
+        throw new Error('Miden USDCx burn fee reserve unavailable');
+      }
+      const faucetId = getUsdcxFaucetId();
+      const amountBase = parseUnits(input.amountUsd, 6);
+      const midenTxId = await initiateBurn({
+        senderPublicKey: input.accountPublicKey,
+        faucetId,
+        amount: amountBase,
+        destinationAddress: input.burnerAddress,
+        destinationChainId: cctp.chainId,
+        networkFeeBudget: {
+          faucetId: feeEst.faucetId,
+          maxAmount: feeEst.reserve.toString(),
+          scope: feeEst.scope
+        }
+      });
+
+      const now = getNow();
+      const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
+      const transfer: IPerpsTransfer = {
+        id: `perps-cctp-dep-${midenTxId}`,
+        accountId: input.accountPublicKey,
+        burnerIndex: input.burnerIndex,
+        burnerAddress: input.burnerAddress,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: formatPerpsDecimal(input.amountUsd),
+        feeUsd: '0.025',
+        expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))),
+        midenTxId,
+        createdAt: now,
+        updatedAt: now
+      };
+      await transferStore.add(transfer);
+      return { transfer };
+    },
+
+    async quoteWithdraw(input: PerpsFundingWithdrawInput) {
+      assertValidPerpsCctpConfig(input.snapshot);
+      const gross = new BigNumber(input.amountUsd);
+      if (gross.lt(PERPS_WITHDRAW3_MIN_USD)) {
+        throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_WITHDRAW3_MIN_USD}`);
+      }
+      const fee = new BigNumber(PERPS_WITHDRAW3_FEE_USD).plus('0.025');
+      return {
+        rail: 'usdcx-cctp',
+        direction: 'withdraw',
+        inputAmountUsd: formatPerpsDecimal(gross),
+        feeUsd: formatPerpsDecimal(fee),
+        activationFeeUsd: '0',
+        estimatedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(fee))),
+        estimatedSeconds: 180
+      };
+    },
+
+    async executeWithdraw(input: PerpsFundingWithdrawInput) {
+      const { perps } = assertValidPerpsCctpConfig(input.snapshot);
+      const gross = new BigNumber(input.amountUsd);
+      if (gross.lt(PERPS_WITHDRAW3_MIN_USD)) {
+        throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_WITHDRAW3_MIN_USD}`);
+      }
+      const network = perps.isTestnet ? 'testnet' : 'mainnet';
+      await deps.exchangeClient.withdraw3(
+        network,
+        input.accountPublicKey,
+        input.burnerIndex,
+        input.burnerAddress,
+        input.burnerAddress,
+        formatPerpsDecimal(gross),
+        input.credential
+      );
+
+      const now = getNow();
+      const transfer: IPerpsTransfer = {
+        id: `perps-cctp-wd-${input.burnerIndex}-${now}`,
+        accountId: input.accountPublicKey,
+        burnerIndex: input.burnerIndex,
+        burnerAddress: input.burnerAddress,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: formatPerpsDecimal(gross),
+        feeUsd: formatPerpsDecimal(PERPS_WITHDRAW3_FEE_USD),
+        expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD))),
+        createdAt: now,
+        updatedAt: now
+      };
+      await transferStore.add(transfer);
+      return { transfer };
+    },
+
+    async pollTransferStatus(row, snapshot) {
+      return relayArbitrumBatch(row, snapshot, row.direction);
+    }
+  };
+}

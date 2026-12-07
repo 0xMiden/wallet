@@ -55,6 +55,8 @@ export type RelayFetch = (url: string, init: RelayRequestInit) => Promise<RelayR
 export interface RelayClientOptions {
   /** Tests pass a stub. The default is the global `fetch`. */
   fetch?: RelayFetch;
+  /** Optional explicit relay base URL (e.g. Perps Close-Only bypass of `features.relayDeposit`). */
+  baseUrl?: string;
 }
 
 const defaultFetch: RelayFetch = (url, init) => fetch(url, init);
@@ -78,7 +80,7 @@ async function send(path: string, method: 'GET' | 'POST', body: string | undefin
   } catch (error) {
     console.warn('[evm-relay] the bridge config could not hydrate', error);
   }
-  const base = getRelayBaseUrl();
+  const base = options.baseUrl ? options.baseUrl.replace(/\/+$/, '') : getRelayBaseUrl();
   if (base === null) throw new RelayUnavailableError('not_configured', 'relay: the service is not configured');
   const fetchFn = options.fetch ?? defaultFetch;
   const headers: Record<string, string> = { Accept: 'application/json' };

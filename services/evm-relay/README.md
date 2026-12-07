@@ -579,6 +579,13 @@ Each Sender stores the address of the relayer key with `next_nonce`. When a subm
 
 A batch that a wallet signed for the old executor is refused after the change, because the batch names its executor. The wallet reads the account again and signs for the new executor.
 
+### Perps Burner CCTP Targets (Arbitrum)
+
+Perps burner EOAs use the same Uniswap Calibur EIP-7702 delegate + Arbitrum `deduct` mode as deposit addresses, with zero Arbitrum ETH or HYPE required. When configuring `allowedTargets` for Arbitrum (`chainId` `42161` mainnet or `421614` Arbitrum Sepolia), include:
+
+- Arbitrum USDC (mainnet `0xaf88d065e77c8cc2239327c5edb3a432268e5831`, or Hyperliquid Testnet `USDC2` `0x1baabb04529d43a73232b713c0fe471f7c7334d5` on `421614`) for ERC-20 `approve`.
+- Circle `TokenMessengerWithFees` for `depositForBurnWithHookAndFees` forwarding either to Hyperliquid's Arbitrum CCTP forwarder (deposits) or to Miden `xReserve` via the configured executor (Close-Only safe withdrawals).
+
 ### Read the `relayer_unfunded` log
 
 `POST /v1/relay` answers `503 relayer_unfunded` when the relayer balance is below `gasLimit × maxFeePerGas` of the relay. Then the Worker writes one line to the Workers logs (Cloudflare dashboard, the Worker, Observability or Logs):
