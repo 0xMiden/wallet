@@ -36,6 +36,7 @@ import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
+import { isMobile } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 import { findUsdcxDestinationTransaction } from 'lib/usdcx/destination-transaction';
@@ -119,7 +120,6 @@ const mockNavigate = jest.fn();
 // Defaults to a page reached by navigation; the cold-open case sets it to 0 explicitly.
 let mockHistoryPosition = 1;
 let mockIOS = false;
-let mockMobile = false;
 let mockWalletLocked = false;
 const mockCancelTransactionById = jest.fn();
 const mockRequeueFailedTransaction = jest.fn();
@@ -237,7 +237,7 @@ jest.mock('lib/miden-chain/native-asset', () => ({
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isIOS: () => mockIOS,
-  isMobile: () => mockMobile
+  isMobile: jest.fn(() => false)
 }));
 
 jest.mock('lib/woozie', () => ({
@@ -570,7 +570,7 @@ beforeEach(() => {
   mockEarnCollateral = null;
   mockHistoryPosition = 1;
   mockIOS = false;
-  mockMobile = false;
+  jest.mocked(isMobile).mockReturnValue(false);
   mockWalletLocked = false;
   // Keep IndexedDB/Dexie's scheduling primitives real so the global database
   // cleanup hook can complete; only timer-based order polling needs faking.
@@ -2635,7 +2635,7 @@ describe('HistoryDetails', () => {
     let onNativeBack: (payload: { canGoBack: boolean }) => void;
 
     beforeAll(async () => {
-      mockMobile = true;
+      jest.mocked(isMobile).mockReturnValue(true);
       await initMobileBackHandler();
       const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
       if (!backListener) throw new Error('Expected the Capacitor backButton listener');
@@ -2643,7 +2643,7 @@ describe('HistoryDetails', () => {
     });
 
     beforeEach(() => {
-      mockMobile = true;
+      jest.mocked(isMobile).mockReturnValue(true);
       mockIOS = true;
       setMockRow({ ...baseSendTx });
     });
