@@ -27,15 +27,16 @@ import org.bouncycastle.jcajce.provider.digest.Keccak
 import org.bouncycastle.math.ec.ECAlgorithms
 import org.bouncycastle.math.ec.ECPoint
 import java.math.BigInteger
-import java.security.KeyFactory
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.ProviderException
-import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.spec.MGF1ParameterSpec
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
@@ -46,47 +47,58 @@ import javax.crypto.spec.SecretKeySpec
 //
 // SECURITY MODEL — hardware-WRAPPED at rest, not hardware-held signing. The
 // signing secret is generated in app memory, wrapped under a non-exportable
-// Keystore RSA key, and unwrapped back into app memory for every sign/reveal.
-// The Keystore guarantee covers the RSA wrapper key only; the plaintext secret transiently
-// exists in the app process and is zeroed best-effort. Do not describe this
-// key to users or servers as "never leaves secure hardware", and do not treat
-// publicKeyHex as an attestation of hardware backing.
+// Keystore key, and unwrapped back into app memory for every sign/reveal.
+// The Keystore guarantee covers the wrapper key only; the plaintext secret
+// is in the app process for a short time and is zeroed best-effort. Do not
+// describe this key to users or servers as "never leaves secure hardware",
+// and do not treat publicKeyHex as an attestation of hardware backing.
 //
-// Storage layout mirrors iOS so the JS facade stays platform-agnostic:
-//   - Per-account RSA-2048 key in Android Keystore aliased
-//     "com.miden.wallet.hot.<b64-suffix>", StrongBox-backed when available;
-//     the generated key's KeyInfo is verified as StrongBox/TEE-backed and a
-//     software-backed result is rejected as HARDWARE_UNAVAILABLE (JS facade
-//     then falls back to its software key with the honest weaker contract).
-//     NOT auth-bound: guardian sync signs on the ~3s AutoSync tick, so
-//     per-use auth would loop BiometricPrompt (see generateRsaWrapperKey).
-//     Legacy keys from older builds ARE auth-bound and take a prompt
-//     fallback until rotated. revealHotKey (but not sign — autosync) demands
-//     fresh user presence via BiometricPrompt before returning the secret.
-//   - Returned ciphertext is "<b64-suffix>:<b64-OAEP-payload>" so signWith /
-//     deleteWith can recover the alias from the blob alone. Falcon adds a scheme
-//     prefix, an independent alias namespace, and an AES-GCM envelope.
+// CURRENT WRAP (all new keys): a per-account Keystore AES-256-GCM key.
+//   - Alias "com.miden.wallet.hot.aes.<b64-suffix>" (ECDSA) or
+//     "com.miden.wallet.hot.aes.falcon.<b64-suffix>" (Falcon).
+//   - StrongBox first, then TEE on any failure. The KeyInfo of the key must
+//     show StrongBox or TEE; a software-backed key is refused as
+//     HARDWARE_UNAVAILABLE (the JS facade then uses its software key with the
+//     honest weaker contract). A present StrongBox that fails is reported to
+//     JS as strongBoxError.
+//   - NOT auth-bound: guardian sync signs on the ~3s AutoSync tick, so
+//     per-use auth would loop BiometricPrompt (see generateAesWrapperKey).
+//     revealHotKey (but not sign) demands fresh user presence through
+//     BiometricPrompt before it returns the secret.
+//   - The Keystore makes the 12-byte nonce; the tag is 128 bits. The blob is
+//     "v2:<b64-suffix>:<b64(nonce || ciphertext || tag)>", with the prefix
+//     "falcon:" in front for Falcon. AES-GCM has no payload limit, so Falcon
+//     needs no envelope. Each new blob is decrypted through the normal read
+//     path before it goes to JS, so JS never gets a blob that was not proven.
 //
-// The k256 secret is wrapped with RSA-OAEP-SHA-256 because Android Keystore
-// can't do EC-encrypt directly; iOS uses ECIES (the SE-native primitive). The
-// wire format (`<suffix>:<payload>`) and signature format (`0x<r||s||v>`,
-// 65 bytes hex) are identical across both platforms.
+// LEGACY WRAP (read-only): a per-account Keystore RSA-2048 key, alias
+// "com.miden.wallet.hot.<b64-suffix>" or "com.miden.wallet.hot.falcon.<b64-suffix>",
+// blob "<b64-suffix>:<b64-OAEP-payload>" or "falcon:<b64-suffix>:<b64-payload>"
+// (Falcon: OAEP wraps a random AES key, AES-GCM encrypts the secret). This
+// build never makes a legacy key or blob. Sign, reveal and delete still
+// accept legacy blobs, and rewrapHotKey moves them to the current wrap:
+//   1. rewrapHotKey(legacy blob): unwrap with the RSA key, wrap under an AES
+//      key whose alias has the SAME suffix, prove the new blob, and return
+//      it. The RSA key stays as it is.
+//   2. JS stores the new blob. A later rewrapHotKey(new blob) proves that JS
+//      stored it; that call deletes the RSA key with the same suffix.
+// If JS does not store the new blob, the legacy blob still signs. Some
+// legacy keys from older builds are auth-bound; rewrap does not prompt for
+// them and they stay legacy until the user rotates the hot key.
 //
-// OAEP MGF1 digest compatibility: the Keystore can only be RELIED on for
-// MGF1-SHA-1. API <= 33 rejects any other explicit MGF1 digest at Cipher.init
-// (InvalidAlgorithmParameterException, see AOSP android-13
+// The format of a signature (`0x<r||s||v>`, 65 bytes hex) is the same on iOS.
+//
+// Legacy OAEP MGF1 digest compatibility: the Keystore can only be RELIED on
+// for MGF1-SHA-1. API <= 33 rejects any other explicit MGF1 digest at
+// Cipher.init (InvalidAlgorithmParameterException, see AOSP android-13
 // AndroidKeyStoreRSACipherSpi.initAlgorithmSpecificParameters), and API >= 35
 // enforces the RSA_OAEP_MGF_DIGEST key authorization, which for keys minted
 // without setMgf1Digests (impossible before API 35 — e.g. any key that rode an
-// OS upgrade) permits SHA-1 only. New blobs are therefore always wrapped with
-// MGF1-SHA-1 (the MGF1 digest choice does not weaken OAEP), which survives
-// every OS upgrade; unwrap additionally tries MGF1-SHA-256 for blobs written
-// by older builds, and generateHotKey round-trips the blob before returning so
-// an unsignable blob can never be handed to JS. (Public-key encryption runs in
-// a software provider, which is why older builds could produce blobs the
-// Keystore could then never decrypt.) A blob whose parameters the current
-// OS/key authorization can no longer satisfy fails as UNWRAP_FAILED — "rotate
-// the hot key" — NOT as HARDWARE_UNAVAILABLE.
+// OS upgrade) permits SHA-1 only. The last builds that wrote legacy blobs
+// used MGF1-SHA-1; earlier builds used MGF1-SHA-256. Unwrap tries SHA-1 and
+// then SHA-256. A legacy blob whose parameters the current OS/key
+// authorization can no longer satisfy fails as UNWRAP_FAILED — "rotate the
+// hot key" — NOT as HARDWARE_UNAVAILABLE.
 @CapacitorPlugin(name = "HotKey")
 class HotKeyPlugin : Plugin() {
 
@@ -116,6 +128,15 @@ class HotKeyPlugin : Plugin() {
         private val SECP256K1 = SECNamedCurves.getByName("secp256k1")
         private val DOMAIN = ECDomainParameters(SECP256K1.curve, SECP256K1.g, SECP256K1.n, SECP256K1.h)
         private val HALF_N: BigInteger = SECP256K1.n.shiftRight(1)
+
+        // The AES aliases that a rewrap sealed a blob under in this process.
+        // JS stores the new blob, but a write that storage reported in this
+        // process can still be lost before it is on disk. If it is lost, the
+        // next start reads the legacy blob again. Thus the legacy key of such
+        // an alias is deleted only in a later process, which read the new blob
+        // from storage after a restart.
+        private val aliasesMigratedInThisProcess: MutableSet<String> =
+            java.util.Collections.synchronizedSet(HashSet())
     }
 
     private fun loadFalconLibrary() = falconLibrary
@@ -140,6 +161,12 @@ class HotKeyPlugin : Plugin() {
 
     @Volatile
     private var pending: Pending? = null
+
+    /// Serializes rewrapHotKey and deleteHotKey. Both create or delete
+    /// aliases that share one suffix, so two of them must not interleave
+    /// (for example, a delete between the check and the use of an AES alias
+    /// in a rewrap).
+    private val aliasLock = Any()
 
     override fun handleOnDestroy() {
         // Drop (and zero) any operation still waiting on a prompt so a
@@ -191,15 +218,13 @@ class HotKeyPlugin : Plugin() {
 
             val tagSuffix = ByteArray(HotKeyLogic.TAG_SUFFIX_BYTES)
             rng.nextBytes(tagSuffix)
-            val tagSuffixB64 = Base64.encodeToString(tagSuffix, Base64.NO_WRAP)
-            alias = (if (falcon) HotKeyLogic.FALCON_KEY_ALIAS_PREFIX else HotKeyLogic.KEY_ALIAS_PREFIX) + tagSuffixB64
+            val tagSuffixB64 = b64(tagSuffix)
+            alias = HotKeyLogic.aesAliasFor(falcon, tagSuffixB64)
 
-            val wrapResult = if (falcon) wrapFalconSecret(alias, secret, rng) else wrapSecretProven(alias, secret)
-            val prefix = if (falcon) HotKeyLogic.FALCON_PREFIX else ""
-            val packed = prefix + tagSuffixB64 + ":" + Base64.encodeToString(wrapResult.wrapped, Base64.NO_WRAP)
+            val wrapResult = wrapUnderNewAesKey(tagSuffixB64, falcon, secret)
 
             val result = JSObject()
-            result.put("ciphertext", packed)
+            result.put("ciphertext", wrapResult.ciphertext)
             result.put("publicKeyHex", publicKeyHex)
             // Present StrongBox that failed to do the job (device degraded to
             // TEE): surface the raw error so the JS facade can report it —
@@ -227,12 +252,13 @@ class HotKeyPlugin : Plugin() {
     /// Unwrap the secret and sign the 32-byte Miden word using the stored scheme.
     /// ECDSA hashes the word with Keccak first. The returned signature is untagged, 0x-prefixed hex.
     ///
-    /// Silent (no BiometricPrompt) for keys created by the current plugin —
-    /// they are not auth-bound, because guardian sync signs on the ~3s AutoSync
-    /// tick (see generateRsaWrapperKey). Keys created by older builds ARE
-    /// auth-bound at the Keystore level and physically cannot be unwrapped
-    /// without user auth, so those fall back to the legacy prompt path until
-    /// the hot key is rotated (replace-hot-key mints an unbound one).
+    /// Silent (no BiometricPrompt) for AES keys and for the legacy RSA keys of
+    /// recent builds — they are not auth-bound, because guardian sync signs on
+    /// the ~3s AutoSync tick (see generateAesWrapperKey). Legacy RSA keys
+    /// from older builds ARE auth-bound at the Keystore level and physically
+    /// cannot be unwrapped without user auth, so those fall back to the legacy
+    /// prompt path until the hot key is rotated (replace-hot-key mints an
+    /// unbound one).
     @PluginMethod
     fun signWithHotKey(call: PluginCall) {
         Log.d(TAG, "signWithHotKey called")
@@ -245,9 +271,9 @@ class HotKeyPlugin : Plugin() {
         }
 
         try {
-            // 1. Split tag from payload.
-            val (alias, payload) = parseCiphertext(ciphertext)
-            val falcon = alias.startsWith(HotKeyLogic.FALCON_KEY_ALIAS_PREFIX)
+            // 1. Strict parse: format, alias and payload.
+            val blob = parseBlob(ciphertext)
+            val falcon = blob.format.falcon
 
             // 2. Decode the digest (caller passes it 0x-prefixed, matching
             //    Word.toHex()). Must be 32 bytes — Miden Words are 4 felts × 8.
@@ -268,24 +294,32 @@ class HotKeyPlugin : Plugin() {
                 return
             }
 
-            // 3. Look up the Keystore wrapper private key by alias.
-            val privateKey = keyForAlias(alias)
-            if (privateKey == null) {
-                Log.e(TAG, "signWithHotKey: Keystore key not found at $alias")
-                call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
-                return
-            }
-
-            // 4. Unwrap directly. Only a legacy auth-bound key throws
-            //    UserNotAuthenticatedException here — route it through the
-            //    BiometricPrompt fallback.
+            // 3. Look up the Keystore wrapper key by alias and unwrap. Only a
+            //    legacy auth-bound key throws UserNotAuthenticatedException
+            //    here — route it through the BiometricPrompt fallback.
             val unwrapped: ByteArray
-            try {
-                unwrapped = unwrapHotKey(privateKey, payload, falcon)
-            } catch (e: UserNotAuthenticatedException) {
-                if (falcon) throw e
-                promptForLegacyKey(call, privateKey, payload, digestBytes, PendingOp.LEGACY_SIGN, "Sign transaction")
-                return
+            if (blob.format.legacy) {
+                val privateKey = keyForAlias(blob.alias)
+                if (privateKey == null) {
+                    Log.e(TAG, "signWithHotKey: Keystore key not found at ${blob.alias}")
+                    call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
+                    return
+                }
+                try {
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
+                } catch (e: UserNotAuthenticatedException) {
+                    if (falcon) throw e
+                    promptForLegacyKey(call, privateKey, blob.payload, digestBytes, PendingOp.LEGACY_SIGN, "Sign transaction")
+                    return
+                }
+            } else {
+                val opened = openAesBlob(blob)
+                if (opened == null) {
+                    Log.e(TAG, "signWithHotKey: Keystore key not found at ${blob.alias}")
+                    call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
+                    return
+                }
+                unwrapped = opened
             }
 
             try {
@@ -336,23 +370,32 @@ class HotKeyPlugin : Plugin() {
         }
 
         try {
-            val (alias, payload) = parseCiphertext(ciphertext)
-            val falcon = alias.startsWith(HotKeyLogic.FALCON_KEY_ALIAS_PREFIX)
-
-            val privateKey = keyForAlias(alias)
-            if (privateKey == null) {
-                Log.e(TAG, "revealHotKey: Keystore key not found at $alias")
-                call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
-                return
-            }
+            val blob = parseBlob(ciphertext)
+            val falcon = blob.format.falcon
 
             val unwrapped: ByteArray
-            try {
-                unwrapped = unwrapHotKey(privateKey, payload, falcon)
-            } catch (e: UserNotAuthenticatedException) {
-                if (falcon) throw e
-                promptForLegacyKey(call, privateKey, payload, null, PendingOp.LEGACY_REVEAL, "Reveal device key")
-                return
+            if (blob.format.legacy) {
+                val privateKey = keyForAlias(blob.alias)
+                if (privateKey == null) {
+                    Log.e(TAG, "revealHotKey: Keystore key not found at ${blob.alias}")
+                    call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
+                    return
+                }
+                try {
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
+                } catch (e: UserNotAuthenticatedException) {
+                    if (falcon) throw e
+                    promptForLegacyKey(call, privateKey, blob.payload, null, PendingOp.LEGACY_REVEAL, "Reveal device key")
+                    return
+                }
+            } else {
+                val opened = openAesBlob(blob)
+                if (opened == null) {
+                    Log.e(TAG, "revealHotKey: Keystore key not found at ${blob.alias}")
+                    call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
+                    return
+                }
+                unwrapped = opened
             }
 
             if (unwrapped.size != secretSize(falcon)) {
@@ -393,6 +436,10 @@ class HotKeyPlugin : Plugin() {
     /// without branching on existence) — but a Keystore failure while deleting
     /// an existing alias is a real error and rejects, so account deletion can't
     /// silently leave wrapper keys behind.
+    ///
+    /// A current-format blob deletes its AES alias and also the legacy RSA
+    /// alias with the same suffix, which a migration can leave behind. A
+    /// legacy blob deletes only its RSA alias.
     @PluginMethod
     fun deleteHotKey(call: PluginCall) {
         Log.d(TAG, "deleteHotKey called")
@@ -406,11 +453,19 @@ class HotKeyPlugin : Plugin() {
         try {
             // Same strict parse as sign/reveal — a malformed blob must not be
             // silently "deleted" as a success.
-            val (alias, _) = parseCiphertext(ciphertext)
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            if (keyStore.containsAlias(alias)) {
-                keyStore.deleteEntry(alias)
+            val blob = parseBlob(ciphertext)
+            synchronized(aliasLock) {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+                keyStore.load(null)
+                if (keyStore.containsAlias(blob.alias)) {
+                    keyStore.deleteEntry(blob.alias)
+                }
+                if (!blob.format.legacy) {
+                    val legacyAlias = HotKeyLogic.legacyAliasFor(blob.format.falcon, blob.suffix)
+                    if (keyStore.containsAlias(legacyAlias)) {
+                        keyStore.deleteEntry(legacyAlias)
+                    }
+                }
             }
             Log.d(TAG, "deleteHotKey resolved")
             call.resolve()
@@ -419,6 +474,154 @@ class HotKeyPlugin : Plugin() {
         } catch (e: Exception) {
             Log.e(TAG, "deleteHotKey failed: ${e.message}", e)
             call.reject("Failed to delete hot key: ${describeThrowable(e)}")
+        }
+    }
+
+    /// Move a hot key to the current AES wrap. JS calls this once for each
+    /// hot key at every wallet unlock, so it is idempotent and it never
+    /// discards a key:
+    ///   - Legacy blob: unwrap with the RSA key, wrap under the AES alias with
+    ///     the SAME suffix, prove the new blob, and resolve it. The RSA key
+    ///     stays as it is, because JS has not stored the new blob yet. An
+    ///     auth-bound RSA key would need a BiometricPrompt; do not prompt, and
+    ///     resolve the input blob unchanged.
+    ///   - Current-format blob: JS stored it, so the RSA key with the same
+    ///     suffix is not necessary. Delete that RSA key (best-effort; only
+    ///     when the AES blob opens, and only in a later process than the one
+    ///     that made the blob) and resolve the input blob unchanged.
+    /// A failure rejects with the stable codes and leaves the RSA key and
+    /// the legacy blob as they were.
+    @PluginMethod
+    fun rewrapHotKey(call: PluginCall) {
+        Log.d(TAG, "rewrapHotKey called")
+
+        val ciphertext = call.getString("ciphertext")
+        if (ciphertext == null) {
+            call.reject("Missing 'ciphertext' parameter")
+            return
+        }
+
+        val blob = try {
+            parseBlob(ciphertext)
+        } catch (e: IllegalArgumentException) {
+            call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
+            return
+        }
+
+        synchronized(aliasLock) {
+            if (blob.format.legacy) {
+                migrateLegacyBlob(call, blob, ciphertext)
+            } else {
+                retireLegacyAlias(blob)
+                resolveCiphertext(call, ciphertext)
+            }
+        }
+    }
+
+    private fun resolveCiphertext(call: PluginCall, ciphertext: String) {
+        val res = JSObject()
+        res.put("ciphertext", ciphertext)
+        call.resolve(res)
+    }
+
+    /// Legacy-to-AES step of rewrapHotKey. The caller holds aliasLock.
+    private fun migrateLegacyBlob(call: PluginCall, blob: ParsedHotKeyBlob, ciphertext: String) {
+        val falcon = blob.format.falcon
+
+        // Step 1: unwrap with the legacy RSA key. A failure here maps like a
+        // sign failure: the legacy blob itself has a problem.
+        val secret: ByteArray
+        try {
+            val privateKey = keyForAlias(blob.alias)
+            if (privateKey == null) {
+                Log.e(TAG, "rewrapHotKey: Keystore key not found at ${blob.alias}")
+                call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
+                return
+            }
+            try {
+                secret = unwrapHotKey(privateKey, blob.payload, falcon)
+            } catch (e: UserNotAuthenticatedException) {
+                // An auth-bound legacy key. Sign keeps its prompt path; the
+                // migration does not prompt, so the key stays legacy.
+                Log.i(TAG, "rewrapHotKey: legacy key is auth-bound, kept in the legacy format")
+                resolveCiphertext(call, ciphertext)
+                return
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "rewrapHotKey legacy unwrap failed: ${describeThrowable(e)}")
+            rejectClassified(call, "Hot-key rewrap failed", e)
+            return
+        }
+
+        // Step 2: wrap under the AES alias with the same suffix. Only an AES
+        // key that this call made is deleted on failure. An AES key that was
+        // there before can hold the key of a blob that JS already stored.
+        val aesAlias = HotKeyLogic.aesAliasFor(falcon, blob.suffix)
+        var madeHere = false
+        try {
+            if (secret.size != secretSize(falcon)) {
+                call.reject("Unwrapped hot-key has wrong length")
+                return
+            }
+            val existing = aesKeyForAlias(aesAlias)
+            val packed = if (existing != null && !isSoftwareBacked(keyInfoOf(existing))) {
+                sealProven(existing, blob.suffix, falcon, secret)
+            } else {
+                // No AES key, or a software-backed one. A software-backed key
+                // never sealed a returned blob (sealing comes after the
+                // hardware check), so it is safe to replace.
+                madeHere = true
+                if (existing != null) deleteAliasQuietly(aesAlias)
+                val wrap = wrapUnderNewAesKey(blob.suffix, falcon, secret)
+                wrap.strongBoxError?.let { Log.w(TAG, "rewrapHotKey: StrongBox failed, AES key is in the TEE") }
+                wrap.ciphertext
+            }
+            aliasesMigratedInThisProcess.add(aesAlias)
+            Log.d(TAG, "rewrapHotKey success")
+            resolveCiphertext(call, packed)
+        } catch (e: Exception) {
+            Log.e(TAG, "rewrapHotKey AES wrap failed: ${describeThrowable(e)}")
+            if (madeHere) deleteAliasQuietly(aesAlias)
+            // The new wrap failed, not the legacy blob. Map it like
+            // generateHotKey: a failed round-trip means this Keystore cannot
+            // be used for the new wrap.
+            if (e is UnwrapFailedException || isHardwareUnavailable(e)) {
+                call.reject("Secure hardware unavailable: ${describeThrowable(e)}", ERR_HARDWARE_UNAVAILABLE)
+            } else {
+                call.reject("Hot-key rewrap failed: ${describeThrowable(e)}")
+            }
+        } finally {
+            zero(secret)
+        }
+    }
+
+    /// Current-format step of rewrapHotKey. The caller holds aliasLock.
+    /// Delete the legacy RSA alias with the same suffix only when the AES
+    /// blob opens to a secret of the correct length. Never throws: a failure
+    /// keeps the RSA key, and the next unlock tries again.
+    private fun retireLegacyAlias(blob: ParsedHotKeyBlob) {
+        // The blob that this process made is possibly not on disk yet.
+        if (HotKeyLogic.aesAliasFor(blob.format.falcon, blob.suffix) in aliasesMigratedInThisProcess) return
+        val legacyAlias = HotKeyLogic.legacyAliasFor(blob.format.falcon, blob.suffix)
+        try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+            keyStore.load(null)
+            if (!keyStore.containsAlias(legacyAlias)) return
+            val secret = openAesBlob(blob)
+            if (secret == null) {
+                Log.w(TAG, "rewrapHotKey: AES key not found, legacy key kept")
+                return
+            }
+            val opens = secret.size == secretSize(blob.format.falcon)
+            zero(secret)
+            if (!opens) {
+                Log.w(TAG, "rewrapHotKey: AES blob has wrong length, legacy key kept")
+                return
+            }
+            keyStore.deleteEntry(legacyAlias)
+            Log.i(TAG, "rewrapHotKey: legacy key deleted")
+        } catch (e: Exception) {
+            Log.w(TAG, "rewrapHotKey: legacy key kept: ${describeThrowable(e)}")
         }
     }
 
@@ -641,60 +844,47 @@ class HotKeyPlugin : Plugin() {
         mine.call.reject(msg)
     }
 
-    // -- Keystore wrapper key -------------------------------------------------
+    // -- Keystore AES wrapper key (current) ------------------------------------
 
-    /// Generate the per-account RSA wrapper key (deliberately NOT auth-bound —
-    /// see generateRsaWrapperKey) and return a blob PROVEN to decrypt on this
-    /// device: each attempt generates the key, verifies it landed in secure
-    /// hardware (omitting setIsStrongBoxBacked only means "ordinary Keystore" —
-    /// without the KeyInfo check a software key would masquerade as a hardware
-    /// success), OAEP-wraps the secret (MGF1-SHA-1, the only parameter set
-    /// every Keystore/OS combination can decrypt — see class doc; same role as
-    /// the iOS eciesEncryptionStandardX963SHA256AESGCM blob, opaque to JS),
-    /// and round-trips the blob through a real Keystore decrypt.
+    /// Generate the per-account AES wrapper key (deliberately NOT auth-bound —
+    /// see generateAesWrapperKey) and return a blob PROVEN to decrypt on this
+    /// device. Each attempt generates the key, verifies that it is in secure
+    /// hardware (without setIsStrongBoxBacked the Keystore can make a
+    /// software key; without the KeyInfo check that key would look like a
+    /// hardware success), seals the secret, and opens the packed blob
+    /// through the normal read path.
     ///
     /// StrongBox is attempted first, and ANY failure of the attempt — not
     /// just StrongBoxUnavailableException — falls back to the ordinary TEE
-    /// Keystore: key GENERATION only records authorization tags and the
-    /// public-key encrypt runs in a software provider, so a secure element
-    /// that can't actually execute our OAEP decrypt (seen in the field:
-    /// Galaxy S23 / Android 16 failing the first unwrap with a null-message
-    /// KeyStoreException) is only ever caught by the probe. A TEE-backed key
-    /// that provably works beats a StrongBox key that doesn't; only when the
-    /// TEE attempt also fails does generate reject (→ JS software fallback).
+    /// Keystore. Key GENERATION only records authorization tags, so a secure
+    /// element that cannot run the operation (seen in the field with the
+    /// legacy RSA wrap: Galaxy S23 / Android 16 failing the first unwrap with
+    /// a null-message KeyStoreException) is only found by the probe. A
+    /// TEE-backed key that provably works beats a StrongBox key that does
+    /// not; only when the TEE attempt also fails does this throw (→ JS
+    /// software fallback at generate time).
     ///
     /// When a PRESENT StrongBox fails (any error other than
     /// StrongBoxUnavailableException, which just means the device has none),
     /// the error is carried on the result so JS can surface a report prompt —
     /// silently degrading to TEE would hide misbehaving secure elements from
     /// us and the user.
-    private class WrapResult(val wrapped: ByteArray, val strongBoxError: String?)
+    ///
+    /// Every failed attempt deletes the alias. Use this only for an alias
+    /// that holds no key whose blob JS can have stored.
+    private class AesWrapResult(val ciphertext: String, val strongBoxError: String?)
 
-    private fun wrapSecretProven(alias: String, secretBytes: ByteArray): WrapResult {
-        val attempts = listOf(true, false)
+    private fun wrapUnderNewAesKey(suffix: String, falcon: Boolean, secret: ByteArray): AesWrapResult {
+        val alias = HotKeyLogic.aesAliasFor(falcon, suffix)
         var lastError: Exception? = null
         var strongBoxError: String? = null
-        for (strongBox in attempts) {
+        for (strongBox in listOf(true, false)) {
             try {
-                val wrapperPub = generateRsaWrapperKey(alias, strongBox)
-                val wrapperPriv = keyForAlias(alias)
+                generateAesWrapperKey(alias, strongBox)
+                val key = aesKeyForAlias(alias)
                     ?: throw ProviderException("Keystore wrapper key missing right after generation")
-                verifyHardwareBacked(wrapperPriv)
-
-                val cipher = Cipher.getInstance(OAEP_TRANSFORMATION)
-                cipher.init(Cipher.ENCRYPT_MODE, wrapperPub, oaepParams(MGF1ParameterSpec.SHA1))
-                val wrapped = cipher.doFinal(secretBytes)
-
-                var probe: ByteArray? = null
-                try {
-                    probe = unwrapSecret(wrapperPriv, wrapped)
-                    if (!probe.contentEquals(secretBytes)) {
-                        throw ProviderException("hot-key wrap round-trip mismatch")
-                    }
-                } finally {
-                    probe?.let { zero(it) }
-                }
-                return WrapResult(wrapped, strongBoxError)
+                verifyHardwareBacked(keyInfoOf(key))
+                return AesWrapResult(sealProven(key, suffix, falcon, secret), strongBoxError)
             } catch (e: Exception) {
                 Log.w(TAG, "hot-key wrap attempt (strongBox=$strongBox) failed: ${describeThrowable(e)}")
                 deleteAliasQuietly(alias) // failed attempt must not leave a stale entry
@@ -707,31 +897,133 @@ class HotKeyPlugin : Plugin() {
         throw lastError ?: IllegalStateException("hot-key wrap failed with no attempts")
     }
 
-    // A serialized Falcon key exceeds RSA-OAEP's payload limit. Use Keystore RSA
-    // to wrap a per-key AES key and authenticate the Falcon secret with AES-GCM.
-    private fun wrapFalconSecret(alias: String, secret: ByteArray, rng: SecureRandom): WrapResult {
-        val aesKey = ByteArray(32)
+    /// Seal the secret under `key`, pack the blob, and open the packed blob
+    /// again through the normal read path (strict parse, alias lookup,
+    /// AES-GCM decrypt). Return the blob only when the opened secret is
+    /// equal to the input secret.
+    private fun sealProven(key: SecretKey, suffix: String, falcon: Boolean, secret: ByteArray): String {
+        val packed = HotKeyLogic.packAesBlob(falcon, suffix, b64(aesSeal(key, secret)))
+        val probe = openAesBlob(parseBlob(packed))
+            ?: throw ProviderException("Keystore wrapper key missing during the round-trip probe")
         try {
-            rng.nextBytes(aesKey)
-            val wrappedKey = wrapSecretProven(alias, aesKey)
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"))
-            check(cipher.iv.size == HotKeyLogic.FALCON_NONCE_BYTES)
-            val payload = wrappedKey.wrapped + cipher.iv + cipher.doFinal(secret)
-            val privateKey = keyForAlias(alias)
-                ?: throw ProviderException("Keystore wrapper key missing right after generation")
-            val probe = unwrapHotKey(privateKey, payload, falcon = true)
-            try {
-                check(probe.contentEquals(secret)) { "Falcon hot-key wrap round-trip mismatch" }
-            } finally {
-                zero(probe)
+            if (!probe.contentEquals(secret)) {
+                throw ProviderException("hot-key wrap round-trip mismatch")
             }
-            return WrapResult(payload, wrappedKey.strongBoxError)
         } finally {
-            zero(aesKey)
+            zero(probe)
+        }
+        return packed
+    }
+
+    /// AES-GCM encrypt. The Keystore makes the nonce (randomized encryption
+    /// is required on the key), so this code never chooses a nonce.
+    /// Result: nonce || ciphertext || tag.
+    private fun aesSeal(key: SecretKey, secret: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val nonce = cipher.iv
+        if (nonce == null || nonce.size != HotKeyLogic.AES_NONCE_BYTES) {
+            throw ProviderException("Keystore returned an unexpected AES-GCM nonce")
+        }
+        val sealed = cipher.doFinal(secret)
+        if (sealed.size != secret.size + HotKeyLogic.AES_TAG_BYTES) {
+            throw ProviderException("Keystore returned an unexpected AES-GCM tag length")
+        }
+        return nonce + sealed
+    }
+
+    /// Open an AES-format blob. Returns null when the alias holds no AES key
+    /// (the caller rejects KEY_NOT_FOUND). A tag that does not verify is
+    /// UnwrapFailedException (UNWRAP_FAILED). KeyPermanentlyInvalidatedException
+    /// and Keystore faults go up unchanged, so classify gives KEY_INVALIDATED
+    /// or HARDWARE_UNAVAILABLE.
+    private fun openAesBlob(blob: ParsedHotKeyBlob): ByteArray? {
+        val key = aesKeyForAlias(blob.alias) ?: return null
+        val payload = blob.payload
+        val nonceBytes = HotKeyLogic.AES_NONCE_BYTES
+        try {
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(HotKeyLogic.AES_TAG_BYTES * 8, payload, 0, nonceBytes))
+            return cipher.doFinal(payload, nonceBytes, payload.size - nonceBytes)
+        } catch (e: AEADBadTagException) {
+            throw UnwrapFailedException("hot-key AES-GCM authentication failed", e)
         }
     }
 
+    private fun aesKeyForAlias(alias: String): SecretKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+        keyStore.load(null)
+        return keyStore.getKey(alias, null) as? SecretKey
+    }
+
+    private fun generateAesWrapperKey(alias: String, strongBox: Boolean) {
+        // THREAT MODEL: deliberately NOT auth-bound (no setUserAuthenticationRequired).
+        // Guardian sync signs with the hot key on the ~3s AutoSync tick, so a
+        // per-use auth requirement turns into a continuous BiometricPrompt loop
+        // (and concurrent sync signatures fail BIOMETRIC_BUSY while a prompt is
+        // up). This mirrors the iOS plugin. Consequence (accepted): the AES
+        // WRAPPER key never leaves the Keystore, but the wrapped secret is
+        // decrypted into app memory on every sign — code running in the app
+        // process can request signatures without user presence. Reveal is
+        // presence-gated separately (confirmPresenceThenReveal). If a per-use
+        // presence gate is ever reintroduced for signing, background/sync
+        // signing must first be routed off the hot key.
+        val builder = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setKeySize(256)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            // The Keystore makes each nonce; a caller-supplied nonce is refused.
+            .setRandomizedEncryptionRequired(true)
+
+        if (strongBox) {
+            builder.setIsStrongBoxBacked(true)
+        }
+
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        gen.init(builder.build())
+        gen.generateKey()
+    }
+
+    private fun keyInfoOf(key: SecretKey): KeyInfo {
+        val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+        return factory.getKeySpec(key, KeyInfo::class.java) as? KeyInfo
+            ?: throw ProviderException("Keystore returned no KeyInfo for the wrapper key")
+    }
+
+    /// True when the key is not in StrongBox or the TEE.
+    private fun isSoftwareBacked(info: KeyInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            info.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE
+        } else {
+            @Suppress("DEPRECATION")
+            !info.isInsideSecureHardware
+        }
+
+    /// Verify the generated wrapper key actually landed in secure hardware
+    /// (StrongBox or TEE). A plain "ordinary Keystore" generation can succeed
+    /// with a software-backed key on devices/emulators without a TEE — that
+    /// must surface as HARDWARE_UNAVAILABLE (via ProviderException →
+    /// isHardwareUnavailable) so the JS facade falls back with the honest
+    /// weaker contract instead of presenting software keys as hardware-backed.
+    private fun verifyHardwareBacked(info: KeyInfo) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Log.i(TAG, "hot-key wrapper security level: ${info.securityLevel}")
+        } else {
+            @Suppress("DEPRECATION")
+            Log.i(TAG, "hot-key wrapper insideSecureHardware: ${info.isInsideSecureHardware}")
+        }
+        if (isSoftwareBacked(info)) {
+            throw ProviderException("Keystore wrapper key is software-backed (no TEE/StrongBox)")
+        }
+    }
+
+    // -- Keystore RSA wrapper key (legacy, read-only) ---------------------------
+
+    /// Legacy unwrap. ECDSA: the OAEP payload is the secret. Falcon: the OAEP
+    /// payload is an AES key, and AES-GCM with that key opens the secret.
     private fun unwrapHotKey(privateKey: PrivateKey, payload: ByteArray, falcon: Boolean): ByteArray {
         if (!falcon) return unwrapSecret(privateKey, payload)
         val nonceOffset = HotKeyLogic.RSA_PAYLOAD_BYTES
@@ -755,77 +1047,8 @@ class HotKeyPlugin : Plugin() {
         return keyStore.getKey(alias, null) as? PrivateKey
     }
 
-    private fun generateRsaWrapperKey(alias: String, strongBox: Boolean): PublicKey {
-        val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, ANDROID_KEYSTORE)
-        // THREAT MODEL: deliberately NOT auth-bound (no setUserAuthenticationRequired).
-        // Guardian sync signs with the hot key on the ~3s AutoSync tick, so a
-        // per-use auth requirement turns into a continuous BiometricPrompt loop
-        // (and concurrent sync signatures fail BIOMETRIC_BUSY while a prompt is
-        // up). This mirrors the iOS plugin, which keeps `.privateKeyUsage` only
-        // on the SE key for the same reason. Consequence (accepted): the RSA
-        // WRAPPER key never leaves the Keystore, but the wrapped k256 secret is
-        // decrypted into app memory on every sign — code running in the app
-        // process can request signatures without user presence. Reveal is
-        // presence-gated separately (confirmPresenceThenReveal). If a per-use
-        // presence gate is ever reintroduced for signing, background/sync
-        // signing must first be routed off the hot key.
-        val builder = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setKeySize(2048)
-            // SHA-1 MUST be authorized even though our OAEP main digest is
-            // SHA-256: on API <= 33 the Keystore can only run OAEP with
-            // MGF1-SHA-1 (see class doc), and pre-Android-13 Keymaster
-            // additionally authorizes the MGF1 function against this DIGEST
-            // list (no separate MGF1 tag), refusing any OAEP-MGF1 op unless
-            // SHA-1 is present (INCOMPATIBLE_MGF_DIGEST at decrypt; public-key
-            // encrypt runs in software and never hits this).
-            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-
-        // Android 15+ exposes the dedicated RSA_OAEP_MGF_DIGEST tag, which
-        // defaults to SHA-1 only; MGF1-SHA256 must be authorized explicitly or
-        // decrypt fails the same way.
-        if (Build.VERSION.SDK_INT >= 35) {
-            builder.setMgf1Digests(KeyProperties.DIGEST_SHA1, KeyProperties.DIGEST_SHA256)
-        }
-
-        if (strongBox) {
-            builder.setIsStrongBoxBacked(true)
-        }
-
-        gen.initialize(builder.build())
-        return gen.generateKeyPair().public
-    }
-
-    /// Verify the generated wrapper key actually landed in secure hardware
-    /// (StrongBox or TEE). A plain "ordinary Keystore" generation can succeed
-    /// with a software-backed key on devices/emulators without a TEE — that
-    /// must surface as HARDWARE_UNAVAILABLE (via ProviderException →
-    /// isHardwareUnavailable) so the JS facade falls back with the honest
-    /// weaker contract instead of presenting software keys as hardware-backed.
-    private fun verifyHardwareBacked(privateKey: PrivateKey) {
-        val factory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
-        val info = factory.getKeySpec(privateKey, KeyInfo::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val level = info.securityLevel
-            Log.i(TAG, "hot-key wrapper security level: $level")
-            if (level == KeyProperties.SECURITY_LEVEL_SOFTWARE) {
-                throw ProviderException("Keystore wrapper key is software-backed (no TEE/StrongBox)")
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            val insideSecureHardware = info.isInsideSecureHardware
-            Log.i(TAG, "hot-key wrapper insideSecureHardware: $insideSecureHardware")
-            if (!insideSecureHardware) {
-                throw ProviderException("Keystore wrapper key is software-backed (no TEE/StrongBox)")
-            }
-        }
-    }
-
-    /// Silent OAEP unwrap, trying MGF1-SHA-1 (all blobs written by the current
-    /// build) then MGF1-SHA-256 (blobs from older builds on API >= 34 — see
+    /// Silent OAEP unwrap, trying MGF1-SHA-1 (blobs of the last legacy
+    /// builds) then MGF1-SHA-256 (blobs from older builds on API >= 34 — see
     /// class doc). An InvalidAlgorithmParameterException /
     /// android.security.KeyStoreException (parameter set the OS or key
     /// authorization refuses) or a BadPaddingException (wrong MGF1 guess)
@@ -870,7 +1093,7 @@ class HotKeyPlugin : Plugin() {
 
     // -- secp256k1 + Keccak-256 -----------------------------------------------
 
-    private fun secretSize(falcon: Boolean): Int = if (falcon) HotKeyLogic.FALCON_SECRET_BYTES else 32
+    private fun secretSize(falcon: Boolean): Int = HotKeyLogic.secretBytes(falcon)
 
     private fun generateEcdsaSecret(rng: SecureRandom): ByteArray {
         val secret = ByteArray(32)
@@ -971,8 +1194,10 @@ class HotKeyPlugin : Plugin() {
 
     /// Strict wire-format parse — pure logic in HotKeyLogic (JUnit-covered),
     /// with android.util.Base64 injected as the decoder.
-    private fun parseCiphertext(ct: String): Pair<String, ByteArray> =
-        HotKeyLogic.parseCiphertext(ct) { Base64.decode(it, Base64.NO_WRAP) }
+    private fun parseBlob(ct: String): ParsedHotKeyBlob =
+        HotKeyLogic.parseBlob(ct) { Base64.decode(it, Base64.NO_WRAP) }
+
+    private fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
     private fun oaepParams(mgf1Digest: MGF1ParameterSpec): OAEPParameterSpec =
         // Explicit OAEP params: main digest is always SHA-256 (matches the
