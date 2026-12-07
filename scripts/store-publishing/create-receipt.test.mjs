@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -197,8 +198,9 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/environment: wallet-store-signing/g) ?? []).length, 2);
   const iosJob = source.match(/\n  ios:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:|$)/)?.[1];
   assert.ok(iosJob);
-  assert.match(iosJob, /^    runs-on: macos-26$/m);
-  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /^    runs-on: xcode-27$/m);
+  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_27\.1\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
   assert.match(source, /'destination': 'export'/);
@@ -210,6 +212,44 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/if: \$\{\{ always\(\) \}\}/g) ?? []).length, 2);
   assert.equal((source.match(/if-no-files-found: error/g) ?? []).length, 3);
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
+});
+
+test('Xcode archive and export log checks distinguish warnings from errors', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const sharedPattern = source.match(/^ +xcode_errors='([^']+)'$/m)?.[1];
+  const filters = [...source.matchAll(/grep -Eiq (?:'([^']+)'|"\$xcode_errors") "\$RUNNER_TEMP\/ios-(archive|export)\.log"/g)];
+  assert.deepEqual(filters.map(([, , phase]) => phase), ['archive', 'export']);
+
+  const warnings = [
+    '145 |         if context.canEvaluatePolicy(policy, error: &error) {',
+    'App.swift:147:13: warning: this will be an error in a future Swift language mode'
+  ];
+  const errors = [
+    'App.swift:147:13: error: switch must be exhaustive',
+    'error: exportArchive No profiles found',
+    'xcodebuild: error: Unable to load the workspace',
+    'clang: fatal error: input file not found'
+  ];
+
+  for (const [, literal, phase] of filters) {
+    const pattern = literal ?? sharedPattern;
+    assert.ok(pattern, `The Xcode ${phase} log must have an error filter`);
+    for (const [lines, status] of [[warnings, 1], [errors, 0]]) {
+      for (const input of lines) {
+        assert.equal(spawnSync('grep', ['-Eiq', pattern], { input: `${input}\n` }).status, status, `${phase}: ${input}`);
+      }
+    }
+  }
+});
+
+test('PRs touching store publishing scripts run the store regression suite', () => {
+  const source = readFileSync(new URL('../../.github/workflows/feature-eligibility.yml', import.meta.url), 'utf8');
+  const paths = source.match(/\n  pull_request:\n    paths:\n((?:      - [^\n]+\n)+)/)?.[1] ?? '';
+  assert.match(
+    paths,
+    /^      - 'scripts\/store-publishing\/\*\*'$/m,
+    'Store publishing PRs must run the SDK-floor regression checks'
+  );
 });
 
 test('current artifact producer explicitly refuses mainnet until source eligibility support is verified', async () => {
