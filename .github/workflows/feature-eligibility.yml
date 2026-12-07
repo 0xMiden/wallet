@@ -17,6 +17,7 @@ on:
       - '.github/workflows/build-chrome.yml'
       - '.github/workflows/build-mobile.yml'
       - '.github/workflows/build-desktop.yml'
+      - 'scripts/store-publishing/**'
   push:
     branches:
       - 'ci/feature-eligibility-*'

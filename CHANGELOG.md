@@ -4,6 +4,7 @@
 
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FIX][all] Show the relay batch error when Epoch tries to send its calls again after a failure.
+- [FIX][ci] Build signed iOS store artifacts with Xcode 27.1 and require the iOS 27 SDK or later (#2564).
 - [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
 - [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
 - [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).

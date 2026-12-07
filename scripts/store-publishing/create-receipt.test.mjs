@@ -197,8 +197,9 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/environment: wallet-store-signing/g) ?? []).length, 2);
   const iosJob = source.match(/\n  ios:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:|$)/)?.[1];
   assert.ok(iosJob);
-  assert.match(iosJob, /^    runs-on: macos-26$/m);
-  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /^    runs-on: xcode-27$/m);
+  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_27\.1\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
   assert.match(source, /'destination': 'export'/);
@@ -210,6 +211,16 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/if: \$\{\{ always\(\) \}\}/g) ?? []).length, 2);
   assert.equal((source.match(/if-no-files-found: error/g) ?? []).length, 3);
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
+});
+
+test('PRs touching store publishing scripts run the store regression suite', () => {
+  const source = readFileSync(new URL('../../.github/workflows/feature-eligibility.yml', import.meta.url), 'utf8');
+  const paths = source.match(/\n  pull_request:\n    paths:\n((?:      - [^\n]+\n)+)/)?.[1] ?? '';
+  assert.match(
+    paths,
+    /^      - 'scripts\/store-publishing\/\*\*'$/m,
+    'Store publishing PRs must run the SDK-floor regression checks'
+  );
 });
 
 test('current artifact producer explicitly refuses mainnet until source eligibility support is verified', async () => {
