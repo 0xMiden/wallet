@@ -278,6 +278,14 @@ describe('DappLauncher', () => {
     expect(card).toHaveStyle({ backgroundColor: '#0EA5E9' });
     expect(within(card).getByText('Faucet')).toBeInTheDocument();
     expect(within(card).getByText('Get testnet MIDEN tokens')).toBeInTheDocument();
+    expect(within(card).getByText('categoryFinance')).toHaveClass(
+      '[backdrop-filter:blur(12px)]',
+      '[-webkit-backdrop-filter:blur(12px)]'
+    );
+    expect(within(card).getByText('exploreOpen').parentElement).toHaveClass(
+      '[backdrop-filter:blur(16px)]',
+      '[-webkit-backdrop-filter:blur(16px)]'
+    );
     expect(within(card).getByText('exploreOpen')).toBeInTheDocument();
   });
 

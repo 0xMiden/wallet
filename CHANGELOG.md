@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] Use explicit paired backdrop-filter and -webkit-backdrop-filter classes on Explore featured cards.
 - [CHANGE][all] Explore: the featured card fills with the app's brand color under its category pill and headline, with its name and Open on a dark bar; the Finance chip opens on a tilted band of drifting app and action tiles over a left-aligned headline, then its featured apps as store cards (brand art with the category pill, the app's logo, name and headline on white), and lists its apps as stacked brand-color banners with each full tagline, sections split by a light divider; switching to or from Finance crossfades the page; section titles are set in Nunito Black.
 - [CHANGE][all] Transaction details: flat Nunito rows with grey dividers and no section headers, token logos beside amounts, a receive hero ("You received" over the amount), and the Guardian switch hero in the same style with status as the first row.
 - [FEATURE][mobile] Swipe from the left edge on iOS to go back from a transaction's details, with the page following the finger.
