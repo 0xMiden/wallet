@@ -1186,41 +1186,44 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   );
 
   return (
-    <PromptCarousel>
-      {pendingWalletPrompts.map(([type, definition]) => {
-        const overrides = promptOverrides(type);
-        const route = definition.route;
-        const testId = WALLET_PROMPT_TEST_IDS[type];
-        return (
-          <PromptCard
-            key={type}
-            data-testid={testId}
-            actionTestId={testId ? `${testId}-action` : undefined}
-            title={t(definition.titleKey)}
-            body={overrides.body ?? t(definition.bodyKey)}
-            bodyValue={overrides.bodyValue}
-            variant={definition.variant}
-            icon={definition.icon}
-            hero={overrides.hero}
-            onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
-            actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
-            onAction={overrides.onAction}
-            actionDisabled={overrides.actionDisabled ?? false}
-            status={overrides.status}
-            errorId={overrides.errorId ?? null}
-            errorDiagnostics={overrides.errorDiagnostics}
-            // Whether the card is dismissible decides alone; only then is the handler
-            // chosen. The faucet case always supplies its own: its status is per account.
-            onDismiss={
-              (overrides.dismissible ?? definition.dismissible)
-                ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
-                : undefined
-            }
-          />
-        );
-      })}
-      {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
-    </PromptCarousel>
+    <>
+      {sidePanel && isLoaded && !balancesLoading && <span hidden data-sidebar-home-prompts-ready />}
+      <PromptCarousel>
+        {pendingWalletPrompts.map(([type, definition]) => {
+          const overrides = promptOverrides(type);
+          const route = definition.route;
+          const testId = WALLET_PROMPT_TEST_IDS[type];
+          return (
+            <PromptCard
+              key={type}
+              data-testid={testId}
+              actionTestId={testId ? `${testId}-action` : undefined}
+              title={t(definition.titleKey)}
+              body={overrides.body ?? t(definition.bodyKey)}
+              bodyValue={overrides.bodyValue}
+              variant={definition.variant}
+              icon={definition.icon}
+              hero={overrides.hero}
+              onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
+              actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
+              onAction={overrides.onAction}
+              actionDisabled={overrides.actionDisabled ?? false}
+              status={overrides.status}
+              errorId={overrides.errorId ?? null}
+              errorDiagnostics={overrides.errorDiagnostics}
+              // Whether the card is dismissible decides alone; only then is the handler
+              // chosen. The faucet case always supplies its own: its status is per account.
+              onDismiss={
+                (overrides.dismissible ?? definition.dismissible)
+                  ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
+                  : undefined
+              }
+            />
+          );
+        })}
+        {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
+      </PromptCarousel>
+    </>
   );
 };
 

@@ -2512,5 +2512,7 @@
   "authReasonRemoveDevice": "Retirer un appareil",
   "authReasonSwitchGuardian": "Changer de Guardian",
   "authReasonSetUp": "Configurer la sécurité du portefeuille",
-  "encryptedWalletFileDescriptionExportAuth": "Une authentification vous sera demandée lors de la création du fichier."
+  "encryptedWalletFileDescriptionExportAuth": "Une authentification vous sera demandée lors de la création du fichier.",
+  "depositFlowRelayReverted": "La transaction de dépôt a échoué sur la chaîne, donc rien n’a été transféré. Vos fonds se trouvent toujours à votre adresse de dépôt.",
+  "depositFlowRelayExpired": "Le dépôt n’a pas été envoyé avant l’expiration du délai. Vos fonds se trouvent toujours à votre adresse de dépôt. Veuillez réessayer."
 }

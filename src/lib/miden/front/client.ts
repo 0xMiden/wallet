@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { AllowedPrivateData, PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import constate from 'constate';
 
-import { createIntercomClient, IIntercomClient } from 'lib/intercom/client';
+import { createIntercomClient, IIntercomClient, type IntercomRequestOptions } from 'lib/intercom/client';
 import {
   GuardianSignatureSchemeStatus,
   GuardianSyncStatus,
@@ -496,8 +496,8 @@ export async function switchGuardianSignatureScheme(accountPublicKey: string, re
   return response.transactionId;
 }
 
-export async function request<T extends WalletRequest>(req: T) {
-  const res = await getIntercom().request(req);
+export async function request<T extends WalletRequest>(req: T, options?: IntercomRequestOptions) {
+  const res = await getIntercom().request(req, options);
   assertResponse('type' in res);
   return res as WalletResponse;
 }

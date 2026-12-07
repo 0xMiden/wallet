@@ -18,6 +18,8 @@ initTheme();
 // Disable animations for extension
 // Animations enabled for extension
 
-const container = document.getElementById('root');
-const root = createRoot(container!);
-root.render(<App env={{ windowType: WindowType.FullPage }} />);
+void import('lib/lock-up/run-checks').then(() => {
+  const container = document.getElementById('root');
+  const root = createRoot(container!);
+  root.render(<App env={{ windowType: WindowType.FullPage }} />);
+});

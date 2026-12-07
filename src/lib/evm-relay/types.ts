@@ -2,14 +2,11 @@ import type { Address, Hash, Hex } from 'viem';
 
 import type { BatchCall } from './batch';
 
-/** `sponsor`: the relayer pays the gas. `deduct`: the batch pays a fixed token fee to `feeRecipient`. */
+/**
+ * `sponsor`: the relayer pays the gas. `deduct`: the batch pays a fee to `feeRecipient` in a fee token. The relay
+ * quotes the fee from its simulation of the batch (`POST /v1/quote`).
+ */
 export type RelayGasMode = 'sponsor' | 'deduct';
-
-/** The fee of one token in `deduct` mode, in base units. The zero address is the native coin. */
-export interface RelayTokenFee {
-  token: Address;
-  fee: bigint;
-}
 
 /** The balance of one token of a relay address, in base units. The zero address is the native coin. */
 export interface RelayTokenBalance {
@@ -34,12 +31,67 @@ export interface RelayAccount {
   salt: Hex;
   /** `getSeq(RELAY_NONCE_KEY)` of the address: a uint64. */
   sequence: bigint;
-  /** The configured fees in `deduct` mode; empty in `sponsor` mode. */
-  fees: RelayTokenFee[];
+  /**
+   * The tokens that the relay takes a fee in, in `deduct` mode (the zero address, the native coin, first); empty in
+   * `sponsor` mode. Each token is there one time. The fee itself comes from a quote (`RelayQuote`).
+   */
+  feeTokens: Address[];
   /** The only targets that a batch can call (the fee call excepted), or null for no limit. */
   allowedTargets: Address[] | null;
   /** One entry for each distinct token that the read asked for, in the order of the request. */
   balances: RelayTokenBalance[];
+}
+
+/**
+ * The answer of `GET /v1/chains`: what the relay service serves, the same for every address. The wallet reads it
+ * before it offers a relay route, so it reads no balance of a deposit address to learn it.
+ */
+export interface RelayService {
+  /** The gas mode of the relay on every chain that it serves. */
+  mode: RelayGasMode;
+  /** The relayer account, in lower case. Only this account can execute a batch. */
+  executor: Address;
+  /** The ids of the chains that the relay serves, ascending, each one time. */
+  chains: number[];
+}
+
+export interface RelayFeeQuoteProof {
+  /** The gas that the relay estimated for the batch with the fee call. */
+  gas: bigint;
+  /** The Calibur sequence for this quote. */
+  sequence: bigint;
+  /** Time of quote expiry in Unix seconds. */
+  validUntil: number;
+  /** The relayer's signature of the quote terms. */
+  signature: Hex;
+}
+
+/** The checked fee terms from `POST /v1/quote`. */
+export interface RelayQuote extends RelayFeeQuoteProof {
+  chainId: number;
+  /** The fee token. The zero address is the native coin. */
+  token: Address;
+  /** The fee recipient. The guard requires the configured `relay.feeRecipient`. */
+  recipient: Address;
+  /** The fee in base units of `token`. */
+  fee: bigint;
+}
+
+/**
+ * The fee estimate from `POST /v1/estimate`: the fee terms of a quote, with no sequence, no expiry and no signature.
+ * The relay simulates the batch as the relayer, so the deposit address needs no funds. It is for display only: the
+ * relay never takes it in place of a quote.
+ */
+export interface RelayFeeEstimate {
+  chainId: number;
+  /** The fee token. The zero address is the native coin. */
+  token: Address;
+  /** The fee recipient. The guard requires the configured `relay.feeRecipient`. */
+  recipient: Address;
+  /** The estimated fee in base units of `token`. */
+  fee: bigint;
+  /** The gas that the fee pays for. */
+  gas: bigint;
 }
 
 /**
@@ -96,4 +148,5 @@ export interface RelaySubmission {
   /** 65 bytes. */
   signature: Hex;
   authorization?: RelayAuthorization;
+  quote?: RelayFeeQuoteProof;
 }

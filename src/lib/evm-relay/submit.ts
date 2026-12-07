@@ -6,7 +6,7 @@
  * The submitter never signs a second batch while the first one can still execute: before each POST it gives the job
  * to the caller (`onJob`), and after a POST whose outcome is not known it reads the job instead of signing again.
  */
-import { zeroAddress, zeroHash, type Address, type Hex } from 'viem';
+import { zeroAddress, zeroHash, type Address, type Hash, type Hex } from 'viem';
 
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import type { RelaySignedAuthorization, RelaySignRequest, RelaySignResult } from 'lib/shared/types';
@@ -29,6 +29,7 @@ import {
   RelayRevertedError,
   RelayStillPendingError,
   RelayUnknownOutcomeError,
+  openRelayJobError,
   relayErrorAction,
   relaySubmitFailure
 } from './errors';
@@ -36,11 +37,12 @@ import {
   assertFeeWithinCap,
   assertRelayAccountMatches,
   assertRelayJobMatches,
+  assertRelayTakesFeeToken,
   deductFeeRecipient,
-  relayerFeeOf,
   relayFeeToken,
   type RelayReviewedFee
 } from './guards';
+import { reportOpenRelayJob } from './open-jobs';
 import { lowerAddress, lowerHash, sameHex } from './parse';
 import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission } from './types';
 
@@ -61,6 +63,11 @@ export const MAX_STALE_RETRIES = 2;
  * refuses a deadline less than 60 seconds ahead, and Calibur refuses a batch after its deadline.
  */
 export const RELAY_RESUME_GRACE_SECONDS = 120;
+/**
+ * The relay deletes a final job this long after it became final. A read after that can find no job that executed: a
+ * caller that knows the earliest time of the POST does not trust `not-submitted` from then plus this time.
+ */
+export const RELAY_FINAL_JOB_RETENTION_SECONDS = 24 * 60 * 60;
 
 const EVEN_HEX = /^0x(?:[0-9a-fA-F]{2})*$/;
 const UINT256_LIMIT = 1n << 256n;
@@ -77,7 +84,10 @@ export interface RelaySubmitOptions {
    * durably. A throw ends the submit; nothing is posted.
    */
   onJob?: (job: RelayJobRef) => Promise<void>;
-  /** `deduct` mode only: the fee that the user reviewed (`reviewRelayFee`). */
+  /**
+   * `deduct` mode only: the fee that the user reviewed, from a checked quote (`quoteRelayFee`, `relayQuoteFee`). The
+   * submitter signs exactly this fee, on each attempt and each retry, and never a higher one by itself.
+   */
   fee?: RelayReviewedFee;
 }
 
@@ -96,6 +106,23 @@ export interface RelaySubmitterOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * One read of a job that an earlier submit recorded through `onJob`:
+ * - `succeeded`, `reverted`, `expired`, `pending`: the relay knows the job. `hash` is the job's last transaction hash
+ *   (the mined hash of a final job, the relayer's cancel transaction of an `expired` job).
+ * - `unknown`: the outcome is still not known. The relay does not know the job and the deadline plus
+ *   `RELAY_RESUME_GRACE_SECONDS` is not past, or the read failed (`cause`). Read again later.
+ * - `not-submitted`: the relay does not know the job and the deadline plus `RELAY_RESUME_GRACE_SECONDS` is past. The
+ *   batch can no longer execute.
+ */
+export type RelayJobCheck =
+  | { state: 'succeeded'; hash: Hash }
+  | { state: 'reverted'; hash: Hex }
+  | { state: 'expired'; hash: Hex }
+  | { state: 'pending'; hash: Hex }
+  | { state: 'unknown'; cause: unknown }
+  | { state: 'not-submitted' };
+
 export interface RelaySubmitter {
   readonly chainId: number;
   readonly address: Address;
@@ -103,6 +130,8 @@ export interface RelaySubmitter {
   submit(calls: BatchCall[], options?: RelaySubmitOptions): Promise<RelayResult>;
   /** Follows a job that an earlier submit recorded through `onJob`. */
   resume(job: RelayJobRef): Promise<RelayResult>;
+  /** Reads a job that an earlier submit recorded through `onJob` once, with no wait. It signs nothing. */
+  check(job: RelayJobRef): Promise<RelayJobCheck>;
 }
 
 /** A POST that the relay refused: the job was not stored. It never leaves this module. */
@@ -166,8 +195,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   }
 
   /**
-   * The calls with the fee call last in `deduct` mode. The fee call pays the reviewed fee to the configured fee
-   * recipient. Throws `RelayRefusedError` when the review and the relayer's terms do not agree.
+   * The calls with the fee call last in `deduct` mode. The fee call pays exactly the reviewed fee to the configured
+   * fee recipient. Throws `RelayRefusedError` when the review and the relayer's terms do not agree.
    */
   function batchWithFee(calls: BatchCall[], account: RelayAccount, fee: RelayReviewedFee | undefined): BatchCall[] {
     switch (account.mode) {
@@ -177,8 +206,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       case 'deduct': {
         if (fee === undefined) throw new RelayRefusedError('no-reviewed-fee');
         const recipient = deductFeeRecipient(account, chain);
-        if (relayerFeeOf(account, fee.token).fee > fee.amount) throw new RelayRefusedError('fee-changed');
-        assertFeeWithinCap(chain, fee.token, fee.amount);
+        assertRelayTakesFeeToken(account, fee.token);
+        assertFeeWithinCap(chain, fee.amount, fee.tokenValue);
         return [...calls, buildFeeCall({ token: fee.token, recipient, amount: fee.amount })];
       }
     }
@@ -289,10 +318,14 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     submitOptions: RelaySubmitOptions
   ): Promise<RelayResult> {
     assertRelayAccountMatches(account, chain, address);
-    const batch = batchWithFee(calls, account, submitOptions.fee);
+    const { fee } = submitOptions;
+    const batch = batchWithFee(calls, account, fee);
     if (batch.length > MAX_RELAY_BATCH_CALLS) throw new RelayRefusedError('too-many-calls');
     assertTargetsAllowed(calls, account.allowedTargets);
     if (submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
+    if (fee !== undefined && (fee.quote.sequence !== account.sequence || fee.quote.validUntil <= now() / 1000)) {
+      throw new RelayRefusedError('quote-expired');
+    }
     const authorization = account.needsAuthorization ? await signAuthorization(account.authorizationNonce) : undefined;
     // The authorization signature is a round trip, so the review is checked again right before the batch signature.
     if (authorization !== undefined && submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
@@ -329,6 +362,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       signature: signed.signature
     };
     if (authorization !== undefined) submission.authorization = authorization;
+    if (fee !== undefined) submission.quote = fee.quote;
     let job: RelayJob;
     try {
       job = await postRelay(submission);
@@ -401,32 +435,54 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       if (calls.length === 0) throw new TypeError('relay submitter: a batch needs a call');
       const checked = calls.map(checkedCall);
       const fee = submitOptions.fee;
-      const reviewed = fee === undefined ? undefined : { token: relayFeeToken(fee.token), amount: fee.amount };
+      const reviewed = fee === undefined ? undefined : { ...fee, token: relayFeeToken(fee.token) };
       return relay(checked, { ...submitOptions, fee: reviewed });
     };
-    const result = queue.then(run, run);
+    const result = queue.then(run, run).catch((error: unknown) => {
+      // A flow that loses the typed cause reads this broadcast from its watch, filtered to ids its onJob recorded.
+      const open = openRelayJobError(error);
+      if (open !== undefined) reportOpenRelayJob(address, open.job);
+      throw error;
+    });
     queue = result.catch(() => undefined);
     return result;
   }
 
   /**
-   * Reads the job by id. Found: follows it to a final state. Not found: `RelayUnknownOutcomeError` until
-   * `RELAY_RESUME_GRACE_SECONDS` after the deadline, then `RelayNotSubmittedError`. Any other failed read:
-   * `RelayUnknownOutcomeError`.
+   * Reads the job by id once. Found: its state and hash. Not found: `unknown` until `RELAY_RESUME_GRACE_SECONDS`
+   * after the deadline, then `not-submitted`. Any other failed read, an answer for another job included: `unknown`.
    */
-  async function resume(job: RelayJobRef): Promise<RelayResult> {
+  async function check(job: RelayJobRef): Promise<RelayJobCheck> {
     const ref = checkedRef(job);
     let current: RelayJob;
     try {
       current = await readJob(ref);
     } catch (error) {
       if (isNotFound(error) && now() / 1000 > ref.deadline + RELAY_RESUME_GRACE_SECONDS) {
-        throw new RelayNotSubmittedError(ref);
+        return { state: 'not-submitted' };
       }
-      throw new RelayUnknownOutcomeError(ref, error);
+      return { state: 'unknown', cause: error };
     }
-    return followJob(ref, current);
+    return { state: current.state, hash: current.txHash };
   }
 
-  return { chainId, address, submit, resume };
+  /**
+   * Reads the job by id (`check`). Found: follows it to a final state. Not found: `RelayUnknownOutcomeError` until
+   * `RELAY_RESUME_GRACE_SECONDS` after the deadline, then `RelayNotSubmittedError`. Any other failed read:
+   * `RelayUnknownOutcomeError`.
+   */
+  async function resume(job: RelayJobRef): Promise<RelayResult> {
+    const ref = checkedRef(job);
+    const checked = await check(ref);
+    switch (checked.state) {
+      case 'unknown':
+        throw new RelayUnknownOutcomeError(ref, checked.cause);
+      case 'not-submitted':
+        throw new RelayNotSubmittedError(ref);
+      default:
+        return followJob(ref, { id: ref.id, state: checked.state, txHash: checked.hash });
+    }
+  }
+
+  return { chainId, address, submit, resume, check };
 }

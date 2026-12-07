@@ -1,7 +1,18 @@
 # Changelog
 
-## 1.19.1 (TBD)
+## 1.19.2 (TBD)
 
+- [FIX][ci] Build signed iOS store artifacts with Xcode 27.1 and require the iOS 27 SDK or later (#2564).
+- [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
+## 1.19.1 (2026-12-06)
+
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
+- [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
+- [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
 - [FIX][ci] Evaluate missing Wallet readiness checks from the trusted main workflow (#2506).
 - [FIX][all] Make the ECDSA picker title readable in dark mode and match the Falcon card layout (#2552).
 - [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.

@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 
+import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from 'lib/extension/sidebar-home-cache';
 import { getMessage } from 'lib/i18n';
 import { classifySyncError, isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
 import { clearReachabilityIssues, markConnectivityIssue } from 'lib/miden/activity/connectivity-state';
@@ -772,7 +773,8 @@ async function runSync(force: boolean): Promise<void> {
         // fire-and-forget. `browser` gives promise + error semantics on both.
         await browser.storage.local.set({
           miden_cached_consumable_notes: parsedNotes,
-          miden_sync_data: syncData
+          miden_sync_data: syncData,
+          [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(syncData)
         });
         lastPublishedSyncAt = syncData.syncedAt;
       } catch (err) {
