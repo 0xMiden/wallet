@@ -275,7 +275,7 @@ describe('DappLauncher', () => {
     const card = screen.getByTestId('explore-featured-card');
     expect(card.tagName).toBe('BUTTON');
     expect(card).toHaveAccessibleName('Faucet');
-    expect(card.querySelector('[data-slot="featured-art"]')).toHaveStyle({ backgroundColor: '#0EA5E9' });
+    expect(card).toHaveStyle({ backgroundColor: '#0EA5E9' });
     expect(within(card).getByText('Faucet')).toBeInTheDocument();
     expect(within(card).getByText('Get testnet MIDEN tokens')).toBeInTheDocument();
     expect(within(card).getByText('exploreOpen')).toBeInTheDocument();
@@ -370,10 +370,11 @@ describe('DappLauncher', () => {
     expect(sectionIds()).toEqual([]);
 
     fireEvent.click(screen.getByTestId('explore-chip-finance'));
+    // Finance's featured cards sit under its hero, above the list.
     await waitFor(() => expect(sectionIds()).toEqual(['featured', 'helper-tools']));
   });
 
-  it('shows "Coming soon to Miden" for a category with nothing in it yet', async () => {
+  it('shows "Coming soon to Bread" for a category with nothing in it yet', async () => {
     await renderLauncher();
 
     fireEvent.click(screen.getByTestId('explore-chip-others'));
@@ -412,8 +413,9 @@ describe('DappLauncher', () => {
     expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '0');
   });
 
-  // A section entering because the user changed a chip is answering them, not being introduced.
-  it('drops the stagger once the user picks a filter', async () => {
+  // Finance draws a different page, so the chip swaps the whole page in, top to bottom: the hero
+  // first (0), then its sections in order.
+  it('reveals the Finance page section by section, after its hero, when the chip swaps it in', async () => {
     render(<DappLauncher onOpen={jest.fn()} />);
     await act(async () => {});
 
@@ -421,6 +423,68 @@ describe('DappLauncher', () => {
       fireEvent.click(screen.getByTestId('explore-chip-finance'));
     });
 
+    await waitFor(() => {
+      expect(screen.getByTestId('explore-finance-hero')).toBeInTheDocument();
+      expect(screen.getAllByTestId('explore-section-featured')).toHaveLength(1);
+    });
+    expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '1');
+    expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
+  });
+
+  // The hero's two lines scale with the wallet pane, not the window: on desktop and the full-page
+  // extension the pane stops at 600px while the window keeps growing.
+  it('sizes the Finance hero text from its container, not the viewport', async () => {
+    render(<DappLauncher onOpen={jest.fn()} />);
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('explore-chip-finance'));
+    });
+
+    const hero = await screen.findByTestId('explore-finance-hero');
+    expect(hero).toHaveClass('@container');
+    const title = hero.querySelector('h2')!;
+    const description = title.nextElementSibling!;
+    for (const line of [title, description]) {
+      expect(line.className).toMatch(/text-\[length:calc\([\d.]+cqw/);
+      expect(line.className).not.toMatch(/\d+vw/);
+    }
+  });
+
+  // A swap is judged against the page shown just before it: Explore opened on Finance still rises when
+  // the user comes back to Finance from the list page.
+  it('reveals Finance again when it returns to it from the list page it opened away from', async () => {
+    const { rerender } = render(<DappLauncher onOpen={jest.fn()} requestedFilter="finance" />);
+    await act(async () => {});
+    rerender(<DappLauncher onOpen={jest.fn()} />);
+    await act(async () => {});
+
+    for (const chip of ['all', 'others', 'finance']) {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`explore-chip-${chip}`));
+      });
+    }
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('explore-finance-hero')).toHaveLength(1);
+      expect(screen.getAllByTestId('explore-section-featured')).toHaveLength(1);
+    });
+    expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '1');
+    expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
+  });
+
+  // A section entering because the user changed a chip on the same page is answering them, not being
+  // introduced, even after an earlier chip swapped the page.
+  it('drops the stagger for a chip that keeps the same page', async () => {
+    render(<DappLauncher onOpen={jest.fn()} />);
+    await act(async () => {});
+
+    for (const chip of ['finance', 'all', 'others', 'all']) {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`explore-chip-${chip}`));
+      });
+    }
+
+    await waitFor(() => expect(screen.getAllByTestId('explore-section-helper-tools')).toHaveLength(1));
     expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '0');
   });
 

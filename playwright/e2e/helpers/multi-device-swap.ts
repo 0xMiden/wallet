@@ -555,9 +555,10 @@ export async function placeSwapOrder(
   await expect(receive.getByText(options.receiveAmount, { exact: true })).toHaveCount(1);
 
   await footer.getByTestId('swap-review-submit').click();
-  await expect(workbench.getByText(`≈ ${options.receiveAmount} ${pair.request.symbol}`, { exact: true })).toHaveCount(
-    1
-  );
+  const headline = `Swap ${options.payAmount} ${pair.offer.symbol} for about ${options.receiveAmount} ${pair.request.symbol}`;
+  await expect(workbench.getByText(headline, { exact: true })).toHaveCount(1);
+  // The expiry row is collapsed: its presets exist only once it is open.
+  await page.getByTestId('swap-expiry-row').locator('button[aria-expanded]').click();
   const preset = page.getByTestId(`swap-expiry-preset-${options.expiry}`);
   await preset.click();
   await expect(preset, `the ${options.expiry} expiry preset must be selected`).toHaveAttribute('aria-checked', 'true');

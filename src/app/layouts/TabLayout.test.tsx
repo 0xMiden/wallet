@@ -9,7 +9,7 @@ import { subscribeFooterClearance } from 'app/pages/Browser/peek-footer';
 import { request } from 'lib/miden/front';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import {
   PageActiveContext,
@@ -25,7 +25,7 @@ import TabLayout from './TabLayout';
 // test can drive platform / env / route / hook branches without re-mocking.
 // (Prefixed `mock*` so the jest hoister lets the factories close over them.)
 // ---------------------------------------------------------------------------
-const mockLocation = { pathname: '/' };
+const mockLocation = { pathname: '/', search: '' };
 const mockPlatform = { isMobile: false, isDesktop: false, isExtension: false, isIOS: false, isAndroid: false };
 const mockEnv = { fullPage: false, popup: false, sidePanel: false, confirmWindow: false };
 const mockReturning = { value: false };
@@ -36,8 +36,9 @@ jest.mock('lib/badges/useWalletBadges', () => ({ useHasUnreadBadges: () => mockU
 // `lib/woozie` pulls in the full location/history/analytics stack. Stub the two
 // symbols the layout uses: `navigate` (a spy) and `useLocation` (reads state).
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Pop: 'popstate', Push: 'pushstate', Replace: 'replacestate' },
   navigate: jest.fn(),
-  useLocation: () => ({ pathname: mockLocation.pathname })
+  useLocation: () => ({ pathname: mockLocation.pathname, search: mockLocation.search })
 }));
 
 // Haptics wrap the native Capacitor plugin; a spy lets us assert the selection
@@ -213,6 +214,7 @@ const getRoot = (container: HTMLElement) => container.firstChild as HTMLElement;
 beforeEach(() => {
   jest.clearAllMocks();
   mockLocation.pathname = '/';
+  mockLocation.search = '';
   mockPlatform.isMobile = false;
   mockPlatform.isDesktop = false;
   mockPlatform.isExtension = false;
@@ -528,6 +530,36 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     fireEvent.click(screen.getByTestId('nav-me'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith('/me');
+  });
+
+  it.each(['', '?filter=sent'])(
+    'returns Activity to All on a re-tap (search %p), replacing the location so Back is unchanged',
+    search => {
+      mockLocation.pathname = '/history';
+      mockLocation.search = search;
+      renderLayout();
+      fireEvent.click(screen.getByTestId('nav-activity'));
+
+      expect(mockHaptic).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      const [update, action] = mockNavigate.mock.calls[0];
+      expect(action).toBe(HistoryAction.Replace);
+      expect(update({ pathname: '/history', hash: '#top', state: { from: 'x' } })).toEqual({
+        pathname: '/history',
+        search: '?filter=all',
+        hash: '#top',
+        state: { from: 'x' }
+      });
+    }
+  );
+
+  it('is a silent no-op when re-tapping Activity already on All', () => {
+    mockLocation.pathname = '/history';
+    mockLocation.search = '?filter=all';
+    renderLayout();
+    fireEvent.click(screen.getByTestId('nav-activity'));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockHaptic).not.toHaveBeenCalled();
   });
 
   it('is a silent no-op when re-tapping Me while already on /me', () => {
@@ -904,6 +936,8 @@ describe('TabLayout mobile navbar presentation', () => {
   it('expands on a tab tap and resets its baseline when the route changes', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/history';
+    // Already on All, so the re-tap below only expands the bar (a filtered Activity would reset to All).
+    mockLocation.search = '?filter=all';
     const { rerender } = renderLayout(<div data-testid="activity-content" />);
     const activity = screen.getByTestId('activity-content');
     scrollTo(activity, 0, 80);

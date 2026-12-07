@@ -80,7 +80,7 @@ export const ArcadeLanding: React.FC<{ catalog: ExploreView; pending: boolean; o
     <div className="flex flex-col gap-5 px-4" data-testid="arcade-landing">
       {featured.length > 0 && (
         <section aria-label={t('arcadeFeatured')} data-testid="arcade-featured">
-          <SectionHeader size="xl" className="px-0 pb-3">
+          <SectionHeader size="xl" className="px-0 pb-3 **:font-black">
             {t('arcadeFeatured')}
           </SectionHeader>
           <PromptCarousel>
@@ -107,7 +107,7 @@ export const ArcadeLanding: React.FC<{ catalog: ExploreView; pending: boolean; o
         ))}
       </nav>
       <section aria-label={t('arcadeGamesToTry')} data-testid="arcade-game-list">
-        <SectionHeader size="xl" className="px-0 pb-3">
+        <SectionHeader size="xl" className="px-0 pb-3 **:font-black">
           {t('arcadeGamesToTry')}
         </SectionHeader>
         {pending ? (
