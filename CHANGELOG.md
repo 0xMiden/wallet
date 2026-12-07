@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [CHANGE][all] Distinguish bottom navigation and Home actions in opt-in screen visit analytics (#1969).
 - [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.
 - [FIX][all] Read vault balances without loading account storage during background sync (#2555).
 - [FIX][ci] Let successful iOS store archives continue to export when Xcode logs Swift warnings (#2564).

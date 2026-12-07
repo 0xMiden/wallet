@@ -349,7 +349,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     if (to && to !== pathname) {
       hapticSelection();
       navDiscovery.select(id === 'home' ? 'overview' : id);
-      navigate(to);
+      navigate(to, HistoryAction.Push, 'bottom_nav');
       return;
     }
     // A re-tap on Activity while it is on screen returns its filter to All. The page reads its
@@ -369,7 +369,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     const to = ACTION_ROUTES[id];
     if (to && to !== pathname) {
       actionDiscovery.select(id);
-      navigate(to);
+      navigate(to, HistoryAction.Push, 'home_actions');
     }
   };
 
