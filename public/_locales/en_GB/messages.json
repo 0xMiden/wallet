@@ -11722,5 +11722,13 @@
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "You will be asked to authenticate when the file is created.",
     "englishSource": "You will be asked to authenticate when the file is created."
+  },
+  "depositFlowRelayReverted": {
+    "message": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address.",
+    "englishSource": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayExpired": {
+    "message": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again.",
+    "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
   }
 }
