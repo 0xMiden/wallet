@@ -3,6 +3,8 @@
 ## 1.19.2 (TBD)
 
 - [CHANGE][ios] Distinguish transaction-details edge swipes in opt-in screen visit analytics (#1969).
+- [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
+- [FIX][all] Look up Send review recipients without scanning unrelated transaction history (#2567).
 - [FIX][all] Explain the USD value at arrival used in token profit and loss, including when that value is unavailable (#2029).
 - [CHANGE][all] Distinguish bottom navigation and Home actions in opt-in screen visit analytics (#1969).
 - [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.

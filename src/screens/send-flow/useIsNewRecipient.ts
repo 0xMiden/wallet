@@ -1,66 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { readTransactionIndexChunks, typeIndexSpecs } from 'lib/miden/db/index-query';
-import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import type { ITransaction } from 'lib/miden/db/types';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
-import * as Repo from 'lib/miden/repo';
+import { hasSentToRecipient } from 'lib/miden/repo';
 import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
-import { normalizeNearIntentsAddress } from 'lib/one-click/address';
-import { WalletContact } from 'lib/shared/types';
-import { detectAddressChain } from 'utils/miden';
+import { recipientEvidenceInput, recipientKey } from 'lib/miden/transaction/recipient';
+import type { WalletContact } from 'lib/shared/types';
 
-import { recipientOf } from './useRecentRecipients';
+export { recipientKey } from 'lib/miden/transaction/recipient';
 
-/**
- * One key per recipient whatever form it is typed in. A Miden address drops its routing suffix and
- * form through `canonicalWalletAccountId`; a `0x` address is compared trimmed and lowercased, since
- * `canonicalWalletAccountId` would fall back to its raw, case-sensitive text.
- */
-export function recipientKey(address: string): string {
-  const trimmed = address.trim();
-  const chain = detectAddressChain(trimmed);
-  switch (chain) {
-    case 'ethereum':
-      return trimmed.toLowerCase();
-    case 'bitcoin':
-      return normalizeNearIntentsAddress('bitcoin', trimmed);
-    case 'solana':
-    case 'near':
-      // Leave NEAR/Solana trimmed verbatim so canonicalWalletAccountId's `_` suffix stripping never truncates named accounts.
-      return trimmed;
-    case 'miden':
-      return canonicalWalletAccountId(trimmed);
-  }
-}
-
-/**
- * The keys of every recipient this account has sent to, from its non-failed `send` and `bridged-send`
- * rows; a row restored from a backup file never counts. The account is matched with
- * `canonicalWalletAccountId`, since a dApp may name its sender in hex, once per distinct id in the read.
- */
-function knownRecipientKeys(rows: readonly ITransaction[], accountId: string): Set<string> {
-  const canonicalIds = new Map<string, string>();
-  const canonicalOf = (id: string): string => {
-    let canonical = canonicalIds.get(id);
-    if (canonical === undefined) {
-      canonical = canonicalWalletAccountId(id);
-      canonicalIds.set(id, canonical);
-    }
-    return canonical;
-  };
-  const account = canonicalOf(accountId);
-  const keys = new Set<string>();
-  for (const row of rows) {
-    if (row.restoredFromBackup || row.status === ITransactionStatus.Failed) continue;
-    if (canonicalOf(row.accountId) !== account) continue;
-    const recipient = recipientOf(row);
-    if (recipient) keys.add(recipientKey(recipient.address));
-  }
-  return keys;
-}
-
-const isUnknown = (key: string, known: ReadonlySet<string>, contacts: readonly WalletContact[]): boolean =>
-  !known.has(key) && !contacts.some(contact => recipientKey(contact.address) === key);
+const isContact = (key: string, contacts: readonly WalletContact[]): boolean =>
+  contacts.some(contact => recipientKey(contact.address) === key);
 
 export function isNewRecipient({
   to,
@@ -73,13 +23,22 @@ export function isNewRecipient({
   rows: readonly ITransaction[];
   contacts: readonly WalletContact[];
 }): boolean {
-  return !!to.trim() && isUnknown(recipientKey(to), knownRecipientKeys(rows, accountId), contacts);
+  if (!to.trim()) return false;
+  const sender = canonicalWalletAccountId(accountId);
+  const key = recipientKey(to);
+  return (
+    !isContact(key, contacts) &&
+    !rows.some(row => {
+      const input = recipientEvidenceInput(row);
+      return input !== undefined && canonicalWalletAccountId(input[0]) === sender && recipientKey(input[1]) === key;
+    })
+  );
 }
 
 interface HistoryRead {
   accountId: string;
   key: string;
-  known: ReadonlySet<string>;
+  known: boolean;
 }
 
 /**
@@ -98,13 +57,9 @@ export function useIsNewRecipient(accountId: string | null | undefined, to: stri
   useEffect(() => {
     if (!accountId || !key) return;
     let cancelled = false;
-    readTransactionIndexChunks(
-      Repo.transactions,
-      typeIndexSpecs(['send', 'bridged-send']),
-      row => !row.restoredFromBackup && row.status !== ITransactionStatus.Failed
-    )
-      .then(rows => {
-        if (!cancelled) setRead({ accountId, key, known: knownRecipientKeys(rows, accountId) });
+    hasSentToRecipient(canonicalWalletAccountId(accountId), key)
+      .then(known => {
+        if (!cancelled) setRead({ accountId, key, known });
       })
       .catch(err => console.warn('[useIsNewRecipient] history read failed', err));
     return () => {
@@ -114,7 +69,7 @@ export function useIsNewRecipient(accountId: string | null | undefined, to: stri
 
   const current = accountId && key && read?.accountId === accountId && read.key === key ? read : undefined;
   return useMemo(
-    () => (current ? isUnknown(current.key, current.known, allContacts) : undefined),
+    () => (current ? !current.known && !isContact(current.key, allContacts) : undefined),
     [current, allContacts]
   );
 }
