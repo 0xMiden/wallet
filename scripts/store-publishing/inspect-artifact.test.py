@@ -5,6 +5,8 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import subprocess
+import sys
 import unittest
 import warnings
 import zipfile
@@ -47,9 +49,9 @@ def ios(info=None, marker=PROVENANCE):
 
 
 class ArtifactInspection(unittest.TestCase):
-    def inspect(self, platform, data):
+    def inspect(self, platform, data, **options):
         self.assertIsNotNone(INSPECTOR, "Artifact inspector must be implemented")
-        return INSPECTOR.inspect_artifact(platform, data)
+        return INSPECTOR.inspect_artifact(platform, data, **options)
 
     def test_chrome_extracts_actual_manifest_and_embedded_provenance(self):
         self.assertEqual(self.inspect("chrome", chrome()), {"platform": "chrome", "name": "Bread Wallet by Miden", "version": "1.17.7", "identity": None, "provenance": PROVENANCE})
@@ -62,6 +64,28 @@ class ArtifactInspection(unittest.TestCase):
 
     def test_device_ipa_extracts_binary_plist_metadata_and_its_own_marker(self):
         self.assertEqual(self.inspect("ios", ios()), {"platform": "ios", "identity": "com.miden.bread", "version": "1.17.7", "buildNumber": "19", "deviceBuild": True, "provenance": PROVENANCE})
+
+    def test_device_ipa_sdk_floor_accepts_current_and_future_sdks(self):
+        for sdk_name in ["iphoneos27.1", "iphoneos28.0"]:
+            with self.subTest(sdk_name=sdk_name):
+                package = ios({**PLIST, "DTSDKName": sdk_name})
+                self.assertTrue(self.inspect("ios", package, minimum_ios_sdk_major=27)["deviceBuild"])
+
+    def test_device_ipa_sdk_floor_requires_a_qualified_device_sdk(self):
+        for sdk_name in [None, "iphoneos26.5", "iphoneos27", "iphoneos27.1-beta", "iphonesimulator27.1", 27]:
+            info = PLIST if sdk_name is None else {**PLIST, "DTSDKName": sdk_name}
+            with self.subTest(sdk_name=sdk_name), self.assertRaisesRegex(ValueError, "SDK"):
+                self.inspect("ios", ios(info), minimum_ios_sdk_major=27)
+
+    def test_device_ipa_sdk_floor_cli_is_opt_in(self):
+        command = [sys.executable, SPEC.origin, "ios"]
+        guard = ["--minimum-ios-sdk-major", "27"]
+        for sdk_name, options, status in [("iphoneos26.5", [], 0), ("iphoneos26.5", guard, 1),
+                                          ("iphoneos27.1", guard, 0)]:
+            with self.subTest(sdk_name=sdk_name, options=options):
+                completed = subprocess.run(command + options, input=ios({**PLIST, "DTSDKName": sdk_name}),
+                                           capture_output=True, check=False)
+                self.assertEqual(completed.returncode, status, completed.stderr.decode())
 
     def test_android_extracts_provenance_without_inventing_package_or_version_code(self):
         package = archive([("base/assets/public/wallet-release.json", json.dumps(PROVENANCE))])

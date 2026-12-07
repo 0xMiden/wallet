@@ -197,8 +197,9 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/environment: wallet-store-signing/g) ?? []).length, 2);
   const iosJob = source.match(/\n  ios:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:|$)/)?.[1];
   assert.ok(iosJob);
-  assert.match(iosJob, /^    runs-on: macos-26$/m);
-  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /^    runs-on: xcode-27$/m);
+  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_27\.1\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
   assert.match(source, /'destination': 'export'/);
