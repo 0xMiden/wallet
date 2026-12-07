@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { SwapEta, SwapQuote } from 'lib/miden/swap/quote';
 import { TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
+import { isMobile } from 'lib/platform';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { ReviewSwap, ReviewSwapProps } from './ReviewSwap';
@@ -21,6 +22,14 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getTestNetworkNameKey: () => 'testnet'
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
+
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isMobile: jest.fn(() => false)
+}));
+afterEach(() => {
+  jest.mocked(isMobile).mockReturnValue(false);
+});
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -144,6 +153,12 @@ jest.mock('components/Toggle', () => ({
 const OFFER_TOKEN = { symbol: 'IMIDEN', faucetId: 'f-offer', decimals: 8 };
 const REQUEST_TOKEN = { symbol: 'IETH', faucetId: 'f-request', decimals: 8 };
 
+// The order settings show their value; their editors open from the row.
+const openSetting = (testId: string) => {
+  const toggle = screen.getByTestId(testId).querySelector('button[aria-expanded]');
+  if (toggle && toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+};
+
 const renderComponent = (overrides: Partial<ReviewSwapProps> = {}) => {
   const props: ReviewSwapProps = {
     offerToken: OFFER_TOKEN,
@@ -168,31 +183,33 @@ const renderComponent = (overrides: Partial<ReviewSwapProps> = {}) => {
 };
 
 describe('ReviewSwap', () => {
-  it('labels the Command receive amount as an estimate without changing the compact review', () => {
-    const props: ReviewSwapProps = {
-      offerToken: OFFER_TOKEN,
-      offerAmount: '1.5',
-      requestToken: REQUEST_TOKEN,
-      requestAmount: '3',
-      requestEdited: false,
-      expirySeconds: '120',
-      slippageBps: 20,
-      autoConsume: true,
-      onExpirySecondsChange: jest.fn(),
-      onSlippageBpsChange: jest.fn(),
-      onAutoConsumeChange: jest.fn(),
-      onGoBack: jest.fn(),
-      onSubmit: jest.fn()
-    };
+  it('keeps the plain Swap button under the Command presentation, even on a phone', () => {
+    jest.mocked(isMobile).mockReturnValue(true);
     render(
       <FlowPresentationProvider value="command">
-        <ReviewSwap {...props} />
+        <ReviewSwap
+          offerToken={OFFER_TOKEN}
+          offerAmount="1.5"
+          requestToken={REQUEST_TOKEN}
+          requestAmount="3"
+          requestEdited={false}
+          expirySeconds="120"
+          slippageBps={20}
+          autoConsume
+          onExpirySecondsChange={jest.fn()}
+          onSlippageBpsChange={jest.fn()}
+          onAutoConsumeChange={jest.fn()}
+          onGoBack={jest.fn()}
+          onSubmit={jest.fn()}
+        />
       </FlowPresentationProvider>
     );
-    expect(screen.getByText('swapApproxAmount_3 IETH')).toBeInTheDocument();
+
+    expect(screen.getByTestId('swap-submit')).toHaveTextContent('swap');
+    expect(screen.queryByRole('button', { name: 'swipeToSwap' })).not.toBeInTheDocument();
   });
   describe('hero', () => {
-    it('renders both You Send / You Receive amounts as Hero values, with the offer/request logos', () => {
+    it('states the swap as one headline, with the offer/request logos', () => {
       renderComponent();
 
       const logos = screen.getAllByTestId('token-logo');
@@ -200,13 +217,8 @@ describe('ReviewSwap', () => {
       expect(logos[0]).toHaveAttribute('data-faucet-id', 'f-offer');
       expect(logos[1]).toHaveAttribute('data-faucet-id', 'f-request');
 
-      // Captions come from the translated keys, as neutral Pills beside each Hero.
-      expect(screen.getByText('youSend')).toBeInTheDocument();
-      expect(screen.getByText('youReceive')).toBeInTheDocument();
-
-      // Amount strings composed from amount + symbol, rendered as the Hero value.
-      expect(screen.getByText('1.5 IMIDEN')).toBeInTheDocument();
-      expect(screen.getByText('3 IETH')).toBeInTheDocument();
+      // The whole swap as one headline: both amounts with their symbols.
+      expect(screen.getByText('swapReviewHeadline_1.5 IMIDEN_3 IETH')).toBeInTheDocument();
     });
 
     it('names the registry iETH "Test iETH" in the receive hero and the rate row, keeping the symbol for the logo (#477)', () => {
@@ -215,7 +227,7 @@ describe('ReviewSwap', () => {
         quote: quoteAtRate('2')
       });
 
-      expect(screen.getByText('3 Test iETH')).toBeInTheDocument();
+      expect(screen.getByText('swapReviewHeadline_1.5 IMIDEN_3 Test iETH')).toBeInTheDocument();
       expect(screen.getByTestId('swap-rate-row')).toHaveTextContent('1 IMIDEN ≈ 2 Test iETH');
       expect(screen.getAllByTestId('token-logo')[1]).toHaveAttribute('data-faucet-id', TEST_TOKEN_IETH.faucetId);
     });
@@ -237,16 +249,20 @@ describe('ReviewSwap', () => {
       expect(screen.queryByTestId('swap-token-info-button')).not.toBeInTheDocument();
     });
 
-    it('renders the swap-arrows glyph (an svg) between the two amounts', () => {
-      const { container } = renderComponent();
-      expect(container.querySelector('svg')).not.toBeNull();
+    it.each([
+      ['a quoted', false],
+      ['a typed', true]
+    ])('states %s receive amount exactly, as it is signed', (_kind, requestEdited) => {
+      renderComponent({ requestAmount: '1.23456789', requestEdited });
+
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('1.23456789 IETH');
     });
 
-    it('draws the swap-arrows glyph in the swap on-colour', () => {
-      const { container } = renderComponent();
-      const arrows = container.querySelector('.bg-accent-swap');
-      expect(arrows).toHaveClass('text-accent-swap-on');
-      expect(arrows).not.toHaveClass('text-pure-white');
+    it('draws the arrow between the two USD values under the headline', () => {
+      renderComponent();
+
+      const arrow = screen.getByRole('heading', { level: 2 }).nextElementSibling?.querySelector('svg');
+      expect(arrow?.querySelector('path')).toHaveAttribute('d', 'M5 12h13M13.5 7l5 5-5 5');
     });
 
     it('owns its own dividers, so ReviewLayout adds neither the orange hero bar nor an outer row-list divide-y', () => {
@@ -479,6 +495,7 @@ describe('ReviewSwap', () => {
 
     it('opens on the flow slippage as a percent', () => {
       renderComponent({ slippageBps: 20 });
+      openSetting('swap-slippage-row');
       expect(slippageInput()).toHaveValue('0.2');
       expect(screen.getByText('swapSlippage')).toBeInTheDocument();
     });
@@ -486,6 +503,7 @@ describe('ReviewSwap', () => {
     it('pushes a valid percent up as basis points and keeps an invalid draft to itself', () => {
       const onSlippageBpsChange = jest.fn();
       renderComponent({ onSlippageBpsChange });
+      openSetting('swap-slippage-row');
 
       fireEvent.change(slippageInput(), { target: { value: '0.5' } });
       expect(onSlippageBpsChange).toHaveBeenLastCalledWith(50);
@@ -499,6 +517,7 @@ describe('ReviewSwap', () => {
 
     it('keeps slippage editable to adjust pay while the receive target stays fixed', () => {
       renderComponent({ requestEdited: true });
+      openSetting('swap-slippage-row');
       expect(slippageInput()).not.toBeDisabled();
       fireEvent.click(screen.getByTestId('swap-slippage-info'));
       expect(screen.getByText('swapReceiveSlippageNote')).toBeInTheDocument();
@@ -510,6 +529,7 @@ describe('ReviewSwap', () => {
 
     it('shows the stored seconds as their preset, under a label that says what happens', () => {
       renderComponent();
+      openSetting('swap-expiry-row');
 
       expect(preset('2m')).toHaveAttribute('aria-checked', 'true');
       expect(screen.getByText('swapExpiryLabel')).toBeInTheDocument();
@@ -519,6 +539,7 @@ describe('ReviewSwap', () => {
 
     it('snaps a stored value that is not a preset to the closest one, and pushes it up', () => {
       const { props } = renderComponent({ expirySeconds: '90' });
+      openSetting('swap-expiry-row');
 
       expect(preset('2m')).toHaveAttribute('aria-checked', 'true');
       expect(props.onExpirySecondsChange).toHaveBeenCalledWith('120');
@@ -535,6 +556,7 @@ describe('ReviewSwap', () => {
 
     it('holds the expiry still while a submission is in flight', () => {
       renderComponent({ submitting: true });
+      openSetting('swap-expiry-row');
 
       for (const id of ['2m', '1h', '1d', '7d']) {
         expect(preset(id)).toBeDisabled();
@@ -568,6 +590,7 @@ describe('ReviewSwap', () => {
       ['7d', '604800']
     ])('forwards the %s preset as seconds', (id, seconds) => {
       const { props } = renderComponent();
+      openSetting('swap-expiry-row');
 
       fireEvent.click(preset(id));
 
@@ -649,6 +672,7 @@ describe('user-visible review reports', () => {
   afterEach(() => jest.useRealTimers());
   it('reports the slippage range field after dwell', () => {
     renderComponent();
+    openSetting('swap-slippage-row');
     fireEvent.change(screen.getByTestId('swap-slippage-percent'), { target: { value: '1.5' } });
     expect(screen.getByTestId('swap-slippage-percent')).toHaveAttribute('aria-invalid', 'true');
     act(() => jest.advanceTimersByTime(1000));
@@ -658,5 +682,29 @@ describe('user-visible review reports', () => {
     renderComponent({ submitError: null });
     act(() => jest.advanceTimersByTime(1000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
+  });
+});
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    jest.mocked(isMobile).mockReturnValue(true);
+  });
+
+  it('confirms the swap with a swipe in place of the button: a keyboard press submits, a tap does not', () => {
+    const { props } = renderComponent();
+    const swipe = screen.getByRole('button', { name: 'swipeToSwap' });
+
+    fireEvent.click(swipe, { detail: 1 });
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(swipe, { detail: 0 });
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables the swipe while the slippage is out of range', () => {
+    renderComponent();
+    openSetting('swap-slippage-row');
+    fireEvent.change(screen.getByTestId('swap-slippage-percent'), { target: { value: '1.5' } });
+
+    expect(screen.getByRole('button', { name: 'swipeToSwap' })).toBeDisabled();
   });
 });

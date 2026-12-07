@@ -20,6 +20,8 @@ export interface SearchInputProps {
   inputMode?: 'text' | 'url' | 'search';
   /** `md` (44px) in a page or sheet; `sm` (36px) fits a header row. Same look at both sizes. */
   size?: 'md' | 'sm';
+  /** The accent ring while typing. Off for a tab header's field, whose search button already shows it is open. */
+  focusRing?: boolean;
   'data-testid'?: string;
 }
 
@@ -33,6 +35,7 @@ export const SearchInput: FC<SearchInputProps> = ({
   autoFocus,
   inputMode,
   size = 'md',
+  focusRing = true,
   'data-testid': dataTestId
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,7 +60,7 @@ export const SearchInput: FC<SearchInputProps> = ({
       className={classNames(
         // Direction B: the shared `fill`, no border; an accent ring while typing.
         'relative flex w-full items-center rounded-full bg-fill',
-        'focus-within:ring-[1.5px] focus-within:ring-accent-primary',
+        focusRing && 'focus-within:ring-[1.5px] focus-within:ring-accent-primary',
         size === 'sm' ? 'h-9' : 'h-11',
         className
       )}

@@ -30,7 +30,7 @@ export const CARD_COLOR_BG: Record<CardColor, string> = {
 
 /* The card is two-tone: the colour is solid in light mode, 50% over the page in dark mode, and the
  * footer sits on a darker well of it. The five colors are brand colors and never shift for contrast. */
-const CARD_COLOR_SURFACE: Record<CardColor, string> = {
+export const CARD_COLOR_SURFACE: Record<CardColor, string> = {
   slate: 'bg-card-slate dark:bg-card-slate/50',
   orange: 'bg-card-orange dark:bg-card-orange/50',
   blue: 'bg-card-blue dark:bg-card-blue/50',
