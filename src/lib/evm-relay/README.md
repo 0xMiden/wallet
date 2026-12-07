@@ -59,8 +59,9 @@ submitter.check(job: RelayJobRef): Promise<RelayJobCheck>
 ### Retries
 
 Each retry reads the account again, runs the guards again, awaits `beforeSign`, signs a new batch, awaits `onJob`
-and posts. A retry signs the same reviewed fee as the first attempt, and never asks for a quote. A retry happens only
-after a POST that the relay refused (the job was not stored):
+and posts. A retry signs the same reviewed fee as the first attempt, and never asks for a quote itself (a backoff
+retry can renew the fee through `renewFee`, see below). A retry with a new signature happens only after a POST that
+the relay refused (the job was not stored):
 
 - `stale_request`: sign again.
 - `simulation_failed`: sign again only when a fresh account read shows another `sequence` than the signed one
@@ -68,8 +69,34 @@ after a POST that the relay refused (the job was not stored):
 - These two share one limit: at most 2 retries for one submit.
 - `busy`: wait once for the open job that the error names to be final or gone, then start again. When that job is
   still pending after 10 minutes, the `busy` error goes to the caller.
+- A passing failure (see the backoff below): wait, then start again.
 
 Every other refusal goes to the caller as it is.
+
+### The backoff (`retry.ts`)
+
+One `submit` has a series of at most 10 tries (`RELAY_RETRY_ATTEMPTS`). Before each retry the submitter waits 5 s,
+10 s, 20 s, 40 s, then 60 s for each later retry: about 6 minutes for the whole series. The wait is never shorter than
+the relay's `retryAfter`, and a `retryAfter` above 5 minutes ends the series. The account reads, the new signatures
+and the POSTs of one submit share the series. `passingRelayFailureOf` (the cause chain, as viem keeps a provider error
+as a `cause`) gives the failures that can pass with time: no answer (`network`, `timeout`, `bad_response`),
+`relayer_unfunded`, `busy`, `rate_limited`, `rpc_unavailable`, `service_unavailable`, `price_unavailable`,
+`internal_error`, and `unknown_error` with status 429 or 5xx. Every other failure ends the submit at once.
+
+- A passing failure of `GET /v1/account`: read again.
+- A passing refusal of the first POST of a batch (the relay stored no job): read the account again, sign a NEW batch
+  (`beforeSign` and `onJob` run again) and post it. In `deduct` mode, when the quote of the fee ends within 30 seconds
+  (`RELAY_FEE_RENEW_MARGIN_SECONDS`) or names another sequence, the submitter first asks `options.renewFee` for a new
+  fee (the provider gives it from `feeFor`, which counts the new fee in the place of the refused one). Without
+  `renewFee`, such a fee gives `quote-expired` as before.
+- A POST whose outcome is not known and whose job the read does not find: POST the SAME signed batch again. The relay
+  answers a batch id that it knows with its job, and the batch has one Calibur nonce, so it can never execute two
+  times. The submitter never signs again for this submit. A refusal of such a later POST proves nothing (the route
+  checks the deadline, the rate limit and the signature before it looks for a known id): only a job answer or a found
+  job ends the wait. At the end of the series: `RelayUnknownOutcomeError`, as before.
+
+The series runs where the submit runs. The deposit screen runs its relay in `startBridgeReceiveSubmission`, which
+outlives the screen in its realm, so the series goes on after the screen closes and ends with the realm.
 
 ### The outcome of a POST
 
@@ -77,12 +104,12 @@ Every other refusal goes to the caller as it is.
 | --- | --- | --- |
 | `invalid_request`, `unsupported_chain`, `target_not_allowed`, `fee_too_low`, `invalid_fee_quote`, `fee_token_not_accepted`, `fee_not_needed`, `bad_signature` (400) | refused | Passes on the error |
 | `stale_request`, `simulation_failed`, `busy` (409) | refused | Retries as above, else passes on the error |
-| `relayer_unfunded` (503) | refused | Passes on the error |
-| `rate_limited` (429), `origin_not_allowed` (403), `not_found` (404), `method_not_allowed` (405), `payload_too_large` (413), `not_implemented` (501) | refused | Passes on the error |
+| `relayer_unfunded` (503), `rate_limited` (429) | refused | Signs again with the backoff, else passes on the error |
+| `origin_not_allowed` (403), `not_found` (404), `method_not_allowed` (405), `payload_too_large` (413), `not_implemented` (501) | refused | Passes on the error |
 | `RelayUnavailableError` `not_configured` | refused (no request was sent) | Passes on the error |
-| `RelayUnavailableError` `network`, `timeout`, `bad_response` | unknown | Reads the job |
-| `price_unavailable` (503), `rpc_unavailable` (502), `service_unavailable` (503), `internal_error` (500) | unknown | Reads the job |
-| `unknown_error` (a code that this build does not know, any status) | unknown | Reads the job |
+| `RelayUnavailableError` `network`, `timeout`, `bad_response` | unknown | Reads the job, then posts the same batch again with the backoff |
+| `price_unavailable` (503), `rpc_unavailable` (502), `service_unavailable` (503), `internal_error` (500) | unknown | Reads the job, then posts the same batch again with the backoff |
+| `unknown_error` (a code that this build does not know, any status) | unknown | Reads the job (with status 429 or 5xx: then posts the same batch again with the backoff) |
 | A 200 answer for another job id (`RelayMismatchError`), any other error | unknown | Reads the job |
 
 `relaySubmitFailure(error)` (`errors.ts`) is this table. A refused class needs proof that the relay did not store the
@@ -220,6 +247,17 @@ screen, use the estimate:
 - Build the calls with a tiny amount of the token. The relay simulates them as the relayer, which must hold that
   amount of the token on the chain (true after the first fee in that token). Else the relay answers
   `simulation_failed`, and the review shows the fee limit of the chain.
+- Two failures of the estimate block a new deposit on the amount step, before the flow shows a deposit address
+  (`relayBlockCauseOfError` in `useRelayFeeReserve.ts`): `relayer_unfunded` (the relayer cannot pay the gas on the
+  chain) and a `RelayMismatchError` (the answer does not agree with the wallet config, for example another fee
+  recipient). The submit would fail for the same cause after the funds are at the address. The step asks again each
+  60 seconds, so the block ends when the cause ends. A pending deposit is not blocked: its funds are at the address.
+- The pricing of a deposit at its arrival (`priceArrival` in `AddressDepositScreen.tsx`) sends nothing, so a failure
+  that can pass with time gets the backoff series of `retry.ts`. The address step shows the failure only after it.
+- All deposits of an account use one address. The arrival watch of a deposit thus reads under its own scope (the
+  deposit id, `useRelayAccount`): it never starts with the balance that an earlier deposit read, which the bridge of
+  that deposit can have moved since. When the pricing finds less at the address than the deposit needs, it throws
+  `DepositFundsShortError`, not a fee refusal, and the step says that the address holds too little.
 - The estimate is for display, and for the amount that the flow holds back for the fee. It has no signature, and it
   is never given to `submit`: once the funds arrive, the flow asks for a quote and signs the quoted fee.
 
@@ -245,7 +283,8 @@ buildRelayWalletClient(source, chainId, { beforeSign, onJob, feeFor });
 
 The quote of the second send runs after the first send is final, so the relay simulates it on the state after the
 first one (for example with the allowance of the `approve`). A throw of `feeFor` ends that send before any read or
-signature. `fee` and `feeFor` together are a `TypeError`. A flow that can put all calls in one batch
+signature. Before a backoff retry of a send whose fee no longer holds, the provider calls `feeFor(calls, replaces)`
+with the fee of the refused batch: the hook counts the new fee in the place of that fee. `fee` and `feeFor` together are a `TypeError`. A flow that can put all calls in one batch
 (`sendCalls([approve, bridgeCall])`) pays one fee and needs no `feeFor`.
 
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)

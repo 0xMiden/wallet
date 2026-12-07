@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Address } from 'viem';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
-import { RelayRefusedError } from 'lib/evm-relay/errors';
+import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { relayFeeTokenPriceMicroUsd } from 'lib/evm-relay/fee-price';
 import { relayMaxFeeUnits } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
@@ -15,6 +15,7 @@ import type { RelayRoute } from './relay-deposit-record';
 import type { RelayEstimateCalls } from './relay-fee-estimate';
 import {
   RELAY_FEE_RESERVE_OFF,
+  type RelayBlockCause,
   type RelayEstimateState,
   type RelayFeeLimit,
   type RelayFeeReserve,
@@ -54,12 +55,26 @@ export async function readRelayFeeLimit(
   }
 }
 
-/** The answer of one estimate: the fee, a failure (the route keeps the fee limit), or no price of the token. */
-export type RelayEstimateResult = Extract<RelayEstimateState, { kind: 'fee' | 'failed' | 'no-price' }>;
+/**
+ * The answer of one estimate: the fee, a failure (the route keeps the fee limit), no price of the token, or a cause
+ * that blocks the deposit.
+ */
+export type RelayEstimateResult = Extract<RelayEstimateState, { kind: 'fee' | 'failed' | 'no-price' | 'blocked' }>;
 
 /**
- * The relay estimate of the calls of one route (`estimateRelayFee`). Every failure but `fee-price-unavailable` is
- * `failed`, with one warning: the route then keeps the fee limit, and the screen shows no error for it.
+ * Why a failed estimate blocks the deposit, or undefined for a failure that does not. The submit would fail for the
+ * same cause after the funds are at the deposit address, so the amount step must refuse the deposit first.
+ */
+export function relayBlockCauseOfError(err: unknown): RelayBlockCause | undefined {
+  if (err instanceof RelayMismatchError) return 'config-mismatch';
+  if (err instanceof RelayApiError && err.code === 'relayer_unfunded') return 'relayer-unfunded';
+  return undefined;
+}
+
+/**
+ * The relay estimate of the calls of one route (`estimateRelayFee`). A failure with a block cause
+ * (`relayBlockCauseOfError`) is `blocked`. Every other failure but `fee-price-unavailable` is `failed`, with one
+ * warning: the route then keeps the fee limit, and the screen shows no error for it.
  */
 export async function readRelayFeeEstimate(
   source: Address,
@@ -73,6 +88,11 @@ export async function readRelayFeeEstimate(
     return { kind: 'fee', fee: checked.fee };
   } catch (err) {
     if (err instanceof RelayRefusedError && err.reason === 'fee-price-unavailable') return { kind: 'no-price' };
+    const cause = relayBlockCauseOfError(err);
+    if (cause !== undefined) {
+      console.warn('[deposit] the relay fee estimate shows that the relay cannot run a deposit now', err);
+      return { kind: 'blocked', cause };
+    }
     console.warn('[deposit] the relay fee estimate failed, so the review keeps the fee limit', err);
     return { kind: 'failed' };
   }
@@ -192,7 +212,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     gasMode === 'deduct'
       ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
       : RELAY_FEE_RESERVE_OFF;
-  const next = reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
+  const next =
+    reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
   const last = useRef<RelayFeeReserve>(next);
   if (!sameReserve(last.current, next)) last.current = next;
@@ -202,6 +223,7 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
 function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
   return (
     left.status === right.status &&
+    left.blocked === right.blocked &&
     left.circleEstimate === right.circleEstimate &&
     ROUTES.every(route => left.perRelay[route] === right.perRelay[route])
   );

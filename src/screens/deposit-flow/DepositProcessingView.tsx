@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
+import { Button } from 'components/ui/Button';
+import { hapticLight } from 'lib/mobile/haptics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
@@ -40,6 +42,8 @@ export interface DepositProcessingViewProps {
   slow: boolean;
   /** The deposit failed: the view shows the failure in the place of the steps. */
   failure?: DepositProcessingFailure;
+  /** With a failure only: the pinned "Relay again" button, which starts the relay of the deposit again. */
+  onRelayAgain?: () => void;
 }
 
 /** The mock-up's arrow glyph in the badge disc. It is decoration: the disc is hidden from assistive technology. */
@@ -84,7 +88,8 @@ export const DepositProcessingView: React.FC<DepositProcessingViewProps> = ({
   received,
   activeStep,
   slow,
-  failure
+  failure,
+  onRelayAgain
 }) => {
   const { t } = useTranslation();
   useUserVisibleError(failure?.errorId ?? null, 'status_screen');
@@ -92,7 +97,23 @@ export const DepositProcessingView: React.FC<DepositProcessingViewProps> = ({
   const steps = [t('depositFlowStepDetected'), t('depositFlowBridgingToMiden'), t('depositFlowStepArrived')];
 
   return (
-    <HomeGroupPaneBody top="header">
+    <HomeGroupPaneBody
+      top="header"
+      footer={
+        failure && onRelayAgain ? (
+          <Button
+            title={t('depositFlowRelayAgain')}
+            accent="send"
+            onClick={() => {
+              hapticLight();
+              onRelayAgain();
+            }}
+            className="w-full max-w-none"
+            data-testid="deposit-processing-relay-again"
+          />
+        ) : undefined
+      }
+    >
       <div className={cn(s.BASE, s.STATUS_STACK, s.TOP_AFTER_HEADER.processing)} data-testid="deposit-processing">
         {failure ? (
           <div className="flex justify-center">

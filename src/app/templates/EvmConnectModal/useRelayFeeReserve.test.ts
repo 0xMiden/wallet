@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
-import { RelayApiError, RelayRefusedError } from 'lib/evm-relay/errors';
+import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { CHAIN, NATIVE, RELAY_ADDRESS, USDC } from 'lib/evm-relay/testing';
 
 import type { RelayEstimateCalls } from './relay-fee-estimate';
@@ -11,6 +11,7 @@ import {
   type RelayFeeReserveInput,
   readRelayFeeEstimate,
   readRelayFeeLimit,
+  relayBlockCauseOfError,
   useRelayFeeReserve
 } from './useRelayFeeReserve';
 
@@ -100,6 +101,24 @@ describe('readRelayFeeEstimate', () => {
       kind: 'failed'
     });
     expect(console.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('is blocked when the relayer cannot pay the gas or the service does not match the wallet config', async () => {
+    const read = () => readRelayFeeEstimate(RELAY_ADDRESS, 8453, [CALL], { address: USDC, decimals: 6 });
+    mockEstimate.mockRejectedValueOnce(
+      new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.')
+    );
+    await expect(read()).resolves.toEqual({ kind: 'blocked', cause: 'relayer-unfunded' });
+
+    mockEstimate.mockRejectedValueOnce(
+      new RelayMismatchError('relay: the fee recipient is not the configured fee recipient')
+    );
+    await expect(read()).resolves.toEqual({ kind: 'blocked', cause: 'config-mismatch' });
+    expect(console.warn).toHaveBeenCalledTimes(2);
+
+    expect(relayBlockCauseOfError(new RelayApiError('busy', 503, 'busy'))).toBeUndefined();
+    expect(relayBlockCauseOfError(new RelayRefusedError('fee-not-accepted'))).toBeUndefined();
+    expect(relayBlockCauseOfError(new Error('network'))).toBeUndefined();
   });
 });
 

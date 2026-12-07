@@ -23,6 +23,7 @@ import type { RelayRoute } from './relay-deposit-record';
 import { arrivalTargetOf, relayStepAsksEstimate, type RelayStep } from './relay-deposit-steps';
 import { relayEstimateCallsOf } from './relay-fee-estimate';
 import {
+  relayBlockCauseOf,
   relayBridgeAmountsOf,
   relayCountOf,
   relayFeeHooks,
@@ -200,6 +201,8 @@ export function useRelayFees({
     [arrivalFees, feeReserve, sourceTokenAddress, pendingDeposit]
   );
   const relayReserveUnavailable = relayReserveUnavailableOf(feeReserve, pendingDeposit);
+  // An estimate shows that the relay cannot run a deposit now: the amount step says why and offers no address.
+  const relayBlockCause = relayBlockCauseOf(feeReserve, pendingDeposit);
   // What each route bridges: the typed amount less its reserve (the typed text itself in `sponsor` mode).
   const bridgeAmounts = relayBridgeAmountsOf(amount, feeTokenDecimals, relayReserves);
   const relayFeeTexts = useMemo<RelayFeeTexts>(
@@ -244,6 +247,7 @@ export function useRelayFees({
     arrivalCircleBurn,
     relayReserves,
     relayReserveUnavailable,
+    relayBlockCause,
     bridgeAmounts,
     relayFeeTexts,
     relayFeeHooksOf

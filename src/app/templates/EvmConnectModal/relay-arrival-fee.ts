@@ -120,6 +120,22 @@ interface ArrivalContext {
   provisional: bigint;
 }
 
+/**
+ * The deposit address holds too little for the deposit: what is gone from the typed amount takes all of the reserve.
+ * This is not a fee refusal. Funds left the address after the arrival read, for example in the bridge of an earlier
+ * deposit, which uses the same address.
+ */
+export class DepositFundsShortError extends Error {
+  /** The balance of the token at the address, in base units. */
+  readonly balance: bigint;
+
+  constructor(balance: bigint) {
+    super('relay: the deposit address holds less than the deposit');
+    this.name = 'DepositFundsShortError';
+    this.balance = balance;
+  }
+}
+
 function aboveReserve(texts: RelayFeeTexts): RelayFeeRefusedError {
   return new RelayFeeRefusedError('above-reserve', texts['above-reserve']);
 }
@@ -155,7 +171,7 @@ async function exactFeesOf(context: ArrivalContext, calls: readonly BatchCall[])
   const { input, typed, reserve } = context;
   const balance = await input.effects.readBalance();
   const paid = balance < typed ? typed - balance : 0n;
-  if (paid >= reserve) throw aboveReserve(input.texts);
+  if (paid >= reserve) throw new DepositFundsShortError(balance);
   const quote = await checkedQuoteOf(context, calls);
   if (paid + quote.fee > reserve) throw aboveReserve(input.texts);
   return { depositId: input.deposit.id, route: input.route, paidUnits: paid, fee: relayQuoteFee(quote) };
@@ -250,7 +266,12 @@ async function priceCircle(context: ArrivalContext, source: UsdcxSourceChain): P
     case 'cctp-executor': {
       const planBurn = input.effects.planExecutorBurn ?? quoteExecutorBurnForBudget;
       const provisionalBurn = await planBurn(provisional, source, recipient, depositor);
-      const args = buildDepositForBurnWithHookAndFeesArgs(source, provisionalBurn.intent, provisionalBurn.quote, depositor);
+      const args = buildDepositForBurnWithHookAndFeesArgs(
+        source,
+        provisionalBurn.intent,
+        provisionalBurn.quote,
+        depositor
+      );
       const allowance = await input.effects.readAllowance(source.tokenMessengerWithFees);
       const provisionalSpend = provisionalBurn.intent.value + provisionalBurn.quote.feeTotalAmount;
       const approval = allowance < typed ? { spender: source.tokenMessengerWithFees, value: provisionalSpend } : null;
@@ -270,8 +291,9 @@ async function priceCircle(context: ArrivalContext, source: UsdcxSourceChain): P
  * reserve of the review: the token is not known, the reserve is 0 or takes all of the typed amount, the route config
  * or the lock settings are not known, or the calls cannot be built.
  *
- * It throws `CompactAddressMismatchError` (see the security rule above), `RelayFeeRefusedError` for a fee that does
- * not fit in the reserve or that the relay refuses, and every other error of the reads and the quote as it is.
+ * It throws `CompactAddressMismatchError` (see the security rule above), `DepositFundsShortError` for an address that
+ * holds too little for the deposit, `RelayFeeRefusedError` for a fee that does not fit in the reserve or that the
+ * relay refuses, and every other error of the reads and the quote as it is.
  */
 export async function priceRelayArrival(input: RelayArrivalFeeInput): Promise<RelayArrivalFees | null> {
   const typed = BigInt(input.deposit.amountBaseUnits);

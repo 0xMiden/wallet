@@ -2,6 +2,9 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration.
+- [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
 - [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
 - [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
 

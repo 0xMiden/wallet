@@ -78,6 +78,29 @@ describe('useRelayAccount', () => {
     expect(mockFetchRelayAccount).toHaveBeenCalledWith({ chainId: CHAIN.chainId, address: RELAY_ADDRESS, tokens: [] });
   });
 
+  it('starts a new scope with no account, never with the answer of another scope of the address', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PageActiveContext.Provider value>{children}</PageActiveContext.Provider>
+      </SWRConfig>
+    );
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: string }) => useRelayAccount({ chainId: CHAIN.chainId, address: RELAY_ADDRESS, scope }),
+      { wrapper, initialProps: { scope: 'deposit-1' } }
+    );
+    await waitFor(() => expect(result.current.account).toEqual(ACCOUNT));
+
+    // The bridge of the first deposit moved the funds. The second deposit must not see the old balance.
+    const moved = { ...ACCOUNT, balances: [{ token: USDC, balance: 0n }] };
+    let answer: (account: RelayAccount) => void = () => undefined;
+    mockFetchRelayAccount.mockReturnValue(new Promise<RelayAccount>(resolve => (answer = resolve)));
+    rerender({ scope: 'deposit-2' });
+    expect(result.current.account).toBeUndefined();
+
+    await act(async () => answer(moved));
+    await waitFor(() => expect(result.current.account).toEqual(moved));
+  });
+
   it('gives an account that fails the guards as an error, never as data', async () => {
     mockFetchRelayAccount.mockResolvedValue({ ...ACCOUNT, executor: FEE_RECIPIENT });
     const { result } = renderRelayAccount({ chainId: CHAIN.chainId, address: RELAY_ADDRESS });

@@ -88,6 +88,34 @@ describe('DepositProcessingView', () => {
     jest.advanceTimersByTime(1000);
     expect(reportUserVisibleError).toHaveBeenCalledWith('raw_bridge_deposit_failed', 'status_screen');
   });
+
+  it('offers "Relay again" on a failure, and starts the relay again on a tap', () => {
+    const onRelayAgain = jest.fn();
+    render(
+      <DepositProcessingView
+        {...processing({
+          failure: { message: 'The relay did not send the deposit', errorId: 'raw_bridge_deposit_failed' },
+          onRelayAgain
+        })}
+      />
+    );
+
+    const button = screen.getByTestId('deposit-processing-relay-again');
+    expect(button).toHaveTextContent('depositFlowRelayAgain');
+    fireEvent.click(button);
+    expect(onRelayAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no "Relay again" while the deposit is in progress, or without the action', () => {
+    const { unmount } = render(<DepositProcessingView {...processing({ onRelayAgain: jest.fn() })} />);
+    expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <DepositProcessingView {...processing({ failure: { message: 'no', errorId: 'raw_bridge_deposit_failed' } })} />
+    );
+    expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
+  });
 });
 
 describe('DepositSuccessView', () => {

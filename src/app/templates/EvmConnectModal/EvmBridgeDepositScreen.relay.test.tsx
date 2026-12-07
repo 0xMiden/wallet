@@ -9,7 +9,7 @@ import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer';
 import { readCompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayRevertedError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
-import type { PendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
+import { type PendingRelayDeposit, savePendingRelayDeposit } from 'lib/evm-relay/pending-deposit';
 import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
@@ -1630,6 +1630,27 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     await setRow('failed', { error: 'The relay reverted' });
 
     expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('The relay reverted');
+  });
+
+  it('starts the deposit again from "Try again" on a failed row: the pending deposit returns and a new start runs', async () => {
+    await startEthDeposit();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    await setRow('failed', { error: 'The relay did not send the deposit.' });
+    fireEvent.click(screen.getByTestId('deposit-processing-relay-again'));
+    await settle();
+
+    // The record went back to storage, and the start claimed it again for a new row.
+    expect(savePendingRelayDeposit).toHaveBeenCalledWith(expect.objectContaining({ id: 'stored-1' }));
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(2);
+    expect(mockPending).toEqual([]);
+  });
+
+  it('offers no "Try again" for a failed row whose deposit transaction was sent', async () => {
+    await startEthDeposit();
+    await setRow('failed', { error: 'The deposit reverted', evmTxHash: `0x${'cd'.repeat(32)}` });
+
+    expect(screen.getByTestId('deposit-processing-failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
   });
 
   it('keeps a row with an open relay job in progress, whatever the Epoch store says', async () => {

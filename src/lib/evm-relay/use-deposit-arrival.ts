@@ -37,11 +37,19 @@ export function depositArrivalOf(balance: bigint | null, amountBaseUnits: bigint
  * Watches the balance of the deposit's token at its relay address on its chain, through `useRelayAccount` (every 10
  * seconds while the page is on screen). It starts nothing: the screen decides what to do when the state is `arrived`.
  * A null deposit reads nothing.
+ *
+ * Each deposit has its own reads (`scope`). All deposits of an account use one address, so the last answer of an
+ * earlier deposit can show funds that its bridge has moved since. A new deposit thus waits for its own first read.
  */
 export function useDepositArrival(deposit: PendingRelayDeposit | null): DepositArrivalState {
   const tokenAddress = deposit?.token.address;
   const tokens = useMemo<readonly Address[]>(() => (tokenAddress ? [tokenAddress] : []), [tokenAddress]);
-  const { account, error } = useRelayAccount({ chainId: deposit?.chainId, address: deposit?.address, tokens });
+  const { account, error } = useRelayAccount({
+    chainId: deposit?.chainId,
+    address: deposit?.address,
+    tokens,
+    scope: deposit?.id
+  });
   const balance =
     account && tokenAddress
       ? (account.balances.find(entry => entry.token.toLowerCase() === tokenAddress.toLowerCase())?.balance ?? null)

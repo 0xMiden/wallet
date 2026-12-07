@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
 
-import { hasOpenRelayJob, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
+import { canRelayAgain, hasOpenRelayJob, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
 
 const JOB: RelayJobRef = { chainId: 1, id: `0x${'ab'.repeat(32)}`, deadline: 1 };
 
@@ -50,6 +50,16 @@ describe('hasOpenRelayJob', () => {
     expect(hasOpenRelayJob({ phase: 'failed', relayJob: JOB })).toBe(false);
     expect(hasOpenRelayJob({ phase: 'received', relayJob: JOB })).toBe(false);
     expect(hasOpenRelayJob({ phase: 'submitting' })).toBe(false);
+  });
+});
+
+describe('canRelayAgain', () => {
+  it('is true only for a failed row that recorded no deposit transaction', () => {
+    expect(canRelayAgain({ phase: 'failed' })).toBe(true);
+    expect(canRelayAgain({ phase: 'failed', evmTxHash: `0x${'cd'.repeat(32)}` })).toBe(false);
+    expect(canRelayAgain({ phase: 'submitting' })).toBe(false);
+    expect(canRelayAgain({ phase: 'received' })).toBe(false);
+    expect(canRelayAgain(undefined)).toBe(false);
   });
 });
 
