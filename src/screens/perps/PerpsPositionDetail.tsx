@@ -3,6 +3,7 @@ import React, { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -30,6 +31,7 @@ export interface PerpsPositionDetailProps {
 export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
+  const command = useFlowPresentation() === 'command';
 
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -82,21 +84,23 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const fundingSinceOpen = formatSignedUsd(position.cumFunding?.sinceOpen ?? 0);
   const absSizeDisplay = String(Math.abs(sziNum));
 
+  const shareButton = (
+    <Button
+      size="sm"
+      variant={ButtonVariant.Ghost}
+      title={t('perpsSharePnlCta')}
+      data-testid="perps-position-share-btn"
+      onClick={() => setShareOpen(true)}
+    />
+  );
+
   return (
     <SubPageLayout
       data-testid="perps-position"
       data-coin={coin}
       title={t('perpsPositionTitle', { coin })}
       onBack={goBack}
-      headerActions={
-        <Button
-          size="sm"
-          variant={ButtonVariant.Ghost}
-          title={t('perpsSharePnlCta')}
-          data-testid="perps-position-share-btn"
-          onClick={() => setShareOpen(true)}
-        />
-      }
+      headerActions={command ? undefined : shareButton}
     >
       {closeOnly && (
         <Notice
@@ -113,7 +117,10 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
           <Pill size="sm" tone={isLong ? 'positive' : 'negative'}>
             {sideLevText}
           </Pill>
-          <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
+            {command && shareButton}
+          </div>
         </div>
 
         <div

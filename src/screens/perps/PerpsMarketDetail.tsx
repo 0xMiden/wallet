@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
   ButtonVariant,
@@ -75,6 +76,7 @@ export interface PerpsMarketDetailProps {
 export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const { t } = useTranslation();
   const { closeOnly, infoClient } = usePerpsRuntime();
+  const command = useFlowPresentation() === 'command';
 
   const proMode = usePerpsStore(state => state.proMode);
   const setProMode = usePerpsStore(state => state.setProMode);
@@ -192,6 +194,19 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     </div>
   );
 
+  const proToggle = (
+    <div className="flex items-center gap-2">
+      <span className="text-caption text-muted">{t('perpsProModeLabel')}</span>
+      <Toggle
+        checked={proMode}
+        onCheckedChange={setProMode}
+        accent="perps"
+        aria-label={t('perpsProModeLabel')}
+        data-testid="perps-market-pro-toggle"
+      />
+    </div>
+  );
+
   const chartControl = (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -203,6 +218,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
+        {command && proToggle}
       </div>
 
       {!proMode ? (
@@ -265,18 +281,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       title={t('perpsMarketTitle', { coin })}
       onBack={goBack}
       footer={footer}
-      headerActions={
-        <div className="flex items-center gap-2">
-          <span className="text-caption text-muted">{t('perpsProModeLabel')}</span>
-          <Toggle
-            checked={proMode}
-            onCheckedChange={setProMode}
-            accent="perps"
-            aria-label={t('perpsProModeLabel')}
-            data-testid="perps-market-pro-toggle"
-          />
-        </div>
-      }
+      headerActions={command ? undefined : proToggle}
     >
       {closeOnly && (
         <Notice

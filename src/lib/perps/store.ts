@@ -82,6 +82,7 @@ export interface PerpsStoreState {
   lastMidUpdateAt: number | null;
   feedStale: boolean;
   closeOnly: boolean;
+  exposureChecking: boolean;
 
   hydratePrefs: () => Promise<void>;
   hydrateBurners: (burners: PerpsBurnerMetadata[]) => void;
@@ -98,6 +99,7 @@ export interface PerpsStoreState {
   setWsStatus: (status: 'disconnected' | 'connecting' | 'connected') => void;
   setFeedStale: (stale: boolean) => void;
   setCloseOnly: (closeOnly: boolean) => void;
+  setExposureChecking: (checking: boolean) => void;
   resetOnLock: () => void;
 }
 
@@ -121,6 +123,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     lastMidUpdateAt: null,
     feedStale: false,
     closeOnly: false,
+    exposureChecking: false,
 
     async hydratePrefs() {
       try {
@@ -250,6 +253,10 @@ export const usePerpsStore = create<PerpsStoreState>()(
       set({ closeOnly });
     },
 
+    setExposureChecking(exposureChecking) {
+      set({ exposureChecking });
+    },
+
     resetOnLock() {
       for (const hook of activeWsResetHooks) {
         try {
@@ -270,7 +277,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
         candles: {},
         wsStatus: 'disconnected',
         lastMidUpdateAt: null,
-        feedStale: false
+        feedStale: false,
+        exposureChecking: false
       });
     }
   }))

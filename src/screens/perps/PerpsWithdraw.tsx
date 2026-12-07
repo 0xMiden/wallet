@@ -2,6 +2,7 @@ import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
@@ -10,6 +11,7 @@ import { PERPS_WITHDRAW3_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/conf
 import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { goBack } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
@@ -24,6 +26,7 @@ export const PerpsWithdraw: FC = () => {
   const tRef = useRef(t);
   tRef.current = t;
   const { snapshot, perpsConfig, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
+  const { hasHardwareProtector } = useHardwareProtector();
 
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
@@ -40,6 +43,8 @@ export const PerpsWithdraw: FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [password, setPassword] = useState('');
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -83,7 +88,7 @@ export const PerpsWithdraw: FC = () => {
     };
   }, [accountPublicKey, activeBurner, adapter, amountUsd, belowMin, slippageBps, snapshot]);
 
-  const handleWithdraw = async () => {
+  const executeWithdrawWithCredential = async (credential?: string) => {
     if (!adapter || !activeBurner || !quote || belowMin || submitting) return;
     setSubmitting(true);
     setErrorMsg(null);
@@ -94,15 +99,29 @@ export const PerpsWithdraw: FC = () => {
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
         amountUsd: amountUsd.trim(),
-        slippageBps
+        slippageBps,
+        credential
       });
+      setPassword('');
+      setAuthOpen(false);
       await refreshSnapshot(activeBurner.index);
       goBack();
     } catch {
+      setPassword('');
       setErrorMsg(t('perpsWithdrawFailed'));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handlePrimaryWithdrawClick = () => {
+    if (!adapter || !activeBurner || !quote || belowMin || submitting || hasHardwareProtector === null) return;
+    if (hasHardwareProtector) {
+      void executeWithdrawWithCredential(undefined);
+      return;
+    }
+    setErrorMsg(null);
+    setAuthOpen(true);
   };
 
   const handleSpotToPerp = async () => {
@@ -137,9 +156,9 @@ export const PerpsWithdraw: FC = () => {
           accent="perps"
           title={t('perpsWithdrawConfirmCta', { amount: amountUsd || '0' })}
           isLoading={submitting}
-          disabled={!adapter || !quote || belowMin || submitting}
+          disabled={!adapter || !quote || belowMin || submitting || hasHardwareProtector === null}
           data-testid="perps-withdraw-submit"
-          onClick={() => void handleWithdraw()}
+          onClick={handlePrimaryWithdrawClick}
         />
       }
     >
@@ -201,6 +220,52 @@ export const PerpsWithdraw: FC = () => {
       )}
 
       {!belowMin && <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>}
+
+      <Drawer
+        open={authOpen}
+        onOpenChange={next => {
+          setAuthOpen(next);
+          if (!next) setPassword('');
+        }}
+        screenKey="perps-withdraw-auth"
+      >
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle>{t('perpsWithdrawTitle')}</DrawerTitle>
+          </DrawerHeader>
+          <form
+            className="flex flex-col gap-3 px-4 pb-6"
+            onSubmit={e => {
+              e.preventDefault();
+              if (password.length > 0 && !submitting) {
+                void executeWithdrawWithCredential(password);
+              }
+            }}
+          >
+            <p className="text-body-sm text-muted">{t('authReasonPerpsWithdraw')}</p>
+            <input
+              type="password"
+              autoComplete="current-password"
+              aria-label={t('password')}
+              placeholder={t('password')}
+              value={password}
+              disabled={submitting}
+              onChange={e => setPassword(e.target.value)}
+              data-testid="perps-withdraw-password"
+              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+            />
+            <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>
+            <Button
+              type="submit"
+              accent="perps"
+              title={t('continue')}
+              isLoading={submitting}
+              disabled={password.length === 0 || submitting}
+              data-testid="perps-withdraw-auth-confirm"
+            />
+          </form>
+        </DrawerContent>
+      </Drawer>
     </SubPageLayout>
   );
 };

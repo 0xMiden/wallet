@@ -36,6 +36,7 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
   const rawSnapshot = useBridgeConfigSnapshot();
   const snapshot = rawSnapshot && rawSnapshot.status ? rawSnapshot : FALLBACK_SNAPSHOT;
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
+  const exposureChecking = usePerpsStore(state => state.exposureChecking);
 
   const tradeAvailability = perpsTradeAvailability(snapshot);
   const closeOnlyAvailability = perpsCloseOnlyAvailability(snapshot, hasAnyExposure);
@@ -44,7 +45,7 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
   const closeOnly = !tradeAvailable && closeOnlyAvailability.state === 'available';
   const canOpenPerps = tradeAvailable || closeOnly;
   const recoveryAvailable = selectPerpsConfig(snapshot) !== null;
-  const configResolved = snapshot.status === 'ready';
+  const configResolved = snapshot.status === 'ready' && (tradeAvailable || !exposureChecking);
 
   return {
     snapshot,

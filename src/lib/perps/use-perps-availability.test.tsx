@@ -38,7 +38,23 @@ const mockSnapshot = (overrides: Partial<BridgeConfigSnapshot> = {}): BridgeConf
 describe('usePerpsAvailability', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    usePerpsStore.setState({ hasAnyExposure: false });
+    usePerpsStore.setState({ hasAnyExposure: false, exposureChecking: false });
+  });
+
+  it('holds configResolved false while exposureChecking is active under geolock, without blocking full trade mode', () => {
+    usePerpsStore.setState({ hasAnyExposure: false, exposureChecking: true });
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(mockSnapshot());
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(true);
+
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(false);
   });
 
   it('fails closed when snapshot mock returns undefined', () => {

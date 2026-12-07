@@ -133,7 +133,7 @@ export const PerpsRoot: FC = () => {
     (activeBurner ? truncateAddress(activeBurner.address, false, 6) : t('perpsDefaultAddressName', { num: 1 }));
 
   return (
-    <div data-testid="perps-root" className="flex min-h-0 flex-1 flex-col bg-page">
+    <div data-testid="perps-root" data-address={activeBurner?.address} className="flex min-h-0 flex-1 flex-col bg-page">
       <TabRootHeader
         title={t('perps')}
         actions={
@@ -176,7 +176,6 @@ export const PerpsRoot: FC = () => {
               tone={snapshot?.activated ? 'positive' : 'warning'}
               icon={<Icon name={IconName.Key} size="xs" />}
               data-testid="perps-burner-switcher-trigger"
-              data-address={activeBurner?.address}
               aria-label={t('perpsSwitchAddressLabel')}
               onClick={() => setSwitcherOpen(true)}
             >

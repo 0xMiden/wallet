@@ -28,6 +28,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
 import { isExtension } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
@@ -751,6 +752,7 @@ const PageRouter: FC = () => {
   const finishingOnboarding = useOnboardingFinishing();
   const perps = usePerpsAvailability();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
+  usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
   const lockPending = backgroundLockPending.useValue();
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();

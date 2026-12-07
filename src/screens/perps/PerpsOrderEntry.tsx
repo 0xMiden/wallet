@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
   Card,
@@ -92,6 +93,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const commandDrafts = useOptionalCommandDrafts();
   const perpsDraft = commandDrafts?.readDraft('perps');
   const runtime = usePerpsRuntime();
+  const command = useFlowPresentation() === 'command';
   const {
     closeOnly,
     snapshot: configSnapshot,
@@ -526,6 +528,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     </div>
   );
 
+  const activationBadge = (
+    <Pill size="sm" tone={burnerSnapshot?.activated ? 'positive' : 'warning'}>
+      {burnerSnapshot?.activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
+    </Pill>
+  );
+
   return (
     <SubPageLayout
       data-testid="perps-trade"
@@ -533,12 +541,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       title={t('perpsTradeTitle', { coin })}
       onBack={goBack}
       footer={riskRibbonFooter}
-      headerActions={
-        <Pill size="sm" tone={burnerSnapshot?.activated ? 'positive' : 'warning'}>
-          {burnerSnapshot?.activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
-        </Pill>
-      }
+      headerActions={command ? undefined : activationBadge}
     >
+      {command && <div className="flex justify-end">{activationBadge}</div>}
       {burnerSnapshot && !burnerSnapshot.activated && (
         <Notice tone="warning" icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}>
           {t('perpsUnactivatedFeeNotice')}

@@ -37,6 +37,16 @@ jest.mock('lib/perps/funding/default-adapters', () => ({
 const mockUsdClassTransfer = jest.fn().mockResolvedValue({});
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 let mockCloseOnly = false;
+let mockHasHardwareProtector = false;
+
+jest.mock('app/hooks/useHardwareProtector', () => ({
+  useHardwareProtector: () => ({
+    hasHardwareProtector: mockHasHardwareProtector,
+    probeFailed: false,
+    retrying: false,
+    retry: jest.fn()
+  })
+}));
 
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
@@ -66,6 +76,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    mockHasHardwareProtector = false;
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
       rail: 'near-intents',
@@ -196,8 +207,13 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
     });
+    expect(screen.getByTestId('perps-withdraw-password')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+    });
     await waitFor(() => {
-      expect(mockAdapter.executeWithdraw).toHaveBeenCalled();
+      expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(expect.objectContaining({ credential: 'Secret123!' }));
     });
 
     await act(async () => {
@@ -212,6 +228,23 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
         '15',
         true
       );
+    });
+  });
+
+  it('PerpsWithdraw submits directly when hardware protector is active', async () => {
+    mockHasHardwareProtector = true;
+    render(<PerpsWithdraw />);
+
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => {
+      expect(mockAdapter.quoteWithdraw).toHaveBeenCalled();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    });
+    await waitFor(() => {
+      expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
     });
   });
 });

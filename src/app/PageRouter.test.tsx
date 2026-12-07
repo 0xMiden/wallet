@@ -306,6 +306,9 @@ jest.mock('lib/feature-flags', () => ({
 jest.mock('lib/perps/use-perps-availability', () => ({
   usePerpsAvailability: () => mockPerpsAvailability
 }));
+jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
+  usePerpsExposureBootstrap: jest.fn()
+}));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
 jest.mock('screens/perps/PerpsMarketDetail', () => ({
   PerpsMarketDetail: ({ coin }: { coin: string }) => <div data-testid="perps-market" data-coin={coin} />
