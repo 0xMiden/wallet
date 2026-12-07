@@ -60,12 +60,23 @@ describe('depositArrivalOf', () => {
 describe('useDepositArrival', () => {
   it('reads the one token of the deposit at its address on its chain', () => {
     renderHook(() => useDepositArrival(DEPOSIT));
-    expect(mockUseRelayAccount).toHaveBeenCalledWith({ chainId: 8453, address: RELAY_ADDRESS, tokens: [USDC] });
+    // The scope is the deposit id: a new deposit never starts with the balance that an earlier deposit read.
+    expect(mockUseRelayAccount).toHaveBeenCalledWith({
+      chainId: 8453,
+      address: RELAY_ADDRESS,
+      tokens: [USDC],
+      scope: 'deposit-1'
+    });
   });
 
   it('reads nothing for no deposit', () => {
     const { result } = renderHook(() => useDepositArrival(null));
-    expect(mockUseRelayAccount).toHaveBeenCalledWith({ chainId: undefined, address: undefined, tokens: [] });
+    expect(mockUseRelayAccount).toHaveBeenCalledWith({
+      chainId: undefined,
+      address: undefined,
+      tokens: [],
+      scope: undefined
+    });
     expect(result.current).toEqual({
       state: 'waiting',
       balance: null,

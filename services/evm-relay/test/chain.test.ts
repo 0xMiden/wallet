@@ -470,6 +470,7 @@ describe('createRpcReader quote read', () => {
       batchEstimate: 200_000n,
       sequence: 9n,
       calibration: { self: 200_000n, signed: 200_000n, signedWithAuthorization: 200_000n },
+      relayerBalance: 100n,
       feeTokenDecimals: 6
     });
     expect(node.batches).toHaveLength(1);
@@ -530,6 +531,7 @@ describe('createRpcReader quote read', () => {
           override(ADDRESS)
         ]
       },
+      { method: 'eth_getBalance', params: [RELAYER, 'latest'] },
       { method: 'eth_call', params: [{ to: USDC, data: DECIMALS_DATA }, 'latest'] }
     ]);
   });
@@ -540,7 +542,7 @@ describe('createRpcReader quote read', () => {
     const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, feeToken: NATIVE });
     expect(state.delegated).toBe(false);
     expect(state.feeTokenDecimals).toBe(18);
-    expect(node.batches[0]).toHaveLength(8);
+    expect(node.batches[0]).toHaveLength(9);
   });
 
   it('caches the fee token decimals after the first quote', async () => {
@@ -548,7 +550,7 @@ describe('createRpcReader quote read', () => {
     await reader.readQuote(chainOf(), quoteCall);
     expect(decimals.get(`8453:${USDC}`)).toBe(6);
     expect((await reader.readQuote(chainOf(), quoteCall)).feeTokenDecimals).toBe(6);
-    expect(node.batches[1]).toHaveLength(8);
+    expect(node.batches[1]).toHaveLength(9);
   });
 
   it.each([37, { code: -32000, message: 'execution reverted' }])(
@@ -577,7 +579,7 @@ describe('createRpcReader quote read', () => {
     expect(state.batchEstimate).toBe(200_000n);
     expect(state.delegated).toBe(true);
     const [batch] = node.batches;
-    expect(batch).toHaveLength(9);
+    expect(batch).toHaveLength(10);
     expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
     expect(batch?.[3]).toEqual({
       method: 'eth_estimateGas',

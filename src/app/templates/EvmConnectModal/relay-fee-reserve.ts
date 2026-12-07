@@ -42,9 +42,19 @@ export interface RelayFeeLimit {
   unitsPerRelay: bigint;
 }
 
+/**
+ * Why the relay cannot run a deposit now, as the fee estimate shows before the user sends funds:
+ * - `relayer-unfunded`: the relayer cannot pay the gas on the chain (`relayer_unfunded`);
+ * - `config-mismatch`: the answer of the service does not agree with the wallet config (`RelayMismatchError`), for
+ *   example another fee recipient.
+ */
+export type RelayBlockCause = 'relayer-unfunded' | 'config-mismatch';
+
 /** The reserve of ONE relay of each route, in base units of the source token. */
 export interface RelayFeeReserve {
   status: RelayFeeReserveStatus;
+  /** Set with `unavailable` when an estimate shows that the relay cannot run a deposit now. */
+  blocked?: RelayBlockCause;
   /** 0 unless the status is `ready`. Null while the first estimate of the route is in flight. */
   perRelay: Readonly<Record<RelayRoute, bigint | null>>;
   /** The Circle relay estimate before the wallet adds its reserve margin. */
@@ -67,14 +77,16 @@ export const RELAY_ESTIMATE_MARGIN = 2n;
  * - `pending`: its first estimate is in flight, or its calls are not known yet;
  * - `fee`: the estimated fee of one relay;
  * - `failed`: the estimate failed for a reason other than the price: the route keeps the fee limit;
- * - `no-price`: the wallet has no price of the token (`fee-price-unavailable`).
+ * - `no-price`: the wallet has no price of the token (`fee-price-unavailable`);
+ * - `blocked`: the estimate shows that the relay cannot run a deposit now (`RelayBlockCause`).
  */
 export type RelayEstimateState =
   | { kind: 'none' }
   | { kind: 'pending' }
   | { kind: 'fee'; fee: bigint }
   | { kind: 'failed' }
-  | { kind: 'no-price' };
+  | { kind: 'no-price' }
+  | { kind: 'blocked'; cause: RelayBlockCause };
 
 /** The reserve of one relay from an estimated fee: the fee times the margin, never above the fee limit. */
 export function estimatedReservePerRelay(limitUnits: bigint, estimateFee: bigint): bigint {
@@ -91,13 +103,23 @@ function perRelayOf(limitUnits: bigint, state: RelayEstimateState): bigint | nul
     case 'none':
     case 'failed':
     case 'no-price':
+    case 'blocked':
       return limitUnits;
   }
 }
 
+/** The cause of the first route whose estimate is `blocked`. The causes apply to the chain, not to one route. */
+function blockCauseOf(estimates: readonly RelayEstimateState[]): RelayBlockCause | undefined {
+  for (const estimate of estimates) {
+    if (estimate.kind === 'blocked') return estimate.cause;
+  }
+  return undefined;
+}
+
 /**
  * The reserve of one relay of each route, from the fee limit and the estimate of each route. A route whose estimate
- * found no price of the token makes the reserve `unavailable`, as the price read does.
+ * found no price of the token makes the reserve `unavailable`, as the price read does. A `blocked` estimate makes it
+ * `unavailable` with its cause, so the amount step refuses the deposit before the user sends funds.
  */
 export function relayFeeReserveOf(
   limit: RelayFeeLimit,
@@ -105,6 +127,8 @@ export function relayFeeReserveOf(
 ): RelayFeeReserve {
   if (limit.status !== 'ready') return { status: limit.status, perRelay: ZERO_PER_RELAY };
   const routes: readonly RelayRoute[] = ['agglayer', 'epoch', 'usdcx'];
+  const blocked = blockCauseOf(routes.map(route => estimates[route]));
+  if (blocked !== undefined) return { status: 'unavailable', perRelay: ZERO_PER_RELAY, blocked };
   if (routes.some(route => estimates[route].kind === 'no-price')) {
     return { status: 'unavailable', perRelay: ZERO_PER_RELAY };
   }
@@ -275,6 +299,17 @@ export function relayReserveUnavailableOf(
   return deposit === null && reserve.status === 'unavailable';
 }
 
+/**
+ * Why the amount step refuses a new deposit: the cause of a `blocked` estimate. Undefined for a pending deposit (its
+ * funds are at the address already, and the submit reports its own failure) and for a reserve that is not blocked.
+ */
+export function relayBlockCauseOf(
+  reserve: RelayFeeReserve,
+  deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> | null
+): RelayBlockCause | undefined {
+  return deposit === null && reserve.status === 'unavailable' ? reserve.blocked : undefined;
+}
+
 /** The record field of a reviewed reserve: none for a reserve of 0 (`sponsor` mode), so that record does not change. */
 export function feeReserveFieldOf(reserve: bigint | null): Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> {
   return reserve === null || reserve === 0n ? {} : { feeReserveBaseUnits: reserve.toString() };
@@ -372,15 +407,17 @@ async function checkedQuoteOf(
  * - when that quote is almost past its time, the send asks for a new quote and takes it only when its fee is not
  *   above the prepared fee (a lower fee leaves the difference at the address);
  * - a second send is refused: the deposit has no funds for one more fee. A send whose new quote failed got no fee,
- *   so it does not count.
+ *   so it does not count;
+ * - a renewal of the fee of the same send (`replaces`, before a retry of the submitter) always asks for a new quote,
+ *   with the same rules. The relay refused the batch of the earlier fee, so that fee is not paid.
  */
 function preparedFeeFor(input: RelayFeeHooksInput, address: `0x${string}`, prepared: RelayReviewedFee): RelaySendFee {
   const now = input.now ?? (() => Date.now());
   const refused = () => new RelayFeeRefusedError('above-reserve', input.texts['above-reserve']);
   let used = false;
-  return async calls => {
-    if (used) throw refused();
-    if (prepared.quote.validUntil - PREPARED_FEE_MIN_SECONDS > now() / 1000) {
+  return async (calls, replaces) => {
+    if (used && replaces === undefined) throw refused();
+    if (replaces === undefined && prepared.quote.validUntil - PREPARED_FEE_MIN_SECONDS > now() / 1000) {
       used = true;
       return prepared;
     }
@@ -404,7 +441,8 @@ function preparedFeeFor(input: RelayFeeHooksInput, address: `0x${string}`, prepa
  * fee, and nothing stays at the deposit address.
  *
  * Without `prepared`, the route amounts exclude the whole reserve, so the address holds the calls and the real fee.
- * The part of the reserve that the real fees do not use then stays at the deposit address.
+ * The part of the reserve that the real fees do not use then stays at the deposit address. A renewal of the fee of
+ * one send (`replaces`) takes the place of that fee in the sum: the relay refused its batch, so it is not paid.
  */
 export function relayFeeHooks(input: RelayFeeHooksInput): { feeFor?: RelaySendFee } {
   if (input.gasMode !== 'deduct') return {};
@@ -414,13 +452,14 @@ export function relayFeeHooks(input: RelayFeeHooksInput): { feeFor?: RelaySendFe
   const address = lowerAddress(feeToken.address);
   if (address !== null && prepared !== undefined) return { feeFor: preparedFeeFor(input, address, prepared) };
   let spent = 0n;
-  const feeFor: RelaySendFee = async calls => {
+  const feeFor: RelaySendFee = async (calls, replaces) => {
     if (address === null) throw new RelayFeeRefusedError('token-not-accepted', texts['token-not-accepted']);
     const checked = await checkedQuoteOf(input, address, calls);
-    if (checked.fee > perRelay || spent + checked.fee > reserve) {
+    const counted = replaces === undefined ? spent : spent - replaces.amount;
+    if (checked.fee > perRelay || counted + checked.fee > reserve) {
       throw new RelayFeeRefusedError('above-reserve', texts['above-reserve']);
     }
-    spent += checked.fee;
+    spent = counted + checked.fee;
     return relayQuoteFee(checked);
   };
   return { feeFor };

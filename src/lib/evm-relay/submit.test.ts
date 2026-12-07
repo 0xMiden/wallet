@@ -671,17 +671,24 @@ describe('the final states', () => {
   });
 });
 
+/** The waits of a whole backoff series: 5 s doubling to 60 s, 9 retries after the first try. */
+const BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000];
+
 describe('a POST whose outcome is not known', () => {
-  const unknown: [string, Error][] = [
+  /** Failures that can pass with time: the submitter POSTs the same batch again. */
+  const passingUnknown: [string, Error][] = [
     ['a network failure', new RelayUnavailableError('network', 'down')],
     ['a timeout', new RelayUnavailableError('timeout', 'slow')],
     ['an answer that does not parse', new RelayUnavailableError('bad_response', 'garbage')],
     ['internal_error', new RelayApiError('internal_error', 500, 'boom')],
     ['service_unavailable', new RelayApiError('service_unavailable', 503, 'broken')],
-    ['rpc_unavailable', new RelayApiError('rpc_unavailable', 502, 'rpc')],
+    ['rpc_unavailable', new RelayApiError('rpc_unavailable', 502, 'rpc')]
+  ];
+  const otherUnknown: [string, Error][] = [
     ['a code this build does not know', new RelayApiError('unknown_error', 400, 'new')],
     ['an error of another kind', new Error('plain')]
   ];
+  const unknown = [...passingUnknown, ...otherUnknown];
 
   it.each(unknown)('reads the job after %s and follows it when the relay has it', async (_name, error) => {
     const h = harness();
@@ -694,7 +701,7 @@ describe('a POST whose outcome is not known', () => {
     expect(h.submissions).toHaveLength(1);
   });
 
-  it.each(unknown)('signs nothing more after %s when the relay does not have the job', async (_name, error) => {
+  it.each(otherUnknown)('signs nothing more after %s when the relay does not have the job', async (_name, error) => {
     const h = harness();
     h.posts = [error];
     h.jobs = [new RelayApiError('not_found', 404, 'no')];
@@ -705,12 +712,51 @@ describe('a POST whose outcome is not known', () => {
     expect(h.submissions).toHaveLength(1);
   });
 
+  it.each(passingUnknown)(
+    'posts the same signed batch again after %s with the backoff, and signs nothing more',
+    async (_name, error) => {
+      const h = harness();
+      h.posts = [error];
+      h.jobs = [new RelayApiError('not_found', 404, 'no')];
+      const options = hooks(h);
+      const result = await failure(h.submitter.submit([CALL], options));
+      expect(result).toBeInstanceOf(RelayUnknownOutcomeError);
+      expect(result).toMatchObject({ job: refOf(h), id: digestOf(submitted(h)), cause: error });
+      expect(h.signRequests).toHaveLength(1);
+      expect(options.refs).toHaveLength(1);
+      expect(h.submissions).toHaveLength(10);
+      expect(h.submissions.every(submission => submission === submitted(h))).toBe(true);
+      expect(h.sleeps).toEqual(BACKOFF_MS);
+    }
+  );
+
+  it('follows the job when a later POST of the same batch gets an answer', async () => {
+    const h = harness();
+    const down = new RelayUnavailableError('network', 'down');
+    h.posts = [down, down, 'succeeded'];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    expect(await h.submitter.submit([CALL])).toEqual({ id: digestOf(submitted(h)), hash: hashOf('a1') });
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toEqual([submitted(h), submitted(h), submitted(h)]);
+    expect(h.sleeps).toEqual([5_000, 10_000]);
+  });
+
+  it('signs nothing more when a later POST of the same batch is refused: that proves nothing', async () => {
+    const h = harness();
+    h.posts = [new RelayUnavailableError('timeout', 'slow'), new RelayApiError('stale_request', 409, 'deadline')];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(2);
+  });
+
   it('gives the job back as not known when the read fails too', async () => {
     const h = harness();
     h.posts = [new RelayUnavailableError('timeout', 'slow')];
     h.jobs = [new RelayUnavailableError('network', 'down')];
     expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
-    expect(h.submissions).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(10);
   });
 
   it('reads its own job when the answer names another job', async () => {
@@ -734,8 +780,7 @@ describe('a POST whose outcome is not known', () => {
     new RelayApiError('fee_too_low', 400, 'low'),
     new RelayApiError('target_not_allowed', 400, 'no'),
     new RelayApiError('bad_signature', 400, 'no'),
-    new RelayApiError('relayer_unfunded', 503, 'empty'),
-    new RelayApiError('rate_limited', 429, 'slow', 60)
+    new RelayApiError('origin_not_allowed', 403, 'no')
   ])('passes on the refusal %p without a read or a retry', async error => {
     const h = harness();
     h.posts = [error];
@@ -866,20 +911,22 @@ describe('retries', () => {
     expect(h.submissions).toHaveLength(1);
   });
 
-  it('gives up on a second busy', async () => {
+  it('tries again with the backoff after a second busy, and then passes it on', async () => {
     const h = harness();
     h.posts = [busy];
     h.jobs = ['succeeded'];
     expect(await failure(h.submitter.submit([CALL]))).toBe(busy);
-    expect(h.submissions).toHaveLength(2);
+    // The wait for the open job is not a try of the series: 1 POST before it, then the 10 tries of the series.
+    expect(h.submissions).toHaveLength(11);
+    expect(h.sleeps.slice(-BACKOFF_MS.length)).toEqual(BACKOFF_MS);
   });
 
-  it('gives up on a busy without the id of the open job', async () => {
+  it('tries again with the backoff after a busy without the id of the open job', async () => {
     const h = harness();
     const anonymous = new RelayApiError('busy', 409, 'busy');
     h.posts = [anonymous];
     expect(await failure(h.submitter.submit([CALL]))).toBe(anonymous);
-    expect(h.submissions).toHaveLength(1);
+    expect(h.submissions).toHaveLength(10);
     expect(h.jobQueries).toHaveLength(0);
   });
 
@@ -889,6 +936,140 @@ describe('retries', () => {
     h.jobs = [stale];
     expect(await failure(h.submitter.submit([CALL]))).toBe(stale);
     expect(h.signRequests).toHaveLength(1);
+  });
+});
+
+describe('the backoff after a passing refusal', () => {
+  const unfunded = new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.');
+
+  it('reads, checks the review, signs and records a new job after relayer_unfunded, with the backoff', async () => {
+    const h = harness();
+    h.posts = [unfunded, unfunded, 'succeeded'];
+    const options = hooks(h);
+    expect((await h.submitter.submit([CALL], options)).hash).toBe(hashOf('a1'));
+    const attempt = ['account', 'beforeSign', 'sign:batch', 'onJob', 'post'];
+    expect(h.events).toEqual([...attempt, ...attempt, ...attempt]);
+    expect(h.sleeps).toEqual([5_000, 10_000]);
+    expect(h.jobQueries).toHaveLength(0);
+    expect(new Set(options.refs.map(ref => ref.id)).size).toBe(3);
+  });
+
+  it('passes on relayer_unfunded after 10 tries and about 6 minutes', async () => {
+    const h = harness();
+    h.posts = [unfunded];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(unfunded);
+    expect(h.submissions).toHaveLength(10);
+    expect(h.signRequests).toHaveLength(10);
+    expect(h.sleeps).toEqual(BACKOFF_MS);
+    expect(h.clock.ms - START_MS).toBe(375_000);
+  });
+
+  it('never tries again sooner than the retryAfter of the relay', async () => {
+    const h = harness();
+    h.posts = [new RelayApiError('rate_limited', 429, 'slow', 20), 'succeeded'];
+    expect((await h.submitter.submit([CALL])).hash).toBe(hashOf('a1'));
+    expect(h.sleeps).toEqual([20_000]);
+  });
+
+  it('passes on at once a retryAfter longer than 5 minutes', async () => {
+    const h = harness();
+    const slow = new RelayApiError('rate_limited', 429, 'slow', 600);
+    h.posts = [slow];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(slow);
+    expect(h.submissions).toHaveLength(1);
+    expect(h.sleeps).toEqual([]);
+  });
+
+  it('stops when the review no longer holds on a retry, and signs nothing more', async () => {
+    const h = harness();
+    h.posts = [unfunded];
+    let reviews = 0;
+    const outdated = new Error('the funds left the address');
+    const beforeSign = async () => {
+      reviews += 1;
+      if (reviews > 1) throw outdated;
+    };
+    expect(await failure(h.submitter.submit([CALL], { beforeSign }))).toBe(outdated);
+    expect(h.signRequests).toHaveLength(1);
+  });
+
+  it('reads the account again after a passing failure of the read', async () => {
+    const h = harness();
+    h.accounts = [new RelayUnavailableError('network', 'down'), relayAccount()];
+    expect((await h.submitter.submit([CALL])).hash).toBe(hashOf('a1'));
+    expect(h.accountQueries).toHaveLength(2);
+    expect(h.sleeps).toEqual([5_000]);
+  });
+
+  it('passes on at once an account read that cannot pass with time', async () => {
+    const h = harness();
+    const refused = new RelayApiError('origin_not_allowed', 403, 'no');
+    h.accounts = [refused];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(refused);
+    expect(h.accountQueries).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(0);
+  });
+
+  it('shares one series between the account reads and the POSTs', async () => {
+    const h = harness();
+    const down = new RelayUnavailableError('network', 'down');
+    h.accounts = [down, down, relayAccount()];
+    h.posts = [unfunded];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(unfunded);
+    expect(h.sleeps).toEqual(BACKOFF_MS);
+    expect(h.submissions).toHaveLength(8);
+  });
+
+  describe('deduct mode', () => {
+    const SOON = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 32 } };
+    const RENEWED: RelayReviewedFee = {
+      ...USDC_FEE,
+      amount: 900n,
+      quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 300 }
+    };
+
+    it('signs the renewed fee when the quote of the reviewed fee ends before the retry', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(submitted(h, 0).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n }));
+      expect(submitted(h, 1).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n }));
+      expect(submitted(h, 1).quote).toEqual(RENEWED.quote);
+    });
+
+    it('keeps the reviewed fee while its quote holds', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED);
+      await h.submitter.submit([CALL], { fee: USDC_FEE, renewFee });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(h.submissions.map(submission => submission.quote)).toEqual([QUOTE_PROOF, QUOTE_PROOF]);
+    });
+
+    it('refuses an ended quote without renewFee before it signs again', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const fee = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 3 } };
+      expect(await failure(h.submitter.submit([CALL], { fee }))).toMatchObject({ reason: 'quote-expired' });
+      expect(h.signRequests).toHaveLength(1);
+    });
+
+    it('signs nothing more when the renewal fails', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const above = new Error('the new fee is above the reserve');
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw above;
+      });
+      expect(await failure(h.submitter.submit([CALL], { fee: SOON, renewFee }))).toBe(above);
+      expect(h.signRequests).toHaveLength(1);
+    });
   });
 });
 

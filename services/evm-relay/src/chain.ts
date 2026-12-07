@@ -112,6 +112,8 @@ export interface QuoteState {
   sequence: bigint;
   /** The estimates of the calibration batch: as itself, signed, and signed with an authorization. */
   calibration: { self: bigint; signed: bigint; signedWithAuthorization: bigint };
+  /** The native balance of the relayer: the quote route refuses a batch that the relayer cannot pay the gas of. */
+  relayerBalance: bigint;
   feeTokenDecimals: number;
 }
 
@@ -486,6 +488,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
           ]
         },
         getSeqCall(evmAddress, { [evmAddress]: { code: delegationCode } }),
+        { method: 'eth_getBalance', params: [relayer, 'latest'] },
         ...(known === null ? [decimalsCall(call.feeToken)] : [])
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
@@ -502,7 +505,8 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
           signedWithAuthorization: calibrationEstimateOf(outcomes[6])
         },
         sequence: decodeSequence(hexOf(outcomes[7])),
-        feeTokenDecimals: decimalsFrom(chain, call.feeToken, known, outcomes[8])
+        relayerBalance: decoded(() => hexToBigInt(hexOf(outcomes[8]))),
+        feeTokenDecimals: decimalsFrom(chain, call.feeToken, known, outcomes[9])
       };
     } catch (error) {
       if (!(error instanceof RpcUnavailableError)) throw error;

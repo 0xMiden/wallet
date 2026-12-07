@@ -49,7 +49,7 @@ export const TK4_SEG = 'flex items-center gap-2 pr-3 pl-[7px]';
 /** `.tk4 .sg + .sg`. */
 export const TK4_SEG_NEXT = 'flex items-center gap-2 border-l-[1.5px] border-fill-pressed pr-3 pl-2.5';
 /** `.tk4 svg`: 14px. */
-export const ICON_14 = 'size-3.5 shrink-0';
+export const ICON_14 = '!size-3.5 shrink-0';
 /** `.tk4 .logo.sm`: 28px. */
 export const LOGO_28 = '!h-7 !w-7';
 /** `.rc3`: the receipt card. 24px above it (14px in the extension). */
@@ -69,7 +69,7 @@ export const RC3_VALUE = 'inline-flex items-center gap-2.5 text-right font-bold 
 export const CHG =
   'inline-flex h-8 items-center gap-1 rounded-2xl bg-fill pr-2.5 pl-3 text-[14px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 /** `.chg svg`: 12px. */
-export const ICON_12 = 'size-3 shrink-0';
+export const ICON_12 = '!size-3 shrink-0';
 /** `.rc3 > .tot`: the ruled total. */
 export const TOT = 'flex items-start justify-between gap-3 border-t-2 border-ink pt-4 pb-3.5';
 /** `.phone.ext .rc3 > .tot`. */
@@ -171,7 +171,7 @@ export const A8_CIRCLE = 'grid size-14 place-items-center rounded-full bg-fill';
 /** `.a8.lead i`: the send colour (`card-blue`). */
 export const A8_CIRCLE_LEAD = 'bg-accent-send text-accent-send-on';
 /** `.a8 i svg`: 20px. */
-export const ICON_20 = 'size-5 shrink-0';
+export const ICON_20 = '!size-5 shrink-0';
 /** `.h8 .dcard`. */
 export const H8_DCARD = 'mt-[18px] self-stretch';
 /** `.h8 .notice`. */
@@ -213,7 +213,7 @@ export const SHEET_HEAD = 'flex items-center justify-between';
 export const X32 =
   'grid size-8 shrink-0 place-items-center rounded-full bg-fill text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 /** `.x32 svg`. */
-export const ICON_18 = 'size-[18px] shrink-0';
+export const ICON_18 = '!size-[18px] shrink-0';
 /** `.rule` in a sheet: 4px on `fill`. */
 export const SHEET_RULE = 'h-1 shrink-0 rounded-full bg-fill';
 /** The sheet's items under the rule, 14px apart; they scroll when the sheet is full. */
@@ -321,4 +321,4 @@ export const PS_MARK_NOW = 'border-accent-send border-t-transparent motion-safe:
 export const OKC =
   'grid size-[88px] shrink-0 place-items-center self-center rounded-full bg-accent-send text-accent-send-on';
 /** `.okc svg`: 44px. */
-export const ICON_44 = 'size-11 shrink-0';
+export const ICON_44 = '!size-11 shrink-0';

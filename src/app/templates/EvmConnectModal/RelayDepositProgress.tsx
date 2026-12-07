@@ -96,6 +96,16 @@ export interface RelayDepositProgressProps {
   slow: boolean;
   onDone: () => void;
   onDepositAgain: () => void;
+  /**
+   * Starts the relay of the deposit again. The failure shows the "Relay again" button only for a row that recorded no
+   * deposit transaction (`evmTxHash`): the funds of such a row did not leave the relay address by this row.
+   */
+  onRelayAgain?: () => void;
+}
+
+/** True for a failed row whose funds did not leave the relay address by this row: it recorded no deposit hash. */
+export function canRelayAgain(inputs: Pick<IBridgedReceiveExtraInputs, 'phase' | 'evmTxHash'> | undefined): boolean {
+  return inputs?.phase === 'failed' && !inputs.evmTxHash;
 }
 
 /**
@@ -112,7 +122,8 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   feeSymbol,
   slow,
   onDone,
-  onDepositAgain
+  onDepositAgain,
+  onRelayAgain
 }) => {
   const { t } = useTranslation();
   const { row } = useTransactionRow(txId);
@@ -151,6 +162,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
                 message: inputs?.error || t('transactionErrorDescription'),
                 errorId: failureIdOf(inputs)
               }}
+              onRelayAgain={canRelayAgain(inputs) ? onRelayAgain : undefined}
             />
           ) : (
             <DepositProcessingView sent={sent} received={received} activeStep={progress.step} slow={slow} />

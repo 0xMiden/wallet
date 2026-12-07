@@ -227,6 +227,33 @@ describe('POST /v1/quote', () => {
     expect(harness.prices.requests).toEqual([]);
   });
 
+  it('answers 503 relayer_unfunded on both routes when the relayer cannot pay the quote gas', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const funded = await bodyOf(await postQuote(harness, quoteBody()));
+      if (typeof funded.gas !== 'string') throw new Error('The quote failed');
+      // The cost is the quote gas at 2.1 gwei (twice the base fee plus the priority fee); one wei less is not enough.
+      const cost = BigInt(funded.gas) * 2_100_000_000n;
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+
+      harness.reader.quote = quoteState({ relayerBalance: cost - 1n });
+      harness.prices.requests.length = 0;
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      // The refusal comes before the price read.
+      expect(harness.prices.requests).toEqual([]);
+
+      harness.reader.quote = quoteState({ relayerBalance: cost });
+      expect((await postQuote(harness, quoteBody())).status).toBe(200);
+      expect((await send(harness, '/v1/estimate', estimateRequest)).status).toBe(200);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('answers 503 price_unavailable when no price is available', async () => {
     const harness = harnessFor();
     harness.prices.prices.clear();

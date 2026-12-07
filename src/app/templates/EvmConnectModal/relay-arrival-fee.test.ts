@@ -16,6 +16,7 @@ import {
   approvalThresholdOf,
   arrivalPricingDue,
   CompactAddressMismatchError,
+  DepositFundsShortError,
   priceRelayArrival,
   pricedFeesOf,
   type RelayArrivalEffects,
@@ -322,12 +323,14 @@ describe('priceRelayArrival: Circle', () => {
         };
       }
     );
-    const fees = await priceRelayArrival(input(fake, {
-      route: 'usdcx',
-      usdcxSource: source,
-      deposit: { id: 'deposit-1', amountBaseUnits: '1000000', feeReserveBaseUnits: '50000' },
-      effects: { ...fake.effects, planExecutorBurn }
-    }));
+    const fees = await priceRelayArrival(
+      input(fake, {
+        route: 'usdcx',
+        usdcxSource: source,
+        deposit: { id: 'deposit-1', amountBaseUnits: '1000000', feeReserveBaseUnits: '50000' },
+        effects: { ...fake.effects, planExecutorBurn }
+      })
+    );
 
     expect(planExecutorBurn.mock.calls.map(([budget]) => budget)).toEqual([950_000n, 963_240n]);
     expect(fees?.fee.amount).toBe(36_760n);
@@ -377,10 +380,14 @@ describe('priceRelayArrival: refusals', () => {
     expect(fees?.fee.amount).toBe(RESERVE);
   });
 
-  it('refuses when the paid part takes all of the reserve, before the quote', async () => {
+  it('says that the address holds too little when the paid part takes all of the reserve, before the quote', async () => {
     const fake = fakes({ balance: TYPED - RESERVE });
 
-    await expect(priceRelayArrival(input(fake))).rejects.toMatchObject({ refusal: 'above-reserve' });
+    // Not a fee refusal: the funds left the address, for example in the bridge of an earlier deposit.
+    const short = priceRelayArrival(input(fake));
+    await expect(short).rejects.toBeInstanceOf(DepositFundsShortError);
+    await expect(short).rejects.toMatchObject({ balance: TYPED - RESERVE });
+    await expect(short).rejects.not.toBeInstanceOf(RelayFeeRefusedError);
     expect(fake.quote).not.toHaveBeenCalled();
   });
 

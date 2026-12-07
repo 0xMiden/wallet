@@ -4,7 +4,7 @@
 // POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
 // the batch as the relayer and signs nothing.
 import { batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
-import { ChainIntegrityError, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
+import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
 import { routeConfig, type ChainConfig } from '../config';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { QUOTE_VALID_SECONDS, quotedFee } from '../fee';
@@ -130,6 +130,13 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
     calls: calls.length,
     dataBytes: (data.length - 2) / 2
   });
+  // The relay route refuses a batch whose gas the relayer cannot pay. Refuse here with the same code, so the wallet
+  // knows it before the user sends funds to the deposit address. The relay route keeps its own exact check.
+  if (state.relayerBalance < gas * maxFeeOf(state)) {
+    // A fixed text and the chain id only.
+    console.error(`evm-relay: the relayer account cannot pay the gas on chain ${chain.chainId}.`);
+    throw new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');
+  }
   const exact = await feeIn(context.prices, chain, request.feeToken, {
     gas,
     gasPrice: state.baseFee + state.priorityFee,
