@@ -11794,5 +11794,1113 @@
   "depositFlowRelayExpired": {
     "message": "Para yatırma işlemi, süre sınırı dolmadan gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Lütfen tekrar deneyin.",
     "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "Vadeli çekimi onayla",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Vadeli spot transferini onayla",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ açık",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "Perps Aç",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Sürekli Vadeli İşlemler",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Hyperliquid L1 destekli 100+ piyasada $maxLeverage$x kaldıraç.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxLeverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Gizli fonlama ve izole işlem adresi",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Miden kimliğinizden izole özel bir işlem adresine gizli USDCx ile fonlayın.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "Tek seferlik 1,00 $ USDC aktivasyon ücreti",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore, yeni işlem adresi ilk teminat aldığında bir defalık 1,00 $ USDC keser.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "Yüksek kaldıraç riski",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Kaldıraçlı pozisyonlar piyasa ters yöne giderse hızla likide olabilir.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "Riskleri ve yeni işlem adresi başına 1,00 $ aktivasyon ücretini anlıyorum.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "İşleme Başla",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Sadece Kapatma Modu",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "Yeni işlemler ve yatırmalar duraklatıldı. Emir iptal edebilir, pozisyon kapatabilir ve çekim yapabilirsiniz.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Toplam Varlık",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Kullanılan Teminat",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Çekilebilir",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "Spot USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Yatır",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Çek",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "Geçmiş",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Açık Pozisyonlar",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Açık Emirler",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ Açık Emir",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "Açık emir yok",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "İptal",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "Emir iptal edilemedi",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Sadece Azalt",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Piyasalar",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "Tümü",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Hacim",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Fonlama",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Piyasa ara",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "Eşleşen piyasa yok.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "Canlı fiyat akışı güncel değil (>5s). Yeni açılışlar duraklatıldı.",
+    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Long",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Short",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "Lik. %$pct$",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "Lik. riski yok",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Pozisyon teminat sağlığı",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Perps Ayarları",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Perps ayarları",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Pro Mod",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Mum grafikleri, L2 emir defteri, limit/stop emirler ve TIF.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Varsayılan Maks. Kayma",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Cüzdan Builder Ücreti",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Adres Kurtarma",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Bakiye için deterministik işlem adreslerini tara.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "İşlem Adresleri",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "İşlem adresini değiştir",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "İşlem Adresi #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "Aktif · 0 $",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "Yeni · 1 $",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Adlandır",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Kaydet",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Adres takma adı",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Yeni Adres Oluştur",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "Ardışık 5 boş adres limitine ulaştınız. Önce birini fonlayın.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "HyperCore 1,00 $ Aktivasyon Ücreti",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "Yeni adres pozisyonları zincir üstünde ayırır ancak HyperCore ilk yatırmada 1,00 $ USDC ücret alır. Aktif adreslerde ilk ücret 0 $ dır.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Oluştur (İlk yatırma 1,00 $)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Vazgeç",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "Likide",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Reddedildi",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Tetiklendi",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "Teklif alınamadı. Tekrar deneyin.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "Fonlama transferi gönderilemedi.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "Emir gönderilemedi. Teminatı kontrol edin.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Emir parametrelerini kontrol edin.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "Pozisyon güncellenemedi.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Adres taraması başarısız.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Çekim başarısız. Tekrar deneyin.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Kar Al pozitif bir fiyat olmalıdır.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Long için Kar Al giriş fiyatının üstünde olmalıdır.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Short için Kar Al giriş fiyatının altında olmalıdır.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Zarar Durdur pozitif bir fiyat olmalıdır.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Long için Zarar Durdur girişin altında olmalıdır.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Short için Zarar Durdur girişin üstünde olmalıdır.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Uyarı: Zarar Durdur tahmini likidasyon fiyatının ötesinde.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "Gösterge",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "24s Değişim",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Fonlama / sa",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Açık Pozisyon",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "Grafik",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Emir Defteri",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Fiyat",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Miktar",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Makas",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "Emir defteri derinliği yok.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "Fiyat geçmişi yok.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Grafik yükleniyor…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Giriş",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Lik.",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Long $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "Short $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "Grafik aralığı",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "$coin$ İşlemi",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Piyasa",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Limit",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Stop Piyasa",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Stop Limit",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Çapraz",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "İzole",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "Bu piyasa yalnızca İzole teminat destekler.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Kaldıraç",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Limit fiyat",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Tetik fiyatı",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Miktar ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Geçerlilik (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Sadece Azalt",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Kar Al (isteğe bağlı)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Zarar Durdur (isteğe bağlı)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Kullanılabilir: $amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "Minimum emir tutarı $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Yetersiz teminat",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "Bu emir $required$ USDC teminat gerektirir.",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "Miden'den Fonla",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "Bu adrese ilk yatırmada 1,00 $ USDC HyperCore aktivasyon ücreti kesilir.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "-1,00 $ aktivasyon içerir",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "İşlem sonrası net pozisyon",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "$side$ $size$ $coin$ açar",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "$side$ pozisyonunu $size$ $coin$ yapar",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Pozisyonu $size$ $coin$ düzeyine azaltır",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Pozisyonu tamamen kapatır",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "$side$ $size$ $coin$ yönüne çevirir",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "Tah. Giriş",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Tah. Lik.",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Ger. Teminat",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Tah. Ücret",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Long için Kaydır",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Short için Kaydır",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Emir gönderiliyor…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Fiyat güncel değil (>5s). Yeni açılışlar duraklatıldı; Sadece Azalt aktif.",
+    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Emir gönderildi",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "İşlem Adresini Fonla",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "Fonlama rotası yapılandırılmadı.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Tutar (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Köprü ücreti",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "HyperCore aktivasyon ücreti",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Tahmini net teminat",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Tahmini varış",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$sn",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "$amount$ USDC Yatır",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Tam Yatırma ekranını aç",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "$coin$ Pozisyonu",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Miktar",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Giriş fiyatı",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "Gerçekleşmemiş PnL",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Teminat",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Açılıştan beri fonlama",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "PnL Paylaş",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Kapat",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Ters Çevir",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Teminat",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "$coin$ için aktif pozisyon yok.",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "$coin$ Kapat",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "%$pct$ Kapat ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Teminat Ayarla ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "Ekle",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Çıkar",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Teminat tutarı (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Teminatı Güncelle",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "$coin$ Pozisyonunu Çevir",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "Tek piyasa emriyle $size$ $coin$ pozisyonunu kapatır ve ters yönde $size$ $coin$ açar.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Sadece Kapatma modunda ters çevirme devre dışı.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "$side$ yönüne çevir",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "TP / SL Düzenle ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "TP / SL Kaydet",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "PnL Paylaş",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "$ PnL tutarını göster",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "PNG İndir",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Görseli Kopyala",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Kopyalandı",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "USDC Yatır",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Hedef işlem adresi",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Yatırmayı Gönder",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Yatırma gönderildi",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "USDC Çek",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Çekim tutarı (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "Minimum çekim $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore her çekimde sabit 1,00 $ USDC Arbitrum köprü ücreti alır.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "Tahmini ulaşım (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "$amount$ USDC Çek",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Çekim gönderildi",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Perp <-> Spot Transferi",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "Spot'a Aktar ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Spot -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "Spot USDC: $amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "Perps Geçmişi",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "İşlemler",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Fonlama",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Emirler",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Transferler",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "Henüz kayıtlı işlem yok.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Ücret: $fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Gerçekleşen: $pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "Adres Kurtarma",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "HyperCore bakiyesi veya aktivasyonu için deterministik adresleri boşluk limiti 5'e kadar tarar.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Taramayı Başlat",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "Sonraki 10'u Tara",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Adresler taranıyor…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "$count$ aktif adres bulundu",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "Taranan aralıkta aktif işlem adresi bulunamadı.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "0 – $highest$ indeksleri tarandı",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
   }
 }

@@ -11,7 +11,8 @@ export function maintenanceMarginRateFor(
   let effectiveMaxLev = maxLeverage;
   if (marginTable && marginTable.length > 0) {
     for (const tier of marginTable) {
-      if (notionalUsd >= tier.lowerBound) {
+      const lb = Number(tier.lowerBound);
+      if (Number.isFinite(lb) && notionalUsd >= lb) {
         effectiveMaxLev = tier.maxLeverage;
       }
     }

@@ -103,10 +103,14 @@ export async function startFakeHyperliquidServer(
 
       if (url === '/_control/credit' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        const resCredit = exchange.creditSpotDeposit(
-          String(body.address) as Address,
-          String(body.amount ?? '50')
-        );
+        const address = String(body.address) as Address;
+        const amount = String(body.amount ?? '50');
+        if (body.target === 'perp') {
+          exchange.creditPerpBalance(address, amount);
+          sendJson(res, 200, { credited: amount });
+          return;
+        }
+        const resCredit = exchange.creditSpotDeposit(address, amount);
         sendJson(res, 200, resCredit);
         return;
       }

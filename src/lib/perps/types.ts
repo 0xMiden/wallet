@@ -5,6 +5,7 @@ export interface PerpsAssetMeta {
   szDecimals: number;
   maxLeverage: number;
   onlyIsolated?: boolean;
+  isDelisted?: boolean;
   marginTableId?: number;
 }
 
@@ -39,7 +40,7 @@ export interface PerpsMarket {
 }
 
 export interface MarginTableTier {
-  lowerBound: number;
+  lowerBound: number | string;
   maxLeverage: number;
 }
 

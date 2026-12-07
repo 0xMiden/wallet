@@ -11797,5 +11797,1113 @@
   "depositFlowRelayExpired": {
     "message": "Wpłata nie została wysłana przed upływem wyznaczonego terminu. Twoje środki nadal znajdują się na Twoim adresie wpłaty. Spróbuj ponownie.",
     "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "Potwierdź wypłatę Perpetuals",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Potwierdź transfer spot Perpetuals",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ otw.",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "Otwórz Perps",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Handluj Perpetuals",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Dźwignia do $maxLeverage$x na 100+ rynkach napędzanych przez Hyperliquid L1.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxLeverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Prywatne zasilenie i izolowany adres",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Zasil z Miden za pomocą prywatnego USDCx na dedykowany adres handlowy oddzielony od Twojej tożsamości Miden.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "Jednorazowa opłata aktywacyjna 1,00 $ USDC",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore pobiera jednorazowo 1,00 $ USDC przy pierwszym zasileniu nowego adresu.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "Wysokie ryzyko dźwigni",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Pozycje lewarowane mogą zostać szybko zlikwidowane przy niekorzystnym ruchu rynku.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "Rozumiem ryzyko oraz opłatę 1,00 $ za aktywację nowego adresu.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "Rozpocznij handel",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Tryb Tylko Zamykanie",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "Nowe zlecenia i wpłaty są wstrzymane. Możesz anulować otwarte zlecenia, zamykać pozycje i wypłacać środki.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Kapitał całkowity",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Użyty margin",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Do wypłaty",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "Spot USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Wpłać",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Wypłać",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "Historia",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Otwarte pozycje",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Otwarte zlecenia",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ otwartych zleceń",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "Brak otwartych zleceń",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "Anuluj",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "Nie udało się anulować zlecenia",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Tylko redukcja",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Rynki",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "Wszystkie",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Wolumen",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Szukaj rynków",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "Brak pasujących rynków.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "Dane cenowe są nieaktualne (>5s). Otwieranie nowych pozycji wstrzymane.",
+    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Long",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Short",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "$pct$% do liq.",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "Brak ryz. liq.",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Kondycja depozytu zabezpieczającego",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Ustawienia Perps",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Ustawienia Perps",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Tryb Pro",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Pokaż świece, arkusz L2, zlecenia limit/stop i TIF.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Domyślny maks. poślizg",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Opłata Builder portfela",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Odzyskiwanie adresów",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Skanuj deterministyczne adresy w poszukiwaniu środków.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "Adresy handlowe",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "Zmień adres handlowy",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "Adres handlowy #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "Aktywny · 0 $",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "Nowy · 1 $",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Zmień nazwę",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Zapisz",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Nazwa adresu",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Utwórz nowy adres",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "Masz już 5 kolejnych pustych adresów. Zasil jeden przed utworzeniem kolejnego.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "Opłata aktywacyjna HyperCore 1,00 $",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "Nowy adres izoluje Twoje pozycje on-chain, ale HyperCore pobiera jednorazowo 1,00 $ USDC przy pierwszej wpłacie. Aktywne adresy mają 0 $ opłaty.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Utwórz (1,00 $ przy 1. wpłacie)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Anuluj",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "Zlikwidowane",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Odrzucone",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Aktywowane",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "Nie udało się pobrać wyceny.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "Nie udało się wysłać wpłaty.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "Nie udało się złożyć zlecenia.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Sprawdź parametry zlecenia.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "Nie udało się zaktualizować pozycji.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Skanowanie adresów nie powiodło się.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Wypłata nie powiodła się.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Take Profit musi być dodatnią ceną.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Take Profit musi być wyższy niż wejście dla Long.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Take Profit musi być niższy niż wejście dla Short.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Stop Loss musi być dodatnią ceną.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Stop Loss musi być niższy niż wejście dla Long.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Stop Loss musi być wyższy niż wejście dla Short.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Uwaga: Stop Loss jest poza szacowaną ceną likwidacji.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "Mark",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "Zmiana 24h",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Funding / godz.",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Open Interest",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "Wykres",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Arkusz L2",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Cena",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Rozmiar",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Spread",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "Brak głębokości arkusza.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "Brak historii cen.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Ładowanie wykresu…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Wejście",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Liq",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Long $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "Short $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "Interwał wykresu",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "Handel $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Rynek",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Limit",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Stop Mkt",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Stop Lmt",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Cross",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "Izolowany",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "Ten rynek obsługuje tylko margin izolowany.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Dźwignia",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Cena limit",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Cena aktywacji",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Rozmiar ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Ważność (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Tylko redukcja",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Take Profit (opcjonalnie)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Stop Loss (opcjonalnie)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Dostępne: $amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "Minimalna wartość zlecenia to $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Za mało depozytu",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "To zlecenie wymaga $required$ USDC depozytu.",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "Zasil z Miden",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "Pierwsza wpłata na ten adres potrąca 1,00 $ USDC opłaty HyperCore.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "Zawiera -1,00 $ aktywacji",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "Pozycja netto po realizacji",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "Otwiera $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "Zwiększa $side$ do $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Redukuje pozycję do $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Zamyka pozycję całkowicie",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "Odwraca do $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "Szac. wejście",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Szac. Liq",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Wym. Margin",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Szac. opłata",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Przesuń na Long",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Przesuń na Short",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Wysyłanie zlecenia…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Ceny są nieaktualne (>5s). Nowe otwarcia wstrzymane; Redukcja działa.",
+    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Zlecenie wysłane",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "Zasil adres",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "Brak skonfigurowanej ścieżki zasilenia.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Kwota (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Opłata mostu",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "Opłata aktywacji HyperCore",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Szacowany margin netto",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Szacowany czas",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$s",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "Wpłać $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Otwórz pełne okno wpłaty",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "Pozycja $coin$",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Rozmiar",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Cena wejścia",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "Niezrealizowany PnL",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Margin",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Funding od otwarcia",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "Udostępnij PnL",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Zamknij pozycję",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Odwróć",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Margin",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "Brak aktywnej pozycji dla $coin$.",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "Zamknij $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "Zamknij $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Zmień margin ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "Dodaj",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Usuń",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Kwota margin (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Zaktualizuj margin",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "Odwróć pozycję $coin$",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "Zamyka $size$ $coin$ i otwiera $size$ $coin$ w przeciwnym kierunku zleceniem rynkowym.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Odwracanie pozycji wyłączone w trybie Tylko Zamykanie.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "Odwróć na $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "Edytuj TP / SL ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "Zapisz TP / SL",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "Udostępnij PnL",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "Pokaż kwotę PnL w $",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "Pobierz PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Kopiuj obraz",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Skopiowano",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "Wpłać USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Docelowy adres handlowy",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Wyślij wpłatę",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Wpłata wysłana",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "Wypłać USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Kwota wypłaty (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "Minimalna wypłata to $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore pobiera stałą opłatę 1,00 $ USDC w sieci Arbitrum za wypłatę.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "Szacowany odbiór (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "Wypłać $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Wypłata wysłana",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Transfer Perp <-> Spot",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "Przenieś na Spot ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Przenieś Spot -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "Spot USDC: $amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "Historia Perps",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "Transakcje",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Zlecenia",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Transfery",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "Brak zapisanej aktywności.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Opłata: $fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Zrealizowany: $pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "Odzyskiwanie adresów",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "Skanuje deterministyczne adresy do limitu przerwy 5 na HyperCore.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Uruchom skan",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "Skanuj kolejne 10",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Skanowanie adresów…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "Znaleziono $count$ aktywnych adresów",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "Brak aktywnych adresów w przeskanowanym zakresie.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "Przeskanowano indeksy 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
   }
 }

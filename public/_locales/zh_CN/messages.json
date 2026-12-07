@@ -11792,5 +11792,1113 @@
   "depositFlowRelayExpired": {
     "message": "该笔存款未在截止时间前发送。您的资金仍存于您的存款地址中。请重试。",
     "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "确认永续合约提现",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "确认永续合约现货划转",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "永续",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ 持仓",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "打开永续合约",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "交易永续合约",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "依托 Hyperliquid L1，畅享 100+ 市场最高 $maxLeverage$ 倍杠杆。",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxLeverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "隐私资金入金与独立交易地址",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "从 Miden 使用隐私 USDCx 入金至与 Miden 身份隔离的专用交易地址。",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "一次性 $1.00 USDC 激活费",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "每个交易地址首次接收保证金时，HyperCore 会一次性扣除 $1.00 USDC。",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "高杠杆风险提示",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "若市场走势不利于保证金，杠杆仓位可能迅速被强平。",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "我已知晓交易风险及每个新交易地址 $1.00 的激活费用。",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "开始交易",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "仅平仓安全模式",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "当前区域暂停开仓与入金。您仍可撤单、平仓和提现。",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "账户总权益",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "已用保证金",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "可提现金额",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "现货 USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "充值",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "提现",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "历史",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "当前持仓",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "当前挂单",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ 个挂单",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "暂无挂单",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "撤单",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "撤单失败",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "只减仓",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "成交额",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "资金费率",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "搜索市场",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "无匹配市场。",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "实时价格已过期 (>5秒)，已暂停开新仓。",
+    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "做多",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "做空",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "距强平 $pct$%",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "无强平风险",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "仓位保证金健康度",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "永续设置",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "永续设置",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "专业模式",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "显示 K 线图、L2 盘口深度、限价/止损单与 TIF 选项。",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "默认最大滑点",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "钱包构建者费率",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "地址恢复",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "扫描确定性派生交易地址的既有资产。",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "交易地址",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "切换交易地址",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "交易地址 #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "已激活 · $0",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "新地址 · $1",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "重命名",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "保存",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "地址别名",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "创建新地址",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "已有连续 5 个未充值地址，请先充值后再创建。",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "HyperCore $1.00 激活费用",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "新地址可保持链上仓位去关联，但首次充值时 HyperCore 会扣除 $1.00 USDC。已激活地址无初始化费用。",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "创建（首充扣 $1.00）",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "取消",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "已强平",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "已拒绝",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "已触发",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "获取入金报价失败，请重试。",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "无法提交入金转账。",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "下单失败，请检查保证金并重试。",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "请检查下单参数。",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "无法更新仓位。",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "地址扫描失败，请重试。",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "提现失败，请重试。",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "止盈价必须大于 0。",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "做多止盈价需高于入场价。",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "做空止盈价需低于入场价。",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "止损价必须大于 0。",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "做多止损价需低于入场价。",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "做空止损价需高于入场价。",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "警告：止损价超出预估强平价，可能无法在强平前触发。",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "标记价",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "24h 涨跌",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "资金费率/时",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "未平仓量",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "图表",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "盘口深度",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "数量",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "价差",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "暂无盘口数据。",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "暂无价格数据。",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "加载图表中…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "入场",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "强平",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "做多 $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "做空 $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "图表周期",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "交易 $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "市价",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "限价",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "止损市价",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "止损限价",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "全仓",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "逐仓",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "该市场仅支持逐仓保证金。",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "杠杆倍数",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "委托价格",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "触发价格",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "数量 ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "有效方式 (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "只减仓",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "止盈（可选）",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "止损（可选）",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "可用：$amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "最小委托名义价值为 $min$ USDC。",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "保证金不足",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "该委托需 $required$ USDC 保证金。",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "从 Miden 充值",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "向此地址首次充值将扣除 $1.00 USDC HyperCore 激活费。",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "含 -$1.00 激活费",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "成交后净持仓",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "开立 $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "$side$ 加仓至 $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "减仓至 $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "全部平仓",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "反手至 $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "预估成交",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "预估强平",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "所需保证金",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "预估手续费",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "滑动做多",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "滑动做空",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "提交委托中…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "实时价格已过期 (>5秒)，已暂停开仓，只减仓平仓仍可用。",
+    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "委托已提交",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "充值交易地址",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "未配置充值通道。",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "金额 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "跨链桥费",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "HyperCore 激活费",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "预估可用保证金",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "预计到账",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$秒",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "充值 $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "打开完整充值页",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "$coin$ 仓位",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "持仓数量",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "入场均价",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "未实现盈亏",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "保证金",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "累计资金费",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "分享收益",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "平仓",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "反手",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "止盈/止损",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "调整保证金",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "无 $coin$ 活跃仓位。",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "平仓 $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "平仓 $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "调整保证金 ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "增加",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "减少",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "保证金金额 (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "更新保证金",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "反手 $coin$ 仓位",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "通过一笔市价单平掉 $size$ $coin$ 并在反方向开立 $size$ $coin$。",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "仅平仓模式下已禁用反手。",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "反手为 $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "编辑止盈/止损 ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "保存止盈/止损",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "分享仓位盈亏",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "显示 $ 盈亏金额",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "下载 PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "复制图片",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "已复制",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "充值 USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "目标交易地址",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "提交充值",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "充值已提交",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "提现 USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "提现金额 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "最小提现金额为 $min$ USDC。",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore 对每笔提现固定收取 $1.00 USDC Arbitrum 桥接费。",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "预估到账 (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "提现 $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "提现已提交",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "永续 <-> 现货划转",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "划转至现货 ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "现货 -> 永续 ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "现货 USDC：$amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "永续记录",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "成交",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "资金费",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "挂单",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "划转",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "暂无记录。",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "手续费：$fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "已实现：$pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "交易地址恢复",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "按间隔上限 5 扫描确定性派生地址在 HyperCore 的余额与激活状态。",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "运行扫描",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "继续扫描 10 个",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "正在扫描地址…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "发现 $count$ 个已激活地址",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "扫描范围内未发现已激活地址。",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "已扫描索引 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
   }
 }

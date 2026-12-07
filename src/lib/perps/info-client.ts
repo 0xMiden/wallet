@@ -80,7 +80,7 @@ export function normalizeMarkets(meta: PerpsMetaResponse, assetCtxs: PerpsAssetC
   for (let i = 0; i < meta.universe.length; i += 1) {
     const asset = meta.universe[i];
     const ctx = assetCtxs[i];
-    if (!asset || !ctx) continue;
+    if (!asset || !ctx || asset.isDelisted === true) continue;
     const prev = Number(ctx.prevDayPx);
     const mark = Number(ctx.markPx);
     const change24hPct = Number.isFinite(prev) && prev > 0 && Number.isFinite(mark) ? ((mark - prev) / prev) * 100 : 0;

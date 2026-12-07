@@ -58,4 +58,39 @@ describe('perps info-client', () => {
       )
     ).toBe(50);
   });
+
+  it('skips delisted assets while preserving original universe assetIndex on later markets', async () => {
+    const fetchMock = jest.fn(async () =>
+      jsonRes([
+        {
+          universe: [
+            { name: 'OLD', szDecimals: 1, maxLeverage: 10, isDelisted: true },
+            { name: 'BTC', szDecimals: 5, maxLeverage: 40 }
+          ]
+        },
+        [
+          { funding: '0', openInterest: '0', prevDayPx: '1', dayNtlVlm: '0', oraclePx: '1', markPx: '1' },
+          {
+            funding: '0.0001',
+            openInterest: '500',
+            prevDayPx: '90000',
+            dayNtlVlm: '1000',
+            oraclePx: '95000',
+            markPx: '95000'
+          }
+        ]
+      ])
+    );
+    const client = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const { markets } = await client.fetchMetaAndAssetCtxs();
+    expect(markets).toHaveLength(1);
+    expect(markets[0]).toMatchObject({
+      coin: 'BTC',
+      assetIndex: 1,
+      markPx: '95000'
+    });
+  });
 });

@@ -11795,7 +11795,12 @@
   },
   "perpsPositionsCount": {
     "message": "$count$ open",
-    "englishSource": "$count$ open"
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "perpsOpenPerps": {
     "message": "Open Perpetuals",
@@ -11807,7 +11812,12 @@
   },
   "perpsOnboardingSubtitle": {
     "message": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
-    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1."
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxLeverage": {
+        "content": "$1"
+      }
+    }
   },
   "perpsOnboardingShieldedTitle": {
     "message": "Shielded funding & unlinkable trading address",
@@ -11887,7 +11897,12 @@
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ Open Orders",
-    "englishSource": "$count$ Open Orders"
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "perpsNoOpenOrders": {
     "message": "No open orders",
@@ -11943,7 +11958,12 @@
   },
   "perpsDistanceToLiq": {
     "message": "$pct$% to liq",
-    "englishSource": "$pct$% to liq"
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
   },
   "perpsNoLiqRisk": {
     "message": "No liq risk",
@@ -11979,7 +11999,12 @@
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
-    "englishSource": "$bps$ bps"
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
   },
   "perpsRecoveryLinkTitle": {
     "message": "Address Recovery",
@@ -11999,7 +12024,12 @@
   },
   "perpsDefaultAddressName": {
     "message": "Trading Address #$num$",
-    "englishSource": "Trading Address #$num$"
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
   },
   "perpsActivatedBadge": {
     "message": "Activated · $0 fee",
@@ -12127,7 +12157,12 @@
   },
   "perpsMarketTitle": {
     "message": "$coin$-USD",
-    "englishSource": "$coin$-USD"
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsMarkPrice": {
     "message": "Mark",
@@ -12187,11 +12222,21 @@
   },
   "perpsOpenLongCta": {
     "message": "Long $coin$",
-    "englishSource": "Long $coin$"
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsOpenShortCta": {
     "message": "Short $coin$",
-    "englishSource": "Short $coin$"
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsIntervalLabel": {
     "message": "Chart interval",
@@ -12215,7 +12260,12 @@
   },
   "perpsTradeTitle": {
     "message": "Trade $coin$",
-    "englishSource": "Trade $coin$"
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsOrderTypeMarket": {
     "message": "Market",
@@ -12259,7 +12309,12 @@
   },
   "perpsSizeLabel": {
     "message": "Size ($coin$)",
-    "englishSource": "Size ($coin$)"
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsSizePlaceholder": {
     "message": "0.00",
@@ -12299,11 +12354,21 @@
   },
   "perpsAvailableMargin": {
     "message": "Available: $amount$",
-    "englishSource": "Available: $amount$"
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsMinNotionalError": {
     "message": "Minimum order notional is $min$ USDC.",
-    "englishSource": "Minimum order notional is $min$ USDC."
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
   },
   "perpsInsufficientMarginTitle": {
     "message": "Not enough margin",
@@ -12311,7 +12376,12 @@
   },
   "perpsInsufficientMarginBody": {
     "message": "This order requires $required$ USDC in margin.",
-    "englishSource": "This order requires $required$ USDC in margin."
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
   },
   "perpsQuickFundCta": {
     "message": "Fund from Miden",
@@ -12331,15 +12401,45 @@
   },
   "perpsOneWayEffectOpen": {
     "message": "Opens $side$ $size$ $coin$",
-    "englishSource": "Opens $side$ $size$ $coin$"
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
   },
   "perpsOneWayEffectIncrease": {
     "message": "Increases $side$ to $size$ $coin$",
-    "englishSource": "Increases $side$ to $size$ $coin$"
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
   },
   "perpsOneWayEffectReduce": {
     "message": "Reduces position to $size$ $coin$",
-    "englishSource": "Reduces position to $size$ $coin$"
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
   },
   "perpsOneWayEffectClose": {
     "message": "Closes position completely",
@@ -12347,7 +12447,18 @@
   },
   "perpsOneWayEffectFlip": {
     "message": "Flips to $side$ $size$ $coin$",
-    "englishSource": "Flips to $side$ $size$ $coin$"
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
   },
   "perpsEstEntry": {
     "message": "Est. Entry",
@@ -12423,11 +12534,21 @@
   },
   "perpsFundingEtaSeconds": {
     "message": "~$seconds$s",
-    "englishSource": "~$seconds$s"
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
   },
   "perpsFundingConfirmCta": {
     "message": "Deposit $amount$ USDC",
-    "englishSource": "Deposit $amount$ USDC"
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsFundingGoFullDeposit": {
     "message": "Open full Deposit screen",
@@ -12435,7 +12556,12 @@
   },
   "perpsPositionTitle": {
     "message": "$coin$ Position",
-    "englishSource": "$coin$ Position"
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsPositionSizeLabel": {
     "message": "Size",
@@ -12479,19 +12605,45 @@
   },
   "perpsPositionNotFound": {
     "message": "No active position for $coin$.",
-    "englishSource": "No active position for $coin$."
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsCloseDrawerTitle": {
     "message": "Close $coin$",
-    "englishSource": "Close $coin$"
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsCloseConfirmCta": {
     "message": "Close $pct$% ($size$ $coin$)",
-    "englishSource": "Close $pct$% ($size$ $coin$)"
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
   },
   "perpsMarginDrawerTitle": {
     "message": "Adjust Margin ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)"
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsMarginAddTab": {
     "message": "Add",
@@ -12511,11 +12663,24 @@
   },
   "perpsReverseDrawerTitle": {
     "message": "Reverse $coin$ Position",
-    "englishSource": "Reverse $coin$ Position"
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsReverseDescription": {
     "message": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
-    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order."
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
   },
   "perpsReverseBlockedCloseOnly": {
     "message": "Reversing positions is disabled in Close-Only Safe Mode.",
@@ -12523,11 +12688,21 @@
   },
   "perpsReverseConfirmCta": {
     "message": "Reverse to $side$",
-    "englishSource": "Reverse to $side$"
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "perpsTpSlDrawerTitle": {
     "message": "Edit TP / SL ($coin$)",
-    "englishSource": "Edit TP / SL ($coin$)"
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
   },
   "perpsTpSlConfirmCta": {
     "message": "Save TP / SL",
@@ -12583,7 +12758,12 @@
   },
   "perpsWithdrawMinError": {
     "message": "Minimum withdrawal is $min$ USDC.",
-    "englishSource": "Minimum withdrawal is $min$ USDC."
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
   },
   "perpsWithdrawFeeNotice": {
     "message": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal.",
@@ -12595,7 +12775,12 @@
   },
   "perpsWithdrawConfirmCta": {
     "message": "Withdraw $amount$ USDC",
-    "englishSource": "Withdraw $amount$ USDC"
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsWithdrawSubmitted": {
     "message": "Withdrawal submitted",
@@ -12607,15 +12792,30 @@
   },
   "perpsTransferToSpotCta": {
     "message": "Move to Spot ($amount$)",
-    "englishSource": "Move to Spot ($amount$)"
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsTransferToPerpCta": {
     "message": "Move Spot -> Perp ($amount$)",
-    "englishSource": "Move Spot -> Perp ($amount$)"
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsSpotAvailableLabel": {
     "message": "Spot USDC: $amount$",
-    "englishSource": "Spot USDC: $amount$"
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "perpsHistoryTitle": {
     "message": "Perps History",
@@ -12643,11 +12843,21 @@
   },
   "perpsHistoryFillFee": {
     "message": "Fee: $fee$",
-    "englishSource": "Fee: $fee$"
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
   },
   "perpsHistoryClosedPnl": {
     "message": "Realized: $pnl$",
-    "englishSource": "Realized: $pnl$"
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
   },
   "perpsRecoveryTitle": {
     "message": "Trading Address Recovery",
@@ -12671,7 +12881,12 @@
   },
   "perpsRecoveryFoundCount": {
     "message": "Discovered $count$ activated addresses",
-    "englishSource": "Discovered $count$ activated addresses"
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "perpsRecoveryNoneFound": {
     "message": "No activated trading addresses found in scanned range.",
@@ -12679,6 +12894,11 @@
   },
   "perpsRecoveryScannedRange": {
     "message": "Scanned indices 0 – $highest$",
-    "englishSource": "Scanned indices 0 – $highest$"
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
   }
 }

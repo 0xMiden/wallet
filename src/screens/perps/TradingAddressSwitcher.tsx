@@ -108,6 +108,7 @@ export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, 
                     <button
                       type="button"
                       data-testid={`perps-burner-row-${burner.index}`}
+                      data-address={burner.address}
                       onClick={() => {
                         setActiveBurner(burner.index);
                         onOpenChange(false);

@@ -176,6 +176,7 @@ export const PerpsRoot: FC = () => {
               tone={snapshot?.activated ? 'positive' : 'warning'}
               icon={<Icon name={IconName.Key} size="xs" />}
               data-testid="perps-burner-switcher-trigger"
+              data-address={activeBurner?.address}
               aria-label={t('perpsSwitchAddressLabel')}
               onClick={() => setSwitcherOpen(true)}
             >

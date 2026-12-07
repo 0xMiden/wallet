@@ -18,6 +18,12 @@ describe('perps margin & One-Way risk math', () => {
     ];
     expect(maintenanceMarginRateFor(50, 500_000, tiered)).toBeCloseTo(0.01);
     expect(maintenanceMarginRateFor(50, 1_500_000, tiered)).toBeCloseTo(0.025);
+    const stringTiered = [
+      { lowerBound: '0.0', maxLeverage: 40 },
+      { lowerBound: '10000.0', maxLeverage: 25 }
+    ];
+    expect(maintenanceMarginRateFor(40, 5_000, stringTiered)).toBeCloseTo(1 / 80);
+    expect(maintenanceMarginRateFor(40, 25_000, stringTiered)).toBeCloseTo(1 / 50);
     expect(estimateInitialMargin('10000', 10).toNumber()).toBe(1000);
   });
 
