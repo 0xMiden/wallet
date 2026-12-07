@@ -26,6 +26,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import type { WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
+import { getAccountsWriteQueue } from './accounts-write-queue';
 import {
   MAX_HISTORY_ENTRIES_PER_SOURCE,
   recoverGuardianHistory,
@@ -2865,5 +2866,370 @@ describe('endpoint change release', () => {
         .mocked(recoverGuardianHistory)
         .mockResolvedValue({ deferred: false, sourceFailures: 0, restored: 0, deferredSources: 0 });
     }
+  });
+
+  it('fences in-flight history exclusions against concurrent syncEndpointEpoch() bumps on same-network switch', async () => {
+    const actual = jest.requireActual<typeof import('./guardian-history-recovery')>('./guardian-history-recovery');
+    const actualStorage = jest.requireActual<typeof import('lib/miden/guardian/history-storage')>(
+      'lib/miden/guardian/history-storage'
+    );
+    const firstAccount = pendingAccount({ publicKey: 'miden1epochracea', coldPublicKey: '0xcold1' });
+    const secondAccount = pendingAccount({ publicKey: 'miden1epochraceb', coldPublicKey: '0xcold2' });
+    const gate = pending();
+    let gateHit = false;
+    const primaryCalls = jest.fn().mockResolvedValue({ entries: [] });
+    // Park https://builtin.test on the stale run's 404 attempt so syncEndpointEpoch() runs before it rejects.
+    const builtinCalls = jest
+      .fn()
+      .mockImplementationOnce(async () => {
+        gateHit = true;
+        await gate.promise;
+        throw new GuardianHttpError(404, 'Not Found', '');
+      })
+      .mockResolvedValue({ entries: [] });
+
+    jest.mocked(GuardianHttpClient).mockImplementation(
+      (endpoint: string) =>
+        ({
+          setSigner: jest.fn(),
+          getState: jest.fn().mockResolvedValue({ createdAt: '2026-01-01T00:00:00Z' }),
+          getDeltaProposals: jest.fn().mockResolvedValue([]),
+          getDeltaHistory: endpoint === 'https://guardian.test' ? primaryCalls : builtinCalls
+        }) as never
+    );
+    mockReadGeneration.mockImplementation(actualStorage.readGuardianHistoryGeneration);
+    jest.mocked(recoverGuardianHistory).mockImplementation(actual.recoverGuardianHistory);
+    try {
+      await maybeStartGuardianRecovery(firstAccount);
+      await settleRealHistory(() => gateHit);
+
+      retireGuardianRecoveriesForEndpointChange();
+      // Polling the active account must stay rejected, and a second account polling syncEndpointEpoch() must not poison the new endpoint session.
+      await expect(maybeStartGuardianRecovery(firstAccount)).resolves.toBe(false);
+      await expect(maybeStartGuardianRecovery(secondAccount)).resolves.toBe(true);
+
+      gate.resolve();
+      await settleRealHistory(() => setPendingFlag.mock.calls.length > 0);
+
+      // Call #1 was firstAccount's stale in-flight 404; call #2 was secondAccount querying https://builtin.test cleanly.
+      expect(builtinCalls).toHaveBeenCalledTimes(2);
+      expect(mockReportProgress.mock.calls.some(([p]) => p.step === 'history-partial')).toBe(false);
+
+      await expect(maybeStartGuardianRecovery(firstAccount)).resolves.toBe(true);
+      await settleRealHistory(() => setPendingFlag.mock.calls.length >= 2);
+      expect(builtinCalls).toHaveBeenCalledTimes(3);
+      expect(setPendingFlag).toHaveBeenCalledWith(firstAccount.publicKey, false);
+      expect(setPendingFlag).toHaveBeenCalledWith(secondAccount.publicKey, false);
+    } finally {
+      gate.resolve();
+      mockReadGeneration.mockReset();
+      jest
+        .mocked(recoverGuardianHistory)
+        .mockResolvedValue({ deferred: false, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    }
+  });
+
+  it('defers pending notes without entering history or keeping stale checkpoints on endpoint epoch change', async () => {
+    const account = pendingAccount({ publicKey: 'miden1notes_epoch', coldPublicKey: '0xcold1' });
+    const drain = pending();
+    mockProxy.drainPrivateNoteTransport.mockImplementationOnce(async () => {
+      await drain.promise;
+    });
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    retireGuardianRecoveriesForEndpointChange();
+    drain.resolve();
+    await drainDetachedRun();
+
+    expect(mockProxy.getAccount).not.toHaveBeenCalled();
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+    expect(mockDoSync).not.toHaveBeenCalled();
+    expect(setPendingFlag).not.toHaveBeenCalled();
+    expect(mockClearProgress).toHaveBeenCalledWith(account.publicKey);
+    await expect(maybeStartGuardianRecovery(account)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(setPendingFlag).toHaveBeenCalledWith(account.publicKey, false);
+
+    // Also cover mid-proposal-import yield, resolveRecoveryScanRange assertPublicPhase guard, and mid-backfill chunk yield.
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const proposalAccount = pendingAccount({ publicKey: 'miden1prop_epoch', coldPublicKey: '0xcold1' });
+    guardianOffersProposalNotes(30);
+    mockProxy.importRecoveryNoteBytes.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return { imported: 25, failures: 0 } as never;
+    });
+    await maybeStartGuardianRecovery(proposalAccount);
+    await drainDetachedRun();
+    expect(mockProxy.importRecoveryNoteBytes).toHaveBeenCalledTimes(1);
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+    expect(setPendingFlag).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    guardianOffersProposalNotes(0);
+    const rangeAccount = pendingAccount({ publicKey: 'miden1range_epoch', coldPublicKey: '0xcold2' });
+    mockProxy.resolveRecoveryScanRange.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return { startBlock: 0, latestBlock: 10 } as never;
+    });
+    await maybeStartGuardianRecovery(rangeAccount);
+    await drainDetachedRun();
+    expect(mockProxy.recoverPublicNotesRange).not.toHaveBeenCalled();
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const readGenNotesAccount = pendingAccount({ publicKey: 'miden1gen_notes_epoch', coldPublicKey: '0xcold4' });
+    mockReadGeneration.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return 'gen-1';
+    });
+    await maybeStartGuardianRecovery(readGenNotesAccount);
+    await drainDetachedRun();
+    expect(mockProxy.getAccount).not.toHaveBeenCalled();
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const chunkAccount = pendingAccount({ publicKey: 'miden1chunk_epoch', coldPublicKey: '0xcold3' });
+    mockProxy.resolveRecoveryScanRange.mockResolvedValueOnce({ startBlock: 0, latestBlock: 250_000 } as never);
+    mockProxy.recoverPublicNotesRange.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return { imported: 0, failures: 0 } as never;
+    });
+    await maybeStartGuardianRecovery(chunkAccount);
+    await drainDetachedRun();
+    expect(mockProxy.recoverPublicNotesRange).toHaveBeenCalledTimes(1);
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+  });
+
+  it('refuses to write history-failed or clear guardianNoteRecoveryPending when endpoint changes during history recovery', async () => {
+    for (const outcome of [
+      { deferred: false, sourceFailures: 1, restored: 0, failed: true, deferredSources: 0 },
+      { deferred: false, sourceFailures: 1, restored: 0, deferredSources: 0 },
+      { deferred: false, sourceFailures: 0, restored: 1, deferredSources: 0 }
+    ]) {
+      jest.clearAllMocks();
+      setPendingFlag = jest.fn().mockResolvedValue([]);
+      unlocked();
+      const account = pendingAccount({ coldPublicKey: '0xcold1' });
+      const gate = pending();
+      jest.mocked(recoverGuardianHistory).mockImplementationOnce(async () => {
+        await gate.promise;
+        return outcome;
+      });
+      try {
+        await maybeStartGuardianRecovery(account);
+        await drainDetachedRun();
+
+        retireGuardianRecoveriesForEndpointChange();
+        gate.resolve();
+        await drainDetachedRun();
+
+        expect(setPendingFlag).not.toHaveBeenCalled();
+        expect(mockReportProgress.mock.calls.some(([p]) => p.step === 'history-failed')).toBe(false);
+        expect(mockReportProgress.mock.calls.some(([p]) => p.step === 'history-partial')).toBe(false);
+        await expect(maybeStartGuardianRecovery(account)).resolves.toBe(true);
+        await drainDetachedRun();
+        expect(setPendingFlag).toHaveBeenCalledWith(account.publicKey, false);
+      } finally {
+        gate.resolve();
+        jest
+          .mocked(recoverGuardianHistory)
+          .mockResolvedValue({ deferred: false, sourceFailures: 0, restored: 0, deferredSources: 0 });
+      }
+    }
+  });
+
+  it('aborts clearPendingFlag without clearing when endpoint changes during terminal lookup or accounts write queue wait', async () => {
+    const duringTerminal = pendingAccount({ publicKey: 'miden1term_epoch', coldPublicKey: '0xcold1' });
+    jest.mocked(terminalGuardianHistoryGeneration).mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return 'gen-1';
+    });
+    await expect(maybeStartGuardianRecovery(duringTerminal)).resolves.toBe(false);
+    expect(setPendingFlag).not.toHaveBeenCalled();
+    await expect(maybeStartGuardianRecovery(duringTerminal)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(setPendingFlag).toHaveBeenCalledWith(duringTerminal.publicKey, false);
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const duringQueue = pendingAccount({ publicKey: 'miden1queue_epoch', coldPublicKey: '0xcold2' });
+    const queueBlocker = pending();
+    const queued = getAccountsWriteQueue().add(() => queueBlocker.promise);
+    jest.mocked(terminalGuardianHistoryGeneration).mockResolvedValueOnce('gen-1');
+    try {
+      const gatePromise = maybeStartGuardianRecovery(duringQueue);
+      await drainDetachedRun();
+      retireGuardianRecoveriesForEndpointChange();
+      queueBlocker.resolve();
+      await queued;
+      await expect(gatePromise).resolves.toBe(false);
+      expect(setPendingFlag).not.toHaveBeenCalled();
+      await expect(maybeStartGuardianRecovery(duringQueue)).resolves.toBe(true);
+      await drainDetachedRun();
+      expect(setPendingFlag).toHaveBeenCalledWith(duringQueue.publicKey, false);
+    } finally {
+      queueBlocker.resolve();
+      await queued.catch(() => {});
+      jest.mocked(terminalGuardianHistoryGeneration).mockResolvedValue(null);
+    }
+  });
+
+  it('does not write history step on requiresHotKeyRotation or invoke history after restoreHistoryFromBackup when endpoint changes', async () => {
+    const rotationAccount = pendingAccount({
+      publicKey: 'miden1rot_epoch',
+      coldPublicKey: '0xcold1',
+      requiresHotKeyRotation: true
+    });
+    mockAwaitingFunding.mockResolvedValue(true);
+    mockDoSync.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+    });
+    await expect(maybeStartGuardianRecovery(rotationAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(mockReportProgress.mock.calls.some(([p]) => p.step === 'history')).toBe(false);
+    await expect(maybeStartGuardianRecovery(rotationAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+
+    jest.clearAllMocks();
+    mockAwaitingFunding.mockResolvedValue(false);
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const backupAccount = pendingAccount({ publicKey: 'miden1backup_epoch', coldPublicKey: '0xcold2' });
+    jest.mocked(restoreHistoryFromBackup).mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return false;
+    });
+    await expect(maybeStartGuardianRecovery(backupAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+    expect(setPendingFlag).not.toHaveBeenCalled();
+    await expect(maybeStartGuardianRecovery(backupAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(setPendingFlag).toHaveBeenCalledWith(backupAccount.publicKey, false);
+
+    // Covers: isSafeToRunNow() race, queued account head-of-queue yield, reportProgress races for history / history-failed / history-partial, and clean queue/clearProgress races.
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const safeCheckAccount = pendingAccount({ publicKey: 'miden1safe_epoch', coldPublicKey: '0xcold1' });
+    mockUncompleted.mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return [];
+    });
+    await expect(maybeStartGuardianRecovery(safeCheckAccount)).resolves.toBe(false);
+    await expect(maybeStartGuardianRecovery(safeCheckAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(setPendingFlag).toHaveBeenCalledWith(safeCheckAccount.publicKey, false);
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const leadAccount = pendingAccount({ publicKey: 'miden1lead_epoch', coldPublicKey: '0xcold1' });
+    const queuedAccount = pendingAccount({ publicKey: 'miden1queued_epoch', coldPublicKey: '0xcold2' });
+    const leadGate = pending();
+    mockProxy.drainPrivateNoteTransport.mockImplementationOnce(async () => {
+      await leadGate.promise;
+    });
+    await expect(maybeStartGuardianRecovery(leadAccount)).resolves.toBe(true);
+    await expect(maybeStartGuardianRecovery(queuedAccount)).resolves.toBe(true);
+    retireGuardianRecoveriesForEndpointChange();
+    leadGate.resolve();
+    await drainDetachedRun();
+    expect(mockProxy.drainPrivateNoteTransport).toHaveBeenCalledTimes(1);
+    expect(setPendingFlag).not.toHaveBeenCalledWith(queuedAccount.publicKey, false);
+    await expect(maybeStartGuardianRecovery(queuedAccount)).resolves.toBe(true);
+    await drainDetachedRun();
+    expect(setPendingFlag).toHaveBeenCalledWith(queuedAccount.publicKey, false);
+
+    // Rotation account retires during reportProgress('history').
+    jest.clearAllMocks();
+    mockAwaitingFunding.mockResolvedValue(true);
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const rotProgressAccount = pendingAccount({
+      publicKey: 'miden1rot_prog',
+      coldPublicKey: '0xcold1',
+      requiresHotKeyRotation: true
+    });
+    mockReportProgress.mockImplementation(async progress => {
+      if (progress.step === 'history') retireGuardianRecoveriesForEndpointChange();
+    });
+    await maybeStartGuardianRecovery(rotProgressAccount);
+    await drainDetachedRun();
+    expect(mockClearProgress).toHaveBeenCalledTimes(2);
+    expect(mockClearProgress).toHaveBeenNthCalledWith(2, rotProgressAccount.publicKey);
+    mockReportProgress.mockReset();
+    mockAwaitingFunding.mockResolvedValue(false);
+
+    // History-failed and history-partial retire during reportProgress(...).
+    for (const [step, histResult] of [
+      ['history-failed', { deferred: false, sourceFailures: 1, restored: 0, failed: true, deferredSources: 0 }],
+      ['history-partial', { deferred: false, sourceFailures: 1, restored: 0, deferredSources: 0 }]
+    ] as const) {
+      jest.clearAllMocks();
+      setPendingFlag = jest.fn().mockResolvedValue([]);
+      unlocked();
+      const acct = pendingAccount({ coldPublicKey: '0xcold1' });
+      jest.mocked(recoverGuardianHistory).mockResolvedValueOnce(histResult);
+      mockReportProgress.mockImplementation(async p => {
+        if (p.step === step) retireGuardianRecoveriesForEndpointChange();
+      });
+      await maybeStartGuardianRecovery(acct);
+      await drainDetachedRun();
+      expect(setPendingFlag).not.toHaveBeenCalled();
+      expect(mockClearProgress).toHaveBeenCalledTimes(2);
+      expect(mockClearProgress).toHaveBeenNthCalledWith(2, acct.publicKey);
+      mockReportProgress.mockReset();
+      await expect(maybeStartGuardianRecovery(acct)).resolves.toBe(true);
+      await drainDetachedRun();
+    }
+
+    // Clean completion clearPendingFlag queue wait and post-clear clearProgress race.
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const cleanQueueAccount = pendingAccount({ publicKey: 'miden1clean_q', coldPublicKey: '0xcold1' });
+    const qBlock = pending();
+    const qPromise = getAccountsWriteQueue().add(() => qBlock.promise);
+    try {
+      await maybeStartGuardianRecovery(cleanQueueAccount);
+      await drainDetachedRun();
+      retireGuardianRecoveriesForEndpointChange();
+      qBlock.resolve();
+      await qPromise;
+      await drainDetachedRun();
+      expect(setPendingFlag).not.toHaveBeenCalled();
+      await expect(maybeStartGuardianRecovery(cleanQueueAccount)).resolves.toBe(true);
+      await drainDetachedRun();
+      expect(setPendingFlag).toHaveBeenCalledWith(cleanQueueAccount.publicKey, false);
+    } finally {
+      qBlock.resolve();
+      await qPromise.catch(() => {});
+    }
+
+    jest.clearAllMocks();
+    setPendingFlag = jest.fn().mockResolvedValue([]);
+    unlocked();
+    const cleanClearAccount = pendingAccount({ publicKey: 'miden1clean_clr', coldPublicKey: '0xcold2' });
+    let clearCalls = 0;
+    mockClearProgress.mockImplementation(async () => {
+      if (++clearCalls === 2) retireGuardianRecoveriesForEndpointChange();
+    });
+    await maybeStartGuardianRecovery(cleanClearAccount);
+    await drainDetachedRun();
+    mockClearProgress.mockReset();
+    expect(clearCalls).toBe(2);
+    await expect(maybeStartGuardianRecovery(cleanClearAccount)).resolves.toBe(true);
+    await drainDetachedRun();
   });
 });
