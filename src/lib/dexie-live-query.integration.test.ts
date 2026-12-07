@@ -75,6 +75,7 @@ afterEach(async () => {
 describe.each([false, true])('real subscriptions with initial read failure = %s', failInitially => {
   it('observes the transaction without a remount or another write', async () => {
     const saved = row();
+    const stored = { ...saved, recipientEvidencePending: 1 };
     await transactions.add(saved);
     if (failInitially) {
       jest.spyOn(transactions, 'where').mockImplementationOnce(() => {
@@ -85,7 +86,7 @@ describe.each([false, true])('real subscriptions with initial read failure = %s'
     const { result } = renderHook(() => useTransactionRow(saved.id));
     expect(result.current).toEqual({ row: undefined, loaded: false });
     await waitFor(() => expect(failedReads).toBe(Number(failInitially)));
-    await waitFor(() => expect(result.current).toEqual({ row: saved, loaded: true }), { timeout: 2500 });
+    await waitFor(() => expect(result.current).toEqual({ row: stored, loaded: true }), { timeout: 2500 });
     expect(failedReads).toBe(Number(failInitially));
   });
 
@@ -117,6 +118,7 @@ describe.each([false, true])('real subscriptions with initial read failure = %s'
 
 it('reports an initial failed transaction read before recovering without another write', async () => {
   const saved = row();
+  const stored = { ...saved, recipientEvidencePending: 1 };
   await transactions.add(saved);
   jest.spyOn(transactions, 'where').mockImplementationOnce(() => {
     failedReads += 1;
@@ -125,15 +127,16 @@ it('reports an initial failed transaction read before recovering without another
   const { result } = renderHook(() => useTransactionRow(saved.id));
   expect(result.current).toEqual({ row: undefined, loaded: false });
   await waitFor(() => expect(result.current).toEqual({ row: undefined, loaded: false, readFailed: true }));
-  await waitFor(() => expect(result.current).toEqual({ row: saved, loaded: true }), { timeout: 2500 });
+  await waitFor(() => expect(result.current).toEqual({ row: stored, loaded: true }), { timeout: 2500 });
   expect(failedReads).toBe(1);
 });
 
 it('retains a loaded transaction through a later failed read', async () => {
   const saved = row();
+  const stored = { ...saved, recipientEvidencePending: 1 };
   await transactions.add(saved);
   const { result } = renderHook(() => useTransactionRow(saved.id));
-  await waitFor(() => expect(result.current.row).toEqual(saved));
+  await waitFor(() => expect(result.current.row).toEqual(stored));
   jest.spyOn(transactions, 'where').mockImplementationOnce(() => {
     throw readError;
   });
@@ -143,8 +146,8 @@ it('retains a loaded transaction through a later failed read', async () => {
   await waitFor(() =>
     expect(console.error).toHaveBeenCalledWith('[useTransactionRow] Failed to read transaction:', readError)
   );
-  expect(result.current).toEqual({ row: saved, loaded: true, readFailed: true });
-  await waitFor(() => expect(result.current).toEqual({ row: { ...saved, displayMessage: 'updated' }, loaded: true }), {
+  expect(result.current).toEqual({ row: stored, loaded: true, readFailed: true });
+  await waitFor(() => expect(result.current).toEqual({ row: { ...stored, displayMessage: 'updated' }, loaded: true }), {
     timeout: 2500
   });
 });
