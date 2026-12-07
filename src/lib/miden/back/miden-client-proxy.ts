@@ -1941,7 +1941,7 @@ export const midenClientProxy = {
         return withWalletRecoveryLifetime(async () => {
           assertRecoveryContext(boundContext, await readExistingGuardianHistoryGeneration());
           return client.importRecoveryNoteFiles(noteFiles, hold);
-        });
+        }, hold.aborted);
       });
     }
     const resultB64 = await this.call('importRecoveryNoteFiles', [noteFiles.map(bytesToB64)], {

@@ -4,7 +4,8 @@ import {
   GUARDIAN_HISTORY_STORAGE_KEY,
   readGuardianHistoryGeneration,
   readGuardianHistoryState,
-  saveGuardianHistoryCheckpoint
+  saveGuardianHistoryCheckpoint,
+  withWalletRecoveryLifetime
 } from './history-storage';
 
 const mockValues = new Map<string, object | string>();
@@ -131,4 +132,72 @@ it('reads the stored generation, storing a fresh one when the key is missing', a
 it('starts again when a saved checkpoint is malformed', async () => {
   mockValues.set(GUARDIAN_HISTORY_STORAGE_KEY, { generation: 'initial', checkpoints: { test: { cursor: 12 } } });
   expect((await readGuardianHistoryState()).checkpoints).toEqual({});
+});
+
+describe('withWalletRecoveryLifetime aborted handling', () => {
+  it('settles immediately when aborted inside the turn and unblocks subsequent turns', async () => {
+    let rejectAborted!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAborted = reject;
+    });
+    let rejectOp!: (reason: Error) => void;
+    const opPromise = new Promise<string>((_, reject) => {
+      rejectOp = reject;
+    });
+
+    const turn = withWalletRecoveryLifetime(() => opPromise, aborted);
+    await Promise.resolve();
+    rejectAborted(new Error('evicted inside turn'));
+
+    await expect(turn).rejects.toThrow('evicted inside turn');
+
+    // Subsequent turn runs immediately without waiting on the abandoned opPromise.
+    await expect(withWalletRecoveryLifetime(async () => 'next-ran')).resolves.toBe('next-ran');
+
+    // Late rejection from the abandoned operation must not become an unhandled rejection.
+    rejectOp(new Error('late abandoned failure'));
+    await Promise.resolve();
+  });
+
+  it('settles immediately when aborted while queued, skips invoking operation, and lets subsequent turns run', async () => {
+    let releaseFirst!: () => void;
+    const firstTurn = withWalletRecoveryLifetime(
+      () =>
+        new Promise<string>(resolve => {
+          releaseFirst = () => resolve('first');
+        })
+    );
+
+    let rejectAborted!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAborted = reject;
+    });
+    const queuedOp = jest.fn(async () => 'queued');
+    const queuedTurn = withWalletRecoveryLifetime(queuedOp, aborted);
+
+    rejectAborted(new Error('evicted while queued'));
+    await expect(queuedTurn).rejects.toThrow('evicted while queued');
+
+    let thirdRan = false;
+    const thirdTurn = withWalletRecoveryLifetime(async () => {
+      thirdRan = true;
+      return 'third';
+    });
+
+    expect(queuedOp).not.toHaveBeenCalled();
+    releaseFirst();
+    await expect(firstTurn).resolves.toBe('first');
+    await expect(thirdTurn).resolves.toBe('third');
+    expect(thirdRan).toBe(true);
+    expect(queuedOp).not.toHaveBeenCalled();
+  });
+
+  it('skips invoking operation when aborted was already rejected before entering the turn', async () => {
+    const aborted = Promise.reject(new Error('already evicted'));
+    const op = jest.fn(async () => 'should-not-run');
+
+    await expect(withWalletRecoveryLifetime(op, aborted)).rejects.toThrow('already evicted');
+    expect(op).not.toHaveBeenCalled();
+    await expect(withWalletRecoveryLifetime(async () => 'after')).resolves.toBe('after');
+  });
 });

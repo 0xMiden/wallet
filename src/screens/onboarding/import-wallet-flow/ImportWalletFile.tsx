@@ -171,7 +171,7 @@ export const ImportWalletFileScreen: React.FC<ImportWalletFileScreenProps> = ({ 
               assertWasmHoldCurrent(hold, 'in the encrypted-file restore after replacing the client store');
               if (!current()) return;
               await importDbInRecoveryLifetimeTurn(payload.walletDbContent);
-            });
+            }, hold.aborted);
           },
           { label: 'onboarding-restore-import-store' }
         );

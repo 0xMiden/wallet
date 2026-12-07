@@ -1716,7 +1716,9 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
       const client = await stepBeforeSubmit(getOrCreateClient);
-      return recoveryImport ? withWalletRecoveryLifetime(() => executeReady(hold, client)) : executeReady(hold, client);
+      return recoveryImport
+        ? withWalletRecoveryLifetime(() => executeReady(hold, client), hold.aborted)
+        : executeReady(hold, client);
     };
     const executeReady = async (hold: WasmLockHold, client: MidenClientInterface) => {
       // The client build is a parking await inside the hold — its eager genesis fetch

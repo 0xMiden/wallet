@@ -8,8 +8,24 @@ import type { GuardianHistoryCheckpoint } from './history';
 export const GUARDIAN_HISTORY_STORAGE_KEY = 'guardian_history_recovery_v1';
 export const GUARDIAN_HISTORY_GENERATION_KEY = 'guardian_history_generation_v1';
 
-export function withWalletRecoveryLifetime<T>(operation: () => Promise<T>): Promise<T> {
-  return inStorageTurn('miden-wallet-recovery-lifetime', operation);
+export function withWalletRecoveryLifetime<T>(operation: () => Promise<T>, aborted?: Promise<never>): Promise<T> {
+  if (!aborted) {
+    return inStorageTurn('miden-wallet-recovery-lifetime', operation);
+  }
+  let abortedRejection: { reason: unknown } | null = null;
+  void aborted.catch(reason => {
+    abortedRejection = { reason };
+  });
+  const turn = inStorageTurn('miden-wallet-recovery-lifetime', async () => {
+    if (abortedRejection !== null) {
+      throw abortedRejection.reason;
+    }
+    const running = operation();
+    void running.catch(() => {});
+    return Promise.race([running, aborted]);
+  });
+  void turn.catch(() => {});
+  return Promise.race([turn, aborted]);
 }
 
 const checkpointSchema = z.object({

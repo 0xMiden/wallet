@@ -7015,6 +7015,30 @@ describe('offscreen/main - OFFSCREEN_RELOAD_ENDPOINTS (endpoint overrides)', () 
 
     expect(imported).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
     expect(withWalletRecoveryLifetime).toHaveBeenCalledTimes(1);
+    expect(withWalletRecoveryLifetime).toHaveBeenCalledWith(expect.any(Function), expect.any(Promise));
+  });
+
+  it('releases the recovery lifetime turn when a hanging recovery import hold is evicted', async () => {
+    await loadModule();
+    const { withWalletRecoveryLifetime } = await import('lib/miden/guardian/history-storage');
+    const miden: any = await import('lib/miden/sdk/miden-client');
+    mockStartReply(() => Promise.resolve({ ok: true }));
+    G.__off.clientImportRecoveryNoteFiles.mockImplementationOnce(() => new Promise(() => {}));
+
+    const imported = askForRecoveryImport();
+    await flush();
+    expect(G.__off.clientImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+
+    miden.__evictHolder();
+    await flush();
+    expect(imported).toHaveBeenCalledWith(expect.objectContaining({ ok: false, errorName: 'WasmClientPoisonedError' }));
+
+    let nextTurnRan = false;
+    void withWalletRecoveryLifetime(async () => {
+      nextTurnRan = true;
+    });
+    await flush();
+    expect(nextTurnRan).toBe(true);
   });
 
   it('normalizes a synchronous recovery import start-signal throw', async () => {

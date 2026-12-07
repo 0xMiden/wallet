@@ -952,6 +952,39 @@ describe('decryption flow', () => {
     expect(order).toEqual(['client store replaced', 'history replaced', 'next turn']);
   });
 
+  it('releases the recovery turn when the restore lock hold is evicted mid-import', async () => {
+    let rejectAborted!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAborted = reject;
+    });
+    const hold = { id: 'hold', aborted };
+    mockWithWasmClientLock.mockImplementationOnce(async (run: (h: unknown) => Promise<unknown>) =>
+      Promise.race([run(hold), aborted])
+    );
+    mockImportStore.mockImplementationOnce(() => new Promise(() => {}));
+
+    const onSubmit = jest.fn();
+    const { container } = renderScreen({ onSubmit });
+    loadFile(container);
+
+    await submit(container);
+    await waitFor(() => expect(mockImportStore).toHaveBeenCalledTimes(1));
+
+    rejectAborted(new Error('evicted restore hold'));
+    await waitFor(() =>
+      expect(within(screen.getByTestId('form-field')).getByTestId('ff-error')).toHaveTextContent(
+        'encryptedWalletFileRestoreFailed'
+      )
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    let nextTurnRan = false;
+    await withWalletRecoveryLifetime(async () => {
+      nextTurnRan = true;
+    });
+    expect(nextTurnRan).toBe(true);
+  });
+
   it('defaults filePassword to an empty string when the watched value is undefined', async () => {
     const onSubmit = jest.fn();
     mockWatchPassword = undefined;

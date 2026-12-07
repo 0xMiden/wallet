@@ -746,6 +746,42 @@ describe('MidenClientProxy — flag routing', () => {
     }
   );
 
+  it('releases the recovery lifetime turn when inline importRecoveryNoteFiles hold is evicted', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { readGuardianHistoryGeneration, withWalletRecoveryLifetime } =
+      await import('lib/miden/guardian/history-storage');
+    const { getEndpointState } = await import('lib/miden-chain/effective-endpoints');
+    const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+    const bound = {
+      generation: await readGuardianHistoryGeneration(),
+      endpoints: getEndpointState()
+    };
+
+    let rejectAborted!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAborted = reject;
+    });
+    const inlineHold = { mock: 'inline-hold', aborted };
+    G.__px.inlineHold = inlineHold;
+    G.__px.withWasmClientLock.mockImplementationOnce(async (fn: (hold: unknown) => Promise<unknown>) =>
+      Promise.race([fn(inlineHold), aborted])
+    );
+    G.__px.inlineImportRecoveryNoteFiles.mockImplementationOnce(() => new Promise(() => {}));
+
+    const pending = midenClientProxy.importRecoveryNoteFiles([new Uint8Array([4])], bound);
+    await flush();
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+
+    rejectAborted(new WasmClientPoisonedError('watchdog', new Error('evicted inline import')));
+    await expect(pending).rejects.toBeInstanceOf(WasmClientPoisonedError);
+
+    let nextTurnRan = false;
+    await withWalletRecoveryLifetime(async () => {
+      nextTurnRan = true;
+    });
+    expect(nextTurnRan).toBe(true);
+  });
+
   it('does not send the import when the endpoint moves inside the offscreen dispatch', async () => {
     const { midenClientProxy } = await loadProxy(true);
     const { applyEndpointOverride, buildDefaultOverrideFor } = await import('lib/miden-chain/effective-endpoints');
