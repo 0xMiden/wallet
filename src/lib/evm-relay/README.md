@@ -288,7 +288,9 @@ WalletConnect provider. The provider is a thin adapter over the submitter: it ad
     - `wallet_getCallsStatus`: the one receipt of a batch that this provider sent, read from `rpcUrl` (status 200,
       or 500 for a reverted receipt, or 100 while the endpoint has no receipt yet). Another id gives -32602.
     - The provider keeps the calls of each `wallet_sendCalls` request that it took. An `eth_sendTransaction` of one of
-      those calls gives 4100, whatever the end of the batch was. See "One batch for the Epoch deposit" below.
+      those calls is refused: with the error of the batch when the batch failed, else with 4100. A
+      `wallet_sendCalls` with one of those calls is refused with the error of the batch while its end is not known.
+      See "One batch for the Epoch deposit" below.
   - Every other method (`personal_sign`, `eth_signTypedData_v4`, a switch to another chain, ...) rejects with an
     EIP-1193 error of code 4200.
 - `sendCalls(calls)` relays several calls in one batch and gives the mined hash. A `TypeError` of the submitter or of
@@ -371,9 +373,11 @@ the reviewed fee for each recovery send before signing; external-wallet sponsors
 **One batch for the Epoch deposit.** The relay answers EIP-5792, so `approve` and the deposit go as one relay batch.
 One hazard comes with it: after a failed `wallet_sendCalls` the SDK sends the same calls again one by one
 (`depositToCompact`), which can run a deposit twice when the batch outcome is not known. The provider closes it: it
-keeps the calls of each batch that it took, and refuses a later `eth_sendTransaction` of one of them (4100) before
-anything is signed, in every gas mode. So a failed batch fails the deposit, and the store's open-job watch follows a
-batch whose outcome is not known. `lib/epoch/relay-source.test.ts` runs the SDK's own batch and single-send functions
+keeps the calls of each batch that it took, and refuses a later `eth_sendTransaction` of one of them before anything
+is signed, in every gas mode (with the error of the batch when the batch failed, else 4100). A later
+`wallet_sendCalls` with one of them is refused too while the outcome of the batch is not known; after a batch that
+failed with no job, or that succeeded, the same calls can be sent again. So a failed batch fails the deposit, and
+the store's open-job watch follows a batch whose outcome is not known. `lib/epoch/relay-source.test.ts` runs the SDK's own batch and single-send functions
 over the relay provider and pins this.
 
 The Compact, the deposit token and the Compact's `register` are targets of the batch: a chain whose `allowedTargets`

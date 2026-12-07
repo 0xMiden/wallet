@@ -595,6 +595,41 @@ describe('EIP-5792', () => {
     });
   });
 
+  // A batch whose end is not known can still execute: the same calls, relayed again, could run two times.
+  describe('a batch, sent again', () => {
+    it('is refused with the first error after a batch whose end is not known, and signs nothing', async () => {
+      const h = harness();
+      h.posts = [new Error('the answer was lost')];
+      h.jobs = [new Error('the read failed')];
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      const signed = h.signRequests.length;
+
+      expect(await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]))).toBe(batchError);
+      // One call of that batch in another batch is refused too.
+      expect(await failure(sendBatch(h.provider, [CALL]))).toBe(batchError);
+      expect(h.submissions).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    it('is relayed again after a batch that the relay refused with no job', async () => {
+      const h = harness();
+      h.posts = [new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.'), 'succeeded'];
+      await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+
+    it('is relayed again after a batch that succeeded', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+  });
+
   describe('wallet_getCallsStatus', () => {
     it('gives the one receipt of a batch that this provider sent', async () => {
       const h = harness();

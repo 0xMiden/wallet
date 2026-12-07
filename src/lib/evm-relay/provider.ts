@@ -11,7 +11,9 @@
  * One rule protects that path. After a `wallet_sendCalls` that failed, a flow can send the same calls again one by
  * one (the Epoch SDK does). The end of the failed batch is not always known, so a second send could run a call two
  * times. The provider thus keeps the calls of each batch that it took, and refuses an `eth_sendTransaction` of one of
- * them. If the batch failed, the refusal gives the original error to the caller.
+ * them. If the batch failed, the refusal gives the original error to the caller. A `wallet_sendCalls` with one of
+ * those calls is refused the same way while the end of that batch is not known (its job can still execute); a batch
+ * that failed with no job, or that succeeded, can be sent again.
  */
 import { createWalletClient, custom, type Address, type Chain, type Hash, type Hex, type WalletClient } from 'viem';
 
@@ -22,7 +24,9 @@ import {
   RELAY_PROVIDER_INVALID_PARAMS,
   RELAY_PROVIDER_UNAUTHORIZED,
   RELAY_PROVIDER_UNSUPPORTED_METHOD,
-  RelayProviderRpcError
+  RelayProviderRpcError,
+  RelayStillPendingError,
+  RelayUnknownOutcomeError
 } from './errors';
 import type { RelayReviewedFee } from './guards';
 import { sameHex } from './parse';
@@ -233,6 +237,20 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     );
   }
 
+  /**
+   * Refuses a batch with a call that an earlier `wallet_sendCalls` took, when the end of that batch is not known: its
+   * job can still execute, so the same calls relayed again could run two times. The caller gets the error of that
+   * batch. A batch that failed with no job, or that succeeded, can be sent again (a user who tries again).
+   */
+  function assertNoOpenBatch(calls: BatchCall[]): void {
+    const keys = new Set(calls.map(callText));
+    for (const { key, attempt } of batchedCalls) {
+      const { error } = attempt;
+      if (!keys.has(key)) continue;
+      if (error instanceof RelayUnknownOutcomeError || error instanceof RelayStillPendingError) throw error;
+    }
+  }
+
   /** The submit options of one send: with `feeFor`, the reviewed fee of these calls. */
   async function sendOptions(calls: BatchCall[]): Promise<RelaySubmitOptions> {
     if (feeFor === undefined) return submitOptions;
@@ -285,10 +303,12 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   /**
    * EIP-5792 `wallet_sendCalls`: relays the calls as ONE batch, and resolves when the batch is mined, as
    * `eth_sendTransaction` does. The id of the batch is its mined transaction hash. The calls are remembered before
-   * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`).
+   * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`), nor in a
+   * batch while the end of this one is not known (`assertNoOpenBatch`).
    */
   async function sendBatch(params: unknown): Promise<{ id: Hash }> {
     const calls = batchCallsOf(params);
+    assertNoOpenBatch(calls);
     const attempt: { error?: Error } = {};
     remember(
       batchedCalls,
