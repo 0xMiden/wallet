@@ -1,5 +1,6 @@
 import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
@@ -46,6 +47,7 @@ import { type MidenNameQuoteState, useMidenNameQuote } from './useMidenNameQuote
 /** A built register request and the quote that it pays. One per tap on the CTA. */
 interface PendingRegistration {
   accountId: string;
+  scope: string;
   label: string;
   priceBaseUnits: bigint;
   networkFeeBaseUnits: bigint;
@@ -97,6 +99,7 @@ interface ClaimBalanceFacts {
   paymentFaucetId: string | undefined;
   nativeFaucetId: string | null;
   baseFee: number | null;
+  shownQuote?: { priceBaseUnits: bigint; networkFeeBaseUnits: bigint };
 }
 
 type ClaimFunding =
@@ -185,6 +188,14 @@ function claimShortfall(
   return undefined;
 }
 
+function uncoveredFundingMessage(funding: Exclude<ClaimFunding, { kind: 'covered' }>, t: TFunction): string {
+  const shortfall = claimShortfall(funding);
+  if (shortfall === undefined) return t('tokenDetailBalanceUnavailable');
+  return shortfall.key === 'notEnoughFunds'
+    ? t('notEnoughFunds')
+    : t('notEnoughCurrencyFunds', { currency: shortfall.currency });
+}
+
 /**
  * The claim form of a Miden Name: the user types a label, the screen reads its
  * price and availability, and the CTA queues a `register-name` transaction.
@@ -198,7 +209,7 @@ export const MidenNameClaim: FC = () => {
 
   const [input, setInput] = useState('');
   const quoteState = useMidenNameQuote(input);
-  const { label, quote } = quoteState;
+  const { label, quote, recheck } = quoteState;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
@@ -281,7 +292,11 @@ export const MidenNameClaim: FC = () => {
     scope: getMidenNameScope(),
     paymentFaucetId,
     nativeFaucetId,
-    baseFee
+    baseFee,
+    shownQuote:
+      shownQuote === undefined
+        ? undefined
+        : { priceBaseUnits: shownQuote.priceBaseUnits, networkFeeBaseUnits: shownQuote.networkFeeBaseUnits }
   };
 
   // Close the challenge when the account changes while it is open. The backend
@@ -302,6 +317,27 @@ export const MidenNameClaim: FC = () => {
       return true;
     },
     [readSpendingLimit]
+  );
+
+  const handleUncoveredFunding = useCallback(
+    (
+      facts: ClaimBalanceFacts,
+      priceBaseUnits: bigint,
+      networkFeeBaseUnits: bigint,
+      fundingResult: Exclude<ClaimFunding, { kind: 'covered' }>,
+      onRecheck: () => void
+    ) => {
+      onRecheck();
+      if (
+        fundingResult.kind === 'unknown' ||
+        facts.shownQuote === undefined ||
+        facts.shownQuote.priceBaseUnits !== priceBaseUnits ||
+        facts.shownQuote.networkFeeBaseUnits !== networkFeeBaseUnits
+      ) {
+        setSubmitError(uncoveredFundingMessage(fundingResult, t));
+      }
+    },
+    [t]
   );
 
   /** Show the error of a failed submit. Returns when the screen shows it. */
@@ -331,6 +367,10 @@ export const MidenNameClaim: FC = () => {
         case 'MidenNameScriptNotAllowedError':
           setSubmitError(t('midenNameRegistryUnavailable'));
           return;
+        case 'MidenNameRegistryMismatchError':
+          quoteState.recheck();
+          setSubmitError(t('midenNameRegistryUnavailable'));
+          return;
         default:
           console.error('[miden-name] claim failed', error);
           setSubmitError(error instanceof Error ? error.message : String(error));
@@ -342,8 +382,20 @@ export const MidenNameClaim: FC = () => {
   const queueRegistration = useCallback(
     async (pending: PendingRegistration, authorization?: SpendingLimitAuthorization) => {
       const facts = claimFactsRef.current;
-      if (facts === null || facts.accountId !== pending.accountId || facts.scope !== getMidenNameScope()) return;
-      if (claimFunding(facts, pending.priceBaseUnits, pending.networkFeeBaseUnits).kind !== 'covered') return;
+      if (facts === null) {
+        recheck();
+        setSubmitError(t('tokenDetailBalanceUnavailable'));
+        return;
+      }
+      if (facts.accountId !== pending.accountId) return;
+      if (facts.scope !== pending.scope || getMidenNameScope() !== pending.scope) {
+        throw new MidenNameRegistryMismatchError('the deployment changed after the quote');
+      }
+      const currentFunding = claimFunding(facts, pending.priceBaseUnits, pending.networkFeeBaseUnits);
+      if (currentFunding.kind !== 'covered') {
+        handleUncoveredFunding(facts, pending.priceBaseUnits, pending.networkFeeBaseUnits, currentFunding, recheck);
+        return;
+      }
       const txId = await initiateRegisterNameTransaction({
         accountId: pending.accountId,
         label: pending.label,
@@ -356,7 +408,7 @@ export const MidenNameClaim: FC = () => {
       startMidenNameProcessing(signTransaction);
       navigate(`/miden-name/status/${encodeURIComponent(txId)}`, HistoryAction.Replace);
     },
-    [signTransaction]
+    [handleUncoveredFunding, recheck, signTransaction, t]
   );
 
   const handleClaim = async () => {
@@ -368,8 +420,15 @@ export const MidenNameClaim: FC = () => {
     try {
       const scope = getMidenNameScope();
       const fresh = await assertRegistrationPreconditions(label, quoteForLabel.priceBaseUnits);
-      if (getMidenNameScope() !== scope) {
+      const facts = claimFactsRef.current;
+      if (facts === null || facts.accountId !== account.publicKey) return;
+      if (getMidenNameScope() !== scope || facts.scope !== scope) {
         throw new MidenNameRegistryMismatchError('the deployment changed after the quote');
+      }
+      const freshFunding = claimFunding(facts, fresh.priceBaseUnits, fresh.networkFeeBaseUnits);
+      if (freshFunding.kind !== 'covered') {
+        handleUncoveredFunding(facts, fresh.priceBaseUnits, fresh.networkFeeBaseUnits, freshFunding, recheck);
+        return;
       }
       const request = await buildRegisterNameRequest({
         senderAccountId: account.publicKey,
@@ -378,6 +437,7 @@ export const MidenNameClaim: FC = () => {
       });
       const pending: PendingRegistration = {
         accountId: account.publicKey,
+        scope,
         label,
         priceBaseUnits: fresh.priceBaseUnits,
         networkFeeBaseUnits: fresh.networkFeeBaseUnits,
