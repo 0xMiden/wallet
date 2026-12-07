@@ -368,6 +368,9 @@ async function refresh(state: NetworkState): Promise<void> {
   const target = fetched
     ? newer(fetched, state.stored)
     : newer(await readStoredBridgeConfig(state.network), state.stored);
+  if (target && states.get(state.network) === state) {
+    publishName(state, target.config.version, target.config.midenName);
+  }
   const result = target ? await derive(target.config, midenRpcUrl) : null;
   // What another realm read for this version and stored counts as read here, so storing this run never loses it.
   const storedDerived = target && result ? await readDerived(state.network, target.config.version) : null;

@@ -1519,6 +1519,40 @@ describe('the Miden Name deployment', () => {
     expect(getMidenNameDeployment('testnet')).toEqual(rotation);
     expect(getBridgeConfigSnapshot().config).toEqual(second);
   });
+
+  it('publishes the fetched name section immediately during refresh before derivation resolves and across a network switch', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+    expect(getMidenNameDeployment('testnet')).toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
+
+    const derived = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      const entry = storeEntry(network, 4);
+      entry.config.midenName = rotation;
+      return entry;
+    });
+    mockDerive.mockImplementationOnce(async source => {
+      await derived.opened;
+      return derivedFor(source, Date.now());
+    });
+
+    const refreshing = _refreshBridgeConfigForTest();
+    try {
+      await flush();
+      expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+
+      mockNetwork = 'devnet';
+    } finally {
+      derived.release();
+      await refreshing;
+    }
+
+    mockNetwork = 'testnet';
+    await initBridgeConfig();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+  });
 });
 
 describe('the Guardian operators', () => {
