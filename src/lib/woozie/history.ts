@@ -10,9 +10,13 @@ export enum HistoryAction {
   Replace = 'replacestate'
 }
 
+export type NavigationSource = 'bottom_nav' | 'home_actions';
+
 export interface PatchedHistory extends History {
   lastAction: HistoryAction;
+  navigationSource?: NavigationSource;
   position: number;
+  pushState(data: unknown, unused: string, url?: string | URL | null, source?: NavigationSource): void;
 }
 
 export type HistoryListener = () => void;
@@ -31,7 +35,12 @@ export function useHistory() {
   useLayoutEffect(() => listen(forceUpdate), [forceUpdate]);
 }
 
-export function changeState(action: HistoryAction.Push | HistoryAction.Replace, state: any, url: string) {
+export function changeState(
+  action: HistoryAction.Push | HistoryAction.Replace,
+  state: unknown,
+  url: string,
+  source?: NavigationSource
+) {
   /* c8 ignore start */ if (typeof window === 'undefined') return; /* c8 ignore stop */
 
   const title = ''; // Deprecated stuff
@@ -43,7 +52,7 @@ export function changeState(action: HistoryAction.Push | HistoryAction.Replace, 
 
   switch (action) {
     case HistoryAction.Push:
-      window.history.pushState(state, title, url);
+      (window.history as PatchedHistory).pushState(state, title, url, source);
       break;
 
     case HistoryAction.Replace:
@@ -95,8 +104,9 @@ function handlePopstate() {
   patchHistory(HistoryAction.Pop);
   notifyListeners();
 }
-function handlePushstate() {
-  patchHistory(HistoryAction.Push);
+function handlePushstate(event: Event) {
+  const source: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  patchHistory(HistoryAction.Push, source === 'bottom_nav' || source === 'home_actions' ? source : undefined);
   notifyListeners();
 }
 function handleReplacestate() {
@@ -104,13 +114,14 @@ function handleReplacestate() {
   notifyListeners();
 }
 
-function patchHistory(action: HistoryAction) {
+function patchHistory(action: HistoryAction, navigationSource?: NavigationSource) {
   const patchedHistory = window.history as PatchedHistory;
   const popAction = action === HistoryAction.Pop ? -1 : 0;
   const position = (patchedHistory.position ?? 0) + (action === HistoryAction.Push ? 1 : popAction);
 
   Object.assign(patchedHistory, {
     lastAction: action,
+    navigationSource,
     position
   });
 }
@@ -123,11 +134,11 @@ function patchMethod(method: string, eventType: HistoryAction) {
   const history = window.history as any;
   const original = history[method];
 
-  history[method] = function (state: any) {
-    const result = original.apply(this, arguments);
+  history[method] = function (...args: unknown[]) {
+    const result = original.apply(this, args.slice(0, 3));
 
-    const event = new CustomEvent(eventType);
-    (event as any).state = state;
+    const event = new CustomEvent(eventType, { detail: args[3] });
+    (event as any).state = args[0];
     window.dispatchEvent(event);
 
     return result;

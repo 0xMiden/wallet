@@ -256,11 +256,16 @@ export const TELEMETRY_SCREENS = [
 
 export type TelemetryScreen = (typeof TELEMETRY_SCREENS)[number];
 
-/**
- * How the visit was reached, as far as the router can tell. `push` covers a tab tap, a Home action and an internal
- * link alike: the router does not distinguish them, and none is guessed.
- */
-export const TELEMETRY_NAV_SOURCES = ['initial', 'push', 'back', 'replace', 'resume'] as const;
+/** How the visit was reached. Only route changes from the bottom navigation and Home actions are tagged explicitly. */
+export const TELEMETRY_NAV_SOURCES = [
+  'initial',
+  'push',
+  'back',
+  'replace',
+  'resume',
+  'bottom_nav',
+  'home_actions'
+] as const;
 
 export type TelemetryNavSource = (typeof TELEMETRY_NAV_SOURCES)[number];
 

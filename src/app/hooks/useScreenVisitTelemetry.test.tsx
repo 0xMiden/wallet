@@ -3,7 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { request } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 import { __resetRunForTest } from 'lib/telemetry/run';
-import { HistoryAction } from 'lib/woozie';
+import { HistoryAction, NavigationSource } from 'lib/woozie';
 
 import { useScreenVisitTelemetry } from './useScreenVisitTelemetry';
 
@@ -41,6 +41,23 @@ describe('useScreenVisitTelemetry', () => {
     expect(visits().map(v => [v.screen, v.source, v.surface, v.visibleMs, v.order])).toEqual([
       ['overview', 'initial', 'side_panel', 2000, 1],
       ['send', 'push', 'side_panel', 3000, 2]
+    ]);
+  });
+
+  it('uses the explicit source on a subsequent visit', () => {
+    type Props = { path: string; trigger: HistoryAction | null; source?: NavigationSource };
+    const { rerender } = renderHook(
+      ({ path, trigger, source }: Props) => useScreenVisitTelemetry(true, path, trigger, source),
+      { initialProps: { path: '/', trigger: null } }
+    );
+
+    now = 2000;
+    rerender({ path: '/send', trigger: HistoryAction.Push, source: 'home_actions' });
+    now = 4000;
+    rerender({ path: '/', trigger: HistoryAction.Pop });
+    expect(visits().map(visit => [visit.screen, visit.source])).toEqual([
+      ['overview', 'initial'],
+      ['send', 'home_actions']
     ]);
   });
 
