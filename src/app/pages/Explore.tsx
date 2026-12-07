@@ -78,7 +78,12 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // The load-in: Home's pieces rise into place, top to bottom, on the first mount after an unlock
   // (see `home-reveal.ts`), played on the compositor (`lib/animation/home-reveal`).
   const reduceMotion = useReducedMotion();
-  const [reveal] = useState(() => takeHomeReveal() && !reduceMotion);
+  const [reveal] = useState(() => {
+    const armed = takeHomeReveal();
+    const cachedHome = typeof document !== 'undefined' && document.querySelector('[data-sidebar-cached-home]') !== null;
+    // Cached Home is already settled on screen; rising the pieces on handoff shifts layout.
+    return armed && !reduceMotion && !cachedHome;
+  });
   const isMobileApp = isMobile();
   const account = useAccount();
   const midenFaucetId = useMidenFaucetId();

@@ -2294,6 +2294,29 @@ describe('Explore', () => {
       expect(animateMock).not.toHaveBeenCalled();
       backMount.unmount();
     });
+
+    it('skips animating when cached Home is already painted and consumes the armed reveal', async () => {
+      const cachedHome = document.createElement('main');
+      cachedHome.dataset.sidebarCachedHome = '';
+      document.body.appendChild(cachedHome);
+      try {
+        armHomeReveal();
+        const first = await renderExplore();
+        expect(animateMock).not.toHaveBeenCalled();
+        first.unmount();
+      } finally {
+        cachedHome.remove();
+      }
+
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+
+      armHomeReveal();
+      const afterUnlock = await renderExplore();
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      afterUnlock.unmount();
+    });
   });
 });
 
