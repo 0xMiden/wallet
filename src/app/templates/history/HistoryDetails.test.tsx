@@ -1,8 +1,10 @@
 import React from 'react';
 
+import { App } from '@capacitor/app';
 import { render, renderHook, screen, fireEvent, act, within } from '@testing-library/react';
 import { create } from 'zustand';
 
+import { MobileBackBridge } from 'app/MobileBackBridge';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { MIDEN_CHAIN_ID_RENUMBERED_AT } from 'lib/agglayer/constant';
@@ -32,6 +34,7 @@ import {
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
@@ -116,6 +119,8 @@ const mockNavigate = jest.fn();
 // Defaults to a page reached by navigation; the cold-open case sets it to 0 explicitly.
 let mockHistoryPosition = 1;
 let mockIOS = false;
+let mockMobile = false;
+let mockWalletLocked = false;
 const mockCancelTransactionById = jest.fn();
 const mockRequeueFailedTransaction = jest.fn();
 const mockRequestSWTransactionProcessing = jest.fn();
@@ -197,8 +202,15 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: jest.fn((amount: bigint | number | string) => String(amount))
 }));
 
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
+}));
+
 jest.mock('lib/store', () => ({
-  useWalletStore: <T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector)
+  selectIsLocked: () => mockWalletLocked,
+  useWalletStore: Object.assign(<T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector), {
+    getState: () => mockWalletStore.getState()
+  })
 }));
 
 jest.mock('app/hooks/useMidenFaucetId', () => ({
@@ -224,7 +236,8 @@ jest.mock('lib/miden-chain/native-asset', () => ({
 
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
-  isIOS: () => mockIOS
+  isIOS: () => mockIOS,
+  isMobile: () => mockMobile
 }));
 
 jest.mock('lib/woozie', () => ({
@@ -237,6 +250,7 @@ jest.mock('lib/woozie', () => ({
     historyPosition: mockHistoryPosition,
     href: 'http://localhost/#/history-details/tx-1'
   }),
+  useLocation: () => ({ pathname: '/history-details/tx-1', historyPosition: mockHistoryPosition }),
   listen: () => () => undefined,
   // The real values, unlike the two sibling suites that mock 'push'/'replace': asserting a literal
   // production never emits would pin the mock rather than the behaviour.
@@ -556,6 +570,8 @@ beforeEach(() => {
   mockEarnCollateral = null;
   mockHistoryPosition = 1;
   mockIOS = false;
+  mockMobile = false;
+  mockWalletLocked = false;
   // Keep IndexedDB/Dexie's scheduling primitives real so the global database
   // cleanup hook can complete; only timer-based order polling needs faking.
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
@@ -2612,6 +2628,76 @@ describe('HistoryDetails', () => {
       expect(mockNavigate).toHaveBeenCalledTimes(1);
       expect(mockGoBack).not.toHaveBeenCalled();
       expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+    });
+  });
+
+  describe('native iOS edge-swipe back', () => {
+    let onNativeBack: (payload: { canGoBack: boolean }) => void;
+
+    beforeAll(async () => {
+      mockMobile = true;
+      await initMobileBackHandler();
+      const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
+      if (!backListener) throw new Error('Expected the Capacitor backButton listener');
+      onNativeBack = backListener;
+    });
+
+    beforeEach(() => {
+      mockMobile = true;
+      mockIOS = true;
+      setMockRow({ ...baseSendTx });
+    });
+
+    async function renderNativeBackRoute() {
+      render(
+        <>
+          <MobileBackBridge />
+          <HistoryDetails transactionId="tx-1" />
+        </>
+      );
+      await flush();
+    }
+
+    it.each([1, 0])('attributes a native swipe exactly once at history position %d', async historyPosition => {
+      mockHistoryPosition = historyPosition;
+      await renderNativeBackRoute();
+      const payload = { canGoBack: historyPosition > 0, source: 'edge_swipe' };
+
+      act(() => onNativeBack(payload));
+
+      if (historyPosition > 0) {
+        expect(mockGoBack.mock.calls).toEqual([['edge_swipe']]);
+        expect(mockNavigate).not.toHaveBeenCalled();
+      } else {
+        expect(mockNavigate.mock.calls).toEqual([['/', 'replacestate', 'edge_swipe']]);
+        expect(mockGoBack).not.toHaveBeenCalled();
+      }
+
+      fireEvent.click(screen.getByTestId('back-button'));
+      expect(mockGoBack.mock.calls.length + mockNavigate.mock.calls.length).toBe(1);
+    });
+
+    it('keeps overlay and lock priority, and leaves ordinary back untagged', async () => {
+      await renderNativeBackRoute();
+      const payload = { canGoBack: true, source: 'edge_swipe' };
+      const overlay = jest.fn(() => true);
+      const unregister = registerMobileBackHandler(overlay, { overlay: true });
+      try {
+        act(() => onNativeBack(payload));
+        expect(overlay).toHaveBeenCalledTimes(1);
+        expect(mockGoBack).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+
+      mockWalletLocked = true;
+      act(() => onNativeBack(payload));
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      mockWalletLocked = false;
+      act(() => onNativeBack({ canGoBack: true }));
+      expect(mockGoBack.mock.calls).toEqual([[]]);
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
   });
 
