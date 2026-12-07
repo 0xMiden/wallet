@@ -9,6 +9,7 @@ import { navigate } from 'lib/woozie';
 import {
   requestNotificationPermission,
   showNoteReceivedNotification,
+  showPerpsAlertNotification,
   clearNoteReceivedNotification,
   setupNotificationTapListener,
   initNativeNotifications,
@@ -359,8 +360,39 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(LocalNotifications.checkPermissions).toHaveBeenCalled();
-      expect(LocalNotifications.createChannel).toHaveBeenCalled();
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_perps_alerts', visibility: 0 })
+      );
       expect(LocalNotifications.addListener).toHaveBeenCalled();
+    });
+
+    it('schedules privacy-redacted Perps alerts on miden_perps_alerts channel with id >= 2001 and /perps route guard', async () => {
+      await showPerpsAlertNotification(
+        3,
+        'Position alert',
+        'Open Miden Wallet to check your position.',
+        '/perps/position/BTC'
+      );
+      expect(LocalNotifications.schedule).toHaveBeenCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 2004,
+            channelId: 'miden_perps_alerts',
+            title: 'Position alert',
+            body: 'Open Miden Wallet to check your position.',
+            extra: { type: 'perps_alert', navigateTo: '/perps/position/BTC' }
+          })
+        ]
+      });
+
+      await showPerpsAlertNotification(0, 'Alert', 'Check details', '/evil-route');
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            extra: { type: 'perps_alert', navigateTo: '/perps' }
+          })
+        ]
+      });
     });
 
     it('does not create channel on iOS', async () => {

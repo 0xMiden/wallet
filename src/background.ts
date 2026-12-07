@@ -44,6 +44,8 @@ browser.alarms.onAlarm.addListener(alarm => {
     ensurePlatformUnlockStartup()
       .then(() => doSync())
       .catch(err => console.warn('[SyncManager] Alarm sync error:', err));
+  } else if (alarm.name === 'perps-alerts') {
+    ensurePlatformUnlockStartup().catch(err => console.warn('[Perps] Alarm startup error:', err));
   }
   // 'miden-tx-processor' and 'miden-guardian-wait-keepalive' are keepalives only: no action needed
 });
@@ -66,10 +68,10 @@ browser.notifications.onClicked.addListener(notificationId => {
   browser.notifications
     .clear(notificationId)
     .catch((err: Error) => console.warn('[Background] Could not clear the notification:', err));
-  // Deep-link to the Activity tab's Pending filter — where an incoming transfer is accepted or
-  // declined — matching the mobile handler, not the generic wallet QR/receive page (#467).
+  const targetPath = notificationId.startsWith('perps-') ? '/perps' : ACTIVITY_PENDING_PATH;
+  // Deep-link note alerts to Activity pending filter (#467) and Perps alerts to /perps.
   tabs
-    .create({ url: runtime.getURL(`fullpage.html#${ACTIVITY_PENDING_PATH}`) })
+    .create({ url: runtime.getURL(`fullpage.html#${targetPath}`) })
     .catch((err: Error) => console.warn('[Background] Could not open the Activity tab:', err));
 });
 
