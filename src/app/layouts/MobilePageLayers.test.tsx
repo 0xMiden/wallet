@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
-import { pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
+import { easings, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
 import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { setReturningFromWebview } from 'lib/mobile/webview-state';
@@ -904,5 +904,158 @@ describe('useEdgeSwipeBack', () => {
     expect(page.style.transform).toBe('translateX(295px)');
     rerender(tree(onBack, false));
     expect(page.style.transform).toBe('');
+  });
+});
+
+describe('swipe-back handoff (MobilePageLayers)', () => {
+  const realSwipeBackHandoff = jest.requireActual<typeof import('app/layouts/swipe-back-handoff')>(
+    'app/layouts/swipe-back-handoff'
+  );
+  const HANDOFF_A = {
+    leavingX: 180,
+    leavingEndX: 400,
+    coveredX: -48,
+    dim: 0.1,
+    duration: 0.18
+  };
+  const HANDOFF_B = {
+    leavingX: 250,
+    leavingEndX: 400,
+    coveredX: -24,
+    dim: 0.04,
+    duration: 0.12
+  };
+  let now = 1000;
+  let nowSpy: jest.SpyInstance<number, []>;
+
+  const dimPropsOf = (pathname: string) => {
+    const children = React.Children.toArray(mockMotion.layers[pathname]?.children) as React.ReactElement[];
+    return children[1]?.props as { animate?: { opacity?: unknown }; transition?: unknown } | undefined;
+  };
+
+  beforeEach(() => {
+    now = 1000;
+    nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    now += 1000;
+    realSwipeBackHandoff.peekSwipeBackHandoff();
+    nowSpy.mockRestore();
+  });
+
+  it('captures the pending handoff for both layers on return start and applies sheet transition and dim', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_A.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual({
+      transform: ['translateX(180px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history-details/one'].transition).toEqual(expectedTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-48px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_A.dim, 0] });
+    expect(dimPropsOf('/history')?.transition).toEqual(expectedTransition);
+  });
+
+  it('keeps the captured handoff stable across mid-return re-renders even after TTL expiry or a newer handoff', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    // Expire HANDOFF_A and publish HANDOFF_B while both layers are still mid-return.
+    now += 1000;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toBeNull();
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_A.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual({
+      transform: ['translateX(180px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history-details/one'].transition).toEqual(expectedTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-48px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_A.dim, 0] });
+  });
+
+  it('does not adopt a handoff mid-return when the return started without one', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual(presets.page.exit);
+    expect(mockMotion.layers['/history-details/one'].transition).toBe(presets.page.transition);
+    expect(mockMotion.layers['/history'].animate).toEqual(presets.page.animate);
+    expect(mockMotion.layers['/history'].transition).toBe(presets.page.transition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: 0 });
+  });
+
+  it('clears the captured handoff once settled so a subsequent return captures a fresh handoff', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+    await settle();
+
+    rerender(view('/history-details/two', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_B.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/two'].animate).toEqual({
+      transform: ['translateX(250px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-24px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_B.dim, 0] });
+  });
+
+  it('ignores a pending handoff when stack animations are disabled (reduced motion or webview return)', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    setReturningFromWebview(true);
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    expect(mockMotion.layers['/history'].transition).toEqual(reducedMotionTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual(presets.page.animate);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: 0 });
+  });
+
+  it('expires an unread handoff after 500ms while letting both layers read it before expiry', () => {
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toEqual(HANDOFF_A);
+    now += 400;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toEqual(HANDOFF_A);
+    now += 101;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toBeNull();
   });
 });

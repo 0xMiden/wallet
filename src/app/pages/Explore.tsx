@@ -78,7 +78,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // The load-in: Home's pieces rise into place, top to bottom, on the first mount after an unlock
   // (see `home-reveal.ts`), played on the compositor (`lib/animation/home-reveal`).
   const reduceMotion = useReducedMotion();
-  const [reveal] = useState(() => !reduceMotion && takeHomeReveal());
+  const [reveal] = useState(() => takeHomeReveal() && !reduceMotion);
   const isMobileApp = isMobile();
   const account = useAccount();
   const midenFaucetId = useMidenFaucetId();
