@@ -2526,5 +2526,7 @@
   "authReasonRemoveDevice": "Bir cihazı kaldırın",
   "authReasonSwitchGuardian": "Guardian'ınızı değiştirin",
   "authReasonSetUp": "Cüzdan güvenliğini ayarlayın",
-  "encryptedWalletFileDescriptionExportAuth": "Dosya oluşturulduğunda kimlik doğrulaması yapmanız istenecektir."
+  "encryptedWalletFileDescriptionExportAuth": "Dosya oluşturulduğunda kimlik doğrulaması yapmanız istenecektir.",
+  "depositFlowRelayReverted": "Para yatırma işlemi zincir üzerinde başarısız oldu, bu nedenle hiçbir şey köprülenmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",
+  "depositFlowRelayExpired": "Para yatırma işlemi, süre sınırı dolmadan gönderilmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır. Lütfen tekrar deneyin."
 }

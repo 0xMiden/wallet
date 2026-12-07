@@ -308,8 +308,10 @@ test('runReleaseE2eGate rejects commits/${ref} errors even after the gate deadli
 async function runDispatchFixture({
   responses,
   childStatus = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' },
+  readChildStatus = () => childStatus,
   setupMs = 0,
   firstPollMs = 0,
+  pollIntervalMs = 100,
   expectedDispatches = responses.length
 }) {
   const repo = '0xMiden/wallet';
@@ -374,7 +376,8 @@ async function runDispatchFixture({
       if (runId) {
         polls.push([Number(runId), elapsed]);
         if (polls.length === 1) elapsed += firstPollMs;
-        const status = Number(runId) < 9001 ? childStatus : { ...childStatus, headSha: TARGET_SHA };
+        const observed = readChildStatus(Number(runId), elapsed);
+        const status = Number(runId) < 9001 ? observed : { ...observed, headSha: TARGET_SHA };
         return output({ ...status, head_sha: status.headSha });
       }
       unexpected.push(args);
@@ -387,7 +390,7 @@ async function runDispatchFixture({
     log: () => {},
     warn: () => {},
     dispatchDelayMs: 0,
-    pollIntervalMs: 100,
+    pollIntervalMs,
     waitTimeoutMs: 100
   });
 
@@ -442,6 +445,61 @@ test('runReleaseE2eGate rejects the same run ID returned for distinct dispatches
   assert.equal(result.passed, false);
   assert.deepEqual(polls, [[1001, 0]]);
   assert.match(result.summary, /\| e2e-telemetry\.yml \| - \| \*\*not dispatched\*\*/);
+});
+
+test('runReleaseE2eGate observes a successful retry of the same child before the other suites finish', async () => {
+  const { result, polls } = await runDispatchFixture({
+    responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+    pollIntervalMs: 10,
+    readChildStatus: (id, elapsed) => ({
+      headSha: TARGET_SHA,
+      ...(elapsed === 0 && id === 1001
+        ? { status: 'completed', conclusion: 'failure' }
+        : elapsed < 20
+          ? { status: 'in_progress', conclusion: null }
+          : { status: 'completed', conclusion: 'success' })
+    })
+  });
+  assert.equal(result.passed, true);
+  assert.deepEqual(polls.filter(([id]) => id === 1001).map(([, time]) => time), [0, 10, 20]);
+});
+
+test('runReleaseE2eGate rechecks a failure discovered during the last active poll pass', async () => {
+  const failure = { headSha: TARGET_SHA, status: 'completed', conclusion: 'failure' };
+  const success = { headSha: TARGET_SHA, status: 'completed', conclusion: 'success' };
+  const active = { headSha: TARGET_SHA, status: 'in_progress', conclusion: null };
+  const runCase = (...retryViews) => {
+    const views = new Map([[1001, [failure, ...retryViews]], [1002, [success]]]);
+    return runDispatchFixture({
+      responses: [{ workflow_run_id: 1001 }, { workflow_run_id: 1002 }],
+      pollIntervalMs: 10,
+      readChildStatus: id => {
+        const view = views.get(id)?.shift();
+        assert.ok(view, `Unexpected view of ${id}`);
+        if (view instanceof Error) throw view;
+        return view;
+      }
+    });
+  };
+
+  const retried = await runCase(active, success);
+  assert.deepEqual(retried.polls, [[1001, 0], [1002, 0], [1001, 0], [1001, 10]]);
+  assert.equal(retried.result.passed, true);
+
+  const terminalPolls = [[1001, 0], [1002, 0], [1001, 0]];
+  const failed = await runCase(failure);
+  assert.deepEqual(failed.polls, terminalPolls);
+  assert.equal(failed.result.failures[0]?.status, 'failure');
+
+  const wrongSha = await runCase({ ...success, headSha: OTHER_SHA });
+  assert.deepEqual(wrongSha.polls, terminalPolls);
+  assert.equal(wrongSha.result.failures[0]?.status, 'sha mismatch');
+
+  const unavailable = await runCase(new Error('gh: Service Unavailable (HTTP 503)'));
+  assert.deepEqual(unavailable.polls, terminalPolls);
+  assert.equal(unavailable.result.failures[0]?.status, 'failure');
+  assert.equal(unavailable.result.failures[0]?.detail, 'conclusion=failure');
+  assert.doesNotMatch(unavailable.result.summary, /run lookup failed|timed out|HTTP 503/);
 });
 
 test('runReleaseE2eGate includes setup and dispatch in its total deadline', async () => {

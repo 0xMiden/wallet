@@ -2523,5 +2523,7 @@
   "authReasonRemoveDevice": "Usuń urządzenie",
   "authReasonSwitchGuardian": "Zmień swój Guardian",
   "authReasonSetUp": "Skonfiguruj zabezpieczenia portfela",
-  "encryptedWalletFileDescriptionExportAuth": "Podczas tworzenia pliku zostaniesz poproszony o uwierzytelnienie."
+  "encryptedWalletFileDescriptionExportAuth": "Podczas tworzenia pliku zostaniesz poproszony o uwierzytelnienie.",
+  "depositFlowRelayReverted": "Transakcja wpłaty nie powiodła się w łańcuchu bloków, więc nic nie zostało przeniesione. Twoje środki nadal znajdują się na Twoim adresie wpłaty.",
+  "depositFlowRelayExpired": "Wpłata nie została wysłana przed upływem wyznaczonego terminu. Twoje środki nadal znajdują się na Twoim adresie wpłaty. Spróbuj ponownie."
 }

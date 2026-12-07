@@ -1,10 +1,11 @@
 // Read the chain RPC for the routes and the Sender, and send signed relay transactions. The account read sends at most
-// two JSON-RPC batches; the relay read, the receipt read and the fee read one batch each; the broadcast one call. It is
-// not a general RPC proxy.
+// two JSON-RPC batches; the relay read, the quote read, the receipt read and the fee read one batch each; the
+// broadcast one call. It is not a general RPC proxy.
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToBigInt, isHex, keccak256, numberToHex } from 'viem';
 
 import type { ChainConfig, Hex } from './config';
 import { notConfigured } from './errors';
+import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS } from './fee';
 import { isRecord } from './http';
 import { rpcUrlOf } from './secrets';
 import type { Env } from './types';
@@ -72,6 +73,48 @@ export interface RelayState {
   sequence: bigint;
 }
 
+/**
+ * The simulations of a quote (quote-gas.ts): the unsigned batch as the address itself, and the calibration batch of
+ * the Worker's own calibration account, which measures what the signed `execute` adds on this chain.
+ */
+export interface QuoteCall {
+  evmAddress: Hex;
+  relayer: Hex;
+  /** The calldata of the self-call `execute(BatchedCall)`, with the fee call at its end. */
+  data: Hex;
+  /**
+   * The account that runs the self-call of the batch. Absent: `evmAddress`. POST /v1/estimate sets the relayer, which
+   * holds the fee tokens and the native coin. The other reads of the batch (the code, the sequence) stay on
+   * `evmAddress`.
+   */
+  simulateAs?: Hex;
+  feeToken: Hex;
+  calibration: {
+    address: Hex;
+    /** `execute(BatchedCall)` of an empty batch, as the calibration account itself. */
+    selfData: Hex;
+    /** `execute(SignedBatchedCall, signature)` of an empty batch, signed by the calibration account. */
+    signedData: Hex;
+    /** The calibration account's authorization to the pinned Calibur, at nonce 0. */
+    authorization: RelayAuthorization;
+  };
+}
+
+/** The chain state that the quote route needs, read in one JSON-RPC batch. */
+export interface QuoteState {
+  /** True when the account code is the EIP-7702 delegation to the pinned Calibur. */
+  delegated: boolean;
+  baseFee: bigint;
+  priorityFee: bigint;
+  /** The gas estimate of the unsigned batch as the address itself (or as `simulateAs`), or null when it reverts. */
+  batchEstimate: bigint | null;
+  /** The Calibur sequence for the next relay batch. */
+  sequence: bigint;
+  /** The estimates of the calibration batch: as itself, signed, and signed with an authorization. */
+  calibration: { self: bigint; signed: bigint; signedWithAuthorization: bigint };
+  feeTokenDecimals: number;
+}
+
 /** The fees that the node suggests now. */
 export interface FeeQuote {
   /** The base fee of the next block. */
@@ -95,6 +138,8 @@ export interface ChainReader {
   /** Read the address and the balance of each token. The zero address is the native coin. */
   readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState>;
   readRelay(chain: ChainConfig, call: RelayCall): Promise<RelayState>;
+  /** Read the quote state, including the decimals of its fee token. */
+  readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState>;
 }
 
 /** The RPC failed, timed out or sent an answer that does not decode. */
@@ -110,6 +155,11 @@ export interface ReaderOptions {
   now?: () => number;
   /** The implementation code cache. The default is shared by every request of the isolate. */
   cache?: Map<string, CachedCode>;
+  /**
+   * The token decimals cache, keyed by `<chainId>:<token>`. A token's decimals do not change, so an entry does not
+   * expire. The default is shared by every request of the isolate.
+   */
+  decimals?: Map<string, number>;
 }
 
 export interface CachedCode {
@@ -126,6 +176,7 @@ interface RpcCall {
 export type RpcOutcome = { result: unknown } | { error: { code: number; message: string } };
 
 const IMPLEMENTATION_CACHE = new Map<string, CachedCode>();
+const DECIMALS_CACHE = new Map<string, number>();
 const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
 const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
 const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
@@ -151,21 +202,23 @@ async function sendBatch(fetcher: Fetcher, url: string, calls: RpcCall[], signal
       body: JSON.stringify(calls.map((call, id) => ({ jsonrpc: '2.0', id, ...call }))),
       signal
     });
-    if (!response.ok) throw unavailable();
+    if (!response.ok) throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
     payload = await response.json();
-  } catch {
-    // The error can hold the URL, which is a secret. Do not pass it on.
-    throw unavailable();
+  } catch (error) {
+    if (error instanceof RpcUnavailableError) throw error;
+    // A fetch error can include the private RPC URL. Keep only its type.
+    const errorName = error instanceof TypeError ? 'TypeError' : error instanceof DOMException ? error.name : 'Error';
+    throw new RpcUnavailableError(signal.aborted ? 'RPC request timed out' : `RPC request failed (${errorName})`);
   }
-  if (!Array.isArray(payload)) throw unavailable();
+  if (!Array.isArray(payload)) throw new RpcUnavailableError('RPC response is not a batch');
   const outcomes = new Map<number, RpcOutcome>();
   for (const item of payload) {
-    if (!isRecord(item) || typeof item.id !== 'number') throw unavailable();
+    if (!isRecord(item) || typeof item.id !== 'number') throw new RpcUnavailableError('RPC response has no numeric id');
     outcomes.set(item.id, outcomeOf(item));
   }
   return calls.map((_call, id) => {
     const outcome = outcomes.get(id);
-    if (outcome === undefined) throw unavailable();
+    if (outcome === undefined) throw new RpcUnavailableError(`RPC response is missing batch result ${id}`);
     return outcome;
   });
 }
@@ -227,6 +280,32 @@ function decodeBalance(token: Hex, result: Hex): bigint {
   return decoded(() => decodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', data: result }));
 }
 
+/** The `decimals()` call of an ERC-20. */
+function decimalsCall(token: Hex): RpcCall {
+  return ethCall(token, encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' }), null);
+}
+
+/**
+ * A revert of `decimals()`, or a hex answer that does not decode or exceeds MAX_TOKEN_DECIMALS, is a token config
+ * error. Any other RPC error, or a result that is not hex, is unavailable.
+ */
+function decodeDecimals(outcome: RpcOutcome | undefined): number {
+  if (outcome === undefined) throw unavailable();
+  if ('error' in outcome) {
+    if (isRevert(outcome.error)) throw new ChainIntegrityError('A fee token does not answer decimals().');
+    throw unavailable();
+  }
+  const data = hexOf(outcome);
+  let decimals: number;
+  try {
+    decimals = decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data });
+  } catch {
+    throw new ChainIntegrityError('A fee token does not answer decimals().');
+  }
+  if (decimals > MAX_TOKEN_DECIMALS) throw new ChainIntegrityError('A fee token has too many decimals.');
+  return decimals;
+}
+
 function decodeNonce(result: Hex): number {
   const nonce = decoded(() => hexToBigInt(result));
   if (nonce > BigInt(Number.MAX_SAFE_INTEGER)) throw unavailable();
@@ -263,6 +342,24 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
   const fetcher: Fetcher = options.fetcher ?? defaultFetcher;
   const now = options.now ?? Date.now;
   const cache = options.cache ?? IMPLEMENTATION_CACHE;
+  const decimalsCache = options.decimals ?? DECIMALS_CACHE;
+
+  /**
+   * The decimals of the token when they are known without a read: 18 for the native coin, or the cached value. Null
+   * when the read batch must ask the token.
+   */
+  function knownDecimals(chain: ChainConfig, token: Hex): number | null {
+    if (isNativeToken(token)) return NATIVE_DECIMALS;
+    return decimalsCache.get(`${chain.chainId}:${token}`) ?? null;
+  }
+
+  /** The decimals from the known value, else from the batch outcome, which is then cached. */
+  function decimalsFrom(chain: ChainConfig, token: Hex, known: number | null, outcome: RpcOutcome | undefined) {
+    if (known !== null) return known;
+    const decimals = decodeDecimals(outcome);
+    decimalsCache.set(`${chain.chainId}:${token}`, decimals);
+    return decimals;
+  }
 
   async function readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState> {
     const url = rpcUrlOf(env, chain.chainId);
@@ -352,7 +449,107 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     };
   }
 
-  return { readAccount, readRelay };
+  async function readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState> {
+    const url = rpcUrlOf(env, chain.chainId);
+    if (url === null) throw notConfigured();
+    const { evmAddress, relayer, calibration } = call;
+    const batchAccount = call.simulateAs ?? evmAddress;
+    const delegationCode = caliburDelegationCode(chain.calibur);
+    const known = knownDecimals(chain, call.feeToken);
+    // One batch. Each simulation puts the EIP-7702 delegation to the pinned Calibur on its account with a state
+    // override, as the getSeq read of readRelay does: for an address that delegates already, it changes nothing. The
+    // signed calibration batch with an authorization has no override: its authorization puts the delegation there, as
+    // the real transaction of an address that does not delegate yet does. Only the batch self-call runs as
+    // `batchAccount`; the code read and the sequence read are always of `evmAddress`.
+    const outcomes = await sendBatch(
+      fetcher,
+      url,
+      [
+        getCode(evmAddress),
+        FEE_HISTORY,
+        PRIORITY_FEE,
+        selfEstimate(batchAccount, call.data, delegationCode),
+        selfEstimate(calibration.address, calibration.selfData, delegationCode),
+        {
+          method: 'eth_estimateGas',
+          params: [
+            { from: relayer, to: calibration.address, data: calibration.signedData, value: '0x0' },
+            'latest',
+            { [calibration.address]: { code: delegationCode } }
+          ]
+        },
+        {
+          method: 'eth_estimateGas',
+          params: [
+            estimateOf({
+              evmAddress: calibration.address,
+              relayer,
+              data: calibration.signedData,
+              authorization: calibration.authorization
+            })
+          ]
+        },
+        getSeqCall(evmAddress, { [evmAddress]: { code: delegationCode } }),
+        ...(known === null ? [decimalsCall(call.feeToken)] : [])
+      ],
+      AbortSignal.timeout(RPC_TIMEOUT_MS)
+    );
+    const field = <T>(index: number, name: string, decode: (outcome: RpcOutcome | undefined) => T): T =>
+      quoteField(outcomes, index, name, decode);
+    return {
+      delegated: field(0, 'eth_getCode', outcome => isCaliburDelegation(hexOf(outcome), chain.calibur)),
+      baseFee: field(1, 'eth_feeHistory', nextBaseFee),
+      priorityFee: field(2, 'eth_maxPriorityFeePerGas', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
+      batchEstimate: field(3, 'batch estimate', gasEstimateOf),
+      calibration: {
+        self: field(4, 'calibration self estimate', calibrationEstimateOf),
+        signed: field(5, 'calibration signed estimate', calibrationEstimateOf),
+        signedWithAuthorization: field(6, 'calibration estimate with authorization', calibrationEstimateOf)
+      },
+      sequence: field(7, 'getSeq', outcome => decodeSequence(hexOf(outcome))),
+      feeTokenDecimals: field(8, 'decimals', outcome => decimalsFrom(chain, call.feeToken, known, outcome))
+    };
+  }
+
+  return { readAccount, readRelay, readQuote };
+}
+
+/**
+ * Decode one outcome of the quote batch. An RpcUnavailableError names the batch index and the call that failed, and
+ * the JSON-RPC error code when the node answered one. It never holds the node's error message or the RPC URL.
+ */
+function quoteField<T>(
+  outcomes: RpcOutcome[],
+  index: number,
+  name: string,
+  decode: (outcome: RpcOutcome | undefined) => T
+): T {
+  const outcome = outcomes[index];
+  try {
+    return decode(outcome);
+  } catch (error) {
+    if (!(error instanceof RpcUnavailableError)) throw error;
+    const cause = outcome !== undefined && 'error' in outcome ? `RPC error ${outcome.error.code}` : 'invalid result';
+    throw new RpcUnavailableError(`quote batch result ${index} (${name}): ${cause}`);
+  }
+}
+
+/** `eth_estimateGas` of `execute(BatchedCall)` from the account to itself, with the delegation put on the account. */
+function selfEstimate(account: Hex, data: Hex, delegationCode: Hex): RpcCall {
+  return {
+    method: 'eth_estimateGas',
+    params: [{ from: account, to: account, data, value: '0x0' }, 'latest', { [account]: { code: delegationCode } }]
+  };
+}
+
+/**
+ * The estimate of a calibration batch. That batch is the Worker's own and must not revert: a revert means that the
+ * chain does not run the pinned Calibur as expected, which is ChainIntegrityError, not a failure of the caller's batch.
+ */
+function calibrationEstimateOf(outcome: RpcOutcome | undefined): bigint {
+  const estimate = gasEstimateOf(outcome);
+  if (estimate === null) throw new ChainIntegrityError('The quote calibration batch fails in simulation.');
+  return estimate;
 }
 
 /** The `eth_estimateGas` transaction of a relay call. */
@@ -360,8 +557,16 @@ function estimateOf({ evmAddress, relayer, data, authorization }: RelayCall): Re
   const transaction: Record<string, unknown> = { from: relayer, to: evmAddress, data, value: '0x0' };
   if (authorization !== null) {
     const { address, chainId, nonce, r, s, yParity } = authorization;
+    // The RPC reads the signature values as quantities. Remove leading zeros.
     transaction.authorizationList = [
-      { address, chainId: numberToHex(chainId), nonce: numberToHex(nonce), r, s, yParity: numberToHex(yParity) }
+      {
+        address,
+        chainId: numberToHex(chainId),
+        nonce: numberToHex(nonce),
+        r: numberToHex(hexToBigInt(r)),
+        s: numberToHex(hexToBigInt(s)),
+        yParity: numberToHex(yParity)
+      }
     ];
   }
   return transaction;

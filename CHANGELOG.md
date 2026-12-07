@@ -1,14 +1,23 @@
 # Changelog
 
-## 1.19.1 (TBD)
+## 1.19.2 (TBD)
 
 - [CHANGE][all] Explore: the featured card fills with the app's brand color under its category pill and headline, with its name and Open on a dark bar; the Finance chip opens on a tilted band of drifting app and action tiles over a left-aligned headline, then its featured apps as store cards (brand art with the category pill, the app's logo, name and headline on white), and lists its apps as stacked brand-color banners with each full tagline, sections split by a light divider; switching to or from Finance crossfades the page; section titles are set in Nunito Black.
-
-## 1.18.4 (TBD)
-
 - [CHANGE][all] Transaction details: flat Nunito rows with grey dividers and no section headers, token logos beside amounts, a receive hero ("You received" over the amount), and the Guardian switch hero in the same style with status as the first row.
 - [FEATURE][mobile] Swipe from the left edge on iOS to go back from a transaction's details, with the page following the finger.
 - [CHANGE][all] Polish across the wallet: the Swap amounts show one bold USD line per field (a zero value when empty) and drop the balance's own USD line, and on mobile the percent shortcuts; the Send recipient step shows a blinking caret before its prompt, its network as an outline pill (filled once chosen) and its actions as outline pills, with Scan as a QR icon; the swap review states the swap in one headline with its settings as editable rows and, on mobile, is confirmed with a swipe; the Generating page and receipt keep the token pair in place from the review on; the swap receipt opens on the token pair and lists the order's status, date, amounts, fee and transaction ID; the selected pill of every segmented control is solid brand orange with white lettering; the bottom nav's highlight fills its tab; Devices draws each signer as a pass, with Refresh in the header; an Explore category with no apps shows "Coming soon to Bread" as an open slot between app tiles; Home's pieces rise into place after an unlock; a tab header's search field is uncovered from the search button's side as the title slides away, with no accent ring; a second tap on Activity returns its filter to All; the Send sheet's "No other accounts" state takes the address book's dashed style; and the mobile connect sheet shows the same connect view as the extension window.
+- [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
+## 1.19.1 (2026-12-06)
+
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
+- [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
+- [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
+- [FIX][ci] Evaluate missing Wallet readiness checks from the trusted main workflow (#2506).
+- [FIX][all] Make the ECDSA picker title readable in dark mode and match the Falcon card layout (#2552).
 - [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.
 - [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
 - [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.

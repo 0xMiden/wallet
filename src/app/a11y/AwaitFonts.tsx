@@ -1,8 +1,9 @@
 import React, { FC } from 'react';
 
-import useSWR from 'swr';
+import useSWR, { mutate } from 'swr';
 
 import { PropsWithChildren } from 'lib/props-with-children';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
 interface AwaitFontsProps extends PropsWithChildren {
   name: string;
@@ -10,10 +11,22 @@ interface AwaitFontsProps extends PropsWithChildren {
   className?: string;
 }
 
+const fontKey = ({ name, weights, className }: Omit<AwaitFontsProps, 'children'>): [string, number[], string] => [
+  name,
+  weights,
+  className ?? ''
+];
+
+export function preloadFonts(props: Omit<AwaitFontsProps, 'children'>) {
+  const key = fontKey(props);
+  return mutate(key, awaitFonts(key), { revalidate: false });
+}
+
 const AwaitFonts: FC<AwaitFontsProps> = ({ name, weights, className, children }) => {
-  useSWR([name, weights, className ?? ''], awaitFonts, {
+  useSWR(fontKey({ name, weights, className }), awaitFonts, {
     suspense: true,
     shouldRetryOnError: false,
+    revalidateIfStale: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false
   });
@@ -24,6 +37,7 @@ const AwaitFonts: FC<AwaitFontsProps> = ({ name, weights, className, children })
 export default AwaitFonts;
 
 async function awaitFonts(args: [string, number[], string]) {
+  markSidebarStartup('fonts-start');
   const [name, weights, className] = args;
   const applyClass = () => {
     const classNames = className.split(' ').filter(Boolean);
@@ -49,5 +63,6 @@ async function awaitFonts(args: [string, number[], string]) {
   }
 
   applyClass();
+  markSidebarStartup('fonts-end');
   return null;
 }
