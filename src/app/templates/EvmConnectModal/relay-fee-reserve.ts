@@ -43,8 +43,9 @@ export interface RelayFeeLimit {
 }
 
 /**
- * Why the relay cannot run a deposit now, as the fee estimate shows before the user sends funds:
- * - `relayer-unfunded`: the relayer cannot pay the gas on the chain (`relayer_unfunded`);
+ * Why the relay cannot run a deposit now, as the wallet learns before the user sends funds (the fee estimate in
+ * `deduct` mode, the account read in `sponsor` mode):
+ * - `relayer-unfunded`: the relayer cannot pay the gas on the chain (`relayer_unfunded`, or `relayerFunded: false`);
  * - `config-mismatch`: the answer of the service does not agree with the wallet config (`RelayMismatchError`), for
  *   example another fee recipient.
  */
@@ -53,8 +54,10 @@ export type RelayBlockCause = 'relayer-unfunded' | 'config-mismatch';
 /** The reserve of ONE relay of each route, in base units of the source token. */
 export interface RelayFeeReserve {
   status: RelayFeeReserveStatus;
-  /** Set with `unavailable` when an estimate shows that the relay cannot run a deposit now. */
+  /** Set with `unavailable` when the relay cannot run a deposit now. */
   blocked?: RelayBlockCause;
+  /** `sponsor` mode: true while the first check of the relayer is in flight. The amount step waits for it. */
+  checking?: boolean;
   /** 0 unless the status is `ready`. Null while the first estimate of the route is in flight. */
   perRelay: Readonly<Record<RelayRoute, bigint | null>>;
   /** The Circle relay estimate before the wallet adds its reserve margin. */
@@ -64,6 +67,26 @@ export interface RelayFeeReserve {
 const ZERO_PER_RELAY: RelayFeeReserve['perRelay'] = { agglayer: 0n, epoch: 0n, usdcx: 0n };
 
 export const RELAY_FEE_RESERVE_OFF: RelayFeeReserve = { status: 'off', perRelay: ZERO_PER_RELAY };
+
+const RELAY_FEE_RESERVE_CHECKING: RelayFeeReserve = { status: 'off', perRelay: ZERO_PER_RELAY, checking: true };
+
+/** The answer of one `sponsor` mode check of the relayer: the cause that blocks a deposit, or undefined for none. */
+export interface RelaySponsorCheck {
+  cause: RelayBlockCause | undefined;
+}
+
+/**
+ * The reserve in `sponsor` mode. The relayer pays the gas, so the reserve is 0 (`off`), but the relay must be able to
+ * run the deposit:
+ * - no answer yet, and a check is wanted: `off` with `checking`, so the amount step waits;
+ * - a cause: `unavailable` with the cause, so the amount step refuses the deposit before the user sends funds;
+ * - else `off`.
+ */
+export function relaySponsorReserveOf(check: RelaySponsorCheck | undefined, wanted: boolean): RelayFeeReserve {
+  if (check === undefined) return wanted ? RELAY_FEE_RESERVE_CHECKING : RELAY_FEE_RESERVE_OFF;
+  if (check.cause === undefined) return RELAY_FEE_RESERVE_OFF;
+  return { status: 'unavailable', perRelay: ZERO_PER_RELAY, blocked: check.cause };
+}
 
 /**
  * The margin over the estimate: the gas price can move between the review and the arrival of the funds, and the
@@ -300,8 +323,20 @@ export function relayReserveUnavailableOf(
 }
 
 /**
- * Why the amount step refuses a new deposit: the cause of a `blocked` estimate. Undefined for a pending deposit (its
- * funds are at the address already, and the submit reports its own failure) and for a reserve that is not blocked.
+ * True while the amount step waits for the first `sponsor` mode check of the relayer. A pending deposit does not
+ * wait: its funds are at the address already.
+ */
+export function relayCheckPendingOf(
+  reserve: RelayFeeReserve,
+  deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> | null
+): boolean {
+  return deposit === null && reserve.checking === true;
+}
+
+/**
+ * Why the amount step refuses a new deposit: the cause of a `blocked` estimate, or of the `sponsor` mode check.
+ * Undefined for a pending deposit (its funds are at the address already, and the submit reports its own failure) and
+ * for a reserve that is not blocked.
  */
 export function relayBlockCauseOf(
   reserve: RelayFeeReserve,

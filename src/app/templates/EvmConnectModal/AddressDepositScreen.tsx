@@ -154,6 +154,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     relayReserves,
     relayReserveUnavailable,
     relayBlockCause,
+    relayCheckPending,
     bridgeAmounts,
     relayFeeTexts,
     epochSend,
@@ -381,8 +382,9 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   );
   useDepositFormReport(onFormChange, sourceChainId, token, amount, relayStep);
 
-  // Review needs the route's numbers for the typed amount: Epoch's quote, or Circle's fee on its executor route.
-  const relayReviewReady = sendReady(canConfirmRoute, relaySendUnits);
+  // Review needs the route's numbers for the typed amount: Epoch's quote, or Circle's fee on its executor route. In
+  // `sponsor` mode it also waits for the first check that the relayer can pay the gas.
+  const relayReviewReady = sendReady(canConfirmRoute, relaySendUnits) && !relayCheckPending;
   const handleRelayReview = useCallback(() => {
     if (!relayReviewReady) return;
     hapticMedium();

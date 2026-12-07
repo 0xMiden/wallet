@@ -24,6 +24,7 @@ import { arrivalTargetOf, relayStepAsksEstimate, type RelayStep } from './relay-
 import { relayEstimateCallsOf } from './relay-fee-estimate';
 import {
   relayBlockCauseOf,
+  relayCheckPendingOf,
   relayBridgeAmountsOf,
   relayCountOf,
   relayFeeHooks,
@@ -109,8 +110,10 @@ export function useRelayFees({
   // rest. The entry names its deposit: an entry of another deposit is not read.
   const [arrivalPricing, setArrivalPricing] = useState<RelayArrivalPricing | null>(null);
   // The balance at the address, read only while the address step is on screen (`GET /v1/account`), and not for a
-  // deposit on a chain that the relay service does not serve. Before the address step nothing reads the address: the
-  // flow that holds this screen read the served chains and the gas mode from the service (`GET /v1/chains`).
+  // deposit on a chain that the relay service does not serve. Before the address step nothing reads a balance of the
+  // address: the flow that holds this screen read the served chains and the gas mode from the service
+  // (`GET /v1/chains`), and in `sponsor` mode the amount step asks the account with no token, to learn if the relayer
+  // can pay (`useRelayFeeReserve`).
   const relayArrival = useDepositArrival(arrivalTargetOf(relayStep, pendingDeposit, relayServedChains));
   // `deduct` gas mode: each relay pays the relayer a fee in the source token, out of the typed amount
   // (`relay-fee-reserve.ts`). The review keeps a reserve for each relay of the route: the relay estimate of the route
@@ -201,8 +204,11 @@ export function useRelayFees({
     [arrivalFees, feeReserve, sourceTokenAddress, pendingDeposit]
   );
   const relayReserveUnavailable = relayReserveUnavailableOf(feeReserve, pendingDeposit);
-  // An estimate shows that the relay cannot run a deposit now: the amount step says why and offers no address.
+  // The estimate (`deduct` mode) or the account read (`sponsor` mode) shows that the relay cannot run a deposit now:
+  // the amount step says why and offers no address.
   const relayBlockCause = relayBlockCauseOf(feeReserve, pendingDeposit);
+  // `sponsor` mode: the first check of the relayer is in flight, so the amount step does not go to the review yet.
+  const relayCheckPending = relayCheckPendingOf(feeReserve, pendingDeposit);
   // What each route bridges: the typed amount less its reserve (the typed text itself in `sponsor` mode).
   const bridgeAmounts = relayBridgeAmountsOf(amount, feeTokenDecimals, relayReserves);
   const relayFeeTexts = useMemo<RelayFeeTexts>(
@@ -248,6 +254,7 @@ export function useRelayFees({
     relayReserves,
     relayReserveUnavailable,
     relayBlockCause,
+    relayCheckPending,
     bridgeAmounts,
     relayFeeTexts,
     relayFeeHooksOf

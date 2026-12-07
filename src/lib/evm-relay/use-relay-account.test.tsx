@@ -25,7 +25,8 @@ const ACCOUNT: RelayAccount = {
   sequence: 0n,
   feeTokens: [],
   allowedTargets: null,
-  balances: [{ token: USDC, balance: 5n }]
+  balances: [{ token: USDC, balance: 5n }],
+  relayerFunded: true
 };
 
 let mockRelayChain: RelayChainConfig | null = CHAIN;

@@ -127,6 +127,13 @@ function readAllowedTargets(value: unknown): Address[] | null {
   return readList(value, entry => readAddress(entry, 'an allowed target'), 'allowedTargets');
 }
 
+/** `relayerFunded` of an account: null for a service that does not have the field. */
+function readRelayerFunded(value: unknown): boolean | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'boolean') throw malformed('relayerFunded');
+  return value;
+}
+
 function sameTokens(entries: { token: Address }[], tokens: readonly Address[]): boolean {
   return entries.length === tokens.length && entries.every((entry, index) => entry.token === tokens[index]);
 }
@@ -155,7 +162,8 @@ export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []
     sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
     feeTokens,
     allowedTargets: readAllowedTargets(value.allowedTargets),
-    balances
+    balances,
+    relayerFunded: readRelayerFunded(value.relayerFunded)
   };
 }
 

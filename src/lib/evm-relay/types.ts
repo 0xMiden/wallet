@@ -40,6 +40,12 @@ export interface RelayAccount {
   allowedTargets: Address[] | null;
   /** One entry for each distinct token that the read asked for, in the order of the request. */
   balances: RelayTokenBalance[];
+  /**
+   * `sponsor` mode: false when the relayer balance is below the reserve of the service, so the wallet must start no
+   * new deposit. Null when the service does not say: `deduct` mode (the estimate and the quote say it there), or a
+   * service that does not have the field.
+   */
+  relayerFunded: boolean | null;
 }
 
 /**

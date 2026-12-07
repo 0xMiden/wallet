@@ -12,6 +12,7 @@ import {
   feeReserveFieldOf,
   PREPARED_FEE_MIN_SECONDS,
   type RelayArrivalFees,
+  type RelayBlockCause,
   RELAY_ESTIMATE_MARGIN,
   RELAY_FEE_RESERVE_OFF,
   type RelayEstimateState,
@@ -30,9 +31,11 @@ import {
   type RelayFeeReserve,
   type RelayFeeTexts,
   relayBlockCauseOf,
+  relayCheckPendingOf,
   relayGasModeOf,
   relayReservesOf,
   relayReserveUnavailableOf,
+  relaySponsorReserveOf,
   type ReservedDeposit
 } from './relay-fee-reserve';
 
@@ -128,6 +131,40 @@ describe('relayFeeReserveOf: the reserve of one relay of each route', () => {
     // A reserve with no price of the token is unavailable with no cause.
     expect(relayBlockCauseOf(relayFeeReserveOf(limit, states({ kind: 'no-price' })), null)).toBeUndefined();
   });
+});
+
+describe('relaySponsorReserveOf', () => {
+  it('is off with no fee when the check found no cause, and when no check is wanted', () => {
+    expect(relaySponsorReserveOf({ cause: undefined }, true)).toBe(RELAY_FEE_RESERVE_OFF);
+    expect(relaySponsorReserveOf(undefined, false)).toBe(RELAY_FEE_RESERVE_OFF);
+    expect(relayCheckPendingOf(RELAY_FEE_RESERVE_OFF, null)).toBe(false);
+    expect(relayReservesOf(RELAY_FEE_RESERVE_OFF, USDC, null)).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
+  });
+
+  it('waits for the first answer of a wanted check, with no fee and no cause', () => {
+    const checking = relaySponsorReserveOf(undefined, true);
+    expect(checking).toEqual({ status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n }, checking: true });
+    // Only a new deposit waits: a pending deposit has its funds at the address already.
+    expect(relayCheckPendingOf(checking, null)).toBe(true);
+    expect(relayCheckPendingOf(checking, {})).toBe(false);
+    expect(relayBlockCauseOf(checking, null)).toBeUndefined();
+    expect(relayReserveUnavailableOf(checking, null)).toBe(false);
+  });
+
+  it.each<RelayBlockCause>(['relayer-unfunded', 'config-mismatch'])(
+    'is unavailable with the cause %s, so the amount step refuses a new deposit',
+    cause => {
+      const blocked = relaySponsorReserveOf({ cause }, true);
+      expect(blocked.status).toBe('unavailable');
+      expect(relayBlockCauseOf(blocked, null)).toBe(cause);
+      expect(relayCheckPendingOf(blocked, null)).toBe(false);
+      // No route has an amount to bridge, so the review cannot start.
+      expect(relayReservesOf(blocked, USDC, null)).toEqual({ agglayer: null, epoch: null, usdcx: null });
+      // A pending deposit keeps the reserve of its record and names no cause.
+      expect(relayBlockCauseOf(blocked, {})).toBeUndefined();
+      expect(relayReservesOf(blocked, USDC, {})).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
+    }
+  );
 });
 
 describe('arrivalFeesFor', () => {

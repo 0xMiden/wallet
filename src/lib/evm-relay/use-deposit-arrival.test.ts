@@ -36,6 +36,7 @@ function account(balance: bigint | null, overrides: Partial<RelayAccount> = {}):
     feeTokens: [],
     allowedTargets: null,
     balances: balance === null ? [] : [{ token: USDC, balance }],
+    relayerFunded: null,
     ...overrides
   };
 }
