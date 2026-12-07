@@ -22,6 +22,7 @@ export type TelemetryFlow =
   | 'send'
   | 'swap'
   | 'earn'
+  | 'perps'
   | 'dapp_connect'
   | 'dapp_tx'
   | 'guardian_rotate'

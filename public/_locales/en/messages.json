@@ -11793,6 +11793,258 @@
     "message": "Perps",
     "englishSource": "Perps"
   },
+  "perpsPositionsCount": {
+    "message": "$count$ open",
+    "englishSource": "$count$ open"
+  },
+  "perpsOpenPerps": {
+    "message": "Open Perpetuals",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Trade Perpetuals",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1."
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Shielded funding & unlinkable trading address",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "One-time $1.00 USDC activation fee",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "High leverage risk",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Leveraged positions can be liquidated rapidly if the market moves against your margin.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "I understand the risks and the $1.00 activation fee per new trading address.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "Start Trading",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Close-Only Safe Mode",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Total Equity",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Margin Used",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Withdrawable",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "Spot USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Deposit",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Withdraw",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "History",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Open Positions",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Open Orders",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ Open Orders",
+    "englishSource": "$count$ Open Orders"
+  },
+  "perpsNoOpenOrders": {
+    "message": "No open orders",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "Cancel",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "Could not cancel order",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Reduce-Only",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Markets",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "All",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Volume",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Search markets",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "No markets match your search.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "Live price feed is stale (>5s). New position opens are paused.",
+    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Long",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Short",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "$pct$% to liq",
+    "englishSource": "$pct$% to liq"
+  },
+  "perpsNoLiqRisk": {
+    "message": "No liq risk",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Position liquidation health",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Perps Settings",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Perps settings",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Pro Mode",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Default Max Slippage",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Wallet Builder Fee",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps"
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Address Recovery",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Scan deterministic trading addresses for existing funds.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "Trading Addresses",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "Switch trading address",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "Trading Address #$num$",
+    "englishSource": "Trading Address #$num$"
+  },
+  "perpsActivatedBadge": {
+    "message": "Activated · $0 fee",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "New · $1 init fee",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Rename",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Save",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Address nickname",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Create New Address",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "You already have 5 consecutive unfunded addresses. Fund one before creating more.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "HyperCore $1.00 Activation Fee",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Create ($1.00 first deposit)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Cancel",
+    "englishSource": "Cancel"
+  },
   "perpsStatusLiquidated": {
     "message": "Liquidated",
     "englishSource": "Liquidated"
