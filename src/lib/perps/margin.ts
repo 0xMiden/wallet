@@ -56,13 +56,19 @@ export function estimateLiquidationPrice(input: LiquidationPriceInput): BigNumbe
   let marginAvailable: BigNumber;
   if (input.marginMode === 'isolated') {
     const iso =
-      input.isolatedMargin !== undefined ? new BigNumber(input.isolatedMargin) : estimateInitialMargin(notional, input.leverage);
+      input.isolatedMargin !== undefined
+        ? new BigNumber(input.isolatedMargin)
+        : estimateInitialMargin(notional, input.leverage);
     marginAvailable = iso.minus(notional.times(mmr));
   } else {
     const crossVal =
-      input.crossAccountValue !== undefined ? new BigNumber(input.crossAccountValue) : estimateInitialMargin(notional, input.leverage);
+      input.crossAccountValue !== undefined
+        ? new BigNumber(input.crossAccountValue)
+        : estimateInitialMargin(notional, input.leverage);
     const otherMaint =
-      input.crossTotalMaintenanceMargin !== undefined ? new BigNumber(input.crossTotalMaintenanceMargin) : new BigNumber(0);
+      input.crossTotalMaintenanceMargin !== undefined
+        ? new BigNumber(input.crossTotalMaintenanceMargin)
+        : new BigNumber(0);
     marginAvailable = crossVal.minus(otherMaint).minus(notional.times(mmr));
   }
 

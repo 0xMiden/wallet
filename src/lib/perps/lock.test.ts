@@ -46,12 +46,8 @@ describe('perps lock mutex', () => {
   });
 
   it('enforces manual timeout without AbortSignal.any', async () => {
-    await expect(
-      withPerpsMutex(
-        'slow',
-        () => new Promise(resolve => setTimeout(resolve, 200)),
-        25
-      )
-    ).rejects.toThrow(/timed out/i);
+    await expect(withPerpsMutex('slow', () => new Promise(resolve => setTimeout(resolve, 200)), 25)).rejects.toThrow(
+      /timed out/i
+    );
   });
 });

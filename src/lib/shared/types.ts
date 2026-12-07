@@ -1,10 +1,7 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
-import type {
-  HyperliquidUserActionPayload,
-  HyperliquidWireSignature
-} from 'lib/miden/perps-key/hyperliquid-digest';
+import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import type {
   PersistedSpendingLimit,
   SerializedSpendingLimitAssessment,
@@ -109,6 +106,8 @@ export enum WalletMessageType {
   PerpsRenameBurnerResponse = 'PERPS_RENAME_BURN_RESPONSE',
   PerpsRestoreBurnersRequest = 'PERPS_RESTORE_BURN_REQUEST',
   PerpsRestoreBurnersResponse = 'PERPS_RESTORE_BURN_RESPONSE',
+  PerpsPreviewBurnerAddressesRequest = 'PERPS_PREVIEW_BURN_REQUEST',
+  PerpsPreviewBurnerAddressesResponse = 'PERPS_PREVIEW_BURN_RESPONSE',
   PerpsEnsureAgentRequest = 'PERPS_ENSURE_AGENT_REQUEST',
   PerpsEnsureAgentResponse = 'PERPS_ENSURE_AGENT_RESPONSE',
   PerpsMarkAgentApprovedRequest = 'PERPS_MARK_AGENT_APPROVED_REQUEST',
@@ -1238,6 +1237,18 @@ export interface PerpsRestoreBurnersResponse extends WalletMessageBase {
   burners: PerpsBurnerMetadata[];
 }
 
+export interface PerpsPreviewBurnerAddressesRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsPreviewBurnerAddressesRequest;
+  accountPublicKey: string;
+  startIndex: number;
+  count: number;
+}
+
+export interface PerpsPreviewBurnerAddressesResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsPreviewBurnerAddressesResponse;
+  addresses: Array<{ index: number; address: `0x${string}` }>;
+}
+
 export interface PerpsEnsureAgentRequest extends WalletMessageBase {
   type: WalletMessageType.PerpsEnsureAgentRequest;
   accountPublicKey: string;
@@ -1731,6 +1742,7 @@ export type WalletRequest =
   | PerpsCreateBurnerRequest
   | PerpsRenameBurnerRequest
   | PerpsRestoreBurnersRequest
+  | PerpsPreviewBurnerAddressesRequest
   | PerpsEnsureAgentRequest
   | PerpsMarkAgentApprovedRequest
   | PerpsSignL1ActionRequest
@@ -1824,6 +1836,7 @@ export type WalletResponse =
   | PerpsCreateBurnerResponse
   | PerpsRenameBurnerResponse
   | PerpsRestoreBurnersResponse
+  | PerpsPreviewBurnerAddressesResponse
   | PerpsEnsureAgentResponse
   | PerpsMarkAgentApprovedResponse
   | PerpsSignL1ActionResponse

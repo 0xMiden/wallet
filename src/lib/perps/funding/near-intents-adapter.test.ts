@@ -34,7 +34,12 @@ function makeSnapshot(): BridgeConfigSnapshot {
     network: 'mainnet',
     derived: null,
     lastFetch: null,
-    geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: true, perps: true } },
+    geo: {
+      state: 'ready',
+      network: 'mainnet',
+      version: 1,
+      allowed: { wallet: true, earn: true, swap: true, perps: true }
+    },
     config: {
       network: 'mainnet',
       version: 1,
@@ -97,13 +102,16 @@ describe('near-intents perps funding adapter', () => {
       getConfig: (_snap, _opts) => perpsNearConfig,
       requestQuote: mockQuote as unknown as typeof import('lib/one-click/client').requestOneClickQuote,
       fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' }) as unknown as OneClickStatusResponse),
-      initiateMidenDeposit: mockInitiateMiden as unknown as typeof import('lib/one-click/tracking').initiateOneClickMidenDeposit,
+      initiateMidenDeposit:
+        mockInitiateMiden as unknown as typeof import('lib/one-click/tracking').initiateOneClickMidenDeposit,
       exchangeClient: {
         spotSend: mockSpotSend,
         usdClassTransfer: mockUsdClassTransfer
       } as unknown as PerpsExchangeClient,
       infoClient: {
-        fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [{ coin: 'USDC', token: 0, total: '5', hold: '0' }] })),
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'USDC', token: 0, total: '5', hold: '0' }]
+        })),
         fetchClearinghouseState: jest.fn(async () => ({ withdrawable: '30' }))
       } as unknown as PerpsInfoClient,
       transferStore: {
@@ -133,7 +141,15 @@ describe('near-intents perps funding adapter', () => {
 
     // Withdrawal of 20 USDC when Spot only has 5 -> moves 15 from Perp -> Spot first, then spotSend("USDC:0x6d1e...") without /v0/deposit/submit!
     const wd = await adapter.executeWithdraw({
-      snapshot: { ...snap, geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: false, perps: false } } },
+      snapshot: {
+        ...snap,
+        geo: {
+          state: 'ready',
+          network: 'mainnet',
+          version: 1,
+          allowed: { wallet: true, earn: true, swap: false, perps: false }
+        }
+      },
       accountPublicKey: MIDEN_ACC,
       burnerIndex: 0,
       burnerAddress: BURNER,

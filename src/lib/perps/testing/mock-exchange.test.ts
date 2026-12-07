@@ -39,9 +39,7 @@ describe('MockHyperliquidExchange', () => {
     // Build fetch adapter wired directly to MockHyperliquidExchange
     const fetchImpl = (async (url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}'));
-      const res = url.endsWith('/info')
-        ? await exchange.handleInfo(body)
-        : await exchange.handleExchange(body);
+      const res = url.endsWith('/info') ? await exchange.handleInfo(body) : await exchange.handleExchange(body);
       return {
         ok: true,
         status: 200,
@@ -59,6 +57,7 @@ describe('MockHyperliquidExchange', () => {
       },
       perpsRenameBurner: async () => [],
       perpsRestoreBurners: async () => [],
+      perpsPreviewBurnerAddresses: async () => [],
       perpsEnsureAgent: async () => {
         const nonce = ++nonceCounter;
         const action = {
@@ -91,9 +90,7 @@ describe('MockHyperliquidExchange', () => {
       perpsSignUserAction: async (_acc, _idx, action) => {
         const nonce = ++nonceCounter;
         const fixed =
-          action.type === 'withdraw3' || action.type === 'spotSend'
-            ? { ...action, time: nonce }
-            : { ...action, nonce };
+          action.type === 'withdraw3' || action.type === 'spotSend' ? { ...action, time: nonce } : { ...action, nonce };
         const rawHex = await signPerpsUserActionTypedData(burnerAccount, 'mainnet', fixed);
         return {
           action: fixed,
@@ -158,9 +155,7 @@ describe('MockHyperliquidExchange', () => {
     expect(Number(chOpen.assetPositions[0]!.position.unrealizedPnl)).toBeCloseTo(2);
 
     // Move $5 Spot -> Arbitrum via withdraw3 ($1 fee)
-    await expect(
-      exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '1.5')
-    ).rejects.toThrow();
+    await expect(exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '1.5')).rejects.toThrow();
     await exchangeClient.usdClassTransfer('mainnet', 'acc', 0, burner0.address, '5', false);
     // withdraw3 pulls from Perp margin on Hyperliquid! Move back to perp and withdraw $5
     await exchangeClient.usdClassTransfer('mainnet', 'acc', 0, burner0.address, '5', true);

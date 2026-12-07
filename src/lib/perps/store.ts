@@ -6,17 +6,8 @@ import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import {
-  PERPS_DUST_EXPOSURE_USD,
-  PERPS_PREFS_STORAGE_KEY,
-  PERPS_SLIPPAGE_DEFAULT_BPS
-} from './config';
-import type {
-  CandleBar,
-  L2BookSnapshot,
-  PerpsBurnerAccountSnapshot,
-  PerpsMarket
-} from './types';
+import { PERPS_DUST_EXPOSURE_USD, PERPS_PREFS_STORAGE_KEY, PERPS_SLIPPAGE_DEFAULT_BPS } from './config';
+import type { CandleBar, L2BookSnapshot, PerpsBurnerAccountSnapshot, PerpsMarket } from './types';
 
 export interface PerpsPersistedPrefs {
   proMode: boolean;
@@ -37,7 +28,10 @@ export function registerPerpsWsResetHook(fn: () => void): () => void {
 function hasExposureInSnapshot(snap: PerpsBurnerAccountSnapshot): boolean {
   const perpVal = Number(snap.accountValueUsd);
   const spotVal = Number(snap.spotUsdcUsd);
-  if ((Number.isFinite(perpVal) && perpVal > PERPS_DUST_EXPOSURE_USD) || (Number.isFinite(spotVal) && spotVal > PERPS_DUST_EXPOSURE_USD)) {
+  if (
+    (Number.isFinite(perpVal) && perpVal > PERPS_DUST_EXPOSURE_USD) ||
+    (Number.isFinite(spotVal) && spotVal > PERPS_DUST_EXPOSURE_USD)
+  ) {
     return true;
   }
   if (snap.openOrders.length > 0) return true;

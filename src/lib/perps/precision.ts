@@ -1,10 +1,6 @@
 import BigNumber from 'bignumber.js';
 
-import {
-  PERPS_MAX_PRICE_DECIMALS,
-  PERPS_MAX_PRICE_SIG_FIGS,
-  PERPS_MIN_ORDER_NOTIONAL_USD
-} from './config';
+import { PERPS_MAX_PRICE_DECIMALS, PERPS_MAX_PRICE_SIG_FIGS, PERPS_MIN_ORDER_NOTIONAL_USD } from './config';
 
 export type PriceRounding = 'up' | 'down' | 'nearest' | 'buy' | 'sell';
 
@@ -83,7 +79,9 @@ export function computeMarketLimitPrice(
     throw new RangeError(`Reference price must be positive: ${String(referencePrice)}`);
   }
   const slippageFactor = new BigNumber(slippageBps).div(10_000);
-  const adjusted = isBuy ? ref.times(new BigNumber(1).plus(slippageFactor)) : ref.times(new BigNumber(1).minus(slippageFactor));
+  const adjusted = isBuy
+    ? ref.times(new BigNumber(1).plus(slippageFactor))
+    : ref.times(new BigNumber(1).minus(slippageFactor));
   return quantizePerpsPrice(adjusted, szDecimals, isBuy ? 'up' : 'down');
 }
 

@@ -75,9 +75,9 @@ describe('perps canonicalize', () => {
     expect(validatePerpsL1Action(buildCancelAction([{ asset: 0, oid: 42 }]), { closeOnly: true })).toEqual({
       ok: true
     });
-    expect(
-      validatePerpsL1Action(buildCancelByCloidAction([{ asset: 0, cloid }]), { closeOnly: true })
-    ).toEqual({ ok: true });
+    expect(validatePerpsL1Action(buildCancelByCloidAction([{ asset: 0, cloid }]), { closeOnly: true })).toEqual({
+      ok: true
+    });
     expect(validatePerpsL1Action(buildUpdateLeverageAction(0, true, 10), { closeOnly: false })).toEqual({ ok: true });
     expect(validatePerpsL1Action(buildUpdateIsolatedMarginAction(0, true, 5_000_000), { closeOnly: true })).toEqual({
       ok: true
@@ -96,10 +96,13 @@ describe('perps canonicalize', () => {
       })
     ).toEqual({ ok: true });
     expect(
-      validatePerpsUserAction(buildSpotSendAction('mainnet', DEST, 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054', '10', 3), {
-        closeOnly: true,
-        maxBuilderFeeBps: 0
-      })
+      validatePerpsUserAction(
+        buildSpotSendAction('mainnet', DEST, 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054', '10', 3),
+        {
+          closeOnly: true,
+          maxBuilderFeeBps: 0
+        }
+      )
     ).toEqual({ ok: true });
     expect(
       validatePerpsUserAction(buildApproveBuilderFeeAction('mainnet', BUILDER, 5, 4), {

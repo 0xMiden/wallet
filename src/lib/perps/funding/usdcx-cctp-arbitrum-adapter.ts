@@ -9,18 +9,13 @@ import {
   type Address,
   type Hex
 } from 'viem';
-
 import { arbitrum, arbitrumSepolia, mainnet, sepolia } from 'viem/chains';
 
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
-import {
-  PERPS_HYPERCORE_ACTIVATION_FEE_USD,
-  PERPS_WITHDRAW3_FEE_USD,
-  PERPS_WITHDRAW3_MIN_USD
-} from 'lib/perps/config';
+import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
@@ -34,11 +29,7 @@ import { estimateUsdcxBurnFeeReserve } from 'lib/usdcx/burn-fee';
 import { fetchCctpBurnQuote } from 'lib/usdcx/cctp';
 import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
-import {
-  buildDepositForBurnWithHookAndFeesArgs,
-  buildExecutorBurnIntent,
-  encodeHookFrame
-} from 'lib/usdcx/executor';
+import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 import { midenAccountHexToXReserveRecipient } from 'lib/usdcx/recipient';
 import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
@@ -166,8 +157,9 @@ function resolveArbitrumWithdrawExecutorSource(
       chain: execChain.chainId === 11155111 ? sepolia : mainnet,
       attestationApi: cfg['bridge-providers'].usdcx.attestationUrl ?? '',
       irisApi: irisUrl,
-      xReserve: (
-        execUsdcx.deposit?.route === 'xreserve' ? execUsdcx.deposit.xReserve : execCfg.address
+      xReserve: (execUsdcx.deposit?.route === 'xreserve'
+        ? execUsdcx.deposit.xReserve
+        : execCfg.address
       ).toLowerCase() as Address,
       usdc: (execUsdcx.tokens.USDC?.contractAddress ?? cctp.usdc).toLowerCase() as Address
     }
@@ -200,18 +192,10 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   const readRelayQuote =
     deps.fetchRelayQuote ??
     ((chain, address, feeToken, calls, relay) =>
-      fetchRelayQuote(
-        { chainId: chain.chainId, evmAddress: address, feeToken, calls },
-        { baseUrl: relay.baseUrl }
-      ));
-  const postRelay =
-    deps.submitRelayFn ?? ((sub, relay) => submitRelay(sub, { baseUrl: relay.baseUrl }));
+      fetchRelayQuote({ chainId: chain.chainId, evmAddress: address, feeToken, calls }, { baseUrl: relay.baseUrl }));
+  const postRelay = deps.submitRelayFn ?? ((sub, relay) => submitRelay(sub, { baseUrl: relay.baseUrl }));
 
-  async function relayArbitrumBatch(
-    row: IPerpsTransfer,
-    snapshot: BridgeConfigSnapshot,
-    mode: 'deposit' | 'withdraw'
-  ) {
+  async function relayArbitrumBatch(row: IPerpsTransfer, snapshot: BridgeConfigSnapshot, mode: 'deposit' | 'withdraw') {
     const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
     const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay);
@@ -225,10 +209,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     const burnBaseCalls = async (burnAmount: bigint): Promise<{ approveCall: BatchCall; burnCall: BatchCall }> => {
       if (mode === 'deposit') {
         const forwarderBytes32 = padHex(cctp.cctpForwarder.toLowerCase() as Address, { size: 32 }).toLowerCase() as Hex;
-        const hookData = encodeHookFrame(
-          'hypercore-deposit',
-          encodeAbiParameters([{ type: 'address' }], [burnerAddr])
-        );
+        const hookData = encodeHookFrame('hypercore-deposit', encodeAbiParameters([{ type: 'address' }], [burnerAddr]));
         const quote = await fetchCctp({
           sourceDomain: ARBITRUM_CIRCLE_DOMAIN,
           destinationDomain: cctp.hyperEvmDomain,
@@ -361,7 +342,12 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     );
 
     return {
-      status: job.state === 'succeeded' ? ('completed' as const) : job.state === 'pending' ? ('settling' as const) : ('failed' as const),
+      status:
+        job.state === 'succeeded'
+          ? ('completed' as const)
+          : job.state === 'pending'
+            ? ('settling' as const)
+            : ('failed' as const),
       txHash: job.txHash
     };
   }
@@ -436,7 +422,9 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         status: 'submitted',
         amountUsd: formatPerpsDecimal(input.amountUsd),
         feeUsd: '0.025',
-        expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))),
+        expectedNetUsd: formatPerpsDecimal(
+          BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))
+        ),
         midenTxId,
         createdAt: now,
         updatedAt: now

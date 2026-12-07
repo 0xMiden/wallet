@@ -174,7 +174,9 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         rail: 'near-intents',
         status: 'submitted',
         amountUsd: formatPerpsDecimal(input.amountUsd),
-        feeUsd: formatPerpsDecimal(BigNumber.max(0, new BigNumber(input.amountUsd).minus(quote.quote.amountOutFormatted))),
+        feeUsd: formatPerpsDecimal(
+          BigNumber.max(0, new BigNumber(input.amountUsd).minus(quote.quote.amountOutFormatted))
+        ),
         expectedNetUsd: formatPerpsDecimal(netUsd),
         midenTxId,
         externalId: quote.correlationId,

@@ -33,7 +33,10 @@ export function classifyHyperliquidError(raw: unknown): PerpsError {
       ? raw
       : raw instanceof Error
         ? raw.message
-        : typeof raw === 'object' && raw !== null && 'message' in raw && typeof (raw as { message: unknown }).message === 'string'
+        : typeof raw === 'object' &&
+            raw !== null &&
+            'message' in raw &&
+            typeof (raw as { message: unknown }).message === 'string'
           ? (raw as { message: string }).message
           : String(raw ?? 'Unknown Perps error');
   const lc = text.toLowerCase();

@@ -262,6 +262,12 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
         burners: await Actions.perpsRestoreBurners(req.accountPublicKey, req.discovered)
       };
 
+    case WalletMessageType.PerpsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PerpsPreviewBurnerAddressesResponse,
+        addresses: await Actions.perpsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+
     case WalletMessageType.PerpsEnsureAgentRequest:
       return {
         type: WalletMessageType.PerpsEnsureAgentResponse,

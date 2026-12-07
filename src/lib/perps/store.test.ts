@@ -6,7 +6,12 @@ import type { PerpsBurnerAccountSnapshot } from './types';
 const B0: Address = '0x1111111111111111111111111111111111111111';
 const B1: Address = '0x2222222222222222222222222222222222222222';
 
-function makeSnapshot(burnerIndex: number, address: Address, accountValueUsd: string, hasPos = false): PerpsBurnerAccountSnapshot {
+function makeSnapshot(
+  burnerIndex: number,
+  address: Address,
+  accountValueUsd: string,
+  hasPos = false
+): PerpsBurnerAccountSnapshot {
   return {
     burnerIndex,
     address,
@@ -17,8 +22,18 @@ function makeSnapshot(burnerIndex: number, address: Address, accountValueUsd: st
     spotUsdcUsd: '0',
     clearinghouse: hasPos
       ? {
-          marginSummary: { accountValue: accountValueUsd, totalNtlPos: '100', totalRawUsd: accountValueUsd, totalMarginUsed: '10' },
-          crossMarginSummary: { accountValue: accountValueUsd, totalNtlPos: '100', totalRawUsd: accountValueUsd, totalMarginUsed: '10' },
+          marginSummary: {
+            accountValue: accountValueUsd,
+            totalNtlPos: '100',
+            totalRawUsd: accountValueUsd,
+            totalMarginUsed: '10'
+          },
+          crossMarginSummary: {
+            accountValue: accountValueUsd,
+            totalNtlPos: '100',
+            totalRawUsd: accountValueUsd,
+            totalMarginUsed: '10'
+          },
           crossMaintenanceMarginUsed: '5',
           withdrawable: '0',
           assetPositions: [

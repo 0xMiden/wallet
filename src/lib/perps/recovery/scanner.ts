@@ -57,11 +57,11 @@ function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Pro
 
 async function inspectBurnerIndex(
   index: number,
-  deriveAddress: (index: number) => Address,
+  deriveAddress: (index: number) => Address | Promise<Address>,
   infoClient: PerpsInfoClient,
   throttleUserRole: () => Promise<void>
 ): Promise<DiscoveredBurnerDetail> {
-  const address = deriveAddress(index);
+  const address = await deriveAddress(index);
   const [ch, spot, openOrders] = await Promise.all([
     infoClient.fetchClearinghouseState(address),
     infoClient.fetchSpotClearinghouseState(address),
@@ -105,7 +105,7 @@ function toPersistInputs(items: DiscoveredBurnerDetail[]): PerpsDiscoveredBurner
 
 export async function scanPerpsBurners(opts: {
   accountPublicKey: string;
-  deriveAddress: (index: number) => Address;
+  deriveAddress: (index: number) => Address | Promise<Address>;
   infoClient: PerpsInfoClient;
   signer?: Pick<PerpsSignerPort, 'perpsRestoreBurners'>;
   startIndex?: number;
@@ -154,7 +154,7 @@ export async function scanNextPerpsBurnerBatch(opts: {
   accountPublicKey: string;
   startIndex: number;
   batchSize?: number;
-  deriveAddress: (index: number) => Address;
+  deriveAddress: (index: number) => Address | Promise<Address>;
   infoClient: PerpsInfoClient;
   signer?: Pick<PerpsSignerPort, 'perpsRestoreBurners'>;
   signal?: AbortSignal;

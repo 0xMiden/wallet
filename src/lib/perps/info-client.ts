@@ -167,10 +167,7 @@ export function buildPerpsInfoClient(opts: { apiUrl: string; fetchImpl?: typeof 
     },
 
     fetchCandleSnapshot(coin, interval, startTime, endTime, signal) {
-      return postInfo<CandleBar[]>(
-        { type: 'candleSnapshot', req: { coin, interval, startTime, endTime } },
-        signal
-      );
+      return postInfo<CandleBar[]>({ type: 'candleSnapshot', req: { coin, interval, startTime, endTime } }, signal);
     },
 
     async fetchUserRole(user, signal) {
@@ -197,10 +194,7 @@ export function buildPerpsInfoClient(opts: { apiUrl: string; fetchImpl?: typeof 
     },
 
     fetchActiveAssetData(user, coin, signal) {
-      return postInfo<PerpsActiveAssetData>(
-        { type: 'activeAssetData', user: user.toLowerCase(), coin },
-        signal
-      );
+      return postInfo<PerpsActiveAssetData>({ type: 'activeAssetData', user: user.toLowerCase(), coin }, signal);
     },
 
     fetchAllMids(signal) {

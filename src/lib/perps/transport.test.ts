@@ -19,21 +19,29 @@ describe('perps transport', () => {
       return jsonRes({ ok: true }, 200);
     });
 
-    const ok = await postPerpsJson<{ ok: boolean }>('https://hl.test/info', { type: 'allMids' }, {
-      retryable: true,
-      fetchImpl: flakyFetch as unknown as typeof fetch,
-      baseBackoffMs: 1
-    });
+    const ok = await postPerpsJson<{ ok: boolean }>(
+      'https://hl.test/info',
+      { type: 'allMids' },
+      {
+        retryable: true,
+        fetchImpl: flakyFetch as unknown as typeof fetch,
+        baseBackoffMs: 1
+      }
+    );
     expect(ok).toEqual({ ok: true });
     expect(calls).toBe(2);
 
     calls = 0;
     await expect(
-      postPerpsJson('https://hl.test/exchange', { action: {} }, {
-        retryable: false,
-        fetchImpl: flakyFetch as unknown as typeof fetch,
-        baseBackoffMs: 1
-      })
+      postPerpsJson(
+        'https://hl.test/exchange',
+        { action: {} },
+        {
+          retryable: false,
+          fetchImpl: flakyFetch as unknown as typeof fetch,
+          baseBackoffMs: 1
+        }
+      )
     ).rejects.toThrow(PerpsError);
     expect(calls).toBe(1);
   });
@@ -47,16 +55,24 @@ describe('perps transport', () => {
     );
 
     await expect(
-      postPerpsJson('https://hl.test/info', {}, { timeoutMs: 20, retryable: false, fetchImpl: hangingFetch as unknown as typeof fetch })
+      postPerpsJson(
+        'https://hl.test/info',
+        {},
+        { timeoutMs: 20, retryable: false, fetchImpl: hangingFetch as unknown as typeof fetch }
+      )
     ).rejects.toThrow(/timed out|abort/i);
 
     const external = new AbortController();
-    const p = postPerpsJson('https://hl.test/info', {}, {
-      timeoutMs: 5_000,
-      retryable: false,
-      signal: external.signal,
-      fetchImpl: hangingFetch as unknown as typeof fetch
-    });
+    const p = postPerpsJson(
+      'https://hl.test/info',
+      {},
+      {
+        timeoutMs: 5_000,
+        retryable: false,
+        signal: external.signal,
+        fetchImpl: hangingFetch as unknown as typeof fetch
+      }
+    );
     external.abort();
     await expect(p).rejects.toThrow(PerpsError);
   });

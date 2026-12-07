@@ -234,16 +234,17 @@ export interface WalletActions {
     accountPublicKey: string,
     discovered: PerpsDiscoveredBurnerInput[]
   ) => Promise<PerpsBurnerMetadata[]>;
+  perpsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
   perpsEnsureAgent: (
     accountPublicKey: string,
     burnerIndex: number,
     opts?: { forceRotate?: boolean }
   ) => Promise<PerpsEnsureAgentResult>;
-  perpsMarkAgentApproved: (
-    accountPublicKey: string,
-    burnerIndex: number,
-    agentAddress: `0x${string}`
-  ) => Promise<void>;
+  perpsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: `0x${string}`) => Promise<void>;
   perpsSignL1Action: (
     accountPublicKey: string,
     burnerIndex: number,

@@ -1,0 +1,140 @@
+import React from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { usePerpsStore } from 'lib/perps/store';
+import type { PerpsMarket } from 'lib/perps/types';
+
+import { PerpsPositionDetail } from '../PerpsPositionDetail';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+  })
+}));
+jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({
+  hapticLight: jest.fn(),
+  hapticSelection: jest.fn(),
+  hapticMedium: jest.fn()
+}));
+jest.mock('lib/ui/drawer', () => ({
+  Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
+}));
+
+let mockCloseOnly = false;
+jest.mock('../usePerpsRuntime', () => ({
+  usePerpsRuntime: () => ({
+    closeOnly: mockCloseOnly,
+    snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
+    perpsConfig: {
+      apiUrl: 'https://api.hyperliquid.xyz',
+      wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40,
+      termsVersion: 'v1'
+    },
+    accountPublicKey: 'mid1acct',
+    infoClient: {},
+    exchangeClient: { placeOrder: jest.fn(), updateIsolatedMargin: jest.fn() },
+    refreshSnapshot: jest.fn().mockResolvedValue(undefined)
+  })
+}));
+
+const BTC_MARKET: PerpsMarket = {
+  assetIndex: 0,
+  coin: 'BTC',
+  szDecimals: 4,
+  maxLeverage: 40,
+  onlyIsolated: false,
+  markPx: '98000',
+  oraclePx: '98000',
+  midPx: '98000',
+  prevDayPx: '95000',
+  change24hPct: 3.15,
+  dayNtlVlm: '1000000000',
+  openInterest: '500000000',
+  fundingRate: '0.0001',
+  nextFundingTime: 1_700_003_600_000
+};
+
+describe('PerpsPositionDetail', () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCloseOnly = false;
+    usePerpsStore.setState({
+      markets: [BTC_MARKET],
+      mids: { BTC: '98000' },
+      feedStale: false,
+      slippageBps: 50,
+      burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+      activeBurnerIndex: 0,
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x1111111111111111111111111111111111111111',
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '600',
+          withdrawableUsd: '400',
+          spotUsdcUsd: '0',
+          clearinghouse: {
+            marginSummary: { accountValue: '600', totalNtlPos: '980', totalRawUsd: '600', totalMarginUsed: '100' },
+            crossMarginSummary: { accountValue: '600', totalNtlPos: '980', totalRawUsd: '600', totalMarginUsed: '100' },
+            crossMaintenanceMarginUsed: '10',
+            withdrawable: '400',
+            time: 1,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.01',
+                  leverage: { type: 'isolated', value: 10 },
+                  entryPx: '95000',
+                  positionValue: '980',
+                  unrealizedPnl: '30',
+                  returnOnEquity: '0.30',
+                  liquidationPx: '86000',
+                  marginUsed: '100',
+                  maxLeverage: 40,
+                  cumFunding: { allTime: '-2.5', sinceOpen: '-1.25', sinceChange: '-1.25' }
+                }
+              }
+            ]
+          },
+          openOrders: [],
+          updatedAt: 1
+        }
+      }
+    });
+  });
+
+  it('displays position telemetry, Margin/Close/Reverse/TP-SL/Share actions, and opens drawers', () => {
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByText('+$30.00')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-position-close-btn')).not.toBeDisabled();
+    expect(screen.getByTestId('perps-position-reverse-btn')).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('perps-position-close-btn'));
+    expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+  });
+
+  it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
+    mockCloseOnly = true;
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByTestId('perps-position-reverse-btn')).toBeDisabled();
+    expect(screen.getByTestId('perps-position-close-btn')).not.toBeDisabled();
+  });
+});

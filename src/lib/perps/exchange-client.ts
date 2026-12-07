@@ -268,7 +268,10 @@ export function buildPerpsExchangeClient(opts: {
     return resp;
   }
 
-  async function reconcileByCloids(user: Address, entries: PendingCloidEntry[]): Promise<ExchangeOrderStatusItem[] | null> {
+  async function reconcileByCloids(
+    user: Address,
+    entries: PendingCloidEntry[]
+  ): Promise<ExchangeOrderStatusItem[] | null> {
     if (entries.length === 0) return null;
     const minStart = Math.min(...entries.map(e => e.submittedAt)) - 5_000;
     const [openOrders, fills] = await Promise.all([
@@ -353,8 +356,7 @@ export function buildPerpsExchangeClient(opts: {
             input.burnerIndex,
             action as unknown as Record<string, unknown>
           );
-          const statuses =
-            typeof resp.response === 'object' ? (resp.response.data?.statuses ?? []) : [];
+          const statuses = typeof resp.response === 'object' ? (resp.response.data?.statuses ?? []) : [];
           const firstError = statuses.find(s => typeof s.error === 'string' && s.error.length > 0)?.error;
           if (firstError) {
             throw classifyHyperliquidError(firstError);

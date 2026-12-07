@@ -35,6 +35,7 @@ const mockPerpsCreateBurner = jest.fn(async () => ({
 }));
 const mockPerpsRenameBurner = jest.fn(async () => []);
 const mockPerpsRestoreBurners = jest.fn(async () => []);
+const mockPerpsPreviewBurnerAddresses = jest.fn(async () => []);
 const mockPerpsEnsureAgent = jest.fn(async () => ({
   agentAddress: '0x2222222222222222222222222222222222222222',
   approveAgentAction: { type: 'approveAgent', agentAddress: '0x2222222222222222222222222222222222222222', nonce: 1 },
@@ -100,6 +101,8 @@ jest.mock('lib/miden/back/actions', () => ({
   perpsCreateBurner: (...args: unknown[]) => (mockPerpsCreateBurner as (...a: unknown[]) => unknown)(...args),
   perpsRenameBurner: (...args: unknown[]) => (mockPerpsRenameBurner as (...a: unknown[]) => unknown)(...args),
   perpsRestoreBurners: (...args: unknown[]) => (mockPerpsRestoreBurners as (...a: unknown[]) => unknown)(...args),
+  perpsPreviewBurnerAddresses: (...args: unknown[]) =>
+    (mockPerpsPreviewBurnerAddresses as (...a: unknown[]) => unknown)(...args),
   perpsEnsureAgent: (...args: unknown[]) => (mockPerpsEnsureAgent as (...a: unknown[]) => unknown)(...args),
   perpsMarkAgentApproved: (...args: unknown[]) => (mockPerpsMarkAgentApproved as (...a: unknown[]) => unknown)(...args),
   perpsSignL1Action: (...args: unknown[]) => (mockPerpsSignL1Action as (...a: unknown[]) => unknown)(...args),

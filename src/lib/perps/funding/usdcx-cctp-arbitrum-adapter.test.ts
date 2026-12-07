@@ -34,7 +34,9 @@ const RELAY_CFG: RelayConfig = {
   feeRecipient: EXECUTOR
 };
 
-function makeSnapshot(opts: { isTestnet?: boolean; arbUsdc?: Address; relayDeposit?: boolean } = {}): BridgeConfigSnapshot {
+function makeSnapshot(
+  opts: { isTestnet?: boolean; arbUsdc?: Address; relayDeposit?: boolean } = {}
+): BridgeConfigSnapshot {
   const isTestnet = opts.isTestnet ?? false;
   const arbChainId = isTestnet ? 421614 : 42161;
   return {

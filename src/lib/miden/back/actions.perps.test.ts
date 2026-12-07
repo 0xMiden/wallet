@@ -6,6 +6,8 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 import type { RelaySignRequest } from 'lib/shared/types';
 
+import * as Actions from './actions';
+
 const TEST_ACC_PUB = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
 const TEST_ACC_HEX = '0x00112233445566778899aabbccddee';
 const TEST_EXECUTOR: Address = '0x1111111111111111111111111111111111111111';
@@ -40,7 +42,9 @@ jest.mock('lib/miden-chain/constants', () => ({
   ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
 }));
 
-const mockUsdcxRemoteRecipientFor = jest.fn((ref: string) => `0x00000000000000000000000000000000${ref.slice(0, 8)}` as Hex);
+const mockUsdcxRemoteRecipientFor = jest.fn(
+  (ref: string) => `0x00000000000000000000000000000000${ref.slice(0, 8)}` as Hex
+);
 jest.mock('lib/usdcx/deposit-target', () => ({
   usdcxRemoteRecipientFor: (ref: string) => mockUsdcxRemoteRecipientFor(ref)
 }));
@@ -65,7 +69,10 @@ const mockVault = {
   listPerpsBurners: jest.fn<Promise<PerpsBurnerMetadata[]>, [string]>(),
   createPerpsBurner: jest.fn<Promise<PerpsBurnerMetadata>, [string, string?]>(),
   renamePerpsBurner: jest.fn<Promise<PerpsBurnerMetadata[]>, [string, number, string]>(),
-  restorePerpsBurners: jest.fn<Promise<PerpsBurnerMetadata[]>, [string, Array<{ index: number; activatedOnHyperCore?: boolean }>]>(),
+  restorePerpsBurners: jest.fn<
+    Promise<PerpsBurnerMetadata[]>,
+    [string, Array<{ index: number; activatedOnHyperCore?: boolean }>]
+  >(),
   ensurePerpsAgent: jest.fn(),
   markPerpsAgentApproved: jest.fn<Promise<void>, [string, number, 'mainnet' | 'testnet', Address]>(),
   signPerpsL1Action: jest.fn(),
@@ -123,14 +130,14 @@ jest.mock('lib/remote-config/values', () => ({
     s?.config?.perps?.funding?.cctp?.relay ?? s?.config?.relay ?? null
 }));
 
-import * as Actions from './actions';
-
-function makeSnapshot(overrides: {
-  featuresPerps?: boolean;
-  relayDeposit?: boolean;
-  platformEnabled?: boolean;
-  network?: 'mainnet' | 'testnet';
-} = {}): BridgeConfigSnapshot {
+function makeSnapshot(
+  overrides: {
+    featuresPerps?: boolean;
+    relayDeposit?: boolean;
+    platformEnabled?: boolean;
+    network?: 'mainnet' | 'testnet';
+  } = {}
+): BridgeConfigSnapshot {
   const network = overrides.network ?? 'mainnet';
   const arbChainId = network === 'mainnet' ? 42161 : 421614;
   return {
@@ -227,7 +234,12 @@ describe('Actions Perps backend handlers', () => {
   it('keeps Hyperliquid hot paths completely WASM-free and enforces authoritative policy on open orders', async () => {
     const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
     mockVault.listPerpsBurners.mockResolvedValueOnce([burner]);
-    mockVault.createPerpsBurner.mockResolvedValueOnce({ index: 1, address: TEST_BURNER_ADDR, alias: 'Alt', createdAt: 2 });
+    mockVault.createPerpsBurner.mockResolvedValueOnce({
+      index: 1,
+      address: TEST_BURNER_ADDR,
+      alias: 'Alt',
+      createdAt: 2
+    });
     mockVault.ensurePerpsAgent.mockResolvedValueOnce({
       agentAddress: TEST_AGENT_ADDR,
       approveAgentAction: { type: 'approveAgent', agentAddress: TEST_AGENT_ADDR, nonce: 1 },
@@ -264,17 +276,25 @@ describe('Actions Perps backend handlers', () => {
     });
 
     expect(mockVault.renamePerpsBurner).toHaveBeenCalledWith(TEST_ACC_PUB, 1, 'Renamed');
-    expect(mockVault.restorePerpsBurners).toHaveBeenCalledWith(TEST_ACC_PUB, [{ index: 2, activatedOnHyperCore: true }]);
+    expect(mockVault.restorePerpsBurners).toHaveBeenCalledWith(TEST_ACC_PUB, [
+      { index: 2, activatedOnHyperCore: true }
+    ]);
     expect(mockVault.markPerpsAgentApproved).toHaveBeenCalledWith(TEST_ACC_PUB, 0, 'mainnet', TEST_AGENT_ADDR);
 
     expect(mockGetMidenClient).not.toHaveBeenCalled();
     expect(mockEnsureSdkWasmReady).not.toHaveBeenCalled();
     expect(mockSameWalletAccountId).not.toHaveBeenCalled();
-    expect(mockVault.signPerpsL1Action).toHaveBeenCalledWith(TEST_ACC_PUB, 0, 'mainnet', { type: 'order', orders: [] }, {
-      closeOnly: false,
-      vaultAddress: undefined,
-      expiresAfter: undefined
-    });
+    expect(mockVault.signPerpsL1Action).toHaveBeenCalledWith(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      { type: 'order', orders: [] },
+      {
+        closeOnly: false,
+        vaultAddress: undefined,
+        expiresAfter: undefined
+      }
+    );
     expect(mockVault.signPerpsUserAction).toHaveBeenCalledWith(
       TEST_ACC_PUB,
       0,
@@ -350,7 +370,11 @@ describe('Actions Perps backend handlers', () => {
   it('allows perpsSignBurnerEvmOp in Close-Only mode even when features.relayDeposit is false and resolves withdrawTarget authoritatively', async () => {
     mockEligibilityResult = { allowed: false, reason: 'restricted' };
     mockSnapshot = makeSnapshot({ relayDeposit: false });
-    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({ op: 'batch', digest: `0x${'aa'.repeat(32)}`, signature: '0xbb' });
+    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({
+      op: 'batch',
+      digest: `0x${'aa'.repeat(32)}`,
+      signature: '0xbb'
+    });
 
     const req: RelaySignRequest = {
       op: 'batch',
@@ -379,7 +403,11 @@ describe('Actions Perps backend handlers', () => {
       })
     );
 
-    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({ op: 'batch', digest: `0x${'aa'.repeat(32)}`, signature: '0xbb' });
+    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({
+      op: 'batch',
+      digest: `0x${'aa'.repeat(32)}`,
+      signature: '0xbb'
+    });
     await Actions.perpsSignBurnerEvmOp(TEST_ACC_PUB, 0, req);
     expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
     expect(mockUsdcxRemoteRecipientFor).toHaveBeenCalledWith(TEST_ACC_PUB);

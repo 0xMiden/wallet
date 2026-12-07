@@ -39,6 +39,7 @@ function makeSigner(overrides: Partial<PerpsSignerPort> = {}): PerpsSignerPort {
     perpsCreateBurner: jest.fn(),
     perpsRenameBurner: jest.fn(),
     perpsRestoreBurners: jest.fn(),
+    perpsPreviewBurnerAddresses: jest.fn(),
     perpsEnsureAgent: jest.fn(async (_acc, _idx, opts) => ({
       agentAddress: AGENT,
       approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: opts?.forceRotate ? 2 : 1 },
@@ -90,7 +91,16 @@ describe('perps exchange-client', () => {
       if (url.endsWith('/info')) {
         if (body.type === 'frontendOpenOrders') {
           return jsonRes([
-            { coin: 'BTC', side: 'B', limitPx: '95000', sz: '0.01', oid: 99, timestamp: 100, origSz: '0.01', cloid: recordedCloid }
+            {
+              coin: 'BTC',
+              side: 'B',
+              limitPx: '95000',
+              sz: '0.01',
+              oid: 99,
+              timestamp: 100,
+              origSz: '0.01',
+              cloid: recordedCloid
+            }
           ]);
         }
         if (body.type === 'userFillsByTime') {
@@ -100,7 +110,10 @@ describe('perps exchange-client', () => {
       return jsonRes({});
     });
 
-    const infoClient = buildPerpsInfoClient({ apiUrl: 'https://hl.test', fetchImpl: fetchMock as unknown as typeof fetch });
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
     const exchangeClient = buildPerpsExchangeClient({
       apiUrl: 'https://hl.test',
       infoClient,
@@ -173,7 +186,10 @@ describe('perps exchange-client', () => {
       return jsonRes([]);
     });
 
-    const infoClient = buildPerpsInfoClient({ apiUrl: 'https://hl.test', fetchImpl: fetchMock as unknown as typeof fetch });
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
     const exchangeClient = buildPerpsExchangeClient({
       apiUrl: 'https://hl.test',
       infoClient,

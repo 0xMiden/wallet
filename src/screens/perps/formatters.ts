@@ -30,3 +30,7 @@ export function formatNegativeUsd(value: number | string, decimals = 2): string 
   if (!Number.isFinite(num) || num === 0) return '$0.00';
   return `-$${Math.abs(num).toFixed(decimals)}`;
 }
+
+export function formatBurnerIndexBadge(index: number): string {
+  return `#${index + 1}`;
+}

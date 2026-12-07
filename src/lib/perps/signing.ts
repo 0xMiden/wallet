@@ -1,8 +1,8 @@
 import type { Address } from 'viem';
 
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
-import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type {
   PerpsDiscoveredBurnerInput,
   PerpsEnsureAgentResult,
@@ -21,16 +21,17 @@ export interface PerpsSignerPort {
     accountPublicKey: string,
     discovered: PerpsDiscoveredBurnerInput[]
   ) => Promise<PerpsBurnerMetadata[]>;
+  perpsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: Address }>>;
   perpsEnsureAgent: (
     accountPublicKey: string,
     burnerIndex: number,
     opts?: { forceRotate?: boolean }
   ) => Promise<PerpsEnsureAgentResult>;
-  perpsMarkAgentApproved: (
-    accountPublicKey: string,
-    burnerIndex: number,
-    agentAddress: Address
-  ) => Promise<void>;
+  perpsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: Address) => Promise<void>;
   perpsSignL1Action: (
     accountPublicKey: string,
     burnerIndex: number,
@@ -57,11 +58,14 @@ export interface PerpsSignerPort {
 export function buildWalletPerpsSigner(): PerpsSignerPort {
   return {
     perpsListBurners: accountPublicKey => useWalletStore.getState().perpsListBurners(accountPublicKey),
-    perpsCreateBurner: (accountPublicKey, alias) => useWalletStore.getState().perpsCreateBurner(accountPublicKey, alias),
+    perpsCreateBurner: (accountPublicKey, alias) =>
+      useWalletStore.getState().perpsCreateBurner(accountPublicKey, alias),
     perpsRenameBurner: (accountPublicKey, burnerIndex, alias) =>
       useWalletStore.getState().perpsRenameBurner(accountPublicKey, burnerIndex, alias),
     perpsRestoreBurners: (accountPublicKey, discovered) =>
       useWalletStore.getState().perpsRestoreBurners(accountPublicKey, discovered),
+    perpsPreviewBurnerAddresses: (accountPublicKey, startIndex, count) =>
+      useWalletStore.getState().perpsPreviewBurnerAddresses(accountPublicKey, startIndex, count),
     perpsEnsureAgent: (accountPublicKey, burnerIndex, opts) =>
       useWalletStore.getState().perpsEnsureAgent(accountPublicKey, burnerIndex, opts),
     perpsMarkAgentApproved: (accountPublicKey, burnerIndex, agentAddress) =>

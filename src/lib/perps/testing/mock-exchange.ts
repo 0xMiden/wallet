@@ -235,8 +235,7 @@ export class MockHyperliquidExchange {
       const maint = ntl.times(mmr);
       const posUpnl = mark.minus(pos.entryPx).times(pos.szi);
       const isLong = pos.szi.gt(0);
-      const equity =
-        pos.marginMode === 'isolated' ? pos.isolatedMargin : acc.perpRawUsd.plus(upnl);
+      const equity = pos.marginMode === 'isolated' ? pos.isolatedMargin : acc.perpRawUsd.plus(upnl);
       const liqOffset = equity.minus(maint).div(pos.szi.abs());
       const liqPx = isLong ? pos.entryPx.minus(liqOffset) : pos.entryPx.plus(liqOffset);
 
@@ -354,34 +353,52 @@ export class MockHyperliquidExchange {
       case 'allMids':
         return Object.fromEntries(this.marks.entries());
       case 'clearinghouseState':
-        return this.buildClearinghouseState(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')));
+        return this.buildClearinghouseState(
+          lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))
+        );
       case 'spotClearinghouseState': {
-        const acc = this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')));
+        const acc = this.getOrCreateAccount(
+          lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))
+        );
         return {
           balances: [{ coin: 'USDC', token: 0, total: formatPerpsDecimal(acc.spotUsdc), hold: '0' }]
         } satisfies SpotClearinghouseState;
       }
       case 'frontendOpenOrders':
-        return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))).openOrders;
+        return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')))
+          .openOrders;
       case 'userFillsByTime': {
         const startTime = Number(body.startTime ?? 0);
         const endTime = Number(body.endTime ?? Number.MAX_SAFE_INTEGER);
-        return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))).fills.filter(
-          f => f.time >= startTime && f.time <= endTime
-        );
+        return this.getOrCreateAccount(
+          lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))
+        ).fills.filter(f => f.time >= startTime && f.time <= endTime);
       }
       case 'userFunding':
-        return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))).funding;
+        return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')))
+          .funding;
       case 'l2Book':
         return this.buildL2Book(String(body.coin ?? 'BTC'));
       case 'candleSnapshot': {
-        const req = (body.req ?? {}) as { coin?: string; interval?: CandleInterval; startTime?: number; endTime?: number };
-        return this.buildCandles(req.coin ?? 'BTC', req.interval ?? '15m', Number(req.startTime ?? 0), Number(req.endTime ?? Date.now()));
+        const req = (body.req ?? {}) as {
+          coin?: string;
+          interval?: CandleInterval;
+          startTime?: number;
+          endTime?: number;
+        };
+        return this.buildCandles(
+          req.coin ?? 'BTC',
+          req.interval ?? '15m',
+          Number(req.startTime ?? 0),
+          Number(req.endTime ?? Date.now())
+        );
       }
       case 'userRole':
         return { role: this.getUserRole(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))) };
       case 'maxBuilderFee': {
-        const acc = this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')));
+        const acc = this.getOrCreateAccount(
+          lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))
+        );
         const builder = lowerAddr(String(body.builder ?? '0x0000000000000000000000000000000000000000'));
         return acc.maxBuilderFeeByAddress.get(builder) ?? 0;
       }
@@ -546,7 +563,13 @@ export class MockHyperliquidExchange {
       }
 
       // L1 Agent-signed actions
-      const { master } = await this.resolveMasterForL1(action, body.nonce, sigHex, body.vaultAddress, body.expiresAfter);
+      const { master } = await this.resolveMasterForL1(
+        action,
+        body.nonce,
+        sigHex,
+        body.vaultAddress,
+        body.expiresAfter
+      );
       const acc = this.getOrCreateAccount(master);
 
       if (type === 'updateLeverage') {
@@ -585,7 +608,9 @@ export class MockHyperliquidExchange {
         const cancels = (action.cancels ?? []) as Array<{ a: number; o: number }>;
         const oids = new Set(cancels.map(c => c.o));
         const statuses = cancels.map(c =>
-          acc.openOrders.some(o => o.oid === c.o) ? 'success' : { error: 'Order was never placed, already canceled, or filled' }
+          acc.openOrders.some(o => o.oid === c.o)
+            ? 'success'
+            : { error: 'Order was never placed, already canceled, or filled' }
         );
         acc.openOrders = acc.openOrders.filter(o => !oids.has(o.oid));
         return { status: 'ok', response: { type: 'cancel', data: { statuses } } };

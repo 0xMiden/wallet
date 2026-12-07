@@ -776,6 +776,17 @@ export const useWalletStore = create<WalletStore>()(
       return res.burners;
     },
 
+    perpsPreviewBurnerAddresses: async (accountPublicKey, startIndex, count) => {
+      const res = await request({
+        type: WalletMessageType.PerpsPreviewBurnerAddressesRequest,
+        accountPublicKey,
+        startIndex,
+        count
+      });
+      assertResponse(res.type === WalletMessageType.PerpsPreviewBurnerAddressesResponse);
+      return res.addresses;
+    },
+
     perpsEnsureAgent: async (accountPublicKey, burnerIndex, opts) => {
       const res = await request({
         type: WalletMessageType.PerpsEnsureAgentRequest,

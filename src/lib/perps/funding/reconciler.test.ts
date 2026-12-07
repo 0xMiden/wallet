@@ -61,7 +61,9 @@ describe('perps funding reconciler', () => {
       closeOnly: false,
       adapters: [adapter],
       infoClient: {
-        fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [{ coin: 'USDC', token: 0, total: '39', hold: '0' }] }))
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'USDC', token: 0, total: '39', hold: '0' }]
+        }))
       } as unknown as PerpsInfoClient,
       exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
       store: {

@@ -247,6 +247,7 @@ jest.mock('lib/miden/back/actions', () => ({
   perpsCreateBurner: jest.fn(),
   perpsRenameBurner: jest.fn(),
   perpsRestoreBurners: jest.fn(),
+  perpsPreviewBurnerAddresses: jest.fn(),
   perpsEnsureAgent: jest.fn(),
   perpsMarkAgentApproved: jest.fn(),
   perpsSignL1Action: jest.fn(),

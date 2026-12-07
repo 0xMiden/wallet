@@ -1,0 +1,191 @@
+import React from 'react';
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import type { AssetPosition, PerpsMarket } from 'lib/perps/types';
+
+import { AddRemoveMarginDrawer } from '../AddRemoveMarginDrawer';
+import { ClosePositionDrawer } from '../ClosePositionDrawer';
+import { EditTpSlDrawer } from '../EditTpSlDrawer';
+import { ReversePositionDrawer } from '../ReversePositionDrawer';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+  })
+}));
+jest.mock('lib/mobile/haptics', () => ({
+  hapticLight: jest.fn(),
+  hapticSelection: jest.fn(),
+  hapticMedium: jest.fn()
+}));
+jest.mock('lib/ui/drawer', () => ({
+  Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
+}));
+
+const BTC_MARKET: PerpsMarket = {
+  assetIndex: 0,
+  coin: 'BTC',
+  szDecimals: 4,
+  maxLeverage: 40,
+  onlyIsolated: false,
+  markPx: '100000',
+  oraclePx: '100000',
+  midPx: '100000',
+  prevDayPx: '98000',
+  change24hPct: 2.04,
+  dayNtlVlm: '1000000000',
+  openInterest: '500000000',
+  fundingRate: '0.0001',
+  nextFundingTime: 1_700_003_600_000
+};
+
+const POS: AssetPosition['position'] = {
+  coin: 'BTC',
+  szi: '0.04',
+  leverage: { type: 'isolated', value: 10 },
+  entryPx: '95000',
+  positionValue: '4000',
+  unrealizedPnl: '200',
+  returnOnEquity: '0.50',
+  liquidationPx: '86000',
+  marginUsed: '400',
+  maxLeverage: 40
+};
+
+const commonProps = {
+  accountPublicKey: 'mid1acct',
+  burnerIndex: 0,
+  burnerAddress: '0x1111111111111111111111111111111111111111' as const,
+  market: BTC_MARKET,
+  position: POS,
+  markPrice: '100000',
+  slippageBps: 50,
+  onSuccess: jest.fn()
+};
+
+describe('Perps position management drawers', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  it('ClosePositionDrawer submits reduceOnly=true at selected percentage', async () => {
+    const placeOrder = jest.fn().mockResolvedValue({ ok: true, reconciled: false, statuses: [] });
+    render(
+      <ClosePositionDrawer {...commonProps} open onOpenChange={jest.fn()} exchangeClient={{ placeOrder } as never} />
+    );
+
+    fireEvent.click(screen.getByText('50%'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-close-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [
+            expect.objectContaining({
+              isBuy: false,
+              size: '0.02',
+              reduceOnly: true
+            })
+          ]
+        })
+      );
+    });
+  });
+
+  it('AddRemoveMarginDrawer calls updateIsolatedMargin with signed micro-USD amount', async () => {
+    const updateIsolatedMargin = jest.fn().mockResolvedValue({});
+    render(
+      <AddRemoveMarginDrawer
+        {...commonProps}
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ updateIsolatedMargin } as never}
+      />
+    );
+
+    fireEvent.change(screen.getByTestId('perps-margin-amount-input'), { target: { value: '25.5' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-margin-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(updateIsolatedMargin).toHaveBeenCalledWith('mid1acct', 0, commonProps.burnerAddress, 0, true, 25_500_000);
+    });
+  });
+
+  it('ReversePositionDrawer disables submission in closeOnly mode and submits 2x reverse order when allowed', async () => {
+    const placeOrder = jest.fn().mockResolvedValue({ ok: true, reconciled: false, statuses: [] });
+    const { rerender } = render(
+      <ReversePositionDrawer
+        {...commonProps}
+        open
+        closeOnly
+        feedStale={false}
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+
+    expect(screen.getByTestId('perps-reverse-drawer-submit')).toBeDisabled();
+
+    rerender(
+      <ReversePositionDrawer
+        {...commonProps}
+        open
+        closeOnly={false}
+        feedStale={false}
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-reverse-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [
+            expect.objectContaining({
+              isBuy: false,
+              size: '0.08',
+              reduceOnly: false
+            })
+          ]
+        })
+      );
+    });
+  });
+
+  it('EditTpSlDrawer validates SL vs Liquidation warning and submits grouping=positionTpsl triggers', async () => {
+    const placeOrder = jest.fn().mockResolvedValue({ ok: true, reconciled: false, statuses: [] });
+    render(<EditTpSlDrawer {...commonProps} open onOpenChange={jest.fn()} exchangeClient={{ placeOrder } as never} />);
+
+    fireEvent.change(screen.getByTestId('perps-edit-tp-input'), { target: { value: '110000' } });
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '80000' } });
+    expect(screen.getByText('perpsErrorSlPastLiquidation')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '90000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-tpsl-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          grouping: 'positionTpsl',
+          orders: expect.arrayContaining([expect.objectContaining({ reduceOnly: true, isBuy: false })])
+        })
+      );
+    });
+  });
+});

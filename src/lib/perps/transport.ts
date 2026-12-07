@@ -35,11 +35,7 @@ function isRetryableStatus(status: number): boolean {
  * Sends a JSON POST without `AbortSignal.any` (iOS < 17.4 safe). Only retries idempotent read requests
  * when `retryable === true`; write posts MUST pass `retryable: false` and reconcile via `cloid`.
  */
-export async function postPerpsJson<T>(
-  url: string,
-  body: unknown,
-  opts: PostPerpsJsonOptions = {}
-): Promise<T> {
+export async function postPerpsJson<T>(url: string, body: unknown, opts: PostPerpsJsonOptions = {}): Promise<T> {
   const fetchFn = opts.fetchImpl ?? globalThis.fetch;
   if (typeof fetchFn !== 'function') {
     throw new PerpsError('NETWORK', 'perpsErrorNetwork', 'fetch is unavailable', true);

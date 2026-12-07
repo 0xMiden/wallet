@@ -1,7 +1,9 @@
 import { encodeFunctionData, recoverTypedDataAddress, type Address, type Hex } from 'viem';
+import { encodeAbiParameters } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { batchNonceOf } from 'lib/evm-relay/batch';
+import * as Passworder from 'lib/miden/passworder';
 import { derivePerpsBurnerKey } from 'lib/miden/perps-key/derive';
 import {
   HYPERLIQUID_L1_DOMAIN,
@@ -9,10 +11,14 @@ import {
   hashPerpsL1Action,
   hashPerpsUserAction
 } from 'lib/miden/perps-key/hyperliquid-digest';
+import * as Repo from 'lib/miden/repo';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import { encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
-import { encodeAbiParameters } from 'viem';
+
+import { PublicError } from './defaults';
+import { encryptAndSaveMany, savePlain } from './safe-storage';
+import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
 jest.mock('lib/platform/storage-adapter', () => ({
@@ -81,12 +87,6 @@ jest.mock('lib/miden/repo', () => {
   };
 });
 
-import * as Passworder from 'lib/miden/passworder';
-import * as Repo from 'lib/miden/repo';
-import { encryptAndSaveMany, savePlain } from './safe-storage';
-import { PublicError } from './defaults';
-import { Vault } from './vault';
-
 const TEST_ROOT_EVM_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const TEST_ACC_PUB = '0xaccpubkey0001';
 const TEST_PASSWORD = 'correct-horse-battery';
@@ -152,7 +152,7 @@ describe('Vault Perps key management and structured signing', () => {
   beforeEach(() => {
     mockGetMidenClient.mockClear();
     mockVerifyProtector.mockClear();
-    ((Repo as unknown as { __perpsRows: unknown[] }).__perpsRows).length = 0;
+    (Repo as unknown as { __perpsRows: unknown[] }).__perpsRows.length = 0;
     spyVerifyProtector = jest.spyOn(Vault, 'verifyProtector').mockImplementation(mockVerifyProtector);
   });
 
@@ -193,7 +193,8 @@ describe('Vault Perps key management and structured signing', () => {
 
     // Verify approveAgent EIP-712 signature recovers to burner 0 address
     const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction);
-    const sigHex = `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
+    const sigHex =
+      `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
     const approveSigner = await recoverTypedDataAddress({ ...typedData, signature: sigHex });
     expect(approveSigner.toLowerCase()).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
 
@@ -205,9 +206,9 @@ describe('Vault Perps key management and structured signing', () => {
       orders: [{ a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } }],
       grouping: 'na'
     };
-    await expect(
-      vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openAction, { closeOnly: true })
-    ).rejects.toThrow(PublicError);
+    await expect(vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openAction, { closeOnly: true })).rejects.toThrow(
+      PublicError
+    );
 
     const closeAction = {
       type: 'order',
@@ -317,8 +318,10 @@ describe('Vault Perps key management and structured signing', () => {
       relayConfig: RELAY,
       closeOnly: false
     });
-    expect(res.op).toBe('batch');
-    if (res.op === 'batch') expect(res.signature).toMatch(/^0x[0-9a-f]+$/);
+    expect(res).toMatchObject({
+      op: 'batch',
+      signature: expect.stringMatching(/^0x[0-9a-f]+$/)
+    });
     await expect(
       vault.signPerpsBurnerEvmOp(TEST_ACC_PUB, 0, batchReq, {
         cctpConfig: CCTP,
@@ -342,5 +345,19 @@ describe('Vault Perps key management and structured signing', () => {
     // (it stops at our mock WASM client stub later rather than throwing seedRemovalBusy).
     await expect(vault.removeSeedPhrase()).rejects.toThrow(/WASM|seedRemovalFailed/);
     expect(mockGetMidenClient).toHaveBeenCalled();
+  });
+
+  it('previews deterministic public burner addresses in bounds without mutating stored burners', async () => {
+    const vault = await createSeededVault();
+    const preview = await vault.previewPerpsBurnerAddresses(TEST_ACC_PUB, 2, 3);
+    expect(preview).toEqual([
+      { index: 2, address: derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 2).address },
+      { index: 3, address: derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 3).address },
+      { index: 4, address: derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 4).address }
+    ]);
+    const listed = await vault.listPerpsBurners(TEST_ACC_PUB);
+    expect(listed.map(b => b.index)).toEqual([0]);
+    await expect(vault.previewPerpsBurnerAddresses(TEST_ACC_PUB, -1, 5)).rejects.toThrow(PublicError);
+    await expect(vault.previewPerpsBurnerAddresses(TEST_ACC_PUB, 0, 25)).rejects.toThrow(PublicError);
   });
 });

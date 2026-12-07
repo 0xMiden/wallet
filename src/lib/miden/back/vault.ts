@@ -21,28 +21,6 @@ import { parseSignature, parseTransaction, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
 import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
-import {
-  derivePerpsBurnerKey,
-  MAX_PERPS_BURNER_INDEX,
-  type PerpsBurnerMetadata
-} from 'lib/miden/perps-key/derive';
-export type { PerpsBurnerMetadata };
-import {
-  hashPerpsL1Action,
-  signPerpsUserActionTypedData,
-  signatureToHyperliquidWire,
-  type HyperliquidNetwork,
-  type HyperliquidUserActionPayload,
-  type HyperliquidWireSignature
-} from 'lib/miden/perps-key/hyperliquid-digest';
-import {
-  PerpsSignRuleError,
-  planPerpsBurnerEvmSignature,
-  validatePerpsL1Action,
-  validatePerpsUserAction,
-  type PerpsBurnerEvmWithdrawTarget
-} from 'lib/miden/perps-key/sign-rules';
-import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
@@ -72,6 +50,22 @@ import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
+import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, type PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import {
+  hashPerpsL1Action,
+  signPerpsUserActionTypedData,
+  signatureToHyperliquidWire,
+  type HyperliquidNetwork,
+  type HyperliquidUserActionPayload,
+  type HyperliquidWireSignature
+} from 'lib/miden/perps-key/hyperliquid-digest';
+import {
+  PerpsSignRuleError,
+  planPerpsBurnerEvmSignature,
+  validatePerpsL1Action,
+  validatePerpsUserAction,
+  type PerpsBurnerEvmWithdrawTarget
+} from 'lib/miden/perps-key/sign-rules';
 import { deriveRelayKeyScalar } from 'lib/miden/relay-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
@@ -79,6 +73,7 @@ import { signBytesInputs } from 'lib/miden/sign-bytes/domain';
 import { getEffectiveDefaultGuardianEndpoint } from 'lib/miden-chain/effective-endpoints';
 import { isDesktop, isMobile } from 'lib/platform';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import * as secureHotKey from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
@@ -147,6 +142,7 @@ import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitmen
 import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
+export type { PerpsBurnerMetadata };
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -3215,17 +3211,19 @@ export class Vault {
   ): Promise<number> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
     const prevQueue = this.perpsNonceQueues.get(scopeKey) ?? Promise.resolve(0);
-    const run = prevQueue.catch(() => 0).then(async () => {
-      const storageKey = perpsNonceHwmStrgKey(scopeKey);
-      const prevHwm = (await isStored(storageKey)) ? await fetchAndDecryptOne<number>(storageKey, this.vaultKey) : 0;
-      const now = Date.now();
-      const next = Math.max(now, prevHwm + 1);
-      if (next - now > MAX_PERPS_NONCE_DRIFT_MS) {
-        throw new PublicError('Perps nonce drift exceeded 24 hours');
-      }
-      await encryptAndSaveMany([[storageKey, next]], this.vaultKey);
-      return next;
-    });
+    const run = prevQueue
+      .catch(() => 0)
+      .then(async () => {
+        const storageKey = perpsNonceHwmStrgKey(scopeKey);
+        const prevHwm = (await isStored(storageKey)) ? await fetchAndDecryptOne<number>(storageKey, this.vaultKey) : 0;
+        const now = Date.now();
+        const next = Math.max(now, prevHwm + 1);
+        if (next - now > MAX_PERPS_NONCE_DRIFT_MS) {
+          throw new PublicError('Perps nonce drift exceeded 24 hours');
+        }
+        await encryptAndSaveMany([[storageKey, next]], this.vaultKey);
+        return next;
+      });
     this.perpsNonceQueues.set(scopeKey, run);
     return run;
   }
@@ -3255,6 +3253,32 @@ export class Vault {
     return withError('Failed to list Perps trading addresses', () => this.readOrSeedPerpsBurners(accountPublicKey));
   }
 
+  async previewPerpsBurnerAddresses(
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return withError('Failed to preview Perps trading addresses', async () => {
+      if (!Number.isSafeInteger(startIndex) || startIndex < 0) {
+        throw new PublicError('Invalid Perps start index');
+      }
+      if (!Number.isSafeInteger(count) || count < 1 || count > 20) {
+        throw new PublicError('Invalid Perps preview count');
+      }
+      if (startIndex > MAX_PERPS_BURNER_INDEX) {
+        return [];
+      }
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const endIndex = Math.min(startIndex + count - 1, MAX_PERPS_BURNER_INDEX);
+      const out: Array<{ index: number; address: Address }> = [];
+      for (let idx = startIndex; idx <= endIndex; idx += 1) {
+        const derived = derivePerpsBurnerKey(evmRootKey, idx);
+        out.push({ index: idx, address: derived.address });
+      }
+      return out;
+    });
+  }
+
   async createPerpsBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
     return withError('Failed to create Perps trading address', async () => {
       const normKey = normPerpsAccountKey(accountPublicKey);
@@ -3278,7 +3302,11 @@ export class Vault {
     });
   }
 
-  async renamePerpsBurner(accountPublicKey: string, burnerIndex: number, alias: string): Promise<PerpsBurnerMetadata[]> {
+  async renamePerpsBurner(
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<PerpsBurnerMetadata[]> {
     return withError('Failed to rename Perps trading address', async () => {
       const trimmed = alias.trim();
       if (!trimmed || trimmed.length > 32) {
@@ -3379,7 +3407,11 @@ export class Vault {
         agentName: 'Bread',
         nonce
       };
-      const rawSig = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, approveAgentAction);
+      const rawSig = await signPerpsUserActionTypedData(
+        privateKeyToAccount(burner.privateKey),
+        network,
+        approveAgentAction
+      );
 
       return {
         agentAddress: agentRecord.address,
@@ -3500,7 +3532,10 @@ export class Vault {
       withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
     }
   ): Promise<
-    | { op: 'authorization'; authorization: { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: 0 | 1 } }
+    | {
+        op: 'authorization';
+        authorization: { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: 0 | 1 };
+      }
     | { op: 'batch'; digest: Hex; signature: Hex }
   > {
     return withError('Failed to sign Perps EVM operation', async () => {

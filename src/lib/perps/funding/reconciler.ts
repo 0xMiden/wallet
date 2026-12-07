@@ -4,11 +4,11 @@ import type { Address } from 'viem';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import type { HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
 import * as Repo from 'lib/miden/repo';
-import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { PERPS_DUST_EXPOSURE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { formatPerpsDecimal } from 'lib/perps/precision';
+import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import type { PerpsFundingAdapter } from './adapter';
 

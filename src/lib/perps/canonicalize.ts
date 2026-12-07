@@ -146,9 +146,7 @@ export function buildUpdateIsolatedMarginAction(asset: number, isBuy: boolean, n
 }
 
 export function buildScheduleCancelAction(time?: number) {
-  return time !== undefined
-    ? { type: 'scheduleCancel' as const, time }
-    : { type: 'scheduleCancel' as const };
+  return time !== undefined ? { type: 'scheduleCancel' as const, time } : { type: 'scheduleCancel' as const };
 }
 
 export function formatBuilderFeeRatePct(feeBps: number): string {

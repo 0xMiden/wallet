@@ -1121,6 +1121,14 @@ export function perpsRestoreBurners(
   return withUnlocked(({ vault }) => vault.restorePerpsBurners(accountPublicKey, discovered));
 }
 
+export function perpsPreviewBurnerAddresses(
+  accountPublicKey: string,
+  startIndex: number,
+  count: number
+): Promise<Array<{ index: number; address: Address }>> {
+  return withUnlocked(({ vault }) => vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count));
+}
+
 export async function perpsEnsureAgent(
   accountPublicKey: string,
   burnerIndex: number,

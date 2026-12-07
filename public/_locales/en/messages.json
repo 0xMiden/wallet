@@ -12432,5 +12432,253 @@
   "perpsFundingGoFullDeposit": {
     "message": "Open full Deposit screen",
     "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "$coin$ Position",
+    "englishSource": "$coin$ Position"
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Size",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Entry price",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "Unrealized PnL",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Margin",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Funding since open",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "Share PnL",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Close Position",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Reverse",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Margin",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "No active position for $coin$.",
+    "englishSource": "No active position for $coin$."
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "Close $coin$",
+    "englishSource": "Close $coin$"
+  },
+  "perpsCloseConfirmCta": {
+    "message": "Close $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)"
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)"
+  },
+  "perpsMarginAddTab": {
+    "message": "Add",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Remove",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Margin amount (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Update Margin",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ Position"
+  },
+  "perpsReverseDescription": {
+    "message": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order."
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Reversing positions is disabled in Close-Only Safe Mode.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "Reverse to $side$",
+    "englishSource": "Reverse to $side$"
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "Edit TP / SL ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)"
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "Save TP / SL",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "Share Position PnL",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "Show $ PnL amount",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "Download PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Copy Image",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Copied image",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "Deposit USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Destination trading address",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Submit Deposit",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Deposit submitted",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "Withdraw USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Withdraw amount (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "Minimum withdrawal is $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC."
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "Estimated arrival (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "Withdraw $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC"
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Withdrawal submitted",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Transfer Perp <-> Spot",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "Move to Spot ($amount$)",
+    "englishSource": "Move to Spot ($amount$)"
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Move Spot -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)"
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "Spot USDC: $amount$",
+    "englishSource": "Spot USDC: $amount$"
+  },
+  "perpsHistoryTitle": {
+    "message": "Perps History",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "Fills",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Orders",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Transfers",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "No activity recorded yet.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Fee: $fee$",
+    "englishSource": "Fee: $fee$"
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Realized: $pnl$",
+    "englishSource": "Realized: $pnl$"
+  },
+  "perpsRecoveryTitle": {
+    "message": "Trading Address Recovery",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Run Gap-Limit Scan",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "Scan next 10",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Scanning addresses…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "Discovered $count$ activated addresses",
+    "englishSource": "Discovered $count$ activated addresses"
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "No activated trading addresses found in scanned range.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "Scanned indices 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$"
   }
 }
