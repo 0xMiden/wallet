@@ -1310,6 +1310,10 @@
     "message": "Os termos da ponte foram alterados. Verifique a Atividade antes de continuar.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "A carteira conectada não retornou um resultado. Verifique a atividade da sua carteira antes de tentar novamente.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "Interrompido antes do envio",
     "englishSource": "Stopped before sending"
@@ -2100,6 +2104,10 @@
   "transactionStageSwitching": {
     "message": "Mudança de guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Mudança do esquema de assinatura",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "Troca de tokens",
@@ -4301,6 +4309,158 @@
   "keys": {
     "message": "Chaves",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Criptografia",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Esquema de assinatura",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Mudança do esquema de assinatura",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Ver o andamento da troca",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Gerencie como as chaves da sua carteira assinam as transações Miden.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Escolha como as chaves da sua carteira assinam as transações Miden.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Assinatura pós-quântica",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Projetado para resistir a ataques de computadores quânticos.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Verificação mais rápida no Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(em breve)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "O Guardian reconhece transações com ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Verificando as chaves da sua carteira…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "A troca no mesmo endereço está disponível para contas Guardian qualificadas.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "A troca de assinatura não está disponível para esta conta no momento.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "A troca de assinatura não está disponível com seu Guardian atual.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "A carteira precisa verificar sua conta e sua chave de recuperação antes da troca.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Essa opção está disponível quando sua carteira possui uma chave de uso diário.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Adicione MIDEN para cobrir a taxa de rede e tente novamente.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Sua rotação de chaves está em andamento.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Revisão da troca",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Mude para o Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Mudar para ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Aprove uma rotação de chaves para mudar as chaves da sua carteira para assinatura pós-quântica.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Aprove uma rotação de chaves para mudar ambas as chaves da carteira para ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Chave de uso diário",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Chave de recuperação",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Confirmação do Guardian",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Taxa máxima de rede",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Confirmar troca",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "A rotação não pôde ser iniciada. Volte à seção de Criptografia para verificar se há atualizações.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "A revisão expirou. Volte à seção de Criptografia para solicitar uma nova revisão.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Esquema de assinatura alterado",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "As chaves da sua carteira agora utilizam o Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "As chaves da sua carteira agora utilizam ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Voltar à página inicial",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "As chaves da carteira usam o Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Suas chaves diárias e de recuperação utilizam assinatura pós-quântica. O Guardian confirma com ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Guardian personalizado",
@@ -6811,6 +6971,15 @@
   "evmWalletConnected": {
     "message": "Carteira EVM conectada",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "A carteira conectada não conseguiu adicionar $network$ porque rejeitou os dados da rede.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "A carteira conectada não aprovou $network$. Reconecte a carteira para aprová-la.",
@@ -11561,5 +11730,13 @@
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "Será solicitada sua autenticação quando o arquivo for criado.",
     "englishSource": "You will be asked to authenticate when the file is created."
+  },
+  "depositFlowRelayReverted": {
+    "message": "A transação de depósito falhou na cadeia, portanto nada foi transferido. Seus fundos ainda estão no seu endereço de depósito.",
+    "englishSource": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayExpired": {
+    "message": "O depósito não foi enviado dentro do prazo. Seus fundos ainda estão no seu endereço de depósito. Tente novamente.",
+    "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
   }
 }

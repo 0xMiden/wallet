@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { readMainnetJson } from './mainnet-read-json.mjs';
 
 // Verified scheduled nightly whose provider checkpoints are all final and whose legacy steps all succeeded; it
 // postdates every read-only legacy pin whose retained report expires. Never bootstrap past an unknown funded run.
-const BASELINE_RUN = 45946655415;
-const BASELINE_SHA = '28d93aefcfcd85f28737131898e02343efab9d06';
+const BASELINE_RUN = 47274871363;
+const BASELINE_SHA = 'd2b313292358c68d1192e255473cdbd4357eaea5';
 const LEGACY_SPENDING_STEPS = [
   'Run native mainnet round trip',
   'Run USDCx bridge loops',
@@ -494,6 +495,46 @@ async function reconciledLegacyFailure(run, step, getArtifacts) {
   );
 }
 
+function verifiedAgglayerFailure(run, step, listing) {
+  if (
+    step.name !== 'Run the mainnet AggLayer loop' ||
+    step.status !== 'completed' ||
+    step.conclusion !== 'failure' ||
+    !Number.isSafeInteger(step.number) ||
+    step.number < 1 ||
+    run.repository?.id !== 853430876 ||
+    run.head_repository?.id !== 853430876 ||
+    run.workflow_id !== 391951744 ||
+    run.path !== '.github/workflows/e2e-mainnet-nightly.yml' ||
+    run.head_branch !== 'main' ||
+    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'failure' ||
+    listing.jobs.length !== listing.total_count
+  ) return false;
+
+  const jobs = listing.jobs.filter(job => job.name === 'Chrome mainnet AggLayer loop');
+  const [job] = jobs;
+  if (
+    jobs.length !== 1 ||
+    job.run_id !== run.id ||
+    job.run_attempt !== 1 ||
+    job.head_sha !== run.head_sha ||
+    job.status !== 'completed' ||
+    job.conclusion !== 'failure' ||
+    !Array.isArray(job.steps) ||
+    !job.steps.includes(step) ||
+    job.steps.filter(candidate => candidate.name === step.name).length !== 1
+  ) return false;
+
+  const matches = job.steps.filter(candidate => candidate.name === 'Verify original AggLayer failure is settled');
+  const [proof] = matches;
+  return matches.length === 1 && proof.status === 'completed' && proof.conclusion === 'success' &&
+    Number.isSafeInteger(proof.number) && proof.number > step.number;
+}
+
 export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline = BASELINE_RUN, provider = 'swap') {
   validateProvider(provider);
   const orderedRuns = [...runs].sort((a, b) => b.id - a.id);
@@ -510,7 +551,8 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
           step.conclusion !== 'skipped' &&
           !(step.status === 'completed' && step.conclusion === 'success')
         ) {
-          if (await reconciledLegacyFailure(run, step, getArtifacts)) continue;
+          if (verifiedAgglayerFailure(run, step, jobs) || await reconciledLegacyFailure(run, step, getArtifacts))
+            continue;
           throw new Error(`Unresolved legacy activity in run ${run.id}; reconcile original outcomes before spending`);
         }
       }
@@ -642,31 +684,18 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
   throw new Error('Swap checkpoint history did not reach the verified baseline; refusing to bootstrap');
 }
 
-// Every call is a read, so transient failures are safe to retry.
 export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000], withDate = false } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
-  for (let attempt = 0; ; attempt++) {
-    let response;
-    try {
-      response = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-        signal: AbortSignal.timeout(30_000)
-      });
-    } catch (error) {
-      if (attempt >= delays.length) throw error;
-    }
-    if (response?.ok && !withDate) return response.json();
-    if (response?.ok) {
-      const date = Date.parse(response.headers?.get('date') ?? '');
-      if (!Number.isSafeInteger(date)) throw new Error('Checkpoint GitHub API response has no server date');
-      return { body: await response.json(), date };
-    }
-    if (response && ((response.status !== 429 && response.status < 500) || attempt >= delays.length))
-      throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
-    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
-  }
+  return readMainnetJson(`https://api.github.com/repos/${repo}/${path}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+    label: 'Checkpoint GitHub API',
+    timeoutMs: 30_000,
+    fetchImpl,
+    delays,
+    withDate
+  });
 }
 
 function output(name, value) {
@@ -690,7 +719,7 @@ async function main() {
       const { body: run, date: serverNow } = await github(`actions/runs/${id}`, { withDate: true });
       const current = await github(`actions/runs/${process.env.GITHUB_RUN_ID}`);
       if (run.workflow_id !== current.workflow_id) throw new Error('Checkpoint source belongs to a different workflow');
-      const jobs = await github(`actions/runs/${id}/jobs?per_page=100`);
+      const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
         const verified = id === '45118679621' && knownUnspentScheduledSwap(
@@ -754,7 +783,7 @@ async function main() {
   const selected = await chooseSwapCheckpoint(
     runs,
     id => github(`actions/runs/${id}/artifacts?per_page=100`),
-    id => github(`actions/runs/${id}/jobs?per_page=100`),
+    id => github(`actions/runs/${id}/attempts/1/jobs?per_page=100`),
     BASELINE_RUN,
     provider
   );

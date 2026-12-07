@@ -713,7 +713,10 @@ const PageRouter: FC = () => {
   // left under it. The test network itself is named on the screens that commit value
   // (NetworkModeBanner), not here.
   return (
-    <div className="relative flex h-full min-h-0 w-full flex-col">
+    <div
+      className="relative flex h-full min-h-0 w-full flex-col"
+      data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
+    >
       {showCountdown && <MainnetCountdownBanner />}
       <div className="relative min-h-0 flex-1">{layered}</div>
     </div>

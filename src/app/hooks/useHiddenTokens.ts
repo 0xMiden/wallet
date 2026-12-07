@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
+import { hiddenTokenStorageKey, sidebarVisibilityKey } from 'lib/extension/sidebar-home-cache';
 import { createStoredIdSet } from 'lib/miden/front/stored-id-set';
 import { normalizedFaucetId } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -20,6 +21,7 @@ export interface HiddenTokens {
   loaded: boolean;
   /** The stored set could not be read, so it stays read-only until a later mount reads it. */
   unreadable: boolean;
+  visibilityKey: string | null;
   /** The same function until the set changes, so a consumer can memoize on it. */
   isHidden: (tokenId: string) => boolean;
   /** The native token pays every fee, so neither it nor any token before it is known can be hidden. */
@@ -32,18 +34,15 @@ export interface HiddenTokens {
 
 const store = createStoredIdSet('tokens');
 
-// Faucet ids are per network, so the set is too. A stored id may be in either encoding.
-const storageKey = (network: string, address: string) => `hidden-tokens:v1:${network}:${address}`;
-
 /** Test seam: forgets every key's set, as a wipe does, without reading it again. */
 export const resetHiddenTokens = store.reset;
 
 export function primeHiddenTokens(network: string, address: string): Promise<void> {
-  return store.load(storageKey(network, address));
+  return store.load(hiddenTokenStorageKey(network, address));
 }
 
 export function useHiddenTokens(address: string): HiddenTokens {
-  const key = storageKey(getEffectiveNetworkName(), address);
+  const key = hiddenTokenStorageKey(getEffectiveNetworkName(), address);
   const entry = store.useEntry(key);
   const nativeFaucetId = useMidenFaucetId();
   const nativeId = nativeFaucetId === null ? null : normalizedFaucetId(nativeFaucetId);
@@ -56,12 +55,17 @@ export function useHiddenTokens(address: string): HiddenTokens {
     return canonical;
   }, [entry.ids, nativeId]);
 
+  const visibilityKey = useMemo(
+    () => (entry.status === 'ready' ? sidebarVisibilityKey([...entry.ids]) : null),
+    [entry.ids, entry.status]
+  );
   const isHidden = useCallback((tokenId: string) => ids.has(normalizedFaucetId(tokenId)), [ids]);
   const canHide = (tokenId: string) => nativeId !== null && normalizedFaucetId(tokenId) !== nativeId;
 
   return {
     loaded: entry.status === 'ready',
     unreadable: entry.status === 'unreadable',
+    visibilityKey,
     isHidden,
     canHide,
     hide: (tokenId: string) => {

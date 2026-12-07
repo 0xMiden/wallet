@@ -881,6 +881,7 @@ export function importWatchOnlyAccount(_viewKey: string) {}
 
 export async function updateSettings(settings: Partial<WalletSettings>) {
   await withUnlocked(async ({ vault }) => {
+    if (Object.keys(settings).length === 0) return;
     const updatedSettings = await vault.updateSettings(settings);
     // createCustomNetworksSnapshot(updatedSettings);
     settingsUpdated(updatedSettings);
@@ -1447,6 +1448,22 @@ export function deleteBackup(): Promise<BackupRefreshOutcome> {
 
 export function provideRecoverySeed(transactionId: string, mnemonic: string, action: GuardianRecoveryAction) {
   return withUnlocked(({ vault }) => vault.provideRecoverySeed(transactionId, mnemonic, action));
+}
+
+export function getGuardianSignatureSchemeStatus(accountPublicKey: string) {
+  return withUnlocked(async ({ vault }) => {
+    const { readSignatureSwitchStatus } = await import('../transaction/signature-switch');
+    const account = (await vault.fetchAccounts()).find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
+    return readSignatureSwitchStatus(account);
+  });
+}
+
+export function switchGuardianSignatureScheme(accountPublicKey: string, reviewToken: string) {
+  return withUnlocked(async ({ vault }) => {
+    const { queueSignatureSwitch } = await import('../transaction/signature-switch');
+    const account = (await vault.fetchAccounts()).find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
+    return queueSignatureSwitch(account, reviewToken);
+  });
 }
 
 export function prepareRecoveryTransaction(transactionId: string) {

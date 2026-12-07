@@ -23,17 +23,30 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 
 // Counts the live query's deliveries, so a test can wait for a read to land rather than a timer.
 const mockDeliveries = { value: 0 };
+const mockReadSettled: { first?: () => void } = {};
 jest.mock('lib/dexie-live-query', () => {
   const actual = jest.requireActual('lib/dexie-live-query');
   return {
     subscribeToLiveQuery: (query: () => unknown, observer: { next: (value: unknown) => void; error: () => void }) =>
-      actual.subscribeToLiveQuery(query, {
-        ...observer,
-        next: (value: unknown) => {
-          observer.next(value);
-          mockDeliveries.value += 1;
+      actual.subscribeToLiveQuery(
+        () => {
+          const onSettled = mockReadSettled.first;
+          mockReadSettled.first = undefined;
+          return onSettled
+            ? Promise.resolve(query()).then(value => {
+                onSettled();
+                return value;
+              })
+            : query();
+        },
+        {
+          ...observer,
+          next: (value: unknown) => {
+            observer.next(value);
+            mockDeliveries.value += 1;
+          }
         }
-      })
+      )
   };
 });
 
@@ -93,10 +106,10 @@ function setRead(...keys: string[]) {
 const txKey = (id: string) => `tx:${id}`;
 
 /** Renders the hook and waits for the live query's first read, so the answer is not the initial state. */
-async function renderUnread() {
+async function renderUnread(timeout = 5000) {
   const delivered = mockDeliveries.value;
   const rendered = renderHook(() => useHasUnreadActivity());
-  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout: 5000 });
+  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout });
   return rendered.result;
 }
 
@@ -228,6 +241,18 @@ describe('useHasUnreadActivity - the account feed rows', () => {
     await waitFor(() => expect(result.current).toBe(true));
   });
 
+  it('clears an unread queued row when it completes outside the recent window', async () => {
+    const completed = Array.from({ length: 70 }, (_, i) => tx(`recent-${i}`, { completedAt: 200 + i }));
+    const queued = tx('queued', { initiatedAt: 10, completedAt: undefined, status: ITransactionStatus.Queued });
+    await transactions.bulkAdd([queued, ...completed]);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const result = await renderUnread();
+    expect(result.current).toBe(true);
+    await transactions.update(queued.id, { status: ITransactionStatus.Completed, completedAt: 20 });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
   it('keeps the newest 50 visible rows when a timestamp tie spans pages', async () => {
     const visible = Array.from({ length: 51 }, (_, i) => tx(`row-${String(i).padStart(3, '0')}`));
     const hidden = Array.from({ length: 55 }, (_, i) =>
@@ -350,44 +375,60 @@ describe('useHasUnreadActivity - the account feed rows', () => {
         })
       )
     );
-    const origOpenCursor = transactions.core.openCursor.bind(transactions.core);
-    const origQuery = transactions.core.query.bind(transactions.core);
-    const origCount = transactions.core.count.bind(transactions.core);
-    const seenReadTx = new Set<object>();
-    transactions.core.openCursor = req => {
-      seenReadTx.add(req.trans);
-      return origOpenCursor(req);
-    };
-    transactions.core.query = req => {
-      seenReadTx.add(req.trans);
-      return origQuery(req);
-    };
-    transactions.core.count = req => {
-      seenReadTx.add(req.trans);
-      return origCount(req);
-    };
-    try {
-      const result = await renderUnread();
-      expect(result.current).toBe(false);
-      expect(seenReadTx.size).toBe(1);
+    const result = await renderUnread();
+    expect(result.current).toBe(false);
 
-      seenReadTx.clear();
-      await transactions.add(
-        tx('a-generating', {
-          accountId: A,
-          status: ITransactionStatus.GeneratingTransaction,
-          completedAt: undefined,
-          initiatedAt: 500
-        })
-      );
-      await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
-      expect(seenReadTx.size).toBe(1);
-    } finally {
-      transactions.core.openCursor = origOpenCursor;
-      transactions.core.query = origQuery;
-      transactions.core.count = origCount;
-    }
+    await transactions.add(
+      tx('a-generating', {
+        accountId: A,
+        status: ITransactionStatus.GeneratingTransaction,
+        completedAt: undefined,
+        initiatedAt: 500
+      })
+    );
+    await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
   });
+
+  it('lets a transaction write commit before the unread history read settles', async () => {
+    const completed = Array.from({ length: 24 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
+    // Walk past more than a full read chunk before reaching this account's rows.
+    const other = Array.from({ length: 80 }, (_, i) => tx(`other-${i}`, { accountId: B, completedAt: 400 + i }));
+    await transactions.bulkAdd([...completed, ...other]);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const order: string[] = [];
+    const origOpenCursor = transactions.core.openCursor.bind(transactions.core);
+    let signalCursor = () => {};
+    let writeTimer: ReturnType<typeof setTimeout> | undefined;
+    const write = new Promise<void>((resolve, reject) => {
+      signalCursor = () => {
+        if (writeTimer !== undefined) return;
+        // Leave Dexie's live-query scope before creating the independent writer.
+        writeTimer = setTimeout(() => {
+          transactions.add(tx('new', { completedAt: 1000 })).then(() => {
+            order.push('write committed');
+            resolve();
+          }, reject);
+        }, 0);
+      };
+    });
+    const cursor = jest.spyOn(transactions.core, 'openCursor').mockImplementation(request => {
+      signalCursor();
+      return origOpenCursor(request);
+    });
+    mockReadSettled.first = () => order.push('read settled');
+
+    try {
+      const [result] = await Promise.all([renderUnread(10000), write]);
+      expect(cursor).toHaveBeenCalled();
+      expect(order).toEqual(['write committed', 'read settled']);
+      await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
+    } finally {
+      clearTimeout(writeTimer);
+      cursor.mockRestore();
+      mockReadSettled.first = undefined;
+    }
+  }, 20000);
 });
 
 describe('useHasUnreadActivity - transfers the claim check found unavailable', () => {

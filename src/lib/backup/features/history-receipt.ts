@@ -149,6 +149,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
     )
   },
   'bridged-receive': {
+    errorId: { literal: 'bridgeWalletReplyUnconfirmed' },
     oneClick,
     agglayerRoute,
     agglayerDelivery: fields({ originToken: 'string', faucetId: 'string', scale: 'number' }, ['originToken']),
@@ -197,6 +198,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   },
   'switch-guardian': { commitUnconfirmed: 'boolean', registerFailed: 'boolean', endpointPersistFailed: 'boolean' },
   'replace-hot-key': { newHotPublicKey: 'string', guardianEndpoint: 'string', reRegisterFailed: 'boolean' },
+  'switch-signature-scheme': {},
   'update-procedure-threshold': { procedure: 'string', threshold: 'number' },
   'register-name': {
     label: 'string',

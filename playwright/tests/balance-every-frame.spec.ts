@@ -7,6 +7,7 @@ import {
   TEST_TOKEN_IMIDEN,
   TEST_TOKEN_IUSDT
 } from '../../src/lib/miden/swap/testing/registry';
+import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
 import type { SyncData } from '../../src/lib/shared/types';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
 import { expect, test } from '../fixtures/extension';
@@ -164,7 +165,9 @@ async function openWithTimeline(
   const path = surface === 'sidepanel' ? 'sidepanel.html' : 'fullpage.html#/';
   await page.goto(`chrome-extension://${extensionId}/${path}`, { waitUntil: 'domcontentloaded' });
   const card =
-    surface === 'sidepanel' ? page.getByTestId('balance-card-label') : page.locator('section[aria-label="Portfolio"]');
+    surface === 'sidepanel'
+      ? page.getByTestId('balance-card-label').filter({ visible: true })
+      : page.locator('section[aria-label="Portfolio"]');
   const unlock = page.getByTestId('unlock-password');
   await card.or(unlock).first().waitFor({ timeout: 30_000 });
   if (await unlock.isVisible().catch(() => false)) {
@@ -211,7 +214,10 @@ test.describe('Balance on every frame', () => {
     for (const testCase of CASES) {
       const { name, vault, cache } = testCase;
       const nowSec = Math.floor(Date.now() / 1000);
+      const fixture: SyncData = { ...(await readSnapshot()), vaultAssets: [...vault] };
       await worker.evaluate(values => chrome.storage.local.set(values), {
+        miden_sync_data: fixture,
+        [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(fixture),
         [`token_list_cache_v2:${network}`]: {
           fetchedAt: Date.now(),
           body: {
@@ -230,7 +236,6 @@ test.describe('Balance on every frame', () => {
               }
             : {}
       });
-      const fixture: SyncData = { ...(await readSnapshot()), vaultAssets: [...vault] };
       const knowable = vault.some(asset => asset.metadata.symbol === 'USDCX');
       const opens = knowable && vault.length > 1 ? 3 : 1;
       if ('primeFeed' in testCase) {
@@ -342,7 +347,7 @@ test.describe('Cached Home balance movement', () => {
 
     const expectedMovement = '+$10.00 (+0.50%)';
     const warmPage = await openWithTimeline(extensionContext, extensionId, 'sidepanel', fixture);
-    await expect(warmPage.getByTestId('balance-card-delta')).toHaveText(expectedMovement);
+    await expect(warmPage.getByTestId('balance-card-delta').filter({ visible: true })).toHaveText(expectedMovement);
     await expect
       .poll(() =>
         worker.evaluate(
@@ -361,7 +366,7 @@ test.describe('Cached Home balance movement', () => {
       const page = await openWithTimeline(extensionContext, extensionId, 'sidepanel', fixture, theme);
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
       await expect.poll(() => feed.held(), { message: 'Wait for an intercepted price request' }).not.toBe(0);
-      await expect(page.getByTestId('balance-card-delta')).toHaveText(expectedMovement);
+      await expect(page.getByTestId('balance-card-delta').filter({ visible: true })).toHaveText(expectedMovement);
       expect(feed.tickerAnswered()).toBe(false);
 
       const name = `command-balance-startup-cache-${theme}`;

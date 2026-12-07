@@ -4,11 +4,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-
 export const RELEASE_SUITES = [
   { file: 'bread-connect-sdks.yml', inputs: {} },
   { file: 'e2e-android.yml', inputs: { network: 'testnet' } },
-  { file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } },
+  {
+    file: 'e2e-blockchain.yml',
+    inputs: {
+      network: 'testnet',
+      release_falcon_signature: 'true',
+      falcon_guardian_url: 'https://guardian-testnet.openzeppelin.com'
+    }
+  },
   { file: 'e2e-bridge.yml', inputs: {} },
   { file: 'e2e-bridge-in.yml', inputs: {} },
   { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
@@ -282,7 +288,14 @@ export async function runReleaseE2eGate({
     const pending = entries.filter(isPending);
     if (pending.length === 0) break;
 
-    for (const entry of pending) {
+    const isRetryable = entry =>
+      !entry.shaMismatch && entry.run?.status === 'completed' && entry.run.conclusion === 'failure';
+    function* pollTargets() {
+      yield* [...pending, ...entries.filter(isRetryable)];
+      // An earlier failure could have been rerun while the last pending suite was still active.
+      if (!entries.some(isPending)) yield* pending.slice(0, -1).filter(isRetryable);
+    }
+    for (const entry of pollTargets()) {
       if (remainingMs() === 0) break;
       try {
         const { stdout } = await runGh([

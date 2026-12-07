@@ -1393,6 +1393,8 @@ export class IosWalletPage implements WalletPage {
            return {
              threshold: v.threshold,
              signerCommitments: v.signerCommitments,
+             signerSchemes: v.signerSchemes,
+             guardianScheme: v.guardianScheme,
              procedureThresholds: v.procedureThresholds,
              guardianCommitment: v.guardianCommitment
            };`

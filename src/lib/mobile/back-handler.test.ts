@@ -256,6 +256,24 @@ describe('back-handler overlay tier', () => {
     return { register: registerMobileBackHandler, back: () => backButtonCallback!(), minimizeApp };
   }
 
+  it('consumes iOS back before dispatch while the background lock cover is pending', async () => {
+    const { register, back, minimizeApp } = await setup();
+    const { backgroundLockPending } = await import('lib/lock-up/background-lock');
+    const overlay = jest.fn(() => true);
+    const page = jest.fn(() => true);
+    register(overlay, { overlay: true });
+    register(page);
+    backgroundLockPending.set(true);
+    try {
+      back();
+      expect(overlay).not.toHaveBeenCalled();
+      expect(page).not.toHaveBeenCalled();
+      expect(minimizeApp).not.toHaveBeenCalled();
+    } finally {
+      backgroundLockPending.set(false);
+    }
+  });
+
   it('runs an overlay before a page handler registered after it', async () => {
     const { register, back } = await setup();
     const order: string[] = [];

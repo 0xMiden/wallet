@@ -360,6 +360,7 @@ const epochState = {
   flow: null,
   quote: null,
   error: null,
+  intent: null,
   compactWatchClosed: false,
   quoteEVMToMiden: jest.fn().mockResolvedValue(undefined),
   executeEVMToMiden: jest.fn(),
@@ -479,6 +480,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       isValidAmount,
       balanceUnreadable,
       error,
+      errorId,
       onAmountChange,
       onContinue,
       onSelectToken,
@@ -491,6 +493,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       isValidAmount: boolean;
       balanceUnreadable?: boolean;
       error?: string;
+      errorId?: string | null;
       onAmountChange: (value: string) => void;
       onContinue: () => void;
       onSelectToken: () => void;
@@ -502,7 +505,9 @@ jest.mock('./EvmBridgeDepositForm', () => {
       return (
         <div>
           <span data-testid="form-ready">{String(isValidAmount)}</span>
-          <span data-testid="form-error">{error}</span>
+          <span data-testid="form-error" data-error-id={String(errorId)}>
+            {error}
+          </span>
           <span data-testid="form-balance">
             {balanceUnreadable && token.balance === null
               ? 'unavailable'
@@ -2133,6 +2138,51 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
 
     expect(quoteEVMToMiden).not.toHaveBeenCalled();
     expect(screen.getByTestId('form-error')).toHaveTextContent('The wallet rejected the deposit.');
+  });
+
+  it.each([
+    {
+      name: 'shows localized guidance when the Fast route did not receive a wallet reply',
+      strandedDeposit: undefined,
+      expectedKey: 'bridgeWalletReplyUnconfirmed',
+      expectedErrorId: 'bridgeWalletReplyUnconfirmed'
+    },
+    {
+      name: 'shows the proved Compact lock when the Fast route did not receive a wallet reply',
+      strandedDeposit: { lockId: '1', amount: '1000000', tokenAddress: '0x2222222222222222222222222222222222222222' },
+      expectedKey: 'epochDepositLocked',
+      expectedErrorId: null
+    }
+  ])('$name', async ({ strandedDeposit, expectedKey, expectedErrorId }) => {
+    let rerenderScreen = (): void => undefined;
+    Object.assign(epochState, { quoteEVMToMiden: quoteMovingTheStore(() => rerenderScreen()) });
+    const { rerender } = renderScreen();
+    rerenderScreen = () => rerender(depositScreen());
+    fireEvent.click(screen.getByTestId('set-amount'));
+    await settle();
+
+    Object.assign(epochState, { status: 'signing' });
+    rerenderScreen();
+    await settle();
+    const error = 'opaque RPC payload fixture';
+    Object.assign(epochState, {
+      status: 'failed',
+      flow: 'evm-to-miden',
+      error,
+      intent: {
+        taskTypeString: 'bridge',
+        intentData: {},
+        error,
+        strandedDeposit,
+        nativeFailure: { nativeOrigin: 'request_expired', requestAge: 'over_300s', published: 'confirmed' }
+      }
+    });
+    rerenderScreen();
+    await settle();
+
+    const formError = screen.getByTestId('form-error');
+    expect(formError).toHaveTextContent(new RegExp('^' + expectedKey + '$'));
+    expect(formError).toHaveAttribute('data-error-id', String(expectedErrorId));
   });
 
   it('shows the USDC balance as loading, not as an error, while the config loads', async () => {

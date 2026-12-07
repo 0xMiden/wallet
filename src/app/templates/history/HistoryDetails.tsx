@@ -109,6 +109,7 @@ import {
   historySecondaryAddressOf,
   isBridgeInEntry,
   isReceiveEntry,
+  isUnconfirmedEpochReceive,
   labelHistoryEntry,
   loadedActivityOneClickTracking,
   lockedDepositStateOf,
@@ -394,6 +395,7 @@ export const getHistoryDetailsSectionPolicy = (entry: IHistoryEntry): HistoryDet
       };
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
       return {
         bridgeClaim: false,
@@ -658,6 +660,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         : null,
     [bridgeConfig, derivedEntry, paybackState]
   );
+  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
+  // deposit page.
+  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const [transaction, setTransaction] = useState<ITransaction | undefined>();
   const transactionSummaryBadgeContent = useTransactionSummaryBadgeContent(transaction);
   const usdcxDestinationTxHash = useUsdcxDestinationTransaction(readFailed ? undefined : transaction);
@@ -749,7 +754,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           tx.type === 'switch-guardian' ? tx.extraInputs : undefined;
         const hotKeyExtra = tx.type === 'replace-hot-key' ? tx.extraInputs : undefined;
         const submission = shownSubmissionFeedback(tx);
-        const isUnconfirmed = readsAsNotConfirmed(tx);
+        const walletReplyUnconfirmed = isUnconfirmedEpochReceive(bridgeReceive);
+        const isUnconfirmed = walletReplyUnconfirmed || readsAsNotConfirmed(tx);
         const earnWithdrawFields = earnWithdrawExtra
           ? earnWithdrawAmountFields(earnWithdrawExtra, tx.amount, tokenMetadata)
           : undefined;
@@ -815,11 +821,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           rotationGuardianEndpoint: hotKeyExtra?.guardianEndpoint,
           hotKeyAdded: hotKeyExtra?.mode === 'add',
           revokedSignerCommitment: hotKeyExtra?.revokedSignerCommitment,
-          errorMessage:
-            submission !== undefined && !isUnconfirmed ? (submission.rowCopy ?? t(submission.messageKey)) : tx.error,
-          rawErrorMessage: submission?.details ?? tx.rawError,
+          errorMessage: walletReplyUnconfirmed
+            ? t('bridgeWalletReplyUnconfirmed')
+            : submission !== undefined && !isUnconfirmed
+              ? (submission.rowCopy ?? t(submission.messageKey))
+              : tx.error,
+          rawErrorMessage: walletReplyUnconfirmed ? undefined : (submission?.details ?? tx.rawError),
           isCancelled: isUserCancelledTransaction(tx.error),
           isUnconfirmed,
+          bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
           notConfirmedHint:
             submission !== undefined && submission.kind !== 'rejected'
               ? submission.messageKey
@@ -947,9 +957,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     transaction?.accountId ?? account?.publicKey ?? '',
     transaction?.restoredFromBackup === true
   );
-  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
-  // deposit page.
-  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const { canCancel, canRetry, earnRetryKind, acknowledgement } = actions;
   const heldByGuardian = guardianHoldUntil !== undefined;
 
@@ -1663,13 +1670,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 <div className="mt-6">
                   <SectionDivider color={sectionDividerColor} />
                   <div className="mt-5">
-                    <TransactionFailureCard
-                      errorMessage={entry.errorMessage}
-                      rawErrorMessage={entry.rawErrorMessage}
-                      isCancelled={entry.isCancelled}
-                      isUnconfirmed={entry.isUnconfirmed}
-                      hintKey={entry.notConfirmedHint}
-                    />
+                    {entry.bridgeInWalletReplyUnconfirmed ? (
+                      <DetailSection title={t('notConfirmed')}>
+                        <p className="px-4 py-3 text-sm text-gray-500 wrap-break-word">{entry.errorMessage}</p>
+                      </DetailSection>
+                    ) : (
+                      <TransactionFailureCard
+                        errorMessage={entry.errorMessage}
+                        rawErrorMessage={entry.rawErrorMessage}
+                        isCancelled={entry.isCancelled}
+                        isUnconfirmed={entry.isUnconfirmed}
+                        hintKey={entry.notConfirmedHint}
+                      />
+                    )}
                   </div>
                 </div>
               )}

@@ -5533,6 +5533,31 @@ describe('HistoryDetails', () => {
       expect(screen.getByText('The Epoch bridge intent failed.')).toBeInTheDocument();
     });
 
+    it('shows unconfirmed wallet guidance when an Epoch deposit is reopened from Activity', async () => {
+      const legacyError = 'opaque RPC payload fixture';
+      setMockRow({
+        ...bridgedReceiveTx,
+        transactionId: undefined,
+        outputNoteIds: undefined,
+        error: legacyError,
+        rawError: legacyError,
+        extraInputs: {
+          ...bridgedReceiveInputs,
+          phase: 'failed',
+          evmTxHash: undefined,
+          outputAmount: undefined,
+          outputSymbol: undefined,
+          error: legacyError,
+          errorId: 'bridgeWalletReplyUnconfirmed'
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent(/^notConfirmed$/);
+      expect(screen.getByText('bridgeWalletReplyUnconfirmed')).toBeVisible();
+      expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
+    });
+
     // The bridge header pill's own arm checks isUnconfirmed ahead of bridgeStatusOf (#1250
     // F-024), so this row reads "notConfirmed" rather than the route's own failed status.
     it('renders the unconfirmed header pill for a bridged-send row the reaper failed', async () => {

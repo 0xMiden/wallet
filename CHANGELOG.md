@@ -1,10 +1,37 @@
 # Changelog
 
-## 1.18.4 (TBD)
+## 1.19.2 (TBD)
 
+- [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
+## 1.19.1 (2026-12-06)
+
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
+- [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
+- [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
+- [FIX][ci] Evaluate missing Wallet readiness checks from the trusted main workflow (#2506).
+- [FIX][all] Make the ECDSA picker title readable in dark mode and match the Falcon card layout (#2552).
+- [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.
+- [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
+- [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
+- [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
+- [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
+- [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
+
+## 1.19.0 (TBD)
+
+- [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
+- [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
+- [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][mobile] Send valid WalletConnect network URLs on Android and explain when the connected wallet rejects the network details (#2525).
 - [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
 - [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
 - [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
 - [FIX][ios] Restore payout confirmation for USDCx withdrawals.
 - [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
@@ -55,6 +82,7 @@
 - [CHANGE][ci] Build linked Web SDK packages once for the Android, desktop and iOS compile jobs.
 - [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
 - [FIX][all] Make Bread Command, its pickers, and its dialogs follow the wallet theme and network accent (#2480).
+- [ADD][ci] Publish wallet swap results from the mainnet nightly so the swap monitor can show which swaps ran and where they stopped.
 
 ## 1.18.3 (2026-11-29)
 

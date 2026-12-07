@@ -367,6 +367,7 @@ describe('activityCategoryOf', () => {
     execute: 'others',
     'switch-guardian': 'others',
     'replace-hot-key': 'others',
+    'switch-signature-scheme': 'others',
     'update-procedure-threshold': 'others',
     'register-name': 'others'
   };
@@ -382,6 +383,7 @@ describe('activityCategoryOf', () => {
     'execute',
     'switch-guardian',
     'replace-hot-key',
+    'switch-signature-scheme',
     'update-procedure-threshold',
     'register-name'
   ];

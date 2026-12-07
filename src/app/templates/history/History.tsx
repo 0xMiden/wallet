@@ -68,6 +68,7 @@ import { resolveSwapHistoryProgress } from './resolveSwapHistoryProgress';
 import {
   earnWithdrawAmountFields,
   historySecondaryAddressOf,
+  isUnconfirmedEpochReceive,
   labelHistoryEntry,
   loadedActivityOneClickTracking,
   resolveConsumeExtraAmounts,
@@ -839,10 +840,10 @@ async function readLoadedActivityStatus(ids: readonly string[]): Promise<Map<str
 
 const loadedActivityStatusFields = (tx: ITransaction): Partial<IHistoryEntry> => {
   const isCancelled = isUserCancelledTransaction(tx.error);
-  const isUnconfirmed = readsAsNotConfirmed(tx);
   const bridge = tx.type === 'bridged-send' ? (tx.extraInputs as IBridgedSendExtraInputs | undefined) : undefined;
   const bridgedReceive =
     tx.type === 'bridged-receive' ? (tx.extraInputs as IBridgedReceiveExtraInputs | undefined) : undefined;
+  const walletReplyUnconfirmed = isUnconfirmedEpochReceive(bridgedReceive);
   const bridgeIn: IBridgeInInfo | undefined =
     tx.type === 'consume' ? (tx.extraInputs?.bridgeIn ?? tx.backupBridgeReceipt?.bridgeIn) : undefined;
   const earnWithdraw: IEarnWithdrawExtraInputs | undefined = tx.type === 'earn-withdraw' ? tx.extraInputs : undefined;
@@ -856,9 +857,10 @@ const loadedActivityStatusFields = (tx: ITransaction): Partial<IHistoryEntry> =>
         : (tx.backupBridgeReceipt?.displayMessage ?? tx.displayMessage),
     transactionIcon:
       tx.status === ITransactionStatus.Failed ? 'FAILED' : tx.recovered ? guardianHistoryIcon(tx.type) : tx.displayIcon,
-    errorMessage: tx.error,
+    errorMessage: walletReplyUnconfirmed ? undefined : tx.error,
     isCancelled,
-    isUnconfirmed,
+    isUnconfirmed: walletReplyUnconfirmed || readsAsNotConfirmed(tx),
+    bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
     bridgeClaimStatus: bridge?.claimStatus,
     bridgeDestinationChain: bridge?.destinationChain,
     bridgeEpochStatus: bridge?.epochStatus,
@@ -1030,7 +1032,6 @@ async function fetchTransactionsAsHistoryEntries(
   const { swapProgress, paybackStates } = await enrichCompletedSwapHistory(visibleTransactions);
   const entries = visibleTransactions.map(async tx => {
     const isCancelled = isUserCancelledTransaction(tx.error);
-    const isUnconfirmed = readsAsNotConfirmed(tx);
     const updateMessageForFailed = isCancelled
       ? 'Cancelled'
       : tx.status === ITransactionStatus.Failed
@@ -1044,6 +1045,7 @@ async function fetchTransactionsAsHistoryEntries(
       tx.type === 'consume' ? (tx.extraInputs?.bridgeIn ?? tx.backupBridgeReceipt?.bridgeIn) : undefined;
     const bridgedReceive =
       tx.type === 'bridged-receive' ? (tx.extraInputs as IBridgedReceiveExtraInputs | undefined) : undefined;
+    const walletReplyUnconfirmed = isUnconfirmedEpochReceive(bridgedReceive);
     const earnWithdraw: IEarnWithdrawExtraInputs | undefined = tx.type === 'earn-withdraw' ? tx.extraInputs : undefined;
     const earnDeposit: IEarnDepositExtraInputs | undefined = tx.type === 'earn-deposit' ? tx.extraInputs : undefined;
     const guardianSwitch: ISwitchGuardianExtraInputs | undefined =
@@ -1125,9 +1127,10 @@ async function fetchTransactionsAsHistoryEntries(
       previousGuardianEndpoint: guardianSwitch?.previousGuardianEndpoint,
       newGuardianEndpoint: guardianSwitch?.newGuardianEndpoint,
       guardianSwitchVerdict: rotationVerdict(tx)?.kind,
-      errorMessage: tx.error,
+      errorMessage: walletReplyUnconfirmed ? undefined : tx.error,
       isCancelled,
-      isUnconfirmed,
+      isUnconfirmed: walletReplyUnconfirmed || readsAsNotConfirmed(tx),
+      bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
       bridgeProvider: bridge?.provider,
       bridgeDestinationAddress: bridge?.destinationAddress,
       bridgeDestinationNetwork: bridge?.destinationNetwork,

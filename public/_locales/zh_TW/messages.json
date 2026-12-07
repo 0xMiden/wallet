@@ -1310,6 +1310,10 @@
     "message": "橋接術語已變更。請先查看「活動」再繼續。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "已連接的錢包未傳回結果。請先查看錢包的活動記錄，再試一次。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "發送前已中止",
     "englishSource": "Stopped before sending"
@@ -2100,6 +2104,10 @@
   "transactionStageSwitching": {
     "message": "切換 guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "切換簽名方案",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "代幣兌換",
@@ -4301,6 +4309,158 @@
   "keys": {
     "message": "關鍵字",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "密碼學",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "簽名方案",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "切換簽名方案",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "查看切換進度",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "管理您的錢包金鑰如何簽署 Miden 交易。",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "選擇您的錢包金鑰如何對 Miden 交易進行簽署。",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "後量子簽名",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "旨在抵禦量子電腦的攻擊。",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "在 Miden 上進行更快速的驗證。",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "（即將推出）",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian 透過 ECDSA 確認交易。",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "檢查您的錢包金鑰……",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "符合資格的Guardian帳戶可於同一地址進行切換操作。",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "目前此帳戶無法進行簽名切換。",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "您目前的 Guardian 無法進行簽名切換。",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "在切換之前，錢包需要驗證您的帳戶和恢復金鑰。",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "當您的錢包擁有一把日常金鑰時，即可使用此切換功能。",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "請加入 MIDEN 以支付網路手續費，然後再試一次。",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "您的金鑰輪替正在進行中。",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "檢視切換",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "切換至 Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "切換至 ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "批准密鑰輪替，將您的錢包密鑰切換至後量子簽名模式。",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "批准密鑰輪替，將錢包的兩組密鑰均切換為 ECDSA 格式。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "日常密鑰",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "恢復金鑰",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian確認",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "最高網路手續費",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "確認切換",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "輪替程序無法啟動。請返回「加密技術」頁面查看更新資訊。",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "審查已過期。請返回「加密技術」頁面以申請新的審查。",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "簽名方案已變更",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "您的錢包金鑰現已採用 Falcon。",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "您的錢包金鑰現已採用 ECDSA 演算法。",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "返回首頁",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "錢包金鑰使用 Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "您的日常金鑰與恢復金鑰採用後量子簽名技術。Guardian 則透過 ECDSA 進行確認。",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "自訂 Guardian",
@@ -6805,6 +6965,15 @@
   "evmWalletConnected": {
     "message": "已連線至 EVM 錢包",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "已連線的錢包拒絕了網路參數，因此無法新增 $network$。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "已連線的錢包尚未核准 $network$。請重新連線錢包以進行核准。",
@@ -11553,5 +11722,13 @@
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "建立檔案時，系統將要求您進行身分驗證。",
     "englishSource": "You will be asked to authenticate when the file is created."
+  },
+  "depositFlowRelayReverted": {
+    "message": "該存款交易在鏈上失敗，因此並未進行跨鏈轉移。您的資金仍存於您的存款地址中。",
+    "englishSource": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayExpired": {
+    "message": "該筆存款未在時限內發送。您的資金仍存於存款地址中。請重新嘗試。",
+    "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
   }
 }

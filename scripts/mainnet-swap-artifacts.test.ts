@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { readMainnetJson } from './mainnet-read-json.mjs';
 import {
   chooseSwapCheckpoint,
   github,
@@ -455,7 +456,7 @@ describe('mainnet swap recovery artifact discovery', () => {
 describe('the default history baseline', () => {
   // The 45762536645 pin's report expires 2026-12-26; the default walk must stop before that run.
   it('does not walk back to a legacy failure whose pinned report has expired', async () => {
-    const latest = 46112750047;
+    const latest = Number.MAX_SAFE_INTEGER;
     const jobs = (id: number) =>
       Promise.resolve(
         id === 45762536645 ? steps('Run native mainnet round trip', 'failure') : steps('Run native mainnet round trip')
@@ -492,7 +493,7 @@ describe('GitHub API reads', () => {
       .fn()
       .mockResolvedValueOnce(status(502))
       .mockRejectedValueOnce(new TypeError('fetch failed'))
-      .mockResolvedValueOnce(status(429))
+      .mockResolvedValueOnce({ ...status(429), headers: new Headers({ 'retry-after': '0' }) })
       .mockResolvedValueOnce(ok({ id: 1 }));
     await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
     expect(fetchImpl).toHaveBeenCalledTimes(4);
@@ -505,6 +506,93 @@ describe('GitHub API reads', () => {
   it('never retries a client error', async () => {
     const fetchImpl = jest.fn().mockResolvedValue(status(404));
     await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 404');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+  it('retries a GitHub rate response only when a bounded wait is explicitly provided', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ...status(403), headers: new Headers({ 'retry-after': '0' }) })
+      .mockResolvedValueOnce(ok({ id: 1 }));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it('retries a successful response whose body read timed out', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ...ok({}), json: () => Promise.reject(new DOMException('aborted', 'TimeoutError')) })
+      .mockResolvedValueOnce(ok({ id: 1 }));
+    await expect(github('actions/runs/1', { fetchImpl, delays })).resolves.toEqual({ id: 1 });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it('does not retry bad successful JSON or a forbidden request without a rate limit', async () => {
+    const invalidJson = jest
+      .fn()
+      .mockResolvedValue({ ...ok({}), json: () => Promise.reject(new SyntaxError('invalid JSON')) });
+    const permissionDenied = jest.fn().mockResolvedValue(status(403));
+    await expect(github('actions/runs/1', { fetchImpl: invalidJson, delays })).rejects.toThrow('invalid JSON');
+    await expect(github('actions/runs/1', { fetchImpl: permissionDenied, delays })).rejects.toThrow('HTTP 403');
+    expect(invalidJson).toHaveBeenCalledTimes(1);
+    expect(permissionDenied).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    new Headers({ 'retry-after': '60' }),
+    new Headers({ 'retry-after': '0', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '9999999999' })
+  ])('respects a rate window outside the retry budget', async headers => {
+    const fetchImpl = jest.fn().mockResolvedValue({ ...status(403), headers });
+    await expect(github('actions/runs/1', { fetchImpl, delays })).rejects.toThrow('HTTP 403');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('HTTP-date Retry-After', () => {
+  const serverTime = Date.UTC(2040, 0, 1);
+  const serverDate = new Date(serverTime).toUTCString();
+  const laterDate = new Date(serverTime + 1_000).toUTCString();
+  const url = 'https://fixture.invalid/status';
+  const bounds = { label: 'Fixture API', timeoutMs: 1_000, delays: [0] };
+
+  it.each([429, 503])('retries a bounded HTTP-date from the server Date (HTTP %i)', async status => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(serverTime - 60_000);
+    try {
+      const fetchImpl = jest
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status, headers: { date: serverDate, 'retry-after': serverDate } }))
+        .mockResolvedValueOnce(Response.json({ id: 1 }));
+      await expect(readMainnetJson(url, { ...bounds, fetchImpl })).resolves.toEqual({ id: 1 });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each<{ reason: string; headers: Record<string, string> }>([
+    { reason: 'the advertised date exceeds the budget', headers: { 'retry-after': laterDate } },
+    {
+      reason: 'the header is an ISO timestamp instead of an HTTP-date',
+      headers: { 'retry-after': new Date(serverTime).toISOString() }
+    },
+    {
+      reason: 'the exhausted rate-limit reset is later than Retry-After',
+      headers: {
+        'retry-after': serverDate,
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(serverTime / 1_000 + 1)
+      }
+    },
+    {
+      reason: 'Retry-After is later than the exhausted rate-limit reset',
+      headers: {
+        'retry-after': laterDate,
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(serverTime / 1_000)
+      }
+    }
+  ])('does not retry when $reason', async ({ headers }) => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { date: serverDate, ...headers } }))
+      .mockResolvedValueOnce(Response.json({ id: 1 }));
+    await expect(readMainnetJson(url, { ...bounds, fetchImpl })).rejects.toThrow('HTTP 429');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
