@@ -82,7 +82,11 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     request.allowedPrivateData
   );
   const allowedPrivateDataList = formatAllowedPrivateData(request.allowedPrivateData);
-  const [standingAccessAcknowledged, setStandingAccessAcknowledged] = useState(false);
+  const [acknowledgedRequestId, setAcknowledgedRequestId] = useState<string | null>(null);
+  // Scope consent to the request id shown during render so a replacement never inherits the
+  // previous request's checkbox state even on the frame before passive effects flush.
+  const standingAccessAcknowledged = acknowledgedRequestId === request.id;
+  const setStandingAccessAcknowledged = (checked: boolean) => setAcknowledgedRequestId(checked ? request.id : null);
   // A connect request is drawn by the extension window's own view (`ConnectRequest`), which shows the
   // account by name: it is used when the account the request answers with is the one in the store,
   // and the sheet's older body stays for every other case.
@@ -99,7 +103,8 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     requestsStandingPrivateData && !standingAccessAcknowledged
       ? PrivateDataPermission.UponRequest
       : (request.privateDataPermission ?? PrivateDataPermission.UponRequest);
-  const [showSpendingLimitChallenge, setShowSpendingLimitChallenge] = useState(false);
+  const [spendingLimitRequestId, setSpendingLimitRequestId] = useState<string | null>(null);
+  const showSpendingLimitChallenge = spendingLimitRequestId === request.id;
   // Kept with the request whose prompt failed and shown only while that request is on screen, so a
   // rejection that lands after a replacement never reads as the new request's failure.
   const [approvalError, setApprovalError] = useState<{
@@ -136,9 +141,9 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     resolvedRef.current = false;
     pendingApprovalRef.current = false;
     currentRequestIdRef.current = request.id;
-    setShowSpendingLimitChallenge(false);
+    setSpendingLimitRequestId(null);
     setApprovalError(null);
-    setStandingAccessAcknowledged(false);
+    setAcknowledgedRequestId(null);
     return () => {
       currentRequestIdRef.current = null;
     };
@@ -198,7 +203,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     if (!canApprove || resolvedRef.current || pendingApprovalRef.current) return;
     setApprovalError(null);
     if (request.spendingLimitAssessment !== undefined) {
-      setShowSpendingLimitChallenge(true);
+      setSpendingLimitRequestId(request.id);
       return;
     }
     const requestId = request.id;
@@ -499,7 +504,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
         <SpendingLimitChallenge
           assessment={request.spendingLimitAssessment}
           onResult={authorization => {
-            setShowSpendingLimitChallenge(false);
+            setSpendingLimitRequestId(null);
             if (authorization === undefined) {
               handleDeny();
             } else {

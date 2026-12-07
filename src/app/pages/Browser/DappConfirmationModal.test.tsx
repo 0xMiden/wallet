@@ -4,6 +4,8 @@ import { PrivateDataPermission, AllowedPrivateData } from '@miden-sdk/miden-wall
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import fs from 'fs';
 import path from 'path';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 
 import { expectDomainNeverClipped } from 'components/ui/dapp-origin-test-utils';
 import { confirmSensitiveAction } from 'lib/biometric';
@@ -1264,5 +1266,42 @@ describe('DappConfirmationModal - standing access on the shared connect view', (
 
     expect(screen.getByTestId('connect-account')).toBeInTheDocument();
     expect(screen.queryByTestId('connect-private-data-consent')).toBeNull();
+  });
+
+  it('clears the standing-access tick on the swap render itself, before passive effects run', () => {
+    const onResolve = jest.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          <DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />
+        );
+      });
+      fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+      expect(screen.getByTestId('connect-private-data-consent')).toBeChecked();
+
+      // flushSync commits the replacement render without flushing passive useEffect yet, matching a real
+      // painted frame before effects run.
+      const next = { ...autoRequest(), id: 'req-2', origin: 'https://other.example' };
+      flushSync(() => {
+        root.render(<DappConfirmationModal request={next} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+      });
+
+      expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+      expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+      expect(screen.queryByTestId('connect-fact-private-auto')).toBeNull();
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+
+      expect(onResolve).toHaveBeenCalledTimes(1);
+      expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+      expect(onResolve.mock.calls[0]![1]).toBe('req-2');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });
