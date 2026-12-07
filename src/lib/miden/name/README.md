@@ -9,8 +9,10 @@ The screens live in `src/screens/miden-name/`, the Settings page in
 `src/app/templates/MidenNameSettings.tsx`, and the transaction type in
 `src/lib/miden/transaction/` (`register-name`).
 
-Testnet only. `MIDEN_NAME_DEPLOYMENTS` in `src/lib/miden-chain/networks-config.ts` is the
-per-network map; a network without an entry hides the feature (`isMidenNameSupported()`).
+Each network reads its `midenName` section from `wallet-config`. Set `enabled` to
+`true` and supply the public registry account ID, USDCX faucet ID, and first
+registry block to enable the feature. An omitted or disabled section hides the
+feature and pauses registration tracking.
 
 ## Protocol facts the code relies on
 

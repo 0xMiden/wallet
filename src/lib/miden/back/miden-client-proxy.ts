@@ -17,6 +17,7 @@
 
 import { Account, getWasmOrThrow, Note, TransactionResult, type NoteQuery } from '@miden-sdk/miden-sdk/lazy';
 import { Buffer } from 'buffer';
+import { z } from 'zod';
 
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import {
@@ -68,7 +69,7 @@ import {
   whenEndpointOverridesLoaded,
   type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
-import type { SerializedInputNoteDetail } from 'lib/shared/types';
+import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
   annotateOffscreenDeadline,
@@ -166,6 +167,13 @@ export function runsWasmInThisRealm(): boolean {
  * this long is a wedge candidate; the deadline kill reclaims the realm.
  */
 const READ_DEADLINE_MS = 15_000;
+
+const balanceVaultSnapshotSchema = z
+  .object({
+    accountNonce: z.string().regex(/^\d+$/),
+    vaultAssets: z.array(z.object({ faucetId: z.string().min(1), amountBaseUnits: z.string().regex(/^\d+$/) }))
+  })
+  .nullable();
 
 /** A cancel-request build that may read its order note on the node: the read deadline plus its two 5 s node reads. */
 const NODE_NOTE_CANCEL_DEADLINE_MS = READ_DEADLINE_MS + 10_000;
@@ -1347,6 +1355,17 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async getBalanceVaultSnapshot(accountId: string, assertLive?: AssertLive): Promise<BalanceVaultSnapshotDto | null> {
+    if (runsWasmInThisRealm()) {
+      const client = await getMidenClient();
+      assertLive?.('after the balance vault client build');
+      return client.getBalanceVaultSnapshot(accountId, assertLive);
+    }
+    const resultB64 = await this.call('getBalanceVaultSnapshot', [accountId], { deadlineMs: READ_DEADLINE_MS });
+    if (resultB64 == null) throw new Error('getBalanceVaultSnapshot: offscreen document returned no result');
+    return balanceVaultSnapshotSchema.parse(JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))));
   },
 
   /** A fee probe skips a busy offscreen mutex; inline reads remain under the caller's hold. */

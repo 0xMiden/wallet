@@ -25,12 +25,9 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
@@ -165,13 +162,12 @@ interface MidenNameResolution {
 }
 
 const IDLE_NAME_RESOLUTION: MidenNameResolution = { input: '', status: 'idle' };
-const getNameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), getEffectiveRpcUrl()]);
 
 function isSelfNameResolution(
   name: MidenNameResolution,
   recipientAddress: string | undefined,
   publicKey: string,
-  registryScope = getNameRegistryScope()
+  registryScope = getMidenNameScope()
 ): boolean {
   return (
     name.status === 'resolved' &&
@@ -464,7 +460,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     if (step) reportSendStep(step);
   }, [currentStep, onSendForm, onSendRoute]);
 
-  const registryScope = useSyncExternalStore(subscribeEffectiveEndpoints, getNameRegistryScope);
+  const registryScope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope);
   const draftName = draft?.midenName;
   const restoredName =
     draftName && (draft?.recipientAddress === draftName.input || draft?.recipientAddress === draftName.address)
@@ -1199,7 +1195,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       const name = original.midenName;
       if (
         name?.address === original.recipientAddress &&
-        name.registryScope === getNameRegistryScope() &&
+        name.registryScope === getMidenNameScope() &&
         isMidenNameSupported()
       ) {
         params.set('name', formatMidenName(name.label));
@@ -1213,7 +1209,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       !token ||
       !amount ||
       !recipientAddress ||
-      (looksLikeMidenName(recipientAddress) && resolvedMidenName?.registryScope !== getNameRegistryScope()) ||
+      (looksLikeMidenName(recipientAddress) && resolvedMidenName?.registryScope !== getMidenNameScope()) ||
       (command &&
         (!isValidRecipient ||
           !!errors.amount ||

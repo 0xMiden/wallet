@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { navigate, HistoryAction, Router } from './index';
+import { createLocationState, navigate, HistoryAction, Router } from './index';
 
 describe('woozie index', () => {
   describe('navigate', () => {
@@ -20,6 +20,24 @@ describe('woozie index', () => {
       const initialLength = window.history.length;
       navigate('/pushed-page', HistoryAction.Push);
       expect(window.history.length).toBeGreaterThanOrEqual(initialLength);
+    });
+
+    it('keeps a source on its push only, outside persisted history state', () => {
+      const state = { marker: 'existing-state' };
+      navigate({ pathname: '/send', state }, HistoryAction.Push, 'home_actions');
+      expect(createLocationState().navigationSource).toBe('home_actions');
+      expect(window.history.state).toEqual(state);
+
+      window.history.pushState(null, '', '#/me');
+      expect(createLocationState().navigationSource).toBeUndefined();
+
+      navigate('/', HistoryAction.Push, 'bottom_nav');
+      navigate('/me', HistoryAction.Replace, 'home_actions');
+      expect(createLocationState().navigationSource).toBeUndefined();
+
+      navigate('/', HistoryAction.Push, 'bottom_nav');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(createLocationState().navigationSource).toBeUndefined();
     });
 
     it('navigates with Replace action', () => {

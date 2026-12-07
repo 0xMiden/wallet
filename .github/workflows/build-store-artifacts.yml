@@ -423,11 +423,13 @@ jobs:
             --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
       - name: Archive and export a signed device IPA without store upload
         working-directory: source
+        shell: bash
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           KEY_PATH="$RUNNER_TEMP/wallet-store-signing/AuthKey_$APP_STORE_CONNECT_KEY_ID.p8"
+          xcode_errors='^[[:space:]]*(fatal[[:space:]]+)?error:|^.+:[0-9]+(:[0-9]+)?:[[:space:]]*(fatal[[:space:]]+)?error:|^(xcodebuild|clang|swiftc|ld|codesign|ibtool|actool):[[:space:]]*(fatal[[:space:]]+)?error:'
           # The intermediate archive uses ad-hoc signatures; export must use the verified Store identity.
           xcodebuild archive -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -jobs 2 -archivePath "$RUNNER_TEMP/Wallet.xcarchive" \
@@ -435,7 +437,7 @@ jobs:
             CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             2>&1 | tee "$RUNNER_TEMP/ios-archive.log"
-          if grep -Eiq '(^|[[:space:]])error(:|[[:space:]])|compiled with [1-9][0-9]* errors?' "$RUNNER_TEMP/ios-archive.log"; then
+          if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-archive.log"; then
             echo 'iOS archive log contains errors' >&2; exit 1
           fi
           test -s "$RUNNER_TEMP/Wallet.xcarchive/Info.plist"
@@ -454,7 +456,7 @@ jobs:
             -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
             2>&1 | tee "$RUNNER_TEMP/ios-export.log"
-          if grep -Eiq '(^|[[:space:]])error(:|[[:space:]])|compiled with [1-9][0-9]* errors?' "$RUNNER_TEMP/ios-export.log"; then
+          if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-export.log"; then
             echo 'iOS export log contains errors' >&2; exit 1
           fi
           python3 ../automation/scripts/store-publishing/apple-profile.py verify-ipa \

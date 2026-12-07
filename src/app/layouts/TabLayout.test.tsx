@@ -504,7 +504,7 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     renderLayout();
     fireEvent.click(screen.getByTestId('nav-explore'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/browser');
+    expect(mockNavigate).toHaveBeenCalledWith('/browser', HistoryAction.Push, 'bottom_nav');
   });
 
   it('is a silent no-op when re-tapping the tab already on-route', () => {
@@ -529,7 +529,7 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     renderLayout();
     fireEvent.click(screen.getByTestId('nav-me'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/me');
+    expect(mockNavigate).toHaveBeenCalledWith('/me', HistoryAction.Push, 'bottom_nav');
   });
 
   it.each(['', '?filter=sent'])(
@@ -691,7 +691,7 @@ describe('TabLayout — action change handling (handleActionChange)', () => {
     mockLocation.pathname = '/';
     renderLayout();
     fireEvent.click(screen.getByTestId('action-send'));
-    expect(mockNavigate).toHaveBeenCalledWith('/send');
+    expect(mockNavigate).toHaveBeenCalledWith('/send', HistoryAction.Push, 'home_actions');
   });
 
   it('is a no-op when the tapped action is already the current route', () => {
