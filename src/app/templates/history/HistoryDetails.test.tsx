@@ -2658,24 +2658,25 @@ describe('HistoryDetails', () => {
       await flush();
     }
 
-    it.each([1, 0])('attributes a native swipe exactly once at history position %d', async historyPosition => {
-      mockHistoryPosition = historyPosition;
-      await renderNativeBackRoute();
-      const payload = { canGoBack: historyPosition > 0, source: 'edge_swipe' };
+    it.each([
+      { historyPosition: 1, backCalls: [['edge_swipe']], navigateCalls: [] },
+      { historyPosition: 0, backCalls: [], navigateCalls: [['/', 'replacestate', 'edge_swipe']] }
+    ])(
+      'attributes a native swipe exactly once at history position $historyPosition',
+      async ({ historyPosition, backCalls, navigateCalls }) => {
+        mockHistoryPosition = historyPosition;
+        await renderNativeBackRoute();
+        const payload = { canGoBack: historyPosition > 0, source: 'edge_swipe' };
 
-      act(() => onNativeBack(payload));
+        act(() => onNativeBack(payload));
 
-      if (historyPosition > 0) {
-        expect(mockGoBack.mock.calls).toEqual([['edge_swipe']]);
-        expect(mockNavigate).not.toHaveBeenCalled();
-      } else {
-        expect(mockNavigate.mock.calls).toEqual([['/', 'replacestate', 'edge_swipe']]);
-        expect(mockGoBack).not.toHaveBeenCalled();
+        expect(mockGoBack.mock.calls).toEqual(backCalls);
+        expect(mockNavigate.mock.calls).toEqual(navigateCalls);
+
+        fireEvent.click(screen.getByTestId('back-button'));
+        expect(mockGoBack.mock.calls.length + mockNavigate.mock.calls.length).toBe(1);
       }
-
-      fireEvent.click(screen.getByTestId('back-button'));
-      expect(mockGoBack.mock.calls.length + mockNavigate.mock.calls.length).toBe(1);
-    });
+    );
 
     it('keeps overlay and lock priority, and leaves ordinary back untagged', async () => {
       await renderNativeBackRoute();
