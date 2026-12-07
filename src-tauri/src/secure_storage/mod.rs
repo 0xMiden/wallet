@@ -37,6 +37,9 @@ pub struct HardwareDecryptResult {
     pub decrypted: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrapped: Option<String>,
+    /// True when a replacement was tried and could not be made. JS reports the failed attempt.
+    #[serde(rename = "rewrapFailed", skip_serializing_if = "std::ops::Not::not")]
+    pub rewrap_failed: bool,
 }
 
 /// Sets each byte to zero. The volatile writes keep the compiler from removing them.

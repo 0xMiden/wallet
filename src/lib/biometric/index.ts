@@ -406,6 +406,8 @@ export interface HardwareDecryptPrompt {
    * not change. The default is true.
    */
   rewrap?: boolean;
+  /** Called when the platform tried to replace an older wrapper and could not. The decrypt itself succeeded. */
+  onRewrapFailed?: () => void;
 }
 
 /**
@@ -442,6 +444,9 @@ export async function decryptWithHardwareKey(
   const rewrapped = 'rewrapped' in result ? result.rewrapped : undefined;
   if (typeof rewrapped === 'string') {
     await onRewrapped?.(rewrapped);
+  }
+  if ('rewrapFailed' in result && result.rewrapFailed === true) {
+    prompt?.onRewrapFailed?.();
   }
   return result.decrypted;
 }

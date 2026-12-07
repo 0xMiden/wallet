@@ -47,6 +47,11 @@ import {
   refundWrapMigrationAttempt,
   spendWrapMigrationAttempt
 } from 'lib/miden/back/wrap-migration-budget';
+import {
+  reportWrapMigrated,
+  reportWrapMigrationFailed,
+  type WrapMigrationStage
+} from 'lib/miden/back/wrap-migration-report';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
@@ -837,7 +842,12 @@ export class Vault {
       vaultKeyBase64 = await decryptWithHardwareKey(
         encryptedVaultKey,
         rewrapped => replaceHardwareWrapper(encryptedVaultKey, rewrapped),
-        { reason: authPromptReason(purpose), revealHotKey, rewrap }
+        {
+          reason: authPromptReason(purpose),
+          revealHotKey,
+          rewrap,
+          onRewrapFailed: () => reportWrapMigrationFailed('vault_key', 'native_rewrap')
+        }
       );
     } catch (error) {
       // The decrypt did not complete (a cancelled prompt, for example), so no migration was tried.
@@ -3134,25 +3144,35 @@ export class Vault {
   async rewrapHotKeys(): Promise<void> {
     if (!isMobile()) return;
     if (!(await hasWrapMigrationBudget('hotKeys'))) return;
-    let failed = false;
+    let migrated = false;
+    // The first failure of the pass: one pass sends at most one failure report.
+    let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
     const hotPublicKeys = new Set<string>();
     for (const account of await this.fetchAccounts()) {
       if (account.hotPublicKey) hotPublicKeys.add(account.hotPublicKey);
     }
     for (const hotPublicKey of hotPublicKeys) {
+      let stage: WrapMigrationStage = 'blob_read';
       try {
         const storageKey = accAuthSecretKeyStrgKey(hotPublicKey);
         if (!(await isStored(storageKey))) continue;
         const ciphertext = await fetchAndDecryptOne<string>(storageKey, this.vaultKey);
+        stage = 'native_rewrap';
         const rewrapped = await secureHotKey.rewrapHotKey(ciphertext);
         if (rewrapped === ciphertext) continue;
+        stage = 'store_write';
         await encryptAndSaveMany([[storageKey, rewrapped]], this.vaultKey);
+        migrated = true;
       } catch (error) {
-        failed = true;
+        failure ??= { stage, cause: error instanceof Error ? error : undefined };
         console.warn('[Vault.rewrapHotKeys] skipped a hot key:', error);
       }
     }
-    if (failed) await spendWrapMigrationAttempt('hotKeys');
+    if (migrated) reportWrapMigrated('hot_key');
+    if (failure) {
+      await spendWrapMigrationAttempt('hotKeys');
+      reportWrapMigrationFailed('hot_key', failure.stage, failure.cause);
+    }
   }
 
   /**
@@ -3706,8 +3726,10 @@ async function replaceHardwareWrapper(previous: string, replacement: string): Pr
   try {
     if ((await getPlain<string>(VAULT_KEY_HARDWARE_STORAGE_KEY)) !== previous) return;
     await savePlain(VAULT_KEY_HARDWARE_STORAGE_KEY, replacement);
+    reportWrapMigrated('vault_key');
   } catch (error) {
     console.warn('[Vault] could not replace the hardware wrapper, will retry at the next unlock', error);
+    reportWrapMigrationFailed('vault_key', 'store_write', error instanceof Error ? error : undefined);
   }
 }
 

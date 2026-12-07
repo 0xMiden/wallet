@@ -47,6 +47,8 @@ async function getInvoke() {
 interface HardwareDecryptResult {
   decrypted: string;
   rewrapped?: string | null;
+  /** True when the native side tried to make a replacement wrapper and could not. */
+  rewrapFailed?: boolean;
 }
 
 /**
@@ -120,13 +122,14 @@ export async function encryptWithHardwareKey(data: string): Promise<string> {
  *
  * @param encrypted - A handle or a legacy base64 wrapper
  * @param onRewrapped - Stores the replacement wrapper; called only when there is one
- * @param options - `rewrap: false` tells the native side not to make a replacement in this decrypt
+ * @param options - `rewrap: false` tells the native side not to make a replacement in this decrypt;
+ *   `onRewrapFailed` is called when the native side tried to make one and could not
  * @returns The decrypted data as a string
  */
 export async function decryptWithHardwareKey(
   encrypted: string,
   onRewrapped?: (rewrapped: string) => Promise<void>,
-  options?: { rewrap?: boolean }
+  options?: { rewrap?: boolean; onRewrapFailed?: () => void }
 ): Promise<string> {
   const invoke = await getInvoke();
   const result = await invoke<HardwareDecryptResult>('decrypt_with_hardware_key', {
@@ -135,6 +138,9 @@ export async function decryptWithHardwareKey(
   });
   if (typeof result.rewrapped === 'string') {
     await onRewrapped?.(result.rewrapped);
+  }
+  if (result.rewrapFailed === true) {
+    options?.onRewrapFailed?.();
   }
   return result.decrypted;
 }

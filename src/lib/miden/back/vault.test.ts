@@ -265,6 +265,15 @@ jest.mock('lib/secure-hot-key', () => ({
   signHotDigest: jest.fn()
 }));
 
+// The migration reports go to the analytics and crash clients. The tests read the calls only.
+const mockReportWrapMigrated = jest.fn((_key: string) => {});
+const mockReportWrapMigrationFailed = jest.fn((_key: string, _stage: string, _cause?: Error) => {});
+jest.mock('lib/miden/back/wrap-migration-report', () => ({
+  reportWrapMigrated: (key: string) => mockReportWrapMigrated(key),
+  reportWrapMigrationFailed: (key: string, stage: string, cause?: Error) =>
+    mockReportWrapMigrationFailed(key, stage, cause)
+}));
+
 // provideRecoverySeed, spawnFromMidenClient and importHotKeyPair check signer membership
 // through hasSignerCommitment, which reads the on-chain signer set. Mock the set so tests
 // can drive the match / mismatch branches.
@@ -2541,6 +2550,8 @@ describe('Vault.rewrapHotKeys', () => {
   beforeEach(() => {
     mockRewrapHotKey.mockReset();
     mockRewrapHotKey.mockImplementation(async ciphertext => ciphertext);
+    mockReportWrapMigrated.mockClear();
+    mockReportWrapMigrationFailed.mockClear();
     isMobile.mockReturnValue(true);
   });
 
@@ -2552,6 +2563,22 @@ describe('Vault.rewrapHotKeys', () => {
 
     expect(mockRewrapHotKey).toHaveBeenCalledWith('tag:legacy');
     expect(await storedBlob('hot-a', vaultKey)).toBe('v2:tag:handle');
+    expect(mockReportWrapMigrated.mock.calls).toEqual([['hot_key']]);
+    expect(mockReportWrapMigrationFailed).not.toHaveBeenCalled();
+  });
+
+  it('reports one migration for a pass that moved several keys', async () => {
+    const { vault } = await seedHotKeys([
+      ['hot-a', 'tag:legacy-a'],
+      ['hot-b', 'tag:legacy-b']
+    ]);
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle-a');
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle-b');
+
+    await vault.rewrapHotKeys();
+
+    expect(mockReportWrapMigrated.mock.calls).toEqual([['hot_key']]);
+    expect(mockReportWrapMigrationFailed).not.toHaveBeenCalled();
   });
 
   it('writes nothing for a key that is already in the current format', async () => {
@@ -2563,6 +2590,9 @@ describe('Vault.rewrapHotKeys', () => {
     expect(before).toBeDefined();
     expect(await rawStoredValue('hot-a')).toBe(before);
     expect(await storedBlob('hot-a', vaultKey)).toBe('v2:tag:handle');
+    // A wallet that is already in the current format sends no report at each unlock.
+    expect(mockReportWrapMigrated).not.toHaveBeenCalled();
+    expect(mockReportWrapMigrationFailed).not.toHaveBeenCalled();
   });
 
   it('keeps the old blob of a key that fails and continues with the next key', async () => {
@@ -2570,13 +2600,32 @@ describe('Vault.rewrapHotKeys', () => {
       ['hot-a', 'tag:legacy-a'],
       ['hot-b', 'tag:legacy-b']
     ]);
-    mockRewrapHotKey.mockRejectedValueOnce(new Error('KEY_NOT_FOUND'));
+    const refusal = new Error('KEY_NOT_FOUND');
+    mockRewrapHotKey.mockRejectedValueOnce(refusal);
     mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle-b');
 
     await expect(vault.rewrapHotKeys()).resolves.toBeUndefined();
 
     expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy-a');
     expect(await storedBlob('hot-b', vaultKey)).toBe('v2:tag:handle-b');
+    // The key that moved and the key that failed are each reported, with the stage and error of the failure.
+    expect(mockReportWrapMigrated.mock.calls).toEqual([['hot_key']]);
+    expect(mockReportWrapMigrationFailed.mock.calls).toEqual([['hot_key', 'native_rewrap', refusal]]);
+  });
+
+  it('sends one failure report for a pass in which several keys failed, with the first failure', async () => {
+    const { vault } = await seedHotKeys([
+      ['hot-a', 'tag:legacy-a'],
+      ['hot-b', 'tag:legacy-b']
+    ]);
+    const first = new Error('UNWRAP_FAILED');
+    mockRewrapHotKey.mockRejectedValueOnce(first);
+    mockRewrapHotKey.mockRejectedValueOnce(new Error('KEY_INVALIDATED'));
+
+    await vault.rewrapHotKeys();
+
+    expect(mockReportWrapMigrated).not.toHaveBeenCalled();
+    expect(mockReportWrapMigrationFailed.mock.calls).toEqual([['hot_key', 'native_rewrap', first]]);
   });
 
   it('skips an account whose hot key blob is not stored', async () => {
@@ -5027,6 +5076,54 @@ describe('Vault hardware branches', () => {
 
     const allowed = mockDesktopSecureStorage.decryptWithHardwareKey.mock.calls.map(call => call[2].rewrap);
     expect(allowed).toEqual([true, true, true, true, true, false, false]);
+  });
+
+  it('stores a replacement wrapper and reports the vault key as migrated', async () => {
+    (isDesktop as jest.Mock).mockReturnValue(true);
+    (isMobile as jest.Mock).mockReturnValue(false);
+    mockDesktopSecureStorage.isHardwareSecurityAvailable.mockResolvedValue(true);
+    mockDesktopSecureStorage.hasHardwareKey.mockResolvedValue(true);
+    const vaultKeyB64 = Buffer.from(Passworder.generateVaultKey()).toString('base64');
+    mockDesktopSecureStorage.encryptWithHardwareKey.mockResolvedValue('enc-data');
+    await Vault.spawn(WalletType.OnChain, undefined as any);
+    mockReportWrapMigrated.mockClear();
+    mockReportWrapMigrationFailed.mockClear();
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockImplementationOnce(
+      async (_encrypted: string, onRewrapped: (rewrapped: string) => Promise<void>) => {
+        await onRewrapped('mvk1:fedcba9876543210fedcba9876543210');
+        return vaultKeyB64;
+      }
+    );
+
+    expect(await Vault.tryHardwareUnlock()).not.toBeNull();
+
+    expect(await getPlain<string>(keys.vaultKeyHardware)).toBe('mvk1:fedcba9876543210fedcba9876543210');
+    expect(mockReportWrapMigrated.mock.calls).toEqual([['vault_key']]);
+    expect(mockReportWrapMigrationFailed).not.toHaveBeenCalled();
+  });
+
+  it('reports a replacement the platform could not make, and unlocks with the older wrapper', async () => {
+    (isDesktop as jest.Mock).mockReturnValue(true);
+    (isMobile as jest.Mock).mockReturnValue(false);
+    mockDesktopSecureStorage.isHardwareSecurityAvailable.mockResolvedValue(true);
+    mockDesktopSecureStorage.hasHardwareKey.mockResolvedValue(true);
+    const vaultKeyB64 = Buffer.from(Passworder.generateVaultKey()).toString('base64');
+    mockDesktopSecureStorage.encryptWithHardwareKey.mockResolvedValue('enc-data');
+    await Vault.spawn(WalletType.OnChain, undefined as any);
+    mockReportWrapMigrated.mockClear();
+    mockReportWrapMigrationFailed.mockClear();
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockImplementationOnce(
+      async (_encrypted: string, _onRewrapped: unknown, options: { onRewrapFailed: () => void }) => {
+        options.onRewrapFailed();
+        return vaultKeyB64;
+      }
+    );
+
+    expect(await Vault.tryHardwareUnlock()).not.toBeNull();
+
+    expect(await getPlain<string>(keys.vaultKeyHardware)).toBe('enc-data');
+    expect(mockReportWrapMigrated).not.toHaveBeenCalled();
+    expect(mockReportWrapMigrationFailed.mock.calls).toEqual([['vault_key', 'native_rewrap', undefined]]);
   });
 
   it('gives the migration attempt back when the hardware decrypt does not complete', async () => {

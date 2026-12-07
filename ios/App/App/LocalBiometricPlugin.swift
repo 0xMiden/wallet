@@ -522,8 +522,13 @@ public class LocalBiometricPlugin: CAPPlugin, CAPBridgedPlugin {
             // A replacement needs the authentication: without a device passcode (legacy only) no
             // presence-gated item can be made, so that wallet keeps its legacy wrapper.
             // JS passes `rewrap: false` when its migration attempts for this app version are used.
-            if itemId == nil, success, allowRewrap, let rewrapped = self.makeItemWrapper(decrypted, context: context) {
-                response["rewrapped"] = rewrapped
+            if itemId == nil, success, allowRewrap {
+                if let rewrapped = self.makeItemWrapper(decrypted, context: context) {
+                    response["rewrapped"] = rewrapped
+                } else {
+                    // The older wrapper stays in use. JS reports the failed attempt.
+                    response["rewrapFailed"] = true
+                }
             }
             if success, let publicKey = revealPublicKey {
                 // Superseded, locked or backgrounded since the prompt began: end the reveal here,

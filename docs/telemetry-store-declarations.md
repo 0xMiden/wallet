@@ -30,7 +30,7 @@ belong to the two flow phases, `operation` to `settled`:
 |---|---|
 | `phase` | `started`, `ended` (flow), `step` (Send/Funding progression), `settled` (wallet operation), `visit` (screen), `discovery` (feature control) |
 | `flow` | One of 16: `open`, `unlock`, `create`, `import`, `recover`, `return`, `fund`, `receive_share`, `send`, `swap`, `earn`, `dapp_connect`, `dapp_tx`, `guardian_rotate`, `note_handle`, `activity_view` (`step` uses `send` and `fund`) |
-| `operation` | One of 12, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `prove`, `service_prover`, `service_node`, `service_network`. A category of work, never a recipient, amount, asset, dApp, or endpoint |
+| `operation` | One of 14, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `prove`, `service_prover`, `service_node`, `service_network`, `rewrap_vault_key`, `rewrap_hot_key`. A category of work, never a recipient, amount, asset, dApp, endpoint, or key |
 | `flowId` | Ephemeral per-flow random id, in memory only, never persisted or reused. Flow phases only (`started`, `ended`, `step`) |
 | `runId` | Ephemeral per-app-run random id, in memory only, never persisted. Groups the flows of one run so a session describes a visit; rotates after 30 minutes idle, and a relaunch mints a new one |
 | `result` | `completed`, `cancelled`, `errored` (`ended` and `settled` only; an operation is never `cancelled`) |

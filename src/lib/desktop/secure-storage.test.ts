@@ -184,6 +184,27 @@ describe('secure-storage', () => {
       expect(onRewrapped).not.toHaveBeenCalled();
     });
 
+    it('calls onRewrapFailed only when the native side tried a replacement and could not make it', async () => {
+      const invoke = jest
+        .fn()
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext', rewrapFailed: true })
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext', rewrapped: 'mvk1:fedcba9876543210fedcba9876543210' })
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext' });
+      const { mod } = loadModule({ desktop: true, invoke });
+      const onRewrapFailed = jest.fn();
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed })).resolves.toBe(
+        'secret-plaintext'
+      );
+      expect(onRewrapFailed).toHaveBeenCalledTimes(1);
+      // The callback is not an argument of the native command.
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', { encrypted: 'bGVnYWN5LWJsb2I=' });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed });
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed });
+      expect(onRewrapFailed).toHaveBeenCalledTimes(1);
+    });
+
     it('does not call onRewrapped when the replacement is null', async () => {
       const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext', rewrapped: null });
       const { mod } = loadModule({ desktop: true, invoke });

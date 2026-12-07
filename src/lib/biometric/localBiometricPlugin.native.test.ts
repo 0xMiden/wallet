@@ -63,8 +63,16 @@ describe('LocalBiometricPlugin.swift access control', () => {
   it('skips the replacement when JS has no migration attempt left', () => {
     const decrypt = body('decryptWithHardwareKey');
     expect(decrypt).toContain('let allowRewrap = call.getBool("rewrap") ?? true');
-    expect(decrypt).toContain(
-      'if itemId == nil, success, allowRewrap, let rewrapped = self.makeItemWrapper(decrypted, context: context) {'
+    // The one call that makes a replacement is behind that flag.
+    expect(decrypt.match(/makeItemWrapper\(/g)).toHaveLength(1);
+    expect(decrypt).toMatch(
+      /if itemId == nil, success, allowRewrap \{\s+if let rewrapped = self\.makeItemWrapper\(decrypted, context: context\) \{/
+    );
+  });
+
+  it('tells JS when a replacement was tried and could not be made', () => {
+    expect(body('decryptWithHardwareKey')).toMatch(
+      /response\["rewrapped"\] = rewrapped\s+\} else \{\n[^\n]+\n\s+response\["rewrapFailed"\] = true\s+\}/
     );
   });
 

@@ -247,7 +247,7 @@ fn decrypt_handle(id: &str) -> Result<HardwareDecryptResult, String> {
     // JS gave this handle from its storage, so the older material is not in use.
     remove_superseded_material(id);
 
-    Ok(HardwareDecryptResult { decrypted, rewrapped: None })
+    Ok(HardwareDecryptResult { decrypted, rewrapped: None, rewrap_failed: false })
 }
 
 fn decrypt_legacy_and_rewrap(blob: &[u8], allow_rewrap: bool) -> Result<HardwareDecryptResult, String> {
@@ -256,7 +256,7 @@ fn decrypt_legacy_and_rewrap(blob: &[u8], allow_rewrap: bool) -> Result<Hardware
     if !allow_rewrap {
         // JS used its migration attempts for this app version. The wrapper stays legacy.
         let decrypted = decrypt_legacy(blob, None)?;
-        return Ok(HardwareDecryptResult { decrypted, rewrapped: None });
+        return Ok(HardwareDecryptResult { decrypted, rewrapped: None, rewrap_failed: false });
     }
 
     // One context for the ECDH and the read-back. The read-back can then use the
@@ -280,7 +280,8 @@ fn decrypt_legacy_and_rewrap(blob: &[u8], allow_rewrap: bool) -> Result<Hardware
         }
     };
 
-    Ok(HardwareDecryptResult { decrypted, rewrapped })
+    let rewrap_failed = rewrapped.is_none();
+    Ok(HardwareDecryptResult { decrypted, rewrapped, rewrap_failed })
 }
 
 /// Writes `plaintext` into a new item and checks it. Returns the handle of the item.

@@ -182,7 +182,9 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
-  service_network: 'service_network'
+  service_network: 'service_network',
+  rewrap_vault_key: 'rewrap_vault_key',
+  rewrap_hot_key: 'rewrap_hot_key'
 };
 
 describe('every declared flow is actually begun somewhere', () => {
