@@ -603,7 +603,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
 
 const PageRouter: FC = () => {
   const location = Woozie.useLocation();
-  const { trigger, pathname } = location;
+  const { trigger, pathname, navigationSource } = location;
 
   // Scroll to top after new location pushed.
   useLayoutEffect(() => {
@@ -686,7 +686,7 @@ const PageRouter: FC = () => {
   const appView = resolveRootView(ctx) === 'app';
   const showCountdown = appView && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);
   // Which screen the usable wallet shows, and for how long it is visible.
-  useScreenVisitTelemetry(appView, pathname, trigger);
+  useScreenVisitTelemetry(appView, pathname, trigger, navigationSource);
   // The full cover is `BackgroundLockCover` in App. Dropping the pages here unmounts them, which parks the foreground
   // dApp and hides its native window, which a DOM cover cannot do.
   const layered =
