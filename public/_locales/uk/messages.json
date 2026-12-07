@@ -6655,12 +6655,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Вартість",
-    "englishSource": "Cost"
+    "message": "Вартість на момент надходження",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Середня вартість",
-    "englishSource": "Average cost"
+    "message": "Середнє значення на момент надходження",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ за $symbol$",
@@ -6684,8 +6684,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "З $date$ року, за даними про платежі, зареєстровані на цьому пристрої",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "З $date$. Використовує вартість у доларах США на момент надходження токенів, виходячи з платежів, зареєстрованих на цьому пристрої.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6697,8 +6697,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Частина цього залишку надійшла до того, як цей пристрій почав фіксувати витрати, або не була зафіксована тут. Прибуток і збиток відображаються після того, як ця частина була витрачена.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Цей баланс може відрізнятися від записаної активності цього пристрою, або ціна в доларах США на момент надходження може бути відсутньою.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Цей токен наразі не має ринкової ціни.",
