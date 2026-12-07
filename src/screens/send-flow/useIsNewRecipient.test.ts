@@ -203,11 +203,10 @@ describe('useIsNewRecipient', () => {
     await waitFor(() => expect(bridgedResult.current).toBe(false));
   });
 
-  it('chunks large real-Dexie send scans (>64 rows) via useIsNewRecipient so concurrent writes commit mid-scan', async () => {
+  it('classifies recipients in a large Dexie history without scanning the transaction type index', async () => {
     await jest.isolateModulesAsync(async () => {
       jest.unmock('lib/miden/repo');
       jest.unmock('lib/miden/sdk/helpers');
-      const DexieMod = (await import('dexie')).default;
       const {
         renderHook: renderIsolatedHook,
         waitFor: waitIsolatedFor,
@@ -220,59 +219,34 @@ describe('useIsNewRecipient', () => {
         ...Array.from({ length: 130 }, (_, i) =>
           sendRow({
             id: `send-${i}`,
-            type: i % 2 === 0 ? 'send' : 'bridged-send',
             secondaryAccountId: i === 128 ? 'mtst1knownrecipient' : 'mtst1otherrecipient',
             initiatedAt: 1_700_000_000 + i,
             completedAt: 1_700_000_000 + i
           })
         ),
+        bridgedRow('0x0000000000000000000000000000000000000001', { id: 'bridged-send' }),
         sendRow({
           id: 'consume-ignored',
           type: 'consume',
-          secondaryAccountId: 'mtst1knownrecipient',
+          secondaryAccountId: 'mtst1unseenrecipient',
           initiatedAt: 1_700_000_500,
           completedAt: 1_700_000_500
         })
       ]);
       const filterSpy = jest.spyOn(Repo.transactions, 'filter');
-      let writePromise: Promise<string> | undefined;
-      let writeDone = false;
-      let cursorOpensAfterWrite = 0;
-      const openedIndexes: string[] = [];
-      const origOpenCursor = Repo.transactions.core.openCursor.bind(Repo.transactions.core);
-      Repo.transactions.core.openCursor = req => {
-        openedIndexes.push(req.query.index.name ?? '');
-        if (writeDone) {
-          cursorOpensAfterWrite += 1;
-        } else if (!writePromise) {
-          writePromise = DexieMod.ignoreTransaction(() =>
-            Repo.transactions.add(
-              sendRow({ id: 'concurrent-send', status: ITransactionStatus.Queued, completedAt: undefined })
-            )
-          ).then(id => {
-            writeDone = true;
-            return id;
-          });
-        }
-        return origOpenCursor(req);
-      };
+      const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor');
       try {
-        const { result } = renderIsolatedHook(({ to }) => realUseIsNewRecipient(ACCOUNT, to), {
-          initialProps: { to: 'mtst1knownrecipient' }
-        });
+        const { result } = renderIsolatedHook(() => realUseIsNewRecipient(ACCOUNT, 'mtst1knownrecipient'));
         await waitIsolatedFor(() => expect(result.current).toBe(false));
-        expect(filterSpy).not.toHaveBeenCalled();
-        expect(openedIndexes).toContain('type');
-        await writePromise;
-        expect(writeDone).toBe(true);
-        expect(cursorOpensAfterWrite).toBeGreaterThan(0);
 
         const { result: fresh } = renderIsolatedHook(() => realUseIsNewRecipient(ACCOUNT, 'mtst1unseenrecipient'));
         await waitIsolatedFor(() => expect(fresh.current).toBe(true));
+        expect(filterSpy).not.toHaveBeenCalled();
+        expect(cursorSpy.mock.calls.map(([req]) => req.query.index.name)).not.toContain('type');
       } finally {
         cleanup();
         filterSpy.mockRestore();
-        Repo.transactions.core.openCursor = origOpenCursor;
+        cursorSpy.mockRestore();
         await Repo.transactions.clear();
       }
     });
