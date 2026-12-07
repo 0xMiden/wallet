@@ -1,0 +1,61 @@
+import { buildPerpsInfoClient } from './info-client';
+
+const jsonRes = (body: unknown, status = 200): Response =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body)
+  }) as unknown as Response;
+
+describe('perps info-client', () => {
+  it('parses metaAndAssetCtxs into normalized PerpsMarket entries and queries clearinghouse/userRole', async () => {
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.type === 'metaAndAssetCtxs') {
+        return jsonRes([
+          { universe: [{ name: 'BTC', szDecimals: 5, maxLeverage: 50 }] },
+          [
+            {
+              funding: '0.0001',
+              openInterest: '1234',
+              prevDayPx: '90000',
+              dayNtlVlm: '50000000',
+              oraclePx: '94950',
+              markPx: '94500',
+              midPx: '94505'
+            }
+          ]
+        ]);
+      }
+      if (body.type === 'userRole') {
+        return jsonRes({ role: 'user' });
+      }
+      if (body.type === 'maxBuilderFee') {
+        return jsonRes(50);
+      }
+      return jsonRes({});
+    });
+
+    const client = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const { markets } = await client.fetchMetaAndAssetCtxs();
+    expect(markets).toHaveLength(1);
+    expect(markets[0]).toMatchObject({
+      assetIndex: 0,
+      coin: 'BTC',
+      szDecimals: 5,
+      maxLeverage: 50,
+      markPx: '94500',
+      change24hPct: 5
+    });
+    expect(await client.fetchUserRole('0x1111111111111111111111111111111111111111')).toBe('user');
+    expect(
+      await client.fetchMaxBuilderFee(
+        '0x1111111111111111111111111111111111111111',
+        '0x2222222222222222222222222222222222222222'
+      )
+    ).toBe(50);
+  });
+});
