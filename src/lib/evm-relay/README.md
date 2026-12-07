@@ -252,6 +252,12 @@ screen, use the estimate:
   chain) and a `RelayMismatchError` (the answer does not agree with the wallet config, for example another fee
   recipient). The submit would fail for the same cause after the funds are at the address. The step asks again each
   60 seconds, so the block ends when the cause ends. A pending deposit is not blocked: its funds are at the address.
+- `sponsor` mode has no estimate, so the amount step asks the relay account of the address with no token
+  (`readRelaySponsorCheck` in `useRelayFeeReserve.ts`), at once and again each 60 seconds. `relayerFunded: false` (the
+  relayer balance is below the reserve of the service) and a `RelayMismatchError` block a new deposit with the same
+  two messages. Review waits for the first answer (`checking`). A read that fails for another cause says nothing: it
+  keeps the last answer, and with no answer yet it ends the wait. A service that does not have the field gives
+  `relayerFunded: null`, which blocks nothing.
 - The pricing of a deposit at its arrival (`priceArrival` in `AddressDepositScreen.tsx`) sends nothing, so a failure
   that can pass with time gets the backoff series of `retry.ts`. The address step shows the failure only after it.
 - All deposits of an account use one address. The arrival watch of a deposit thus reads under its own scope (the

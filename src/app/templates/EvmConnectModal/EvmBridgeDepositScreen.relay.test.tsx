@@ -13,7 +13,7 @@ import { type PendingRelayDeposit, savePendingRelayDeposit } from 'lib/evm-relay
 import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayCheckedQuote } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
-import type { RelayJobRef } from 'lib/evm-relay/types';
+import type { RelayAccount, RelayJobRef } from 'lib/evm-relay/types';
 import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'lib/miden/activity';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -29,6 +29,8 @@ import type { RelayFeeReserveInput } from './useRelayFeeReserve';
 
 const CHAIN_ID = 11155111;
 const RELAY = '0x00000000000000000000000000000000000000e5';
+/** The executor of the relay entry that the `getRelayChain` mock gives. */
+const EXECUTOR = '0x00000000000000000000000000000000000000e1';
 const RELAY_SOURCE: RelaySource = { accountPublicKey: 'mtst1account', address: RELAY };
 const USDC = '0x00000000000000000000000000000000000000c0';
 const L1_BRIDGE = '0x00000000000000000000000000000000000000b2';
@@ -112,8 +114,12 @@ jest.mock('lib/remote-config/values', () => {
     selectAgglayerDepositTokens: () => [],
     selectAgglayerRegistryToken: () => null,
     selectBridgeInMaxBalanceUsd: () => null,
-    // The relay entry of the chain: a fee limit of 0.05 USD for one relay.
-    getRelayChain: () => ({ chainId, maxFeeMicroUsd: 50_000 })
+    // The relay entry of the chain: a fee limit of 0.05 USD for one relay, and the executor (`EXECUTOR`).
+    getRelayChain: () => ({
+      chainId,
+      maxFeeMicroUsd: 50_000,
+      executor: '0x00000000000000000000000000000000000000e1'
+    })
   };
 });
 jest.mock('lib/remote-config/token-labels', () => ({
@@ -1424,6 +1430,70 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
       expect(mockEstimateRelayFee).not.toHaveBeenCalled();
       expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
+    });
+
+    describe('in sponsor mode', () => {
+      /** The relay account of the address as the service answers it, with no token. */
+      const sponsorAccount = (overrides: Partial<RelayAccount> = {}): RelayAccount => ({
+        chainId: CHAIN_ID,
+        address: RELAY,
+        mode: 'sponsor',
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: true,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(32)}`,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true,
+        ...overrides
+      });
+
+      beforeEach(() => {
+        mockRelayMode = 'sponsor';
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+      afterEach(() => {
+        mockFetchRelayAccount.mockReset();
+      });
+
+      it('asks the relay account with no token, and lets Review go on when the relayer can pay', async () => {
+        mockFetchRelayAccount.mockResolvedValue(sponsorAccount());
+        await renderRelay();
+        await typeAmount('1.5');
+
+        await waitFor(() => expect(screen.getByTestId('deposit-amount-review')).toBeEnabled());
+        expect(mockFetchRelayAccount).toHaveBeenCalledWith({ chainId: CHAIN_ID, address: RELAY });
+        expect(screen.queryByTestId('deposit-quote-failed')).not.toBeInTheDocument();
+      });
+
+      it('holds Review while the first check of the relayer is in flight', async () => {
+        let answer: (account: RelayAccount) => void = () => undefined;
+        mockFetchRelayAccount.mockReturnValue(new Promise<RelayAccount>(resolve => (answer = resolve)));
+        await renderRelay();
+        await typeAmount('1.5');
+        expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+        expect(screen.queryByTestId('deposit-quote-failed')).not.toBeInTheDocument();
+
+        await act(async () => answer(sponsorAccount()));
+        expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
+      });
+
+      it.each<[string, Partial<RelayAccount>, string]>([
+        ['the relayer cannot pay the gas', { relayerFunded: false }, 'depositFlowRelayerUnfunded'],
+        ['the service names another executor', { executor: RELAY }, 'depositFlowRelayMismatch']
+      ])('says that %s and holds Review, before any address shows', async (_name, overrides, text) => {
+        mockFetchRelayAccount.mockResolvedValue(sponsorAccount(overrides));
+        await renderRelay();
+        await typeAmount('1.5');
+
+        expect(await screen.findByTestId('deposit-quote-failed')).toHaveTextContent(text);
+        expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+        expect(mockPending).toEqual([]);
+        expect(mockArrivalReads.every(read => read === null)).toBe(true);
+      });
     });
   });
 

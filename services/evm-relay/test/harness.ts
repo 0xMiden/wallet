@@ -67,7 +67,10 @@ export function oneChainConfig(): string {
   return relayConfigOf({ '8453': chainEntry() });
 }
 
-/** The account state that the fake reader returns, unless a test sets another. */
+/**
+ * The account state that the fake reader returns, unless a test sets another. The relayer holds 1 native coin, and
+ * the `maxFeePerGas` is 2.1 gwei, so the sponsor reserve is 0.0021 native coin.
+ */
 export function readState(overrides: Partial<AccountState> = {}): AccountState {
   return {
     delegated: true,
@@ -75,6 +78,7 @@ export function readState(overrides: Partial<AccountState> = {}): AccountState {
     salt: `0x${'00'.repeat(12)}${'ca'.repeat(20)}`,
     balances: [],
     sequence: 0n,
+    relayer: { balance: 10n ** 18n, baseFee: 1_000_000_000n, priorityFee: 100_000_000n },
     ...overrides
   };
 }
@@ -115,6 +119,8 @@ export function quoteState(overrides: Partial<QuoteState> = {}): QuoteState {
 /** A chain reader that answers from memory and records each call. */
 export class FakeReader implements ChainReader {
   readonly calls: { chainId: number; address: Hex; tokens: readonly Hex[] }[] = [];
+  /** The `relayer` of each account read, in call order: undefined for a read that asks for no relayer funds. */
+  readonly relayers: (Hex | undefined)[] = [];
   readonly relayCalls: { chainId: number; call: RelayCall }[] = [];
   readonly quoteCalls: { chainId: number; call: QuoteCall }[] = [];
   state: AccountState = readState();
@@ -127,8 +133,9 @@ export class FakeReader implements ChainReader {
   readonly batchEstimates = new Map<Hex, bigint | null>();
   error: Error | null = null;
 
-  async readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState> {
+  async readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[], relayer?: Hex): Promise<AccountState> {
     this.calls.push({ chainId: chain.chainId, address, tokens });
+    this.relayers.push(relayer);
     if (this.error !== null) throw this.error;
     return this.state;
   }

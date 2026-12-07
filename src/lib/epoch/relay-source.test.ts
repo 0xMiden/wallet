@@ -50,7 +50,8 @@ function relayAccount(): RelayAccount {
     sequence: 3n,
     feeTokens: [],
     allowedTargets: null,
-    balances: []
+    balances: [],
+    relayerFunded: true
   };
 }
 

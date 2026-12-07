@@ -10938,7 +10938,7 @@
     "englishSource": "Deposits to an address are not available on this network now. Try again later."
   },
   "depositFlowRelayMismatch": {
-    "message": "Внесение средств на адрес в настоящее время недоступно. Услуга пополнения не соответствует конфигурации данного кошелька.",
+    "message": "Внесение средств на адрес в настоящее время недоступно. Услуга пополнения не соответствует настройкам данного кошелька.",
     "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {

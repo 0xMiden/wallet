@@ -3,7 +3,7 @@
 ## 1.19.2 (TBD)
 
 - [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
-- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration. This applies to both gas modes of the deposit service: when the service pays the gas itself, its account answer says if the relayer holds enough for new deposits.
 - [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
 - [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
 - [CHORE][ci] Add a testnet Deposit address E2E suite (Epoch and AggLayer through a local relay Worker on Sepolia) to Release E2E, and a deposit-address job to the mainnet nightly that stays off until a mainnet relay is configured.

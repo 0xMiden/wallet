@@ -2,7 +2,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
-import { CHAIN, NATIVE, RELAY_ADDRESS, USDC } from 'lib/evm-relay/testing';
+import { CHAIN, EXECUTOR, NATIVE, RELAY_ADDRESS, SALT, USDC } from 'lib/evm-relay/testing';
+import type { RelayAccount } from 'lib/evm-relay/types';
 
 import type { RelayEstimateCalls } from './relay-fee-estimate';
 import {
@@ -11,6 +12,7 @@ import {
   type RelayFeeReserveInput,
   readRelayFeeEstimate,
   readRelayFeeLimit,
+  readRelaySponsorCheck,
   relayBlockCauseOfError,
   useRelayFeeReserve
 } from './useRelayFeeReserve';
@@ -28,6 +30,30 @@ jest.mock('lib/evm-relay/quote', () => ({
   ...jest.requireActual('lib/evm-relay/quote'),
   estimateRelayFee: (...args: unknown[]) => mockEstimate(...args)
 }));
+
+const mockAccount = jest.fn();
+jest.mock('lib/evm-relay/client', () => ({
+  ...jest.requireActual('lib/evm-relay/client'),
+  fetchRelayAccount: (...args: unknown[]) => mockAccount(...args)
+}));
+
+/** A `sponsor` account of the relay address that matches `CHAIN`, with a funded relayer. */
+const account = (overrides: Partial<RelayAccount> = {}): RelayAccount => ({
+  chainId: 8453,
+  address: RELAY_ADDRESS,
+  mode: 'sponsor',
+  executor: EXECUTOR,
+  feeRecipient: null,
+  needsAuthorization: true,
+  authorizationNonce: 0,
+  salt: SALT,
+  sequence: 0n,
+  feeTokens: [],
+  allowedTargets: null,
+  balances: [],
+  relayerFunded: true,
+  ...overrides
+});
 
 const CALL: BatchCall = { to: USDC, value: 0n, data: '0x01' };
 const AGGLAYER_CALLS: RelayEstimateCalls = { agglayer: [CALL] };
@@ -56,6 +82,7 @@ beforeEach(() => {
   mockGetRelayChain.mockReturnValue(CHAIN);
   mockPrice.mockResolvedValue(1_000_000n);
   mockEstimate.mockResolvedValue({ fee: 10_000n });
+  mockAccount.mockResolvedValue(account());
 });
 
 describe('readRelayFeeLimit', () => {
@@ -122,18 +149,116 @@ describe('readRelayFeeEstimate', () => {
   });
 });
 
-describe('useRelayFeeReserve', () => {
-  it('is off in sponsor mode and reads no price and no estimate', async () => {
-    const { result } = renderHook(() =>
-      useRelayFeeReserve(input({ gasMode: 'sponsor', estimateCalls: AGGLAYER_CALLS }))
-    );
-    await flush();
+describe('readRelaySponsorCheck', () => {
+  it.each([
+    ['a funded relayer', true],
+    ['a service that does not say', null]
+  ])('finds no cause for %s, and asks the account with no token', async (_name, relayerFunded) => {
+    mockAccount.mockResolvedValue(account({ relayerFunded }));
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toEqual({ cause: undefined });
+    expect(mockAccount).toHaveBeenCalledWith({ chainId: 8453, address: RELAY_ADDRESS });
+    expect(console.warn).not.toHaveBeenCalled();
+  });
 
-    expect(result.current).toEqual({ status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n } });
+  it('finds that the relayer cannot pay the gas', async () => {
+    mockAccount.mockResolvedValue(account({ relayerFunded: false }));
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toEqual({ cause: 'relayer-unfunded' });
+    expect(console.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('finds a service that does not match the wallet config, before it reads relayerFunded', async () => {
+    mockAccount.mockResolvedValue(account({ executor: USDC, relayerFunded: false }));
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toEqual({ cause: 'config-mismatch' });
+  });
+
+  it('maps a relayer_unfunded answer, and says nothing for any other failure', async () => {
+    mockAccount.mockRejectedValueOnce(new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas.'));
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toEqual({ cause: 'relayer-unfunded' });
+
+    mockAccount.mockRejectedValueOnce(new RelayApiError('rpc_unavailable', 502, 'The chain RPC does not answer.'));
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toBeNull();
+    expect(console.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds no cause and reads nothing with no relay config for the chain', async () => {
+    mockGetRelayChain.mockReturnValue(null);
+    await expect(readRelaySponsorCheck(RELAY_ADDRESS, 8453)).resolves.toEqual({ cause: undefined });
+    expect(mockAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRelayFeeReserve in sponsor mode', () => {
+  const OFF = { status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n } };
+  const sponsor = (overrides: Partial<RelayFeeReserveInput> = {}) => input({ gasMode: 'sponsor', ...overrides });
+
+  it('waits for the first check, then is off, and reads no price and no estimate', async () => {
+    const { result } = renderHook(() => useRelayFeeReserve(sponsor({ estimateCalls: AGGLAYER_CALLS })));
+    expect(result.current).toEqual({ ...OFF, checking: true });
+    await waitFor(() => expect(result.current).toEqual(OFF));
+
+    expect(mockAccount).toHaveBeenCalledTimes(1);
+    expect(mockAccount).toHaveBeenCalledWith({ chainId: 8453, address: RELAY_ADDRESS });
     expect(mockPrice).not.toHaveBeenCalled();
     expect(mockEstimate).not.toHaveBeenCalled();
   });
 
+  it('is unavailable with the cause while the relayer cannot pay, and off again after a funded read', async () => {
+    jest.useFakeTimers();
+    mockAccount.mockResolvedValue(account({ relayerFunded: false }));
+    const { result } = renderHook(() => useRelayFeeReserve(sponsor()));
+    await flush();
+    expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' });
+
+    mockAccount.mockResolvedValue(account());
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_ESTIMATE_REFRESH_MS);
+    });
+    await flush();
+    expect(mockAccount).toHaveBeenCalledTimes(2);
+    expect(result.current).toEqual(OFF);
+  });
+
+  it('keeps the last answer after a read that failed', async () => {
+    jest.useFakeTimers();
+    mockAccount.mockResolvedValue(account({ relayerFunded: false }));
+    const { result } = renderHook(() => useRelayFeeReserve(sponsor()));
+    await flush();
+    expect(result.current.blocked).toBe('relayer-unfunded');
+
+    mockAccount.mockRejectedValue(new Error('network'));
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_ESTIMATE_REFRESH_MS);
+    });
+    await flush();
+    expect(result.current.blocked).toBe('relayer-unfunded');
+  });
+
+  it('ends the wait with no cause when the first read fails', async () => {
+    mockAccount.mockRejectedValue(new Error('network'));
+    const { result } = renderHook(() => useRelayFeeReserve(sponsor()));
+    await waitFor(() => expect(result.current).toEqual(OFF));
+  });
+
+  it.each<[string, Partial<RelayFeeReserveInput>]>([
+    ['it is not active', { active: false }],
+    ['it has no source', { source: undefined }]
+  ])('is off and asks no account while %s', async (_name, overrides) => {
+    const { result } = renderHook(() => useRelayFeeReserve(sponsor(overrides)));
+    await flush();
+
+    expect(result.current).toEqual(OFF);
+    expect(mockAccount).not.toHaveBeenCalled();
+  });
+
+  it('asks no account in deduct mode', async () => {
+    const { result } = renderHook(() => useRelayFeeReserve(input()));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    expect(mockAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRelayFeeReserve', () => {
   it('gives the fee limit to a route with no estimate', async () => {
     mockPrice.mockResolvedValue(2_000_000_000n);
     const { result } = renderHook(() => useRelayFeeReserve(input({ token: NATIVE, decimals: 18 })));

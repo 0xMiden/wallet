@@ -10940,7 +10940,7 @@
     "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
   },
   "depositFlowRelayerUnfunded": {
-    "message": "Einzahlungen auf eine Adresse sind in diesem Netzwerk derzeit nicht möglich. Bitte versuchen Sie es später erneut.",
+    "message": "Einzahlungen auf eine Adresse sind in diesem Netzwerk derzeit nicht möglich. Versuchen Sie es später erneut.",
     "englishSource": "Deposits to an address are not available on this network now. Try again later."
   },
   "depositFlowRelayMismatch": {

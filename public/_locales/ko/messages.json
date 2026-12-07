@@ -10926,7 +10926,7 @@
     "englishSource": "The relay fee is not available for this token now. Try again later."
   },
   "depositFlowFundsShort": {
-    "message": "입금 주소에 이 입금액보다 적은 잔액이 있으므로, 아무것도 전송되지 않았습니다. 이전 입금에서 해당 자금이 사용되었을 가능성이 있습니다. 추가 송금 전에 ‘거래 내역’을 확인해 보십시오.",
+    "message": "입금 주소에 이 입금액보다 적은 잔액이 있으므로, 아무것도 전송되지 않았습니다. 이전 입금에서 해당 자금이 사용되었을 가능성이 있습니다. 추가 송금 전에 ‘거래 내역’을 확인해 주십시오.",
     "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
   },
   "depositFlowRelayerUnfunded": {

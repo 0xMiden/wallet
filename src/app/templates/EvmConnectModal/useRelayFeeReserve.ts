@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { Address } from 'viem';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
+import { fetchRelayAccount } from 'lib/evm-relay/client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { relayFeeTokenPriceMicroUsd } from 'lib/evm-relay/fee-price';
-import { relayMaxFeeUnits } from 'lib/evm-relay/guards';
+import { assertRelayAccountMatches, relayMaxFeeUnits } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
 import { estimateRelayFee, type RelayFeeAsset } from 'lib/evm-relay/quote';
 import type { RelayGasMode } from 'lib/evm-relay/types';
@@ -14,17 +15,19 @@ import { getRelayChain } from 'lib/remote-config/values';
 import type { RelayRoute } from './relay-deposit-record';
 import type { RelayEstimateCalls } from './relay-fee-estimate';
 import {
-  RELAY_FEE_RESERVE_OFF,
   type RelayBlockCause,
   type RelayEstimateState,
   type RelayFeeLimit,
   type RelayFeeReserve,
-  relayFeeReserveOf
+  type RelaySponsorCheck,
+  relayFeeReserveOf,
+  relaySponsorReserveOf
 } from './relay-fee-reserve';
 
 const LOADING: RelayFeeLimit = { status: 'loading', unitsPerRelay: 0n };
 const UNAVAILABLE: RelayFeeLimit = { status: 'unavailable', unitsPerRelay: 0n };
 const ROUTES: readonly RelayRoute[] = ['agglayer', 'epoch', 'usdcx'];
+const NO_SPONSOR_CAUSE: RelaySponsorCheck = { cause: undefined };
 
 /** The time before the hook reads the price again after a read that gave no fee limit. */
 export const RELAY_FEE_RESERVE_RETRY_MS = 30_000;
@@ -98,6 +101,37 @@ export async function readRelayFeeEstimate(
   }
 }
 
+/**
+ * The `sponsor` mode check of the relayer, before the user sends funds: the account of the relay address
+ * (`GET /v1/account`, with no token, so it reads no balance of the address). `sponsor` mode has no estimate and no
+ * quote, so this read is the one that says that the relayer cannot pay the gas (`relayerFunded: false`) or that the
+ * service does not match the wallet config. Null for any other failure, with one warning: the read says nothing
+ * then, and the address step reports its own failures.
+ */
+export async function readRelaySponsorCheck(
+  source: Address,
+  chainId: number,
+  fetchAccount: typeof fetchRelayAccount = fetchRelayAccount
+): Promise<RelaySponsorCheck | null> {
+  try {
+    const chain = getRelayChain(chainId);
+    if (chain === null) return NO_SPONSOR_CAUSE;
+    const account = await fetchAccount({ chainId, address: source });
+    assertRelayAccountMatches(account, chain, source);
+    if (account.relayerFunded !== false) return NO_SPONSOR_CAUSE;
+    console.warn('[deposit] the relay account shows that the relayer cannot pay the gas of a deposit now');
+    return { cause: 'relayer-unfunded' };
+  } catch (err) {
+    const cause = relayBlockCauseOfError(err);
+    if (cause === undefined) {
+      console.warn('[deposit] the relay account read failed, so it does not say if the relayer can pay', err);
+      return null;
+    }
+    console.warn('[deposit] the relay account shows that the relay cannot run a deposit now', err);
+    return { cause };
+  }
+}
+
 export interface RelayFeeReserveInput {
   gasMode: RelayGasMode;
   chainId: number;
@@ -133,6 +167,10 @@ interface WantedEstimate {
  * mode, else the fee limit of the chain, lowered to the estimate of the route times the margin when the relay gives
  * one. The caller multiplies it by the number of relays of each route (`relayReservesOf`).
  *
+ * - In `sponsor` mode the hook asks the relay account of the source on the chain (`readRelaySponsorCheck`) while
+ *   `active`: at once, and again every `RELAY_FEE_ESTIMATE_REFRESH_MS`. Until the first answer of a chain and source
+ *   the reserve is `off` with `checking`; an answer with a cause makes it `unavailable` with that cause
+ *   (`relaySponsorReserveOf`).
  * - The fee limit is read once for each chain, token and decimals, and again every `RELAY_FEE_RESERVE_RETRY_MS` after
  *   an `unavailable` read.
  * - The estimate of a route is asked once for each chain, token and calls (the calls do not change with the typed
@@ -148,6 +186,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const [read, setRead] = useState<{ key: string; limit: RelayFeeLimit } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [estimates, setEstimates] = useState<Readonly<Record<string, RelayEstimateResult>>>({});
+  // The last `sponsor` mode check of each chain and source.
+  const [sponsorChecks, setSponsorChecks] = useState<Readonly<Record<string, RelaySponsorCheck>>>({});
   const askedAt = useRef(new Map<string, number>());
   const inFlight = useRef(new Set<string>());
 
@@ -201,6 +241,29 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return () => clearInterval(timer);
   }, [active, address, chainId, decimals, source, wantedKey]);
 
+  const sponsorKey = gasMode === 'sponsor' && source !== null ? `${chainId}:${source}` : null;
+  useEffect(() => {
+    if (!active || sponsorKey === null || source === null) return undefined;
+    let stopped = false;
+    const check = () => {
+      readRelaySponsorCheck(source, chainId).then(answer => {
+        if (stopped) return;
+        setSponsorChecks(current => {
+          const last = current[sponsorKey];
+          // A read that failed says nothing: it keeps the last answer, and with no answer yet it ends the wait.
+          const next = answer ?? last ?? NO_SPONSOR_CAUSE;
+          return next === last ? current : { ...current, [sponsorKey]: next };
+        });
+      });
+    };
+    check();
+    const timer = setInterval(check, RELAY_FEE_ESTIMATE_REFRESH_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [active, chainId, source, sponsorKey]);
+
   const limit = read !== null && read.key === limitKey ? read.limit : LOADING;
   const stateOf = (route: RelayRoute): RelayEstimateState => {
     const entry = wanted.find(candidate => candidate.route === route);
@@ -208,10 +271,11 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const circle = stateOf('usdcx');
+  const sponsorCheck = sponsorKey === null ? undefined : sponsorChecks[sponsorKey];
   const reserve =
     gasMode === 'deduct'
       ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
-      : RELAY_FEE_RESERVE_OFF;
+      : relaySponsorReserveOf(sponsorCheck, active && sponsorKey !== null);
   const next =
     reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
@@ -224,6 +288,7 @@ function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
   return (
     left.status === right.status &&
     left.blocked === right.blocked &&
+    left.checking === right.checking &&
     left.circleEstimate === right.circleEstimate &&
     ROUTES.every(route => left.perRelay[route] === right.perRelay[route])
   );

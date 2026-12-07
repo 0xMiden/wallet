@@ -10926,7 +10926,7 @@
     "englishSource": "The relay fee is not available for this token now. Try again later."
   },
   "depositFlowFundsShort": {
-    "message": "ご指定の預入アドレスに残高が今回の預入額に満たないため、送金は行われませんでした。以前の預入で資金が使用された可能性があります。追加で送金する前に、「取引履歴」をご確認ください。",
+    "message": "ご指定の預入アドレスに残高がこの預入額より少ないため、送金は行われませんでした。以前の預入で資金が使用された可能性があります。追加で送金する前に、「取引履歴」をご確認ください。",
     "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
   },
   "depositFlowRelayerUnfunded": {

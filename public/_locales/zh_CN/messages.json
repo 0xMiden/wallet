@@ -10926,7 +10926,7 @@
     "englishSource": "The relay fee is not available for this token now. Try again later."
   },
   "depositFlowFundsShort": {
-    "message": "您的充值地址余额不足以完成本次充值，因此未发送任何资金。可能是之前的充值已使用了这些资金。在再次充值前，请查看“交易记录”。",
+    "message": "您的充值地址余额不足以完成此次充值，因此未发送任何资金。可能是之前的充值已使用了这些资金。在再次充值前，请查看“交易记录”。",
     "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
   },
   "depositFlowRelayerUnfunded": {

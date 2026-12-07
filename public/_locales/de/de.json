@@ -2362,7 +2362,7 @@
   "depositFlowRelayAgain": "Versuchen Sie es erneut",
   "depositFlowRelayFeeUnavailable": "Die Relay-Gebühr ist für diesen Token derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.",
   "depositFlowFundsShort": "Ihre Einzahlungsadresse weist einen geringeren Betrag als diese Einzahlung auf, daher wurde nichts gesendet. Möglicherweise wurden die Mittel bereits für eine frühere Einzahlung verwendet. Sehen Sie unter „Aktivität“ nach, bevor Sie weitere Beträge senden.",
-  "depositFlowRelayerUnfunded": "Einzahlungen auf eine Adresse sind in diesem Netzwerk derzeit nicht möglich. Bitte versuchen Sie es später erneut.",
+  "depositFlowRelayerUnfunded": "Einzahlungen auf eine Adresse sind in diesem Netzwerk derzeit nicht möglich. Versuchen Sie es später erneut.",
   "depositFlowRelayMismatch": "Einzahlungen auf eine Adresse sind derzeit nicht möglich. Der Einzahlungsdienst entspricht nicht der Konfiguration dieser Wallet.",
   "depositFlowRelayFeeAboveReserve": "Die Relay-Gebühr ist nun höher als die in Ihrer Übersicht angegebene Gebühr, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",
   "depositFlowRelayFeeTokenNotAccepted": "Der Vermittler zieht seine Gebühr nicht in diesem Token ein, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin auf Ihrer Einzahlungsadresse.",

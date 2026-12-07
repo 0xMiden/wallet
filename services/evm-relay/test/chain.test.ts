@@ -200,7 +200,8 @@ describe('createRpcReader', () => {
       authorizationNonce: 5,
       salt: SALT,
       balances: [2_500_000n, 100n],
-      sequence: 9n
+      sequence: 9n,
+      relayer: null
     });
     expect(node.urls).toEqual([TEST_RPC_URL, TEST_RPC_URL]);
     const [first, second] = node.batches;
@@ -220,6 +221,36 @@ describe('createRpcReader', () => {
         typeof getSeq.data === 'string' &&
         getSeq.data.endsWith(RELAY_NONCE_KEY.toString(16).padStart(64, '0'))
     ).toBe(true);
+  });
+
+  it('reads the funds of the relayer at the end of the first batch, cold and warm', async () => {
+    const { node, reader } = setup();
+    const funds = { balance: 100n, baseFee: 2_000_000_000n, priorityFee: 100_000_000n };
+    const cold = await reader.readAccount(chainOf(), ADDRESS, [USDC], RELAYER);
+    expect(cold.relayer).toEqual(funds);
+    expect(cold.balances).toEqual([2_500_000n]);
+    expect(node.batches[0]?.map(call => call.method)).toEqual([
+      'eth_getCode',
+      'eth_getTransactionCount',
+      'eth_call',
+      'eth_getCode',
+      'eth_getBalance',
+      'eth_feeHistory',
+      'eth_maxPriorityFeePerGas'
+    ]);
+    expect(node.batches[0]?.[4]?.params).toEqual([RELAYER, 'latest']);
+    // The Calibur code is in memory now, so the funds calls move one place up.
+    const warm = await reader.readAccount(chainOf(), ADDRESS, [USDC], RELAYER);
+    expect(warm.relayer).toEqual(funds);
+    expect(node.batches[2]?.map(call => call.method)).toEqual([
+      'eth_getCode',
+      'eth_getTransactionCount',
+      'eth_call',
+      'eth_getBalance',
+      'eth_feeHistory',
+      'eth_maxPriorityFeePerGas'
+    ]);
+    expect(node.urls).toHaveLength(4);
   });
 
   it('reads the balances in the order of the tokens', async () => {
