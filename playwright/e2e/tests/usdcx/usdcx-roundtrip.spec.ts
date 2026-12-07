@@ -399,7 +399,7 @@ test.describe('USDCx round trip: burn to the harness Arc key, Circle payout, dep
       );
 
       // R21: the harness key, read right before the burn; the payout gate proves the rise above this read.
-      const { key, snapshot, waitForPayout } = await harnessPayoutLeg(step, {
+      const { key, waitForPayout } = await harnessPayoutLeg(step, {
         env: process.env,
         arc,
         budget: BUDGET,
@@ -425,7 +425,6 @@ test.describe('USDCx round trip: burn to the harness Arc key, Circle payout, dep
           const burn = await confirmBurn(walletA, ids, {
             priorRowIds: priorBurns,
             destination: key.address,
-            keySnapshot: snapshot,
             units: BURN_UNITS,
             vaultBefore: funding.vault,
             rpcUrl: envConfig.rpcUrl,

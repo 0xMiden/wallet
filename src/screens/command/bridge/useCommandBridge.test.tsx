@@ -44,11 +44,12 @@ let mockAddress = accounts.evmAddress;
 let mockFee: BurnFeeReserve;
 let mockNativeCorroborated = true;
 let mockNativeScaleKnown = true;
+let mockNativeFaucetId = native.faucetId;
 jest.mock('lib/usdcx/use-burn-fee-reserve', () => ({ useBurnFeeReserve: () => mockFee }));
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual('lib/miden-chain/native-asset'),
   cacheScope: () => 'rpc-a|testnet',
-  getNativeAssetIdSync: () => jest.requireActual('lib/bridge/testing/fixtures').native.faucetId,
+  getNativeAssetIdSync: () => mockNativeFaucetId,
   getNativeAssetMetadataSync: () => ({ symbol: 'USDCx', decimals: 6, scaleIsUnknown: false }),
   getSdkSyncedNativeAssetIdSync: () =>
     mockNativeCorroborated ? jest.requireActual('lib/bridge/testing/fixtures').native.faucetId : null
@@ -171,6 +172,7 @@ beforeEach(() => {
   };
   mockNativeCorroborated = true;
   mockNativeScaleKnown = true;
+  mockNativeFaucetId = native.faucetId;
   jest.mocked(quoteBridgeTransfer).mockImplementation(async request => quote(request));
 });
 afterEach(() => {
@@ -765,7 +767,8 @@ it('keeps the rejected admitted workbench readonly with original disclosure and 
     fireEvent.submit(form);
   });
   expect(screen.getByRole('button', { name: 'commandBridgeViewStatus' })).toHaveAttribute('type', 'button');
-  expect(screen.getByText('bridgeReviewChanged')).toBeVisible();
+  // The error line opens its height when it arrives, so it is visible once that has settled.
+  await waitFor(() => expect(screen.getByText('bridgeReviewChanged')).toBeVisible());
   expect(screen.getByText('commandBridgeAdmitted')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'recoverLockedFunds' })).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: 'amount' })).toBeNull();
@@ -853,9 +856,63 @@ it('a route row appears only when two providers serve the pair', () => {
   ).toEqual(['command-bridge-route-epoch', 'command-bridge-route-agglayer']);
   expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveAttribute('aria-checked', 'true');
   expect(screen.queryByTestId('command-bridge-via')).toBeNull();
+  // #2439: each card says how long its route takes and what it costs, where the wallet knows.
+  expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveTextContent('commandBridgeRouteTypicalTime');
+  expect(screen.getByTestId('command-bridge-route-agglayer')).toHaveTextContent('commandBridgeRouteNoFee');
+  expect(screen.getByTestId('command-bridge-route-epoch')).not.toHaveTextContent('commandBridgeRouteTypicalTime');
   fireEvent.click(screen.getByTestId('command-bridge-route-epoch'));
   expect(screen.getByTestId('command-bridge-route-epoch')).toHaveAttribute('aria-checked', 'true');
   expect(screen.getByText('commandBridgeEpochReceiveUnavailable')).toBeVisible();
+});
+
+it('an xReserve send card and the sheet label the Circle fee the same: USDC, not USDCx (#2439)', async () => {
+  mockSnapshot = referenceSnapshot('mainnet');
+  jest.mocked(getEffectiveNetworkName).mockReturnValue(MIDEN_NETWORK_NAME.MAINNET);
+  // The xReserve route's Miden source is the native asset; point it at the Epoch send's USDCx faucet so the pair renders two cards.
+  const epochSend = deriveBridgeRoutes(mockSnapshot).find(
+    item =>
+      item.provider === 'epoch' &&
+      item.mode === 'send' &&
+      item.destination.network === 'ethereum' &&
+      item.destination.symbol === 'USDC'
+  );
+  if (epochSend?.source.kind !== 'miden') throw new Error('Missing mainnet Epoch Ethereum USDC send fixture');
+  mockNativeFaucetId = epochSend.source.faucetId;
+  jest.mocked(quoteBridgeTransfer).mockImplementation(async request =>
+    bindTransferQuote(request, {
+      kind: 'withdrawal',
+      received: '5.9836',
+      fee: '0.0164',
+      validity: { kind: 'time', expiresAt: now + 60000 }
+    })
+  );
+  const route = deriveBridgeRoutes(mockSnapshot).find(
+    item => item.provider === 'xreserve' && item.mode === 'send' && item.destination.network === 'ethereum'
+  );
+  if (!route) throw new Error('Missing mainnet xReserve Ethereum send fixture');
+  render(
+    <CommandDraftProvider scope={scope}>
+      <CommandWorkbench route={{ kind: 'flow', action: 'bridge' }} container={null}>
+        <CommandBridge />
+      </CommandWorkbench>
+    </CommandDraftProvider>
+  );
+  fireEvent.click(screen.getByRole('radio', { name: 'commandBridgeOut' }));
+  selectCommandBridgeRoute(route);
+  fireEvent.change(screen.getByRole('textbox', { name: 'amount' }), { target: { value: '6' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'commandBridgeExternalAccount' }), {
+    target: { value: accounts.evmAddress }
+  });
+  const xreserveCard = screen.getByTestId('command-bridge-route-xreserve');
+  await waitFor(() => expect(xreserveCard).toHaveTextContent('usdcxCircleFee'));
+  expect(xreserveCard).toHaveTextContent('USDC');
+  expect(xreserveCard).not.toHaveTextContent('USDCx');
+  expect(screen.getByTestId('command-bridge-route-epoch')).not.toHaveTextContent('usdcxCircleFee');
+
+  fireEvent.click(screen.getByText('commandDetails'));
+  const details = screen.getByTestId('command-details');
+  await waitFor(() => expect(within(details).getByText('usdcxCircleFee')).toBeVisible());
+  expect(within(details).getByText('0.0164 USDC', { exact: true })).toBeVisible();
 });
 
 function pickNetwork(side: 'source' | 'destination', network: string) {

@@ -2,6 +2,7 @@ import React from 'react';
 
 // Only native navigation and haptics are replaced; all layout components are real.
 export const navigate = () => undefined;
+export const useLocation = () => ({ pathname: '/', hash: '' });
 export const useCloseOnBack = () => undefined;
 export const useHideNavbarWhileOpen = () => undefined;
 export const hapticLight = () => undefined;

@@ -99,7 +99,10 @@ export function BridgePicker({
           event.preventDefault();
           openMenu();
         }}
-        className={cn(PILL, 'focus-visible:outline-2 focus-visible:outline-accent-primary')}
+        className={cn(
+          PILL,
+          'focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary'
+        )}
       >
         {current.icon('sm')}
         <span className="truncate">{current.label}</span>
@@ -161,7 +164,10 @@ export function BridgePicker({
                 tabIndex={option.id === focusId ? 0 : -1}
                 onClick={() => select(option.id)}
                 // A focused row must not scroll to rest under the pinned search.
-                className={cn('rounded-xl', searchable && 'scroll-mt-16')}
+                className={cn(
+                  'rounded-xl focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary',
+                  searchable && 'scroll-mt-16'
+                )}
                 data-testid={`bridge-option-${option.id}`}
               />
             ))}

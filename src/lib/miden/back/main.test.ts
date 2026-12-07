@@ -41,6 +41,8 @@ jest.mock('lib/miden/back/defaults', () => ({
 
 jest.mock('lib/miden/back/store', () => ({
   store: {
+    getState: () => (globalThis as any).__mainTest.sidebarStoreState ?? { vault: null, currentAccount: null },
+    watch: jest.fn(),
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
   },
   toFront: jest.fn()
@@ -148,7 +150,9 @@ jest.mock('../sdk/miden-client', () => ({
 }));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
+  subscribeEffectiveEndpoints: jest.fn(),
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
   isNoteTransportConfigured: () => true
 }));
@@ -185,9 +189,10 @@ jest.mock('lib/miden-chain/native-asset', () => ({
 
 const mockPlatformAvailability = jest.fn(async () => true);
 const mockPlatformStartup = jest.fn(async () => undefined);
-const mockPerformReset = jest.fn<Promise<void>, [string]>(async () => undefined);
+type MockResetArgs = [nonce: string, beforePendingReset?: () => void];
+const mockPerformReset = jest.fn<Promise<void>, MockResetArgs>(async () => undefined);
 jest.mock('lib/miden/platform-reset', () => ({
-  performAuthorizedExtensionReset: (nonce: string) => mockPerformReset(nonce)
+  performAuthorizedExtensionReset: (...args: MockResetArgs) => mockPerformReset(...args)
 }));
 jest.mock('lib/extension/platform-unlock-startup', () => ({
   getPlatformUnlockAvailability: () => mockPlatformAvailability(),
@@ -220,6 +225,8 @@ jest.mock('lib/miden/back/actions', () => ({
   getStrictAuthenticationProtectors: jest.fn(),
   verifyStrictActionAuthentication: jest.fn(),
   signTransaction: jest.fn(),
+  signEvm: jest.fn(),
+  signRelay: jest.fn(),
   getAuthSecretKey: jest.fn(),
   getAllDAppSessions: jest.fn(),
   removeDAppSession: jest.fn(),
@@ -240,12 +247,16 @@ jest.mock('lib/miden/back/actions', () => ({
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
+import { TEST_BRIDGE_CONFIG_SNAPSHOT } from 'lib/epoch/testing/bridge-config';
+import { SIDEBAR_SYNC_VAULT_KEY } from 'lib/extension/sidebar-home-cache';
+import { WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import type { MessageSenderLike } from 'lib/intercom/sender';
 import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { WalletMessageType } from 'lib/shared/types';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
+import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
@@ -377,6 +388,56 @@ describe('main.start', () => {
     expect(mockStoreWatch).toHaveBeenCalled();
   });
 
+  it('requests a fresh Home snapshot from a mounted publisher after a same-scope config update', async () => {
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    let notify!: () => void;
+    const subscription = jest.spyOn(bridge, 'subscribeBridgeConfig').mockImplementation(listener => {
+      notify = listener;
+      return () => undefined;
+    });
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } }
+    } as unknown as typeof chrome;
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: 'account-one' }
+    };
+
+    try {
+      await start();
+      const connect: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+      expect(typeof connect).toBe('function');
+      if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+      const postMessage = jest.fn();
+      const addPublisherListener = jest.fn();
+      await connect({
+        name: 'sidebar-home',
+        sender: { id: 'wallet', url },
+        onMessage: { addListener: addPublisherListener },
+        onDisconnect: { addListener: jest.fn() },
+        postMessage
+      });
+
+      expect(addPublisherListener).toHaveBeenCalledTimes(1);
+      notify();
+      expect(postMessage).toHaveBeenCalledWith('refresh');
+    } finally {
+      snapshot.mockRestore();
+      subscription.mockRestore();
+      globalThis.chrome = chromeBefore;
+      Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+      delete _g.__mainTest.sidebarStoreState;
+    }
+  });
+
   it('broadcasts StateUpdated when the front store changes', () => {
     const watcher = mockStoreWatch.mock.calls[0]![0];
     watcher();
@@ -458,7 +519,95 @@ describe('reset transport authority', () => {
         options: { keepEndpointOverride: false }
       })
     ).resolves.toEqual({ type: WalletMessageType.PlatformResetResponse });
-    expect(mockPerformReset).toHaveBeenCalledWith('A'.repeat(43));
+    expect(mockPerformReset).toHaveBeenCalledTimes(1);
+    expect(mockPerformReset.mock.calls[0]?.[0]).toBe('A'.repeat(43));
+  });
+  it('revokes cached Home before an authorized reset waits for the wallet lock', async () => {
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    const accountId = 'account-one';
+    const model = { accountId, visual: { tag: 'main', attributes: {}, children: ['Settled Home'] } };
+    const vaultKey = 'fixture-vault-key';
+    let resetMarker: { nonce: string } | undefined;
+    const port = {
+      sender: { id: 'wallet', url },
+      onDisconnect: { addListener: jest.fn() }
+    };
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } },
+      storage: {
+        ...chromeBefore.storage,
+        local: {
+          ...chromeBefore.storage?.local,
+          get: jest.fn(async () => ({
+            [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+            [PLATFORM_RESET_STORAGE_KEY]: resetMarker,
+            [SIDEBAR_SYNC_VAULT_KEY]: { accountId, rpcUrl: 'rpc', effectiveNetwork: 'devnet', vaultKey }
+          }))
+        }
+      }
+    } as unknown as typeof chrome;
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: accountId }
+    };
+
+    try {
+      await start();
+      const connect: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+      if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+      const publisherListener = jest.fn();
+      await connect({ ...port, name: 'sidebar-home', onMessage: { addListener: publisherListener } });
+      expect(publisherListener).toHaveBeenCalledTimes(1);
+      publisherListener.mock.calls[0][0]({ ...model, vaultKey, visibilityKey: '[]' });
+
+      const existingReader = jest.fn();
+      await connect({ ...port, name: 'sidebar-home-read', postMessage: existingReader });
+      expect(existingReader).toHaveBeenCalledWith(expect.objectContaining(model));
+      existingReader.mockClear();
+
+      let enter!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>(resolve => (enter = resolve));
+      const lock = new Promise<void>(resolve => (release = resolve));
+      mockPerformReset.mockImplementationOnce(async (nonce, beforePendingReset) => {
+        beforePendingReset?.();
+        resetMarker = { nonce };
+        enter();
+        await lock;
+        throw new Error('Reset interrupted');
+      });
+      const reset = dispatch({ type: WalletMessageType.PlatformResetRequest, nonce: 'A'.repeat(43) });
+      try {
+        await Promise.race([started, reset]);
+        expect(existingReader).toHaveBeenCalledWith(null);
+        const newReader = jest.fn();
+        await connect({ ...port, name: 'sidebar-home-read', postMessage: newReader });
+        expect(newReader).toHaveBeenCalledWith(null);
+      } finally {
+        release();
+        await expect(reset).rejects.toThrow('Reset interrupted');
+      }
+
+      await connect({ ...port, name: 'sidebar-home', onMessage: { addListener: publisherListener } });
+      expect(publisherListener).toHaveBeenCalledTimes(2);
+      publisherListener.mock.calls[1][0]({ ...model, vaultKey, visibilityKey: '[]' });
+      const afterFailureReader = jest.fn();
+      await connect({ ...port, name: 'sidebar-home-read', postMessage: afterFailureReader });
+      expect(afterFailureReader).toHaveBeenCalledWith(null);
+    } finally {
+      snapshot.mockRestore();
+      globalThis.chrome = chromeBefore;
+      Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+      delete _g.__mainTest.sidebarStoreState;
+    }
   });
   it('does not accept a reset nonce from a content script', async () => {
     const browser = (await import('webextension-polyfill')).default;
@@ -1077,6 +1226,22 @@ describe('processRequest', () => {
       signingInputs: 'inputs'
     });
     expect(res.signature).toBe('hex-signature');
+  });
+
+  it('SignRelayRequest forwards the structured request to the relay sign action', async () => {
+    const result = { op: 'batch', digest: `0x${'11'.repeat(32)}`, signature: '0x22' };
+    Actions.signRelay.mockResolvedValueOnce(result);
+    const request = { op: 'authorization', chainId: 11155111, nonce: 0 };
+    const res = await dispatch({ type: WalletMessageType.SignRelayRequest, accountPublicKey: 'pk', request });
+    expect(res).toEqual({ type: WalletMessageType.SignRelayResponse, result });
+    expect(Actions.signRelay).toHaveBeenCalledWith('pk', request);
+  });
+
+  it('SignEvmRequest drops a key role, so the relay key cannot sign a generic payload', async () => {
+    Actions.signEvm.mockResolvedValueOnce('0xsigned');
+    const operation = { op: 'message', messageHex: '0x01' };
+    await dispatch({ type: WalletMessageType.SignEvmRequest, accountPublicKey: 'pk', operation, key: 'relay' });
+    expect(Actions.signEvm.mock.calls[0]).toEqual(['pk', operation]);
   });
 
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {

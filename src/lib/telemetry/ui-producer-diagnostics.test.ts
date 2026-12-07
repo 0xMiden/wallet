@@ -238,3 +238,13 @@ it('attaches only the closed Guardian outage reason to its inline banner', () =>
     expect(validateUiEvidence(id, 'inline', payload)).toBeUndefined();
   }
 });
+
+it('accepts only closed 1Click dry quote failure categories on the inline warning', () => {
+  const evidence = { kind: 'one_click_quote', oneClickQuoteFailure: 'upstream' };
+  expect(validateUiEvidence('oneClickQuoteUnavailable', 'inline', evidence)).toEqual(evidence);
+  expect(validateUiEvidence('oneClickQuoteUnavailable', 'review', evidence)).toBeUndefined();
+  expect(
+    validateUiEvidence('oneClickQuoteUnavailable', 'inline', { ...evidence, oneClickQuoteFailure: 'private' })
+  ).toBeUndefined();
+  expect(validateUiEvidence('oneClickQuoteUnavailable', 'inline', { ...evidence, raw: 'private' })).toBeUndefined();
+});

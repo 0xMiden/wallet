@@ -1,6 +1,6 @@
 import React, { FC } from 'react';
 
-import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
+import { IBridgedSendExtraInputs, ITransactionStatus } from 'lib/miden/db/types';
 
 import { nearIntentsSendTracking } from './helper';
 import { BridgeSuccess } from './success/BridgeSuccess';
@@ -9,6 +9,7 @@ import { GuardianSwitchSuccess } from './success/GuardianSwitchSuccess';
 import { MidenNameSuccess } from './success/MidenNameSuccess';
 import { NearIntentsSendSuccess } from './success/NearIntentsSendSuccess';
 import { SendSuccess } from './success/SendSuccess';
+import { SignatureSchemeSuccess } from './success/SignatureSchemeSuccess';
 import { SwapSuccess } from './success/SwapSuccess';
 import { TransactionSuccessProps } from './success/TransactionSuccessLayout';
 
@@ -46,6 +47,8 @@ export const TransactionSuccess: FC<TransactionSuccessProps> = props => {
       return <EarnSuccess {...props} />;
     case 'switch-guardian':
       return <GuardianSwitchSuccess {...props} />;
+    case 'switch-signature-scheme':
+      return props.transaction.status === ITransactionStatus.Completed ? <SignatureSchemeSuccess {...props} /> : null;
     case 'register-name':
       return <MidenNameSuccess {...props} />;
     default:

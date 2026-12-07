@@ -5,6 +5,8 @@ export const STRONG_PASSWORD_LENGTH = 12;
 // Privacy keeps its store-registered URL; Terms have a dedicated page.
 export const PRIVACY_POLICY_URL = 'https://0xmiden.github.io/wallet/privacy/';
 export const TERMS_OF_USE_URL = 'https://0xmiden.github.io/wallet/tos/';
+// How Bread works, linked from assistant help answers; chapters are `#<anchor>`.
+export const KB_URL = 'https://0xmiden.github.io/wallet/kb/';
 
 // Hosted feedback form opened from Settings › About. Rendered in a native
 // in-app browser overlay on mobile and a new tab on desktop / extension.

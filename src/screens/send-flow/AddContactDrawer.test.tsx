@@ -13,9 +13,11 @@ jest.mock('lib/miden/front', () => ({ useContacts: () => ({ addContact: addConta
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 // The sheet's closeOnBack, captured so a test can see which tier owns its mobile back.
 let mockDrawerCloseOnBack: boolean | undefined;
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   useIsInDrawer: () => true,
-  Drawer: ({ open, onOpenChange, closeOnBack, children }: any) => {
+  Drawer: ({ open, onOpenChange, closeOnBack, anchorRef, children }: any) => {
+    if (open) mockDrawerAnchor = anchorRef;
     if (closeOnBack !== undefined) mockDrawerCloseOnBack = closeOnBack;
     return open ? (
       <div>
@@ -287,4 +289,10 @@ it('saves the normalized Mainnet default when a stale test-chain draft is submit
   fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Direct Mainnet' } });
   await act(async () => fireEvent.click(screen.getByTestId('address-book-add-contact')));
   expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: EVM, network: 'ethereum' }));
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(<AddContactDrawer open address="0xabc" onOpenChange={jest.fn()} anchorRef={anchorRef} />);
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

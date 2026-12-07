@@ -1,8 +1,20 @@
-import { createPublicClient, createWalletClient, http, isHex, type Address, type Chain, type Hex } from 'viem';
+import {
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  http,
+  isHash,
+  isHex,
+  type Address,
+  type Chain,
+  type Hex,
+  type TransactionReceipt
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { ERC20_ABI } from './arc-usdcx';
 import type { ClaimReceipt, ExitStep } from './mainnet-agglayer-exit';
+import { AGGLAYER_TX_GAS } from './mainnet-bridge-plan';
 import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import { midenAddrToEvmAddr } from '../../../src/lib/agglayer/contract';
 import type { AgglayerDeposit, AgglayerMerkleProof } from '../../../src/lib/agglayer/status';
@@ -10,6 +22,7 @@ import { XRESERVE_ABI } from '../../../src/lib/usdcx/protocol';
 import { midenAccountHexToXReserveRecipient } from '../../../src/lib/usdcx/recipient';
 
 const ZERO = '0x0000000000000000000000000000000000000000' as Address;
+const MAX_FINALIZED_REVERT_PROOF_DEPTH = 128n;
 
 type SmtProof = readonly [
   Hex,
@@ -129,17 +142,173 @@ export async function bridgeEthToMiden(args: {
   rollupId: number;
   midenAddress: string;
   wei: bigint;
+  latestDepositAtMs: number;
+  onDepositDeadlineExpired?: () => void;
+  onMined: (hash: Hex) => void;
+  onVerifiedRevert?: (proof: { hash: Hex; feeWei: bigint }) => void;
+  verifiedRevertDeadlineAtMs?: number;
 }): Promise<Hex> {
-  const { publicClient, wallet } = clientFor(args.chain, args.rpcUrl, args.key);
-  const hash = await wallet.writeContract({
+  const { publicClient, wallet, account } = clientFor(args.chain, args.rpcUrl, args.key);
+  const request = {
+    account,
     address: args.bridge,
     abi: AGGLAYER_BRIDGE_ABI,
     functionName: 'bridgeAsset',
     args: [args.rollupId, midenAddrToEvmAddr(args.midenAddress), args.wei, ZERO, true, '0x'],
     value: args.wei
+  } as const;
+  const estimate = await publicClient.estimateContractGas(request).catch(() => {
+    throw new Error('Could not estimate gas for the AggLayer deposit');
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  if (estimate <= 0n) throw new Error('AggLayer deposit gas estimate is invalid');
+
+  // The exit-root update can require more gas when Ethereum state changes after estimation.
+  const gas = estimate + (estimate + 3n) / 4n;
+  if (gas > AGGLAYER_TX_GAS) throw new Error('AggLayer deposit gas exceeds the nightly reserve');
+  if (!Number.isSafeInteger(args.latestDepositAtMs)) throw new Error('Invalid AggLayer deposit deadline');
+  if (Date.now() >= args.latestDepositAtMs) {
+    args.onDepositDeadlineExpired?.();
+    throw new Error('Insufficient time to settle the AggLayer round trip before the nightly deadline');
+  }
+
+  const hash = await wallet.writeContract({ ...request, gas }).catch(() => {
+    throw new Error('Could not submit the AggLayer deposit');
+  });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash }).catch(() => {
+    throw new Error('Could not confirm the AggLayer deposit on Ethereum');
+  });
+  if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+    throw new Error('Could not confirm the AggLayer deposit on Ethereum');
+  }
+  args.onMined(hash);
+  if (receipt.status !== 'success') {
+    if (receipt.status === 'reverted' && args.onVerifiedRevert) {
+      try {
+        const feeWei = await readVerifiedAgglayerRevertFee({
+          chain: args.chain,
+          rpcUrl: args.rpcUrl,
+          deadlineAtMs: args.verifiedRevertDeadlineAtMs,
+          hash,
+          mined: receipt,
+          sender: account.address,
+          bridge: args.bridge,
+          calldata: encodeFunctionData(request),
+          value: args.wei,
+          gas
+        });
+        if (feeWei !== undefined) args.onVerifiedRevert({ hash, feeWei });
+      } catch {
+        // Failed evidence leaves recovery blocked and preserves the original deposit error.
+      }
+    }
+    throw new Error('AggLayer deposit reverted on Ethereum');
+  }
   return hash;
+}
+
+async function readVerifiedAgglayerRevertFee(args: {
+  chain: Chain;
+  rpcUrl: string;
+  deadlineAtMs?: number;
+  hash: Hex;
+  mined: TransactionReceipt;
+  sender: Address;
+  bridge: Address;
+  calldata: Hex;
+  value: bigint;
+  gas: bigint;
+}): Promise<bigint | undefined> {
+  const { chain, rpcUrl, deadlineAtMs, hash, mined } = args;
+  const available = deadlineAtMs === undefined ? 10_000 : deadlineAtMs - Date.now();
+  if (chain.id !== 1 || !Number.isSafeInteger(available) || available <= 0) return;
+  if (typeof mined.blockNumber !== 'bigint' || mined.blockNumber < 0n || !isHash(mined.blockHash)) return;
+  const signal = AbortSignal.timeout(available);
+  const client = createPublicClient({ chain, transport: http(rpcUrl, { retryCount: 0, fetchOptions: { signal } }) });
+  const sameHex = (a?: Hex | null, b?: Hex | null) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
+  const waitForNextRead = async () => {
+    const remaining = (deadlineAtMs ?? 0) - Date.now();
+    if (remaining <= 0 || signal.aborted) return false;
+    await new Promise<void>(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+    return true;
+  };
+
+  proof: while (!signal.aborted) {
+    const finalized = await client.getBlock({ blockTag: 'finalized' }).catch(() => undefined);
+    if (typeof finalized?.number === 'bigint' && finalized.number >= mined.blockNumber) {
+      if (
+        !finalized.hash ||
+        !isHash(finalized.hash) ||
+        finalized.number - mined.blockNumber > MAX_FINALIZED_REVERT_PROOF_DEPTH
+      )
+        return;
+
+      // Reads by height can come from a different RPC backend than the finalized head.
+      let block = finalized;
+      for (let height = finalized.number; height > mined.blockNumber; height -= 1n) {
+        if (signal.aborted || !isHash(block.parentHash)) return;
+        const parent = await client.getBlock({ blockHash: block.parentHash }).catch(() => undefined);
+        if (!parent) {
+          if (await waitForNextRead()) continue proof;
+          return;
+        }
+        if (parent.number !== height - 1n || !sameHex(parent.hash, block.parentHash)) return;
+        block = parent;
+      }
+      if (signal.aborted || !sameHex(block.hash, mined.blockHash)) return;
+
+      const evidence = await Promise.all([
+        client.getChainId(),
+        client.getTransaction({ hash }),
+        client.getTransactionReceipt({ hash })
+      ]).catch(() => undefined);
+      if (evidence && !signal.aborted) {
+        const [chainId, tx, receipt] = evidence;
+        if (
+          chainId !== chain.id ||
+          tx.chainId !== chain.id ||
+          !sameHex(tx.hash, hash) ||
+          !sameHex(receipt.transactionHash, hash) ||
+          receipt.status !== 'reverted' ||
+          !sameHex(tx.blockHash, mined.blockHash) ||
+          !sameHex(receipt.blockHash, mined.blockHash) ||
+          tx.blockNumber !== mined.blockNumber ||
+          receipt.blockNumber !== mined.blockNumber ||
+          tx.transactionIndex !== receipt.transactionIndex ||
+          receipt.transactionIndex !== mined.transactionIndex ||
+          !sameHex(block.transactions[receipt.transactionIndex], hash)
+        )
+          return;
+        if (
+          !sameHex(tx.from, args.sender) ||
+          !sameHex(receipt.from, args.sender) ||
+          !sameHex(tx.to, args.bridge) ||
+          !sameHex(receipt.to, args.bridge) ||
+          !sameHex(tx.input, args.calldata) ||
+          tx.value !== args.value ||
+          receipt.logs.length !== 0
+        )
+          return;
+        if (
+          tx.type !== 'eip1559' ||
+          tx.maxFeePerGas == null ||
+          tx.gas !== args.gas ||
+          receipt.gasUsed !== mined.gasUsed ||
+          receipt.gasUsed <= 0n ||
+          receipt.gasUsed > tx.gas ||
+          receipt.effectiveGasPrice !== mined.effectiveGasPrice ||
+          receipt.effectiveGasPrice <= 0n ||
+          receipt.effectiveGasPrice > tx.maxFeePerGas
+        )
+          return;
+        if (deadlineAtMs === undefined || Date.now() < deadlineAtMs) {
+          return receipt.gasUsed * receipt.effectiveGasPrice;
+        }
+        return;
+      }
+    }
+    if (!(await waitForNextRead())) return;
+  }
+  return undefined;
 }
 
 function isFetchTimeout(error: unknown): error is Error {

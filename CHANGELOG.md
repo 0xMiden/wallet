@@ -1,7 +1,101 @@
 # Changelog
 
-## 1.18.3 (TBD)
+## 1.19.2 (TBD)
 
+- [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+- [FIX][all] Read the seed-recovery note backfill without the WASM client lock and import only unspent notes the account can consume, so the extension no longer restarts its offscreen client and repeats the same scan chunk forever (#2266).
+
+## 1.19.1 (2026-12-06)
+
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
+- [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
+- [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
+- [FIX][ci] Evaluate missing Wallet readiness checks from the trusted main workflow (#2506).
+- [FIX][all] Make the ECDSA picker title readable in dark mode and match the Falcon card layout (#2552).
+- [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.
+- [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
+- [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
+- [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
+- [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
+- [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
+
+## 1.19.0 (TBD)
+
+- [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
+- [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
+- [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][mobile] Send valid WalletConnect network URLs on Android and explain when the connected wallet rejects the network details (#2525).
+- [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
+- [FIX][ios] Restore payout confirmation for USDCx withdrawals.
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
+- [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
+- [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
+- [FIX][all] An unpaid NEAR Intents deposit reads Waiting for deposit in Activity, reads Expired at its deadline as on the deposit page, and once expired shows no amount, no deposit address and no memo; an incomplete deposit shows the deposited part as a progress bar in its details (#2514).
+- [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
+- [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
+- [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
+- [FIX][all] Match the divider below the Home action bar to the other wallet tabs (#2501).
+- [ADD][ci] Record per-wallet Reown RPC attempt totals by EVM chain in Chrome E2E artifacts (#2498).
+- [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.
+- [FIX][ci] Serialize Release E2E runs and report child run lookup failures with a safe diagnostic.
+- [ADD][ci] Add an opt-in one-way wallet canary that records on-chain orders and spendable receipts and reconciles interrupted runs without submitting again.
+- [FIX][mobile] Let Send open Review again after going back to the Amount step (#2487).
+- [FIX][all] Keep the selected Guardian when retrying a recovery after no backup was found.
+- [CHANGE][all] Distinguish which phase of preparing a custom transaction request failed in opt-in crash reports.
+- [FIX][all] Improve Bread assistant help card routing, answer verification, and card copy across recovery, privacy, bridge, swap, and assistant topics (#2455).
+- [FIX][all] Default Send to Miden, include it in the network picker, and clear incompatible network choices when a recipient address is entered (#2476).
+- [CHANGE][all] Include a closed failure category when the 1Click Receive quote preview is unavailable in opt-in crash reports.
+- [FEATURE][all] Block wallet usage behind a non-dismissible forced-update screen when the installed version is behind a hard breakpoint configured in wallet-config, with platform-specific App Store, Google Play, or Chrome restart actions (#2463).
+- [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run on every push to main, and on a pull request's branch through workflow_dispatch (#2461).
+- [CHANGE][all] Distinguish which part of loading the guardian service failed in opt-in crash reports.
+
+- [FIX][all] Route Bread assistant help questions and problem reports through card selection with a 4,500-token router prompt budget, keep imperative unsupported commands and bare single-word actions out of help replies, and verify selected answers against a quoted span and card exclusions.
+- [FIX][all] Clarify in Bread assistant privacy cards and the knowledge base that a public note exposes its token, amount, sender and recipient account to anyone (#2455).
+- [CHANGE][ci] Score the Command AI selection evaluation per call and per stage, add paired run comparisons, shard selection runs across parallel CI jobs, and probe cached prompt token accounting (#2455).
+- [CHANGE][ci] The full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run once a night in the new nightly-e2e workflow (02:00 UTC, or by dispatch) instead of on every push to main; Release E2E runs nightly-e2e on the release ref and fails unless it passes, and the coverage badges read its runs on main (#2469).
+- [CHANGE][ci] Pull requests run lint, types, i18n, the changelog and prover pin checks and only the Jest suites related to their changed files; the full unit suite, coverage (95% gate unchanged), mock-e2e and Local E2E run in nightly-e2e (#2469), and on a pull request's branch through workflow_dispatch (#2461).
+- [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
+- [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
+
+- [FEATURE][all] Track USDCx withdrawals through Miden and Circle. Activity shows Confirmed when Circle confirms the withdrawal and links to the transaction Circle reports. The wallet accepts burns from 1 USDCx when the faucet minimum and Circle fee allow it.
+- [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).
+- [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
+- [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
+- [FIX][all] Bread Command plans name each step by its action and assets ("Swap ETH → USDCX", "Put USDCX in Earn") instead of "Previous output", reopen the active step's prefilled sheet when it is tapped, bridge route cards show the typical time and fee the wallet knows for each route, and Command menus open below their control when a usable list fits there (#2439).
+- [FEATURE][extension] The Bread assistant answers what it is and can do, its limits, and how private a chat with it is, instead of answering "what can you do" with the general Bread overview (#2447).
+- [CHANGE][all] Open a Bread knowledge base page that explains the topic from every "Read more" link under a Bread assistant help answer, instead of the privacy policy, the protocol docs or the support site; the bridge answer's link now reads "Read more" too (#2440).
+- [CHANGE][all] Redesign the Bread knowledge base page (full-width hero with a payment diagram, part openers, a chapter rail and dark interactive figures) and correct its privacy, recovery, bridge, swap and Earn claims (#2451).
+- [FIX][extension] Enable passkey unlock from Chrome onboarding without re-entering the wallet password, align the wallet-ready buttons, and add a dismissible Home prompt for eligible wallets without a passkey (#2443).
+- [FIX][ci] Close a mainnet nightly NEAR leg that stopped before anything was sent (a crash, timeout, cancel, runner loss, preflight refusal or abort while requoting) as unspent on the next nightly, instead of refusing it until a hand-written pin lands: prepare now records the EVM nonce, and recovery closes the leg only when the stopped run is a first attempt on main with no forward-authorized or later NEAR artifact, its fresh-loop steps never passed the forward gate, the checkpoint holds no send authority or transaction field, the 600 s authority plus a 10 minute margin has passed on GitHub's clock (an hour after the job for unfinished steps), and the live nonce, every balance and any saved quote's provider status show nothing moved; anything missing, unreadable or different stays red as before, existing pins keep their own checks, and caps, budget, signing and recovery-return rules are unchanged.
+- [FEATURE][all] With usage sharing enabled, report closed-list Send and Funding step progression (steps reached, transition actions, active visible time, repeats, and retries) without transaction or wallet details, and update consent copy and telemetry docs (#1969).
+- [FIX][ci] Count a mainnet nightly NEAR leg as skipped instead of failed when its forward requote window ends with no quote at the prepared minimum and closes the authority as unspent before anything is sent, with the reason in the run notice and step summary, so the run stays green if everything else passed; every other NEAR failure, including any doubt about whether funds moved, still fails the run, and the minimum, caps, budget and signing rules are unchanged.
+- [FIX][ci] Give the nightly AggLayer deposit gas headroom within its existing reserve and report Ethereum reverts immediately.
+- [CHANGE][ci] Reuse the USDCx Arc simulator build across executor jobs when their dependencies match.
+- [CHANGE][ci] Build linked Web SDK packages once for the Android, desktop and iOS compile jobs.
+- [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
+- [FIX][all] Make Bread Command, its pickers, and its dialogs follow the wallet theme and network accent (#2480).
+- [ADD][ci] Publish wallet swap results from the mainnet nightly so the swap monitor can show which swaps ran and where they stopped.
+
+## 1.18.3 (2026-11-29)
+
+- [CHANGE][all] The Home panels (Home, Send, Receive, Earn, Swap) switch only from the top tabs, and each switch fades the old panel out and the new one in, instead of sliding one strip sideways (#2415).
+- [FIX][ci] Record a sanitized one-line cause in the mainnet nightly's swap failure record, as the NEAR stage record already does, so a failed swap leg names why it stopped instead of only its stage.
+- [FIX][ci] Re-request the mainnet nightly's NEAR forward quote when a fresh one is below the floor its prepare step authorized, inside the same 600 s authority window, instead of stopping and leaving a checkpoint every later nightly refuses until it is pinned by hand; a forward that finds no quote at the floor closes its checkpoint as unspent before anything is armed or sent, so the next nightly starts fresh. The floor, loss budget and send authorization are unchanged.
+- [FIX][ci] Start the mainnet nightly's prior-checkpoint history walk at the green scheduled run 45946655415 instead of an older run, so it no longer turns every nightly red once the retained report behind an older read-only legacy failure expires on 2026-12-26, and retry its GitHub API reads on server, rate-limit and network errors.
+- [FIX][ios] Ask for Face ID, Touch ID or the passcode once when setting up a biometric wallet, instead of on two screens (#2417).
+- [FIX][ci] Recognize the mainnet nightly NEAR checkpoint of the scheduled 2026-11-28 run 46112750047, whose fresh 1Click quote failed checkpoint validation before it was saved and before any Send review, as unspent so recovery clears it instead of refusing it as an unresolved principal and failing every later nightly; digest-bound to that exact checkpoint, run and source, with the live Arbitrum nonce, balances and Miden inventory still verified at recovery, and nothing is quoted, signed or sent.
+- [FEAT][all] Record what each token cost when a mainnet payment completes on this device, and show its unrealized profit and loss on the token page, or say it is not known when the recorded payments do not explain the balance.
+- [FIX][all] Keep the token you picked when your reply to a Bread assistant question repeats its symbol and you hold two tokens with that symbol, never replace a picked token that is no longer available with another token of the same symbol, and stop a swap from receiving the only available pair when the token you named to receive is not listed.
+- [CHANGE][all] Add small motion cues: a rejected code shakes, inline errors open in place, the progress meter travels to its value, revealed recovery words fade in, a new unread dot pops in, and token rows show a pressed fill. Success receipts stack each label above its value.
+- [FIX][all] Show the bridge routes the Bread assistant offers with token and network logos and names, from and to, and the provider's name, instead of internal network and provider ids; bridge steps in a plan use the same names.
 - [FIX][all] Distinguish Swap review checks from initiation failures in opt-in reports.
 - [FIX][extension] Keep the fullscreen button in the Home balance card.
 - [CHANGE][ios] On iOS, require device authentication when opening a biometric wallet, move an existing wallet to a new device key at its next unlock, and show one prompt per action, with text naming that action (revealing the everyday key and exporting the wallet file each asked twice).
@@ -38,6 +132,7 @@
 - [FIX][all] Name each bridge route's assets on the assistant's route chips, so routes that differ only by token no longer read as identical chips.
 - [CHANGE][all] Answer an assistant clarification that has a single option with that option instead of asking, except for the recipient, where choosing it stays your click.
 - [FIX][all] Make the Bread assistant say that Bread accounts are private by default and that a recipient can read a private note's amount, instead of calling the sender's account public, and forbid it from calling a transaction anonymous or unlinkable, because it told a user that validators cannot link a transaction to them, which no source supports.
+- [FIX][all] Answer Bread and Miden questions in the assistant from checked English answers, including what a Guardian is, and say it does not know and point to support.miden.xyz when no checked answer fits, because it could invent product claims; add AI-written answers built only from those cards' facts and shown only after code checks and a second model check, off for every card until its evaluation passes; also accept typed replies to the assistant's follow-up questions, which failed with a service error because the model's reply was refused, and answer that the change is not supported when such a reply would change the token, bridge route or action of the pending request, because the released app would keep the old one; a request to cancel or get back a payment already sent gets the take-back answer instead of ending the conversation or starting a send (#2359).
 - [FEATURE][all] When you share usage data, also report which screen you are on and how long it is visible (overview, send, receive, funding, swap, earn, explore, activity, me), with how you got there and whether it ran in the popup, side panel, full page or app, never a page address, account, contact, amount or anything typed, and describe it in the consent text and privacy policy (#1969, first slice).
 - [FEATURE][all] Turn the primary accent and the strip above every page from orange to blue while the wallet is on testnet, so the network reads at a glance; mainnet and devnet are unchanged (#1874).
 - [CHANGE][all] Token detail labels the headline Available, lists claimable and claiming amounts as separate lines, says when the balance is updating or could not be loaded, keeps every claim note represented in token history, and lists the latest five activity rows with a See all link to Activity.
@@ -60,8 +155,8 @@
 - [FIX][all] Ground Bread Command answers about privacy, refunds, and what information the assistant receives in the wallet facts.
 - [FIX][ci] Pin signed iOS store archives to the last working Xcode 26.6 toolchain.
 - [FIX][ci] Align the cached solver registry test with the token list readiness field.
-
-- [FIX][all] Read the seed-recovery note backfill without the WASM client lock and import only unspent notes the account can consume, so the extension no longer restarts its offscreen client and repeats the same scan chunk forever (#2266).
+- [CHANGE][all] Choose a network before entering a cross-chain recipient, compare bridge quotes, and preselect the fastest eligible provider while keeping the other routes available (#1451).
+- [FIX][all] Identify which step stopped a Home faucet request in opt-in reports.
 
 ## 1.18.2 (TBD)
 

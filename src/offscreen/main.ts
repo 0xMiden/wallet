@@ -632,6 +632,7 @@ type GuardianLeafAttempt = {
   // made from.
   submit: () => Promise<sdk.TransactionSubmission>;
   evidence: SubmitEvidenceFields;
+  canarySubmitDeadline?: number;
 };
 
 // A write's arguments decoded before its leaf runs: a failure here is before the submit by construction (#1081).
@@ -1111,7 +1112,11 @@ const DISPATCH: Record<string, DispatchFn> = {
             assertWasmHoldCurrent(hold, 'in the guardian pipeline while preparing tip execution')
           );
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before executing at the tip');
-          await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind ?? undefined);
+          const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(
+            accountId,
+            tr,
+            testAuthorizationKind ?? undefined
+          );
           assertWasmHoldCurrent(hold, 'after exact Guardian authorization verification');
           recordProveTiming('guardianPipeline calling executeRequest at current tip');
           execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
@@ -1229,6 +1234,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           return {
             txResult,
             submit,
+            canarySubmitDeadline,
             evidence: readSubmitEvidence(txResult, proven, () => getCurrentWasmLockHold() === hold)
           };
         };
@@ -1278,13 +1284,13 @@ const DISPATCH: Record<string, DispatchFn> = {
             retract: () => startGateRetract()
           }
         });
-        if (oneClickRequired) {
-          try {
-            assertOneClickDeadline(oneClickDeadline ?? undefined);
-          } catch (error) {
-            await retractGateBestEffort();
-            throw error;
-          }
+        try {
+          if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
+          if (attempt.canarySubmitDeadline !== undefined && Date.now() >= attempt.canarySubmitDeadline)
+            throw new Error('Wallet canary slot expired before submitting the order');
+        } catch (error) {
+          await retractGateBestEffort();
+          throw error;
         }
       } catch (preSubmitError) {
         // Everything above precedes the submit call, so this attempt provably never crossed (#1081). A kill keeps its

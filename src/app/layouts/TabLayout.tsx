@@ -18,8 +18,7 @@ import { useAppEnv } from 'app/env';
 import { useFeatureDiscovery } from 'app/hooks/useFeatureDiscovery';
 import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
 import { Icon, IconName } from 'app/icons/v2';
-import { useHomePagerPreview } from 'app/layouts/home-pager-preview';
-import HomeSwipeContainer from 'app/layouts/HomeSwipeContainer';
+import HomePanes from 'app/layouts/HomePanes';
 import {
   PageActiveContext,
   TabActiveContext,
@@ -28,7 +27,8 @@ import {
   usePageRevealedByLayer
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
-import { BottomNav, BottomNavItem, SegmentedActionBar, type SegmentedActionBarProps } from 'components/ui';
+import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
+import { HeaderRule } from 'components/ui/HeaderRule';
 import { usePreset } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
@@ -98,16 +98,6 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
   );
 };
 
-/**
- * The Home action bar. A leaf on purpose: during a swipe it shows the page the pager previews
- * (`useHomePagerPreview`), so the pill moves with the swipe, and only the bar re-renders for it.
- */
-const HomeActionBar: FC<SegmentedActionBarProps> = ({ activeId, ...props }) => {
-  const previewId = useHomePagerPreview();
-  // Keep activeId bound to the route so a previewed segment can still be selected.
-  return <SegmentedActionBar {...props} activeId={activeId} displayId={previewId} />;
-};
-
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
   if (segment === 'browser') return 'explore';
@@ -130,6 +120,7 @@ const NEAR_SCROLL_TOP_PX = 8;
 
 export interface FloatingNavBarHandle {
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
+  handleTouchStart: (event: React.TouchEvent<HTMLDivElement>) => void;
 }
 
 interface FloatingNavBarProps {
@@ -139,25 +130,43 @@ interface FloatingNavBarProps {
   onChange: (id: string) => void;
 }
 
-// Keep scroll-driven renders in the footer so the carousel and its action bar never remeasure mid-swipe.
+// Keep scroll-driven renders in the footer so the Home pages and their action bar never remeasure on a scroll.
 const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
   ({ items, activeId, pathname, onChange }, ref) => {
     const [condensed, setCondensed] = useState(false);
     const scroll = useRef<{ target: HTMLElement; edge: number; condensed: boolean } | null>(null);
+    const touchStart = useRef<{ target: HTMLElement; top: number } | null>(null);
     const reset = useCallback(() => {
       scroll.current = null;
+      touchStart.current = null;
       setCondensed(false);
     }, []);
     useLayoutEffect(reset, [pathname, reset]);
 
     useImperativeHandle(ref, () => ({
+      handleTouchStart: ({ target, currentTarget }) => {
+        touchStart.current = null;
+        if (!(target instanceof Element) || document.body.hasAttribute('data-hide-navbar')) return;
+        const pane = target.closest('[data-tab-pane]');
+        if (pane?.getAttribute('data-tab-pane') !== activeId) return;
+
+        for (let node: Element | null = target; node && node !== currentTarget; node = node.parentElement) {
+          if (
+            node instanceof HTMLElement &&
+            node.scrollHeight > node.clientHeight &&
+            /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)
+          ) {
+            touchStart.current = { target: node, top: node.scrollTop };
+            break;
+          }
+        }
+      },
       handleScroll: event => {
         const { target, currentTarget } = event;
         if (
           !(target instanceof HTMLElement) ||
           !currentTarget.contains(target) ||
           target.closest('[data-tab-pane]')?.getAttribute('data-tab-pane') !== activeId ||
-          target.hasAttribute('data-home-pager') ||
           document.body.hasAttribute('data-hide-navbar')
         ) {
           return;
@@ -166,10 +175,13 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         const max = target.scrollHeight - target.clientHeight;
         if (max <= 0 && scroll.current?.target !== target) return;
         const top = Math.max(0, Math.min(max, target.scrollTop));
+        const start = touchStart.current;
+        touchStart.current = null;
+        const wasCondensed = scroll.current?.condensed ?? false;
         if (scroll.current?.target !== target) {
-          scroll.current = { target, edge: top, condensed: false };
-          setCondensed(false);
-          return;
+          // WebKit can deliver the first scroll event after a short pane reaches its end.
+          const edge = start?.target === target ? Math.max(0, Math.min(max, start.top)) : top;
+          scroll.current = { target, edge, condensed: false };
         }
 
         // Measure from the directional extreme so small reversals neither toggle the bar nor hide real travel.
@@ -181,8 +193,8 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         if (next !== track.condensed) {
           track.condensed = next;
           track.edge = top;
-          setCondensed(next);
         }
+        if (next !== wasCondensed) setCondensed(next);
       }
     }));
 
@@ -339,7 +351,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   };
 
   // SegmentedActionBar already no-ops re-taps on the active segment and
-  // fires the selection haptic itself; a swipe buzzes in HomeSwipeContainer.
+  // fires the selection haptic itself.
   const handleActionChange = (id: string) => {
     const to = ACTION_ROUTES[id];
     if (to && to !== pathname) {
@@ -366,20 +378,20 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
   // The action bar lives inside the Home pane. A tab change swaps whole
   // panes in one frame, so the bar can never shift the content below it.
-  // The Home pane holds the swipe carousel for every home-group route.
+  // The Home pane holds the stacked Home pages for every home-group route.
   panesRef.current[activeTab] = showActionBar ? (
     <>
-      <div ref={actionDiscovery.ref} className="shrink-0 relative z-10" data-home-actions="true">
-        <HomeActionBar
-          items={actionItems}
-          activeId={activeAction}
-          onChange={handleActionChange}
-          // Mobile only: the band continues up through the status bar (see data-home-band above).
-          className={isMobile() ? 'bg-action-bar' : undefined}
-        />
+      <div
+        ref={actionDiscovery.ref}
+        // The mobile band continues up through the status bar (see data-home-band above).
+        className={classNames('shrink-0 relative z-10 pb-2', isMobile() && 'bg-action-bar')}
+        data-home-actions="true"
+      >
+        <SegmentedActionBar items={actionItems} activeId={activeAction} onChange={handleActionChange} />
+        <HeaderRule className="mx-4" />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
-        <HomeSwipeContainer />
+        <HomePanes />
       </div>
     </>
   ) : (
@@ -404,6 +416,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         isMobile() ? 'overflow-x-clip' : 'overflow-hidden'
       )}
       style={containerStyles}
+      onTouchStartCapture={isMobile() && onScreen ? event => navBar.current?.handleTouchStart(event) : undefined}
       onScrollCapture={isMobile() && onScreen ? event => navBar.current?.handleScroll(event) : undefined}
     >
       {/* Every visited tab keeps its pane mounted under the same key, so a tab

@@ -41,21 +41,27 @@ jest.mock('components/ui/Button', () => ({
 
 // Drawer — the real component renders through `vaul` portals; a passthrough stub keeps the
 // children (and their handlers) directly in the DOM and exposes the `open` prop.
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    anchorRef?: unknown;
     children: React.ReactNode;
-  }) => (
-    <div data-testid="drawer" data-open={String(open)}>
-      <button data-testid="drawer-onOpenChange-false" onClick={() => onOpenChange(false)} />
-      {children}
-    </div>
-  ),
+  }) => {
+    mockDrawerAnchor = anchorRef;
+    return (
+      <div data-testid="drawer" data-open={String(open)}>
+        <button data-testid="drawer-onOpenChange-false" onClick={() => onOpenChange(false)} />
+        {children}
+      </div>
+    );
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-content">{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-header">{children}</div>,
   DrawerFooter: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-footer">{children}</div>,
@@ -133,4 +139,12 @@ describe('TransferTypeDrawer', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onChange).not.toHaveBeenCalled();
   });
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(
+    <TransferTypeDrawer open onOpenChange={jest.fn()} value="private" onChange={jest.fn()} anchorRef={anchorRef} />
+  );
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

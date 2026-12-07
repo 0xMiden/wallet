@@ -17,6 +17,7 @@ import {
   type HydratedIntentDraft,
   type OrchestratorResolution
 } from 'lib/command-ai/orchestrator';
+import { loadPerformance, type PerformanceResult } from 'lib/command-ai/performance';
 import {
   mergeRedactionMaps,
   redactPrompt,
@@ -27,22 +28,23 @@ import {
 import { COMMAND_AI_MAX_TEXT_CHARS, commandHelpTopicIds, type AiCompilerOutput } from 'lib/command-ai/schema';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { BreadMascot, type BreadMascotMood } from './BreadMascot';
 import { useCommandAiWalletData } from './command-ai-context';
 import { stepDisplayLabels, useOptionalCommandAiPlan } from './command-ai-plan';
 import { useOptionalCommandDrafts } from './command-drafts';
 import type { CommandAction } from './command-routes';
+import { AnswerCardShell } from './CommandAiAnswerCard';
+import { CommandAiChip } from './CommandAiChip';
+import { PerformanceAnswer, performanceSummary, performanceTitle } from './CommandAiPerformance';
 import { COMMAND_DESTINATIONS } from './CommandDock';
+import { useCommandPrivacy } from './useCommandPrivacy';
 
-type BarTurn = {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-};
+// A performance turn renders from its result, so its figures follow the current hide-balances setting.
+type BarTurn = { id: string; role: 'user' | 'assistant' } & ({ text: string } | { performance: PerformanceResult });
 
 type AiBarState =
   | { kind: 'idle' }
@@ -58,6 +60,7 @@ type AiBarState =
       redactedKinds: RedactedKind[];
     }
   | { kind: 'query_result'; result: LocalQueryResult; redactedKinds: RedactedKind[] }
+  | { kind: 'performance_result'; result: PerformanceResult; redactedKinds: RedactedKind[] }
   | {
       kind: 'error';
       messageKey: string;
@@ -77,90 +80,6 @@ function clientErrorToMessageKey(code: CommandAiErrorCode): string {
     default:
       return 'commandAiServiceUnavailable';
   }
-}
-
-function AnswerCardShell({
-  testId,
-  role,
-  ariaLabel,
-  mood,
-  eyebrow,
-  title,
-  redactedKinds,
-  onDismiss,
-  dismissDisabled,
-  tone = 'default',
-  children
-}: {
-  testId: string;
-  role: 'region' | 'status' | 'alert';
-  ariaLabel?: string;
-  mood: BreadMascotMood;
-  eyebrow: string;
-  title: string;
-  redactedKinds?: RedactedKind[];
-  onDismiss: () => void;
-  dismissDisabled?: boolean;
-  tone?: 'default' | 'accent' | 'error';
-  children: React.ReactNode;
-}): React.ReactElement {
-  const { t } = useTranslation();
-  const borderClass =
-    tone === 'error'
-      ? 'border-negative-tint-ink/35'
-      : tone === 'accent'
-        ? 'border-accent-tint-ink/35'
-        : 'border-hairline';
-
-  return (
-    <div
-      data-testid={testId}
-      role={role}
-      aria-label={ariaLabel}
-      className={`relative mt-3 overflow-hidden rounded-3xl border ${borderClass} bg-linear-to-b from-fill/95 via-fill/85 to-page p-5 shadow-lg`}
-    >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(251,146,60,0.12),transparent_58%)]"
-      />
-      <div className="relative flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="grid size-13 shrink-0 place-items-center rounded-2xl border border-hairline bg-page/70 shadow-xs">
-              <BreadMascot mood={mood} size="md" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-caption font-semibold uppercase tracking-wider text-accent-tint-ink">{eyebrow}</p>
-              <h3 className="text-body-lg font-semibold leading-snug text-ink">{title}</h3>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {redactedKinds && redactedKinds.length > 0 && (
-              <span
-                data-testid="command-ai-answer-privacy"
-                className="hidden items-center gap-1 rounded-xl border border-hairline bg-page/75 px-2.5 py-1 text-caption text-muted sm:inline-flex"
-              >
-                <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
-                {t('commandAiRedactedBadge', { kinds: redactedKinds.join(', ') })}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onDismiss}
-              disabled={dismissDisabled}
-              aria-label={t('close')}
-              className="grid size-8 shrink-0 place-items-center rounded-full border border-hairline bg-page/70 text-muted transition-colors hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-primary"
-            >
-              <Icon name={IconName.Close} size="xs" fill="currentColor" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {children}
-      </div>
-    </div>
-  );
 }
 
 type TypingPhase = 'typing' | 'holding' | 'erasing' | 'pausing';
@@ -244,6 +163,7 @@ export function CommandAiBar({
     tokenPrices
   );
 
+  const [hidden] = useCommandPrivacy();
   const [input, setInput] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -471,6 +391,27 @@ export function CommandAiBar({
           return;
         }
 
+        if (output.op === 'query_performance') {
+          if (!verifyProvenance(output, redaction.map)) {
+            setHelpAnswer(null);
+            setState({ kind: 'error', messageKey: 'commandAiInvalidModelOutput', redactedKinds });
+            return;
+          }
+          const result = await loadPerformance(output, {
+            scope,
+            balances: assets,
+            tokenPrices,
+            map: redaction.map
+          });
+          if (controller.signal.aborted) return;
+          planCtx?.dismissPlan();
+          setHelpAnswer(null);
+          setTurns(prev => [...prev.slice(-7), { id: `p-${Date.now()}`, role: 'assistant', performance: result }]);
+          setState({ kind: 'performance_result', result, redactedKinds });
+          setInput('');
+          return;
+        }
+
         const isEarnWithdraw =
           (output.op === 'set_intent' && output.action === 'earn' && output.earn_op === 'withdraw') ||
           (output.op === 'set_plan' && output.steps.some(s => s.action === 'earn' && s.earn_op === 'withdraw')) ||
@@ -514,7 +455,7 @@ export function CommandAiBar({
       helpAnswer,
       contacts,
       heldNicheTickers,
-      scope.accountId,
+      scope,
       assets,
       tokenPrices,
       loadEarnPositions,
@@ -546,7 +487,7 @@ export function CommandAiBar({
       <form
         onSubmit={handleSubmit}
         aria-busy={busy}
-        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-primary/60 focus-within:ring-2 focus-within:ring-accent-primary/20 command-ai-wave${busy ? ' command-ai-wave-busy' : ''}`}
+        className={`relative flex flex-col gap-2.5 overflow-hidden rounded-3xl border border-hairline bg-fill/75 px-5 py-3 shadow-sm transition-colors focus-within:border-accent-tint-ink focus-within:ring-2 focus-within:ring-accent-tint-ink dark:focus-within:border-accent-primary/60 dark:focus-within:ring-accent-primary/20 command-ai-wave${busy ? ' command-ai-wave-busy' : ''}`}
       >
         {expanded && turns.length > 0 && (
           <div
@@ -563,7 +504,7 @@ export function CommandAiBar({
                     : 'self-start rounded-xl border border-hairline bg-page px-3.5 py-2 text-muted'
                 }
               >
-                {turn.text}
+                {'performance' in turn ? performanceSummary(turn.performance, t, hidden === true) : turn.text}
               </div>
             ))}
           </div>
@@ -611,7 +552,7 @@ export function CommandAiBar({
             aria-label={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             title={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             onClick={() => setExpanded(prev => !prev)}
-            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-primary"
+            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <Icon
               name={expanded ? IconName.ChevronUp : IconName.ChevronDown}
@@ -626,7 +567,7 @@ export function CommandAiBar({
             data-testid="command-ai-submit"
             disabled={busy || input.trim().length === 0}
             aria-busy={busy}
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent-primary px-4 text-body font-medium text-page transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent-tint-ink px-4 text-body font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary dark:in-[[data-network=testnet]]:bg-accent-tint-ink disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <span>{t('commandAiSendButton')}</span>
             <Icon name={IconName.ArrowRight} size="sm" aria-hidden="true" />
@@ -639,7 +580,7 @@ export function CommandAiBar({
             disabled={busy}
             aria-expanded={helpAnswer !== null}
             aria-controls="command-ai-help"
-            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-primary"
+            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             {t('commandAiHelpBrowse')}
           </button>
@@ -682,7 +623,7 @@ export function CommandAiBar({
                     rel="noreferrer"
                     className="text-accent-tint-ink underline underline-offset-2 focus-visible:outline-2"
                   >
-                    {t(answer.topic === 'Bridge' ? 'commandAiHelpBridgeSource' : 'commandAiHelpSource')}
+                    {t('commandAiHelpSource')}
                   </a>
                   {'next' in help && (
                     <button
@@ -756,23 +697,14 @@ export function CommandAiBar({
               const labels = stepDisplayLabels(step.draft, t);
               const isActive = step.status === 'active';
               const isDone = step.status === 'done';
-              return (
-                <li
-                  key={step.index}
-                  data-testid={`command-ai-plan-step-${step.index}`}
-                  className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 ${
-                    isActive
-                      ? 'border-accent-primary/60 bg-accent-tint/55'
-                      : isDone
-                        ? 'border-accent-receive-ink/30 bg-page/65'
-                        : 'border-hairline bg-page/55'
-                  }`}
-                >
+              const reopenable = isActive && activePlan.status === 'executing' && Boolean(activePlan.handoff);
+              const content = (
+                <>
                   <div className="flex min-w-0 items-center gap-3">
                     <span
                       className={`grid size-7 shrink-0 place-items-center rounded-full text-caption font-bold ${
                         isActive
-                          ? 'bg-accent-primary text-page'
+                          ? 'bg-accent-tint-ink text-page dark:bg-accent-primary'
                           : isDone
                             ? 'bg-accent-receive-ink text-page'
                             : 'border border-hairline bg-fill text-muted'
@@ -781,7 +713,7 @@ export function CommandAiBar({
                       {step.index + 1}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-body-sm font-semibold text-ink">{labels.summary}</p>
+                      <p className="break-words text-body-sm font-semibold text-ink">{labels.summary}</p>
                       {labels.detail && <p className="truncate text-caption text-muted">{labels.detail}</p>}
                     </div>
                   </div>
@@ -798,6 +730,37 @@ export function CommandAiBar({
                           : 'commandAiPlanStatusPending'
                     )}
                   </span>
+                </>
+              );
+              return (
+                <li
+                  key={step.index}
+                  data-testid={`command-ai-plan-step-${step.index}`}
+                  className={`rounded-2xl border ${
+                    isActive
+                      ? 'border-accent-tint-ink bg-accent-tint/55 dark:border-accent-primary/60'
+                      : isDone
+                        ? 'border-accent-receive-ink/30 bg-page/65'
+                        : 'border-hairline bg-page/55'
+                  }`}
+                >
+                  {reopenable ? (
+                    <button
+                      type="button"
+                      data-testid={`command-ai-plan-step-${step.index}-open`}
+                      aria-label={t('commandAiPlanReopenStep', { num: String(step.index + 1), step: labels.summary })}
+                      disabled={busy}
+                      onClick={() => {
+                        hapticLight();
+                        planCtx.reopenActiveStep();
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary`}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5">{content}</div>
+                  )}
                 </li>
               );
             })}
@@ -806,17 +769,15 @@ export function CommandAiBar({
           {activePlan.status === 'clarifying' && activePlan.clarifying && (
             <div className="flex flex-wrap gap-2">
               {activePlan.clarifying.chips.map(chip => (
-                <button
+                <CommandAiChip
                   key={chip.id}
-                  type="button"
+                  chip={chip}
+                  labelClassName="font-semibold"
                   data-testid={`command-ai-chip-${chip.id}`}
                   disabled={busy}
                   onClick={() => planCtx.selectPlanChip(chip, getWalletContext())}
-                  className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
-                >
-                  <span className="font-semibold">{chip.label}</span>
-                  {chip.subtitle && <span className="text-caption text-muted">{chip.subtitle}</span>}
-                </button>
+                  className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+                />
               ))}
             </div>
           )}
@@ -828,7 +789,7 @@ export function CommandAiBar({
                 data-testid="command-ai-plan-stop"
                 onClick={planCtx.stopPlan}
                 disabled={busy}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/75 px-3.5 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-negative-tint-ink/35 bg-page/75 px-3.5 text-body-sm font-medium text-negative-tint-ink transition-colors hover:bg-negative-tint/15 focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 {t('commandAiPlanStop')}
               </button>
@@ -838,7 +799,7 @@ export function CommandAiBar({
                   data-testid="command-ai-plan-continue"
                   onClick={() => planCtx.advanceToNextStep(getWalletContext())}
                   disabled={busy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent-primary px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent-primary"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent-tint-ink px-4 text-body-sm font-medium text-page transition-opacity hover:opacity-95 dark:bg-accent-primary focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
                 >
                   <span>
                     {t(
@@ -869,17 +830,15 @@ export function CommandAiBar({
         >
           <div className="flex flex-wrap gap-2">
             {state.chips.map(chip => (
-              <button
+              <CommandAiChip
                 key={chip.id}
-                type="button"
+                chip={chip}
+                labelClassName="font-semibold"
                 data-testid={`command-ai-chip-${chip.id}`}
                 disabled={busy}
                 onClick={() => handleChipClick(chip)}
-                className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-primary"
-              >
-                <span className="font-semibold">{chip.label}</span>
-                {chip.subtitle && <span className="text-caption text-muted">{chip.subtitle}</span>}
-              </button>
+                className="inline-flex items-center gap-2 rounded-2xl border border-hairline bg-page/85 px-4 py-2.5 text-body-sm text-ink shadow-xs transition-all hover:border-accent-primary/70 hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+              />
             ))}
           </div>
         </AnswerCardShell>
@@ -922,6 +881,24 @@ export function CommandAiBar({
         </AnswerCardShell>
       )}
 
+      {state.kind === 'performance_result' && (
+        <AnswerCardShell
+          testId="command-ai-performance-result"
+          role="status"
+          mood="happy"
+          eyebrow={t('commandAiAssistantName')}
+          title={performanceTitle(state.result, t)}
+          redactedKinds={state.redactedKinds}
+          onDismiss={dismiss}
+        >
+          <PerformanceAnswer result={state.result} hidden={hidden === true} />
+          <div className="flex items-center gap-1.5 text-caption text-muted">
+            <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
+            <span>{t('commandAiLocalOnlyNote')}</span>
+          </div>
+        </AnswerCardShell>
+      )}
+
       {errorState && (
         <AnswerCardShell
           testId="command-ai-error"
@@ -939,7 +916,7 @@ export function CommandAiBar({
                 type="button"
                 data-testid="command-ai-fallback-open"
                 onClick={() => navigate(COMMAND_DESTINATIONS[errorState.fallbackAction!])}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-hairline bg-page/85 px-3.5 text-body-sm font-medium text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-2 focus-visible:outline-accent-primary"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-hairline bg-page/85 px-3.5 text-body-sm font-medium text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               >
                 <span>{t('commandAiOpenNativeForm')}</span>
                 <Icon name={IconName.ArrowRight} size="xs" aria-hidden="true" />

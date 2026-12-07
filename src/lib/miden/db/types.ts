@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid';
 
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
+import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import type {
   NearIntentsConfig,
@@ -13,6 +14,7 @@ import type {
   OneClickStatusResponse
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -21,7 +23,6 @@ import type {
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
-import type { UsdcxPayout } from 'lib/usdcx/payout-proof';
 
 import type { GuardianHistoryRecovery } from '../guardian/history';
 import { ConsumableNote, NoteType, NoteTypeEnum } from '../types';
@@ -156,6 +157,7 @@ export type ITransactionType =
   | 'earn-withdraw'
   | 'switch-guardian'
   | 'replace-hot-key'
+  | 'switch-signature-scheme'
   | 'swap'
   | 'update-procedure-threshold'
   | 'register-name';
@@ -171,6 +173,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
   'earn-withdraw': 'DEFAULT',
   'switch-guardian': 'DEFAULT',
   'replace-hot-key': 'DEFAULT',
+  'switch-signature-scheme': 'DEFAULT',
   swap: 'SWAP',
   'update-procedure-threshold': 'DEFAULT',
   'register-name': 'SEND'
@@ -183,6 +186,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
 export const STRUCTURAL_GUARDIAN_TYPES: readonly ITransactionType[] = [
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold'
 ];
 
@@ -454,6 +458,12 @@ export interface IBridgedReceiveExtraInputs {
   outputAmount?: string;
   outputSymbol?: string;
   evmTxHash?: string;
+  /**
+   * A deposit from a relay source: the relay job of the deposit batch. agglayer: the deposit screen writes it before the
+   * relay POST, so a lost answer leaves a job that the reconciler reads (`check`). epoch: the Epoch store writes it when
+   * a relay send ended with its outcome not known. Absent on a deposit from an external wallet.
+   */
+  relayJob?: RelayJobRef;
   intentNonce?: string;
   midenNoteId?: string;
   /** usdcx: the CCTP leg of an executor-route deposit; absent on a direct xReserve deposit. */
@@ -576,16 +586,21 @@ export interface IUsdcxBurn {
   noteId: string;
   destinationDomain: number;
   destinationUsdc?: `0x${string}`;
+  /** The Miden network where the wallet created the burn. */
+  sourceNetwork?: string;
+  /** The latest withdrawal attempt. Backups keep terminal failure without the mapping. */
+  withdrawal?:
+    | { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed'; hasFinalizedHash?: boolean }
+    | { status: 'failed'; id?: never; revision?: never };
+  /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;
   phase: 'pending' | 'consuming' | 'confirmed' | 'discarded';
-  /** USDC balance saved before the burn is queued, in six-decimal base units. */
+  /** Destination balance and block saved by older wallets before the burn. */
   destinationBalanceBefore?: { balance: string; blockNumber: string };
   /** Destination balance that met the expected increase after burn confirmation. */
   destinationBalanceConfirmed?: { balance: string; blockNumber: string };
-  /** The GatewayMinter mint that paid this burn, found by its note id. */
-  payout?: UsdcxPayout;
-  /** Destination block the next payout check resumes after: the last one scanned less 128, never moved back. */
-  payoutScannedBlock?: string;
+  /** Circle reported the payout as confirmed. Older rows can also have the on-chain amount and block. */
+  payout?: { transactionHash?: `0x${string}`; blockNumber?: string; value?: string };
   /** When the burn first read confirmed, in ms. */
   confirmedAt?: number;
   attemptCount?: number;
@@ -2426,6 +2441,28 @@ export class ReplaceHotKeyTransaction implements ITransaction {
     this.extraInputs = {};
     this.delegateTransaction = delegateTransaction;
   }
+}
+
+export class SwitchSignatureSchemeTransaction implements ITransaction {
+  id = uuid();
+  type = 'switch-signature-scheme' as const;
+  status = ITransactionStatus.Queued;
+  initiatedAt = Math.floor(Date.now() / 1000);
+  queuedSeq = nextQueuedSeq();
+  displayIcon = 'DEFAULT' as const;
+  displayMessage = 'Switching signature scheme';
+
+  constructor(
+    public accountId: string,
+    public extraInputs: GuardianSignatureSwitchTerms & {
+      newHotPublicKey?: string;
+      newColdPublicKey?: string;
+      proposalNonce?: number;
+      proposalId?: string;
+      nodeDiscarded?: boolean;
+    },
+    public delegateTransaction?: boolean
+  ) {}
 }
 
 /**

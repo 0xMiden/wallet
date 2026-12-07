@@ -114,7 +114,7 @@ test.describe('USDCx burn through the Send UI after a public faucet grant', () =
           : 0;
 
         // R21, R22: the harness key, read right before the burn; this test's payout must be exactly the rise above it.
-        const { key, snapshot, waitForPayout } = await harnessPayoutLeg(step, {
+        const { key, waitForPayout } = await harnessPayoutLeg(step, {
           env: process.env,
           arc,
           budget: BUDGET,
@@ -140,7 +140,6 @@ test.describe('USDCx burn through the Send UI after a public faucet grant', () =
             const burn = await confirmBurn(walletA, ids, {
               priorRowIds: priorBurns,
               destination: key.address,
-              keySnapshot: snapshot,
               units: BURN_UNITS,
               vaultBefore: funding.vault,
               rpcUrl: envConfig.rpcUrl,

@@ -7,7 +7,8 @@ import type { KlineSeries, MarketQuote, Timeframe, TokenPrices } from './binance
  */
 export type PriceKind = 'market' | 'fixed' | 'nominal' | 'basket';
 
-export type PriceProvider = 'binance' | 'kraken';
+export const PRICE_PROVIDERS = ['binance', 'kraken'] as const;
+export type PriceProvider = (typeof PRICE_PROVIDERS)[number];
 
 /**
  * A source's answer about one symbol. Only `unlisted` rules a market out: `listed` also covers a symbol the source has

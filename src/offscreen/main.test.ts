@@ -41,7 +41,7 @@ jest.mock('lib/miden/guardian/history-storage', () => {
 jest.mock('./e2e-fetch-faults', () => ({ restoreOffscreenFetchFaults: () => mockRestoreFetchFaults() }), {
   virtual: true
 });
-const mockAssertGuardianAuthorization = jest.fn(async (..._args: unknown[]) => undefined);
+const mockAssertGuardianAuthorization = jest.fn(async (..._args: unknown[]): Promise<number | undefined> => undefined);
 jest.mock('../lib/miden/sdk/test-guardian-authorization', () => ({
   assertTestGuardianRequestAuthorization: (...args: unknown[]) => mockAssertGuardianAuthorization(...args)
 }));
@@ -5839,6 +5839,38 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
       } finally {
         nowSpy.mockRestore();
+      }
+    });
+
+    it('retracts the Guardian submit gate when the canary slot expires after proving', async () => {
+      const { gates } = await arrange([1_000], 1_000);
+      let now = Date.now();
+      const deadline = now + 1_000;
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+      mockAssertGuardianAuthorization.mockResolvedValue(deadline);
+      G.chrome.runtime.sendMessage = jest.fn(async (message: any) => {
+        if (message?.type !== OFFSCREEN_SUBMIT_GATE) return undefined;
+        gates.push(message);
+        now = deadline;
+        return { ok: true };
+      });
+      try {
+        const sendResponse = jest.fn();
+        capturedListener!(
+          callReq({
+            method: 'guardianPipeline',
+            submitGated: true,
+            argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+          }),
+          {},
+          sendResponse
+        );
+        await waitForReply(sendResponse);
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+        expect(gates.filter(gate => gate.action === 'retract')).toHaveLength(1);
+        expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
       }
     });
 

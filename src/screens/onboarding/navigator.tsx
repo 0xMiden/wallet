@@ -68,6 +68,7 @@ export interface OnboardingFlowProps {
   /** The last Guardian lookup failure's display text, or `null`. */
   guardianLookupFailure?: string | null;
   guardianLookupFailureId?: UserErrorId | null;
+  failedGuardianEndpoint?: string;
   /** Registration/recovery failure text to surface on the confirmation step (#630). */
   recoveryError?: string | null;
   recoveryErrorId?: UserErrorId | null;
@@ -170,6 +171,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
   biometricError = null,
   guardianLookupFailure = null,
   guardianLookupFailureId,
+  failedGuardianEndpoint,
   recoveryError = null,
   recoveryErrorId,
   guardianProbe,
@@ -388,6 +390,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
           <ImportRecoveryMethodScreen
             error={guardianLookupFailure}
             errorId={guardianLookupFailureId}
+            failedGuardianEndpoint={failedGuardianEndpoint}
             probe={guardianProbe}
             guardianOnly={importViaKey}
             network={guardianNetwork}
@@ -438,6 +441,7 @@ export const OnboardingFlow: FC<OnboardingFlowProps> = ({
     biometricError,
     guardianLookupFailure,
     guardianLookupFailureId,
+    failedGuardianEndpoint,
     recoveryError,
     recoveryErrorId,
     // Without this the recovery-method screen keeps rendering the first probe

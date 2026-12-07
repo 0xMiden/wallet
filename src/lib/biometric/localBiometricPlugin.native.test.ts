@@ -22,6 +22,16 @@ describe('LocalBiometricPlugin.swift access control', () => {
     expect(decrypt.indexOf('self.unwrap(')).toBeGreaterThan(prompt);
   });
 
+  it('authenticates the owner before creating a wallet key, the only prompt of iOS setup', () => {
+    const encrypt = body('encryptWithHardwareKey');
+    const prompt = encrypt.indexOf('context.evaluatePolicy(.deviceOwnerAuthentication');
+    expect(prompt).toBeGreaterThan(-1);
+    expect(encrypt).toMatch(/if !success \{\s+self\.rejectAuthentication\(call, error\)\s+return\s+\}/);
+    expect(encrypt.indexOf('self.makePresenceWrapper(')).toBeGreaterThan(prompt);
+    // The new key must decrypt the wrapper under that same authenticated context before it is returned.
+    expect(body('makePresenceWrapper')).toMatch(/unwrap\(wrapped, tag: tag, context: context\) == data/);
+  });
+
   it('never deletes the legacy key while migrating, so an unsaved replacement cannot strand the wallet', () => {
     // The legacy tag travels in a local there, so no form of deletion belongs in the function.
     expect(body('decryptWithHardwareKey')).not.toMatch(/deleteKey|SecItemDelete|deleteHardwareKey|hardwareKeyTags/);
@@ -72,7 +82,15 @@ describe('one-use reveal approval', () => {
     expect(reveal).toMatch(
       /guard let publicKey = RevealApprovalStore\.shared\.consume\(approval\) else \{\s+call\.reject\([^\n]+"APPROVAL_EXPIRED"\)\s+return/
     );
-    expect(reveal).toContain('guard publicKey == normalizedPublicKeyHex(approved) else {');
+    expect(reveal).toContain(
+      'performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: publicKey)'
+    );
+    expect(reveal).toMatch(
+      /let publicKey = scheme == \.falcon\s+\? MidenFalconHotKey\.publicKey\(for: unwrapped\)\s+: \(try\? P256K\.Signing\.PrivateKey\(dataRepresentation: unwrapped\)\)\?\.publicKey\.dataRepresentation/
+    );
+    expect(reveal).toMatch(
+      /guard publicKey\.map\(hotKeyHex\) == normalizedPublicKeyHex\(approved\) else \{\s+zeroBytes\(&unwrapped\)\s+call\.reject\([^\n]+"APPROVAL_MISMATCH"\)\s+return/
+    );
     expect(reveal.indexOf('"APPROVAL_MISMATCH"')).toBeLessThan(reveal.indexOf('"secretKeyHex"'));
   });
 

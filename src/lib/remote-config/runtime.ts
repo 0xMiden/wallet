@@ -42,6 +42,8 @@ import {
 export interface BridgeConfigSnapshot {
   network: string;
   status: 'loading' | 'ready';
+  /** True once local storage hydration has finished for the active network. */
+  hydrated?: boolean;
   config: BridgeConfig | null;
   /** Only ever the derivation of `config`. */
   derived: DerivedBridgeConfig | null;
@@ -111,6 +113,7 @@ function stateFor(network: string): NetworkState {
     snapshot: {
       network,
       status: 'loading',
+      hydrated: false,
       config: null,
       derived: null,
       lastFetch: null,
@@ -138,6 +141,7 @@ function publish(state: NetworkState): void {
   state.snapshot = {
     network: state.network,
     status: state.derived !== null || state.attempted ? 'ready' : 'loading',
+    hydrated: state.hydrated,
     config: state.stored?.config ?? null,
     derived: state.derived,
     lastFetch: state.lastFetch,

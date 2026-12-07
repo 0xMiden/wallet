@@ -8,9 +8,9 @@
  */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react-swc';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
+import { appendFileSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
 import { resolve, join, sep } from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 // vite-plugin-svgr doesn't work with Vite 8's Rolldown -- use custom plugin
 import wasm from 'vite-plugin-wasm';
@@ -59,7 +59,29 @@ function transformManifestKeys(manifest: any, vendor: string): any {
 
 // ── Copy public assets (ported from webpack.public.config.js) ───────────────
 
-function copyPublicAssets(outDir: string): Plugin {
+async function bundleSidebarPainter(outDir: string): Promise<void> {
+  const built = await build({
+    configFile: false,
+    publicDir: false,
+    logLevel: 'error',
+    resolve: { alias: { lib: resolve(__dirname, 'src/lib') } },
+    build: {
+      target: 'es2022',
+      write: false,
+      lib: {
+        entry: resolve(__dirname, 'src/sidebar-home-prefetch.ts'),
+        name: 'SidebarHomePrefetch',
+        formats: ['iife']
+      }
+    }
+  });
+  const bundled = Array.isArray(built) ? built[0] : built;
+  const painter = bundled && 'output' in bundled && bundled.output[0];
+  if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
+  appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+}
+
+function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
   return {
     name: 'copy-public-assets',
     closeBundle() {
@@ -87,6 +109,7 @@ function copyPublicAssets(outDir: string): Plugin {
         const dest = join(outDir, entry);
         if (entry.endsWith('.html')) continue;
         if (entry === 'manifest.v2.json') continue;
+        if (entry === 'sidebar-cache-start.js' && TARGET_BROWSER !== 'chrome') continue;
         // sw.js IS needed -- it registers onInstalled before importing background.js
         if (entry === '_locales') {
           // Only copy EN locale
@@ -172,6 +195,7 @@ function copyPublicAssets(outDir: string): Plugin {
           cpSync(sdkWasm, join(assetsDir, 'miden_client_web.wasm'));
         }
       }
+      return prepareSidebar?.(outDir);
     }
   };
 }
@@ -250,6 +274,7 @@ const sharedDefine = {
   'process.env.MIDEN_NETWORK': JSON.stringify(process.env.MIDEN_NETWORK ?? ''),
   'process.env.MIDEN_NOTE_TRANSPORT_URL': JSON.stringify(process.env.MIDEN_NOTE_TRANSPORT_URL ?? ''),
   'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+  'process.env.MIDEN_E2E_FALCON_GUARDIAN_URL': 'undefined',
   'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
   'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
     process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY ?? ''
@@ -265,6 +290,10 @@ const sharedDefine = {
   // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
   // backup.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.
   'process.env.MIDEN_WALLET_API_URL': JSON.stringify(process.env.MIDEN_WALLET_API_URL ?? ''),
+  // Loopback-only development override of the deposit relay base URL (lib/evm-relay/base-url.ts): an
+  // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
+  // relay.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.
+  'process.env.MIDEN_EVM_RELAY_URL': JSON.stringify(process.env.MIDEN_EVM_RELAY_URL ?? ''),
   // E2E behaviour opt-outs. Separate from MIDEN_E2E_TEST (which only installs
   // the __TEST_*__ hooks) so a harness build can keep the hooks while still
   // exercising the real side panel / endpoint-override paths. Default 'false'
@@ -372,11 +401,24 @@ export default defineConfig({
     {
       name: 'extension-html-fixes',
       enforce: 'post',
-      transformIndexHtml(html) {
-        let out = html
-          .replace(/ crossorigin/g, '')
+      transformIndexHtml(html, { path }) {
+        let out = html.replace(/ crossorigin/g, '');
+        if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
+          const entry = /<script type="module" src="([^"]+)"><\/script>/;
+          if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
+          out = out
+            .replace(
+              '<head>',
+              '<head>\n    <link rel="preload" href="/static/styles/main.css" as="style">' +
+                '\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
+                '\n    <link rel="preload" href="/globals.js" as="script">' +
+                '\n    <script src="/sidebar-cache-start.js"></script>'
+            )
+            .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+        } else {
           // Inject process global via external script (inline scripts blocked by CSP)
-          .replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+          out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+        }
         // Devnet builds: swap the tab favicon to the green devnet icon, mirroring
         // the manifest icon swap above, so a wallet tab is recognizable as devnet
         // instead of showing the orange production logo.
@@ -400,7 +442,7 @@ export default defineConfig({
         }
       }
     } satisfies Plugin,
-    copyPublicAssets(resolve(__dirname, OUTPUT_DIR))
+    copyPublicAssets(resolve(__dirname, OUTPUT_DIR), TARGET_BROWSER === 'chrome' ? bundleSidebarPainter : undefined)
   ],
 
   // Disable Vite's built-in public dir handling -- our copyPublicAssets plugin

@@ -78,6 +78,7 @@ import {
 } from './constants';
 import { noteDeliveryWriteCount } from './helper';
 import { generateTransaction, MAX_QUEUED_AGE } from './index';
+import { recordPositionEvents } from './position-recorder';
 import { requeueFailedTransaction } from './retry';
 import { OperationAbortedError } from '../back/offscreen-codec';
 import { ITransaction, ITransactionStatus, RegisterNameTransaction, ReplaceHotKeyTransaction } from '../db/types';
@@ -215,6 +216,8 @@ jest.mock('lib/miden/repo', () => ({
     }))
   }
 }));
+
+jest.mock('./position-recorder', () => ({ recordPositionEvents: jest.fn(async () => undefined) }));
 
 // `generateTransactionsLoop` reaches the table through `filter`, so its call
 // count is the only observable this suite has for "the queue was actually
@@ -854,6 +857,29 @@ describe('actual Guardian request authorization boundary', () => {
 });
 
 describe('guardian leaf routing — flag OFF (inline)', () => {
+  it('does not broadcast a Guardian swap when the canary slot expires while proving', async () => {
+    let now = Date.now();
+    const deadline = now + 1_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const row = valueMovingCases().find(candidate => candidate.type === 'swap')!.row;
+    const { inline } = arrange('canary-expired', row, makeResult(), () => {
+      now = deadline;
+    });
+    mockGuardianAuthorization.authorizeTestGuardianRequest.mockResolvedValue('send');
+    mockGuardianAuthorization.assertTestGuardianRequestAuthorization.mockResolvedValue(deadline);
+    try {
+      await generateTransaction(buildTx('canary-expired', row) as never, signCallback, false, provider as never);
+      expect(inline.__executeRequest).toHaveBeenCalledTimes(1);
+      expect(inline.__submit).not.toHaveBeenCalled();
+      expect(txStore.find(item => item.id === 'canary-expired')).toMatchObject({
+        status: ITransactionStatus.Failed,
+        stage: 'proving'
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(valueMovingCases())(
     '$type: runs the inline pipeline, never dispatchGuardianPipeline',
     async ({ row, complete }) => {
@@ -4828,6 +4854,7 @@ describe('guardian killed CONSUME node-verify (#260 fu #3a)', () => {
     // The completion handler is NOT re-run — the killed op left no TransactionResult;
     // the row is marked Completed directly from the node verdict.
     expect(mockComplete.consume).not.toHaveBeenCalled();
+    expect(recordPositionEvents).toHaveBeenCalledWith('kill-consume-landed', { anchor: false });
   });
 
   it('node reports the note ConsumedExternal (NOT provably mine) → funds-safe Failed, never a false Received', async () => {
@@ -5053,6 +5080,7 @@ describe('guardian leaf errorCode preservation → guardian classifier marks Com
     expect(finalRow.noteDelivery).toBe('undelivered');
     expect(finalRow.displayMessage).toBe('Executed - 2 private notes could not be delivered');
     expect(finalRow.transactionId).toBe('0xlanded');
+    expect(recordPositionEvents).toHaveBeenCalledWith('apply-execute-private', { anchor: false });
   });
 
   // A trap serializing the result follows the leaf's apply, so the store holds the notes its gate recorded: the landed
@@ -5109,6 +5137,7 @@ describe('guardian leaf errorCode preservation → guardian classifier marks Com
     expect(finalRow.completedAt).toBeGreaterThanOrEqual(landing);
     expect(noteDeliveryWriteCount()).toBe(writes + 1);
     expect(service.abandonCandidate).not.toHaveBeenCalled();
+    expect(recordPositionEvents).toHaveBeenCalledWith('serialize-trap-private-send', { anchor: true });
   });
 
   // An apply that failed left the notes out of the store, so nothing can push them: the row stays inert, as before.

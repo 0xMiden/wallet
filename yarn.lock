@@ -2609,72 +2609,72 @@
   version "0.0.0"
   uid ""
 
-"@miden-sdk/miden-sdk@0.17.4", "@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.18.2.tgz#add767c27ef8c557d6c8e0ee4f4db6d167975d3d"
-  integrity sha512-1w6sqnZ16H9okVyXnXAKYk+hIEEoqozrswnTvCjb5mfTqNbdpgkjVpE6JzQuKk5VQeG7HRncYrAVYu/v4vQNRw==
+"@miden-sdk/miden-sdk@0.17.4", "@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.19.0.tgz#b547bc5dd3046861daa9dac3c2f8cc95acc4fcc9"
+  integrity sha512-Wu2wfQw8NV6YbXnAS8gLncQIoUfKgyEHQhP5cgXAjTCH8ku9VzmCPT9tI43V2owEAookW7WjmLcva6YuNhBYmg==
   dependencies:
     dexie "^4.0.1"
     glob "^11.0.0"
   optionalDependencies:
-    "@miden-sdk/node-darwin-arm64" "0.18.2"
-    "@miden-sdk/node-darwin-x64" "0.18.2"
-    "@miden-sdk/node-linux-x64-gnu" "0.18.2"
-    "@miden-sdk/node-linux-x64-musl" "0.18.2"
+    "@miden-sdk/node-darwin-arm64" "0.19.0"
+    "@miden-sdk/node-darwin-x64" "0.19.0"
+    "@miden-sdk/node-linux-x64-gnu" "0.19.0"
+    "@miden-sdk/node-linux-x64-musl" "0.19.0"
 
-"@miden-sdk/miden-wallet-adapter-base@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-base/-/miden-wallet-adapter-base-0.18.2.tgz#40ca1e4df66a029e64e008fea16c1e1cb59909e8"
-  integrity sha512-MQKoEr4gvSJD5bSsW+qcJ6wyvN5/aCajMjnjPqyhdj9inMg9O0RrX1Bw3alUFsCV4mLMiiKbbDCt3RJ1IS7zCA==
+"@miden-sdk/miden-wallet-adapter-base@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-base/-/miden-wallet-adapter-base-0.19.0.tgz#357c68dc7f4f74174dd3bdc875fb418cae3d3a54"
+  integrity sha512-cseFYAvOnzEqV0T7xhBFlhqGvGaD71IURNKoubrVwiAr1CbnQyq6int6+wQP0An4ZMlJU84TxCpo9j3u2NohgA==
   dependencies:
     eventemitter3 "^5.0.1"
 
-"@miden-sdk/miden-wallet-adapter-miden@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-miden/-/miden-wallet-adapter-miden-0.18.2.tgz#196ef7e8e1e0e432e4463d6649919316ec2f2e82"
-  integrity sha512-I2M5svPMZKOTmRV1FYz4msS8DkDI4rxEbe0AUPdOl1j9mf/KA1/KOUl5pPsnEdZsMMOoVwcaovWerawXMn0zbw==
+"@miden-sdk/miden-wallet-adapter-miden@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-miden/-/miden-wallet-adapter-miden-0.19.0.tgz#07ab28d2fa19536c6f7ba7c2d0ea18f7bf587073"
+  integrity sha512-xdMLAhcvs/VmVmS5SIthgrf09DaCUm1F5HQWpknpC0qhD/p/c1tq9dbZmsfrSxyJErdrULBbTtDa35B/n0o0+g==
   dependencies:
-    "@miden-sdk/miden-wallet-adapter-base" "0.18.2"
+    "@miden-sdk/miden-wallet-adapter-base" "0.19.0"
 
-"@miden-sdk/miden-wallet-adapter-react@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-react/-/miden-wallet-adapter-react-0.18.2.tgz#798182969b16cf74406f158a02f0cb8c3de763fb"
-  integrity sha512-+9HK0kykzArCX+5f9lwswfDv55vKs5/S/ToZmoa0608XpsWDoEwa6DxFWwU+fOvPkLrnDh2+ArpVDinJ1hHOqw==
+"@miden-sdk/miden-wallet-adapter-react@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-react/-/miden-wallet-adapter-react-0.19.0.tgz#e61fff25e32adc31f7e40c07c895374d29817300"
+  integrity sha512-ot3SPeYePpjQ2Y4UqFc6LT5A3XZZD/LOxUrVD0JJNQkcc2cni8BOKAczh9t1H/z9/qHtOWgVrNdAL2IH4FR/Bg==
   dependencies:
-    "@miden-sdk/miden-wallet-adapter-base" "0.18.2"
-    "@miden-sdk/miden-wallet-adapter-miden" "0.18.2"
+    "@miden-sdk/miden-wallet-adapter-base" "0.19.0"
+    "@miden-sdk/miden-wallet-adapter-miden" "0.19.0"
 
-"@miden-sdk/node-darwin-arm64@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-arm64/-/node-darwin-arm64-0.18.2.tgz#8f27ea0603fa3d33075e0d4ede5b8fa05058a20e"
-  integrity sha512-jmu/ebCe7KpLgwv/8i9VuPn28jxmCP2WYbzvw0fXopzIFZIxb3T0VvXRaqtBTJxj2I94fisu/X871+iVOvK6FQ==
+"@miden-sdk/node-darwin-arm64@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-arm64/-/node-darwin-arm64-0.19.0.tgz#a98daed80cc367d59bc040fd7706d9fe2c121db1"
+  integrity sha512-/2sJRNAvruCG3OlDzkyJPqycHpSXdTX4Qp8i1hlhL45Zu2pKKuOVxMm59raIPph9e0yt/m2ujcVzkpLH6iGIgw==
 
-"@miden-sdk/node-darwin-x64@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-x64/-/node-darwin-x64-0.18.2.tgz#0100a6779222a7d669ad7ca236a59bd101d2f427"
-  integrity sha512-5mS+0PIINQ6IAkMyLMobIZIiIIwyArt0b7Ldv1AUfw2XiK3GpTLuxdYyLMYfXxdO3ogCsMrccSvMe/MLmNViAg==
+"@miden-sdk/node-darwin-x64@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-x64/-/node-darwin-x64-0.19.0.tgz#c18569cf6eee6bf32b631ddcfbdb34f318e9dacf"
+  integrity sha512-3eCEVRKfYNpap8pllPf5f+RoydeuM21cC6+Dhm6hP5G8LJcqOWHjoiEO/h1DQlUGKZaA3YpJ1dUYQiZn4uiUpg==
 
-"@miden-sdk/node-linux-x64-gnu@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-gnu/-/node-linux-x64-gnu-0.18.2.tgz#7dc847656253f6bb9080397ef37c27034d22ed22"
-  integrity sha512-XX+NJDMrSK7XFQzQCA3eWyM8FY719ZA+WkWT2GQvlIuVyVI6gyDXfkRFO8pEoY0QYaX7FjKPKKhfqLb0ASmuzQ==
+"@miden-sdk/node-linux-x64-gnu@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-gnu/-/node-linux-x64-gnu-0.19.0.tgz#f3447f5fdc7400b48f1c57ab31e3a8c8160b02c6"
+  integrity sha512-HcFpSskLl50fey0cEee72vupP8SziB1nwUE9bMkMsWOPYCrTQQSq7pnuK1fUp4vWUXMh3cicoKGfTU4AxNwwqw==
 
-"@miden-sdk/node-linux-x64-musl@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-musl/-/node-linux-x64-musl-0.18.2.tgz#d8a6a92425d10872b96ec339a109e3809e9fc961"
-  integrity sha512-yDmOQUld5AAWS3le4ZdViR6l1q/M7nxZyBDX3WVSFneKQyz2qeG8CsyvRpxKAKgZOIwnZwSn/VfvpyYkcSvOsw==
+"@miden-sdk/node-linux-x64-musl@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-musl/-/node-linux-x64-musl-0.19.0.tgz#7ef85abb3891a04f548520302092130f2a362057"
+  integrity sha512-LYmpNoTiZZhCwbU2PcckABQHqjBI6FwSXiwXiHL/0JdpXTSlfg/K5pxlxwTfrvlRnkM4dhpX8FcLUZpLqPdUvA==
 
-"@miden-sdk/react@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/react/-/react-0.18.2.tgz#f6a434870b6998962ef9b1f1d14d6ecf2afc2162"
-  integrity sha512-xR3erGLG99P+qYS2Udq6OHtrTkMg4T5R8QbpsG8XSpU0J6JnL8E2H8mYY2XzMc5/nPrLs5UmR/cDp8I14SwdeQ==
+"@miden-sdk/react@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/react/-/react-0.19.0.tgz#4685393bde36a530f51741fd06390189f221bcb8"
+  integrity sha512-X6IDlnAUShcDi8kRCQbXXwQz+OetoDMYKr08y+Ih7BjyZ97Z3jpI543UEuqM+skhGdLEVWDCVdq1mPasisbhoQ==
   dependencies:
     zustand "^5.0.0"
 
-"@miden-sdk/vite-plugin@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/vite-plugin/-/vite-plugin-0.18.2.tgz#91f4e9daa9b83e21811b33ce5247ddc2bee142b1"
-  integrity sha512-LC3tmb9QjAuwZUfSNJr1c9YBmPk9iMoWpvfdOCDP0xHn4o4kUdI1ZbM66VRMpdqvuExAzQaX2s45a/0jalPnDA==
+"@miden-sdk/vite-plugin@0.19.0":
+  version "0.19.0"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/vite-plugin/-/vite-plugin-0.19.0.tgz#04b128c309975fa639c8c0400ac3fb07d733482e"
+  integrity sha512-fBdkkdtNLucnUVixOQmLhkVb5CPFNQT37OuYvk34ZMFyu/JeHu4S1LbCshID78kJfZgbYDRLKEoFCN/ZGdBk6Q==
 
 "@miden/dapp-browser@link:./packages/dapp-browser":
   version "0.0.0"
@@ -2806,20 +2806,20 @@
   resolved "https://registry.yarnpkg.com/@nolyfill/is-core-module/-/is-core-module-1.0.39.tgz#3dc35ba0f1e66b403c00b39344f870298ebb1c8e"
   integrity sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==
 
-"@openzeppelin/guardian-client@0.19.1", "@openzeppelin/guardian-client@^0.19.1":
-  version "0.19.1"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.19.1.tgz#0f3b60be92309c4080309a23942923c860a8f62f"
-  integrity sha512-iTkJYwwbF9RXvkML+i88lBAHQFvj+b7MJIh5n26S6oLz/x/EDCExirwUXf6YeZpTdO9kLdGLTsU11Bh1ZzLmuw==
+"@openzeppelin/guardian-client@0.20.0", "@openzeppelin/guardian-client@^0.20.0":
+  version "0.20.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.20.0.tgz#171c518d21825b75623b14d691cda3c9fd14ee7d"
+  integrity sha512-CUZ9TQPL4xbC6nZi1sVJLmXF3SGR6eROpftKvi4TOXc0tqvJFb2Wuhl9Hv84ZURkJMAe2X9cYX3Fzf5/4Lcjzg==
 
-"@openzeppelin/miden-multisig-client@0.19.1":
-  version "0.19.1"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.19.1.tgz#c1aa7e65872c4d64889b6bafdf59833cf87dfd5c"
-  integrity sha512-oYuKbUiJKsf7cHjc5leCi12tHjWxEneyDTB+dvEAC/pJx+HPRb7FfIAuLy4/v+Fo4VZuateL3wDuGzUQZDkaCQ==
+"@openzeppelin/miden-multisig-client@0.20.0":
+  version "0.20.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.20.0.tgz#4c620f8a1fdf0b709ae6b05667f0524986517965"
+  integrity sha512-bdyVycKs7hNCIXw6Hwx4W/OPKJlG278uFllthf6OBgyMn54gJZCGRlGedb6fqPzLESz452Ga5Q0DBJ7boGfchA==
   dependencies:
     "@miden-sdk/miden-sdk" "0.17.8"
     "@noble/curves" "^1.9.7"
     "@noble/hashes" "^2.0.1"
-    "@openzeppelin/guardian-client" "^0.19.1"
+    "@openzeppelin/guardian-client" "^0.20.0"
 
 "@oxc-project/types@=0.139.0":
   version "0.139.0"
@@ -9600,6 +9600,11 @@ gopd@^1.0.1, gopd@^1.2.0:
   version "1.2.0"
   resolved "https://registry.yarnpkg.com/gopd/-/gopd-1.2.0.tgz#89f56b8217bdbc8802bd299df6d7f1081d7e51a1"
   integrity sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==
+
+gpt-tokenizer@4.1.1:
+  version "4.1.1"
+  resolved "https://registry.yarnpkg.com/gpt-tokenizer/-/gpt-tokenizer-4.1.1.tgz#40fec277a070662523ba0056711b1cc7d653d0ac"
+  integrity sha512-6yHFbXHA9K72ydpjAhYzcJFYTGROwj3RyKuSs0h4tdePoghkBj29vgSDn+nfEmOmKhhy1Mad2AiiVPRwGeaJRQ==
 
 graceful-fs@^4.1.11, graceful-fs@^4.1.2, graceful-fs@^4.1.6, graceful-fs@^4.2.0, graceful-fs@^4.2.11, graceful-fs@^4.2.4:
   version "4.2.11"

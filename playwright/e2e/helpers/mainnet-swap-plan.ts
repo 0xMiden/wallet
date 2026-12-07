@@ -7,6 +7,8 @@ export const SWAP_TX_FEE_MULTIPLE = 30n;
 // Guard against illiquid dust sizes: a 1728-sat WBTC leg (about $1) timed out its return quote at execution once.
 export const SWAP_MIN_BASE_UNITS = 100_000n;
 
+export class SwapRouteOutsideLimits extends Error {}
+
 export interface SwapHolding {
   faucetId: string;
   symbol: string;
@@ -81,9 +83,9 @@ export function planMainnetSwapLoop(candidate: SwapLoopCandidate): SwapLoopPlan 
     if (!leg.full || !leg.settlementsRunning) throw new Error('Swap cannot fully settle now');
     if (leg.offer <= 0n || leg.minimumReceive <= 0n) throw new Error('Invalid swap amount');
     if (leg.offer < SWAP_MIN_BASE_UNITS || leg.minimumReceive < SWAP_MIN_BASE_UNITS)
-      throw new Error('Swap leg is dust-sized and may not be quotable');
+      throw new SwapRouteOutsideLimits('Swap leg is dust-sized and may not be quotable');
     const input = swapValue(leg.offered, leg.offer);
-    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n) throw new Error('Swap below $1 minimum');
+    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n) throw new SwapRouteOutsideLimits('Swap below $1 minimum');
     const output = swapValue(leg.requested, leg.minimumReceive, false);
     loss += input > output ? input - output : 0n;
   }
@@ -96,7 +98,7 @@ export function planMainnetSwapLoop(candidate: SwapLoopCandidate): SwapLoopPlan 
   const nativePrincipal = forward.offered.faucetId === native.faucetId ? forward.offer : 0n;
   if (native.balance < nativePrincipal + nativeReserve) throw new Error('Native recovery/tomorrow reserve is unfunded');
   loss += (4n + recoveryTxs) * swapValue(native, perTx);
-  if (loss > SWAP_LOSS_CAP) throw new Error('Swap exceeds $2 round-trip loss cap');
+  if (loss > SWAP_LOSS_CAP) throw new SwapRouteOutsideLimits('Swap exceeds $2 round-trip loss cap');
   return { ...candidate, worstCaseLossUsdMicros: loss, nativeReserve };
 }
 

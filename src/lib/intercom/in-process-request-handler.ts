@@ -80,7 +80,20 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       return { type: WalletMessageType.RemoveSeedPhraseResponse };
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
+      if (req.action.type === 'switch-signature-scheme') {
+        startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      }
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
+    case WalletMessageType.GuardianSignatureSchemeStatusRequest:
+      return {
+        type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+        status: await Actions.getGuardianSignatureSchemeStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.SwitchGuardianSignatureSchemeRequest: {
+      const transactionId = await Actions.switchGuardianSignatureScheme(req.accountPublicKey, req.reviewToken);
+      startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      return { type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId };
+    }
     case WalletMessageType.PrepareRecoveryRequest:
       return {
         type: WalletMessageType.PrepareRecoveryResponse,
@@ -214,6 +227,14 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       return {
         type: WalletMessageType.SignEvmResponse,
         result: evmSignResult
+      };
+    }
+
+    case WalletMessageType.SignRelayRequest: {
+      const relaySignResult = await Actions.signRelay(req.accountPublicKey, req.request);
+      return {
+        type: WalletMessageType.SignRelayResponse,
+        result: relaySignResult
       };
     }
 

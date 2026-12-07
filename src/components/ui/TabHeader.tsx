@@ -102,7 +102,7 @@ export const TabHeaderAction = React.forwardRef<
  * that is what keeps one treatment across Activity, Explore and Settings.
  *
  * 56px, not the 60px of a pushed page's header: 56 plus the 4px rule under it is 60, which is what
- * Home's `SegmentedActionBar` occupies (4 + 48px segments + 8 + its hairline), so the content line
+ * Home's `SegmentedActionBar` and rule occupy (4 + 48px segments + 4 + 4px rule), so the content line
  * does not move as tabs change. The title itself stays 28px.
  *
  * That 56px is fixed and has NO vertical padding for a child to argue with: the row's height is

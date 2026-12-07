@@ -1,19 +1,20 @@
 /**
  * Normalization + deserialization for a user-pasted Guardian HOT secret key.
  *
- * The wallet reveals a hot key as the raw 32-byte secp256k1 scalar hex
- * (`serialize().slice(1)` — see `lib/secure-hot-key/jsFallback.revealHotKey`),
- * while the SDK's `AuthSecretKey.deserialize` wants the full serialized blob
- * with its 1-byte scheme tag. A user importing a key may reasonably paste
- * either form (with or without a `0x` prefix), so both are accepted here and
- * canonicalized to the full serialized form.
+ * The wallet reveals raw ECDSA and Falcon secret bytes. The SDK expects a one-byte scheme tag, so inputs can carry
+ * the tag or the raw bytes from the key-pair export.
  *
- * Frontend-safe: the only WASM touched is static `AuthSecretKey` construction,
- * same as `discover.ts`. Deliberately does NOT import `lib/miden/sdk/miden-client`.
+ * These helpers operate on standalone SDK keys and account values.
  */
-import { AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
+import { AuthSecretKey, type Account } from '@miden-sdk/miden-sdk/lazy';
+import { AccountInspector } from '@openzeppelin/miden-multisig-client';
 import { Buffer } from 'buffer';
 
+import { sameCommitment } from 'lib/secure-hot-key/commitment';
+
+import { guardianCosigners } from './configure';
+import { isGuardianKeyCommitment } from './key-commitment';
+import { FALCON_HOT_KEY_RAW_HEX_LEN, FALCON_HOT_KEY_TAG_HEX, normalizeFalconHotSecretKeyHex } from './private-key-pair';
 import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 /** Raw scalar form — what `Vault.revealHotKey` shows the user. */
@@ -22,15 +23,13 @@ export const HOT_KEY_SCALAR_HEX_LEN = 64;
 export const HOT_KEY_SERIALIZED_HEX_LEN = 66;
 
 /**
- * Clean a pasted hot-key string down to bare lowercase hex of one of the two
- * accepted lengths, or `null` when it can't be a hot key. Pure string work —
- * safe to run per keystroke in the paste screen.
+ * Clean a pasted hot key to bare lowercase hex. This can run before loading the SDK.
  */
 export function normalizeHotSecretKeyHex(input: string): string | null {
   const cleaned = input.trim().toLowerCase().replace(/^0x/, '');
   if (!/^[0-9a-f]+$/.test(cleaned)) return null;
-  if (cleaned.length !== HOT_KEY_SCALAR_HEX_LEN && cleaned.length !== HOT_KEY_SERIALIZED_HEX_LEN) return null;
-  return cleaned;
+  if (cleaned.length === HOT_KEY_SCALAR_HEX_LEN || cleaned.length === HOT_KEY_SERIALIZED_HEX_LEN) return cleaned;
+  return normalizeFalconHotSecretKeyHex(cleaned);
 }
 
 /**
@@ -77,6 +76,25 @@ function readEcdsaKeyTag(probe: AuthSecretKey): string {
 export function deserializeHotSecretKey(input: string): AuthSecretKey {
   const cleaned = normalizeHotSecretKeyHex(input);
   if (!cleaned) throw new Error('Invalid hot key hex');
-  const full = cleaned.length === HOT_KEY_SCALAR_HEX_LEN ? ecdsaSecretKeyTagHex() + cleaned : cleaned;
+  let full = cleaned;
+  if (cleaned.length === HOT_KEY_SCALAR_HEX_LEN) full = ecdsaSecretKeyTagHex() + cleaned;
+  if (cleaned.length === FALCON_HOT_KEY_RAW_HEX_LEN) full = FALCON_HOT_KEY_TAG_HEX + cleaned;
   return AuthSecretKey.deserialize(new Uint8Array(Buffer.from(full, 'hex')));
+}
+
+/** A complete Falcon Wallet signer policy with an ECDSA Guardian, admitting the pasted key. */
+export function hasActiveFalconWalletSigner(account: Account, commitment: string): boolean {
+  try {
+    const policy = AccountInspector.fromAccount(account);
+    if (!isGuardianKeyCommitment(policy.guardianCommitment)) return false;
+    const signers = guardianCosigners(policy);
+    return (
+      signers.length >= 2 &&
+      signers.every(signer => signer.scheme === 'falcon') &&
+      signers.some(signer => sameCommitment(signer.commitment, commitment))
+    );
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return false;
+  }
 }

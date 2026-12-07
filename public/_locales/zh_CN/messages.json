@@ -132,6 +132,18 @@
     "message": "无法启用密钥解锁。请检查您的钱包密码，并使用支持此功能的提供商。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "无法启用密钥解锁。您稍后可在“设置”中进行配置。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "启用通行密钥",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "使用设备登录解锁您的钱包。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "无法移除密钥解锁。请重试。您的钱包密码仍然有效。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "仅限销毁",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "“销毁已确认”表示USDCx已在Miden上被销毁。“已确认”意味着目标地址的USDC余额增加了。用于销毁USDCx的note以及目标地址均为公开信息。已发布的note无法被撤回。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "“销毁已确认”指 USDCx 已在 Miden 上被销毁。“已确认”指 Circle 报告该提现已确认。用于销毁 USDCx 的交易note及目标地址均为公开信息。已发布的交易note无法撤回。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "此测试 faucet 在 Miden 上销毁 USDCx，且无支付目的地。销毁记录 note 及目标地址均为公开信息。已发布的销毁记录 notes 无法被追回。",
@@ -448,6 +460,14 @@
     "message": "请输入正数的USDCx金额，小数部分最多保留六位。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "无法验证 USDCx faucet 的最低金额。请重试。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "无法核查本次提现将收到多少USDC。请重试。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "发送至少 $amount$ USDCx。",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +501,13 @@
     "message": "支付延迟",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle 尚未支付这笔提现。系统会自动重试；若手续费超过服务限额，可能会导致延迟。",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "支付失败",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "钱包仍在等待 USDC 的支付。",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "已收到",
@@ -1286,6 +1310,10 @@
     "message": "桥接术语已变更。请先查看“活动”记录，然后再继续操作。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
   },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "已连接的钱包未返回结果。请先查看钱包的活动记录，再重试。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
+  },
   "bridgeStoppedBeforeSending": {
     "message": "发送前已停止",
     "englishSource": "Stopped before sending"
@@ -2076,6 +2104,10 @@
   "transactionStageSwitching": {
     "message": "切换 guardian",
     "englishSource": "Switching guardian"
+  },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "切换签名方案",
+    "englishSource": "Switching signature scheme"
   },
   "transactionStageSwapping": {
     "message": "代币交换",
@@ -3842,6 +3874,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "通常为$min$至$max$分钟",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "无桥接费",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "来源：",
     "englishSource": "From"
@@ -4261,6 +4309,158 @@
   "keys": {
     "message": "键",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "密码学",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "签名方案",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "切换签名方案",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "查看切换进度",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "管理您的钱包密钥如何对 Miden 交易进行签名。",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "选择您的钱包密钥如何对 Miden 交易进行签名。",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "后量子签名",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "旨在抵御量子计算机的攻击。",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "在 Miden 上实现更快的验证。",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "（即将推出）",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian通过ECDSA确认交易。",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "检查您的钱包密钥……",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "符合条件的Guardian账户可在同一地址进行切换操作。",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "该账户目前无法进行签名切换。",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "您当前的Guardian不支持签名切换功能。",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "钱包在切换前需要验证您的账户和恢复密钥。",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "当您的钱包拥有一把日常密钥时，此切换功能可用。",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "添加 MIDEN 以支付网络手续费，然后重试。",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "您的密钥轮换正在进行中。",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "审查开关",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "切换至 Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "切换至 ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "批准密钥轮换，将您的钱包密钥切换至后量子签名模式。",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "批准密钥轮换，将钱包的两个密钥均切换为 ECDSA 格式。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "日常密钥",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "恢复密钥",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian确认",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "最高网络手续费",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "确认切换",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "轮换无法开始。请返回“密码学”页面查看更新。",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "审核已过期。请返回“密码学”板块申请新的审核。",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "签名方案已切换",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "您的钱包密钥现已采用 Falcon。",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "您的钱包密钥现采用 ECDSA 算法。",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "返回首页",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "钱包密钥使用 Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "您的日常密钥和恢复密钥采用后量子签名技术。Guardian则通过ECDSA进行确认。",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "自定义 Guardian",
@@ -6382,6 +6582,68 @@
     "message": "代币信息",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "盈亏",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "未实现",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "成本",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "平均成本",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ 每 $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "自$date$起，根据本设备记录的支付信息",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "未知",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "这笔余额的一部分是在该设备开始记录成本之前到账的，或者未在此处记录。只有当该部分资金被花费后，损益才会显示出来。",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "该代币目前没有现行价格。",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "不适用于篮子代币。",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "成分",
     "englishSource": "Composition"
@@ -6703,6 +6965,15 @@
   "evmWalletConnected": {
     "message": "已连接 EVM 钱包",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "已连接的钱包拒绝了网络参数，无法添加$network$。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "已连接的钱包未批准$network$。请重新连接钱包以进行批准。",
@@ -7610,8 +7881,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "请说明您打开了哪些界面、每个界面显示了多长时间、您是如何进入该界面的、您看到了或选择了哪些功能控件、使用了哪个窗口、在何处遇到卡顿、错误的大致类别、应用版本以及您的操作系统平台，以便我们修复存在的问题。 绝不会收集您的密钥、助记词、密码、地址、余额、金额或交易内容。 不会在其他应用或网站上进行追踪，不会用于广告目的，也不会将任何信息出售或分享给数据经纪商。崩溃报告无论如何都会被发送：其中包含错误信息及其在代码中的发生位置，这些信息均经过处理以删除敏感数据，且不包含您或您设备的任何标识符。您可以随时更改此设置。",
-    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "请说明您打开了哪些界面以及每个界面的显示时长、您是如何进入该界面的、您看到或选中的功能控件、您到达了哪些“发送”和“充值”步骤以及每个步骤的显示时长、您使用的窗口、卡在哪个环节、错误的大致类别、应用版本以及您的平台，以便我们修复存在的问题。 绝不会涉及您的密钥、恢复短语、密码、地址、余额、金额或交易内容。 不会跨其他应用或网站进行追踪，不会用于广告目的，也不会将任何数据出售或分享给数据经纪商。崩溃报告无论如何都会被发送：其中包含错误信息及其在代码中的发生位置，但已进行脱敏处理以移除敏感数据，且不包含您或您设备的任何标识符。您可以随时更改此设置。",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "分享使用数据",
@@ -7630,8 +7901,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "您打开了哪些界面、每个界面显示了多长时间、您是如何进入该界面的、您看到了或选择了哪些功能控件、您使用了哪个窗口、您在何处遇到卡顿、错误的大致类别、应用版本以及您的操作系统平台。",
-    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which window you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "您打开了哪些界面以及每个界面显示了多长时间、您是如何进入该界面的、您看到了或选择了哪些功能控件、您执行到了哪些“发送”和“充值”步骤以及每个步骤显示了多长时间、您使用了哪个窗口、您在哪个环节卡住了、错误的大致类别、应用版本以及您使用的平台。",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -8033,6 +8304,38 @@
   "updateNotificationActionFailed": {
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
+  },
+  "forceUpdateTitle": {
+    "message": "需要更新",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "此钱包版本（$currentVersion$）已不再受支持。请更新至 $requiredVersion$ 或更高版本以继续使用您的钱包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "此钱包版本（$currentVersion$）已不再受支持。请安装 $requiredVersion$ 或更高版本以继续使用您的钱包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "打开 Google Play",
+    "englishSource": "Open Google Play"
   },
   "spendingLimits": {
     "message": "消费限额",
@@ -8657,6 +8960,10 @@
     "message": "桥接费",
     "englishSource": "Bridge fee"
   },
+  "bridgeRankBestPrice": {
+    "message": "最佳价格",
+    "englishSource": "Best Price"
+  },
   "bridgeRankBestValue": {
     "message": "最佳价值",
     "englishSource": "Best value"
@@ -9197,6 +9504,21 @@
   "oneClickDepositAmount": {
     "message": "存入金额",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "已存入 $deposited$ 的 $total$ $symbol$",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "引用内容",
@@ -10411,6 +10733,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "投资组合表现",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$表现",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ 至 $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "价格变动",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "记录值的变化",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "初始价值",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "末尾数值",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "追加资金",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "转出资金",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "已支付的手续费",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "High",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "低",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "按代币",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "价格 $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "没有资金被追加或转出，因此价格变动构成了全部变化。",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "目前尚无可比内容。",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "该期间内的投资组合价值",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ 至 $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "未列出美元价格：$symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "未包含的价格历史数据：$symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "该设备的历史记录始于 $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "由于部分早期交易记录缺失，因此数据可能存在偏差。",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "价格历史仅涵盖过去一年。",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "未加载价格历史数据，因此此处使用记录值，其中包括追加或转出的资金。",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "这些代币没有美元价格，因此显示的是数量。",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "打开表单",
     "englishSource": "Open form"
@@ -10648,10 +11111,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge 隐私政策",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "行动计划",
     "englishSource": "Action plan"
@@ -10724,6 +11183,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "先前输出",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "代币",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "将$asset$桥接到$chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "桥接 $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "将$asset$兑换为$toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "交换$asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "将$asset$存入“赚取”功能",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "从“Earn”中提取$asset$",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "发送 $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "接收$asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "打开步骤 $num$：$step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "向 John 发送 10 USDCx",
@@ -11169,5 +11722,13 @@
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "创建文件时，系统将要求您进行身份验证。",
     "englishSource": "You will be asked to authenticate when the file is created."
+  },
+  "depositFlowRelayReverted": {
+    "message": "该存款交易在链上失败，因此未进行任何跨链转账。您的资金仍留在您的存款地址中。",
+    "englishSource": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayExpired": {
+    "message": "该笔存款未在截止时间前发送。您的资金仍存于您的存款地址中。请重试。",
+    "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
   }
 }

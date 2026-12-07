@@ -194,6 +194,7 @@ export function projectExtra(tx: ITransaction): HistoryRowExtra | undefined {
     }
     case 'send':
     case 'execute':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
     case 'register-name':
       return undefined;
@@ -266,6 +267,7 @@ function readTransactionType(value: unknown): ITransactionType | null {
     case 'earn-withdraw':
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'swap':
     case 'update-procedure-threshold':
     case 'register-name':
@@ -515,6 +517,7 @@ export function restoreExtraInputs(row: HistoryRow): Record<string, unknown> | u
           };
     case 'send':
     case 'execute':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
     case 'register-name':
       return undefined;

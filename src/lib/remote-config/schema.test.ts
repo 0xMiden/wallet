@@ -1,6 +1,12 @@
 import { keccak256, toBytes } from 'viem';
 
-import { EARN_VAULT_PROTOCOLS, parseBridgeConfig, SUPPORTED_EVM_CHAIN_IDS } from './schema';
+import {
+  DEFAULT_RELAY_MAX_FEE,
+  EARN_VAULT_PROTOCOLS,
+  MAX_HARD_UPDATE_BREAKPOINTS,
+  parseBridgeConfig,
+  SUPPORTED_EVM_CHAIN_IDS
+} from './schema';
 import testnet from './testing/testnet.json';
 
 describe('EARN_VAULT_PROTOCOLS', () => {
@@ -254,6 +260,150 @@ describe('features.encryptedBackup and backup.baseUrl', () => {
     expect(parseBridgeConfig(on({ baseUrl: value }), 'testnet')).toBeNull();
     // The E2E local http allowance of the other URLs does not reach this one.
     expect(parseBridgeConfig(on({ baseUrl: value }), 'testnet', { allowLocalHttp: true })).toBeNull();
+  });
+});
+
+describe('features.relayDeposit and the relay section', () => {
+  const baseUrl = 'https://relay.example.org';
+  const NATIVE = '0x0000000000000000000000000000000000000000';
+  const USDC = '0x2BB4FfD7E2c6D432b697554Efd77fA13bdbefd69';
+  const CALIBUR = {
+    address: '0x000000009B1D0aF20D8C6d0A44e162d11F9b8f00',
+    runtimeHash: `0x${'AB'.repeat(32)}`,
+    domainName: 'Calibur',
+    domainVersion: '1.0.0'
+  };
+  const relay = (fields: Record<string, ConfigValue> = {}) => ({
+    baseUrl,
+    executor: '0x1111111111111111111111111111111111111111',
+    calibur: CALIBUR,
+    maxFee: { l1: '0.75', l2: '0.02' },
+    ...fields
+  });
+  const calibur = (fields: Record<string, ConfigValue>) => relay({ calibur: { ...CALIBUR, ...fields } });
+  const on = (section: ConfigValue, overrides: Record<string, ConfigValue> = {}) =>
+    doc({ features: { earn: true, relayDeposit: true }, relay: section, ...overrides });
+
+  it('is off with no section when the switch is absent or false', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed?.features.relayDeposit).toBeUndefined();
+    expect(parsed?.relay).toBeUndefined();
+    const off = parseBridgeConfig(doc({ features: { earn: true, relayDeposit: false } }), 'testnet');
+    expect(off?.features.relayDeposit).toBe(false);
+    expect(off?.relay).toBeUndefined();
+  });
+
+  it('reads the section while the switch is on, with addresses and the hash in lowercase', () => {
+    const parsed = parseBridgeConfig(on(relay()), 'testnet');
+    expect(parsed?.features.relayDeposit).toBe(true);
+    expect(parsed?.relay).toEqual({
+      baseUrl,
+      executor: '0x1111111111111111111111111111111111111111',
+      calibur: {
+        address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+        runtimeHash: `0x${'ab'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFee: { l1: 750_000, l2: 20_000 }
+    });
+  });
+
+  it('uses the default fee limits (0.50 USD on L1, 0.05 USD on L2) for each limit that the section does not give', () => {
+    const maxFeeOf = (maxFee: ConfigValue) => parseBridgeConfig(on(relay({ maxFee })), 'testnet')?.relay?.maxFee;
+    expect(DEFAULT_RELAY_MAX_FEE).toEqual({ l1: 500_000, l2: 50_000 });
+    expect(maxFeeOf(undefined)).toEqual(DEFAULT_RELAY_MAX_FEE);
+    expect(maxFeeOf({})).toEqual(DEFAULT_RELAY_MAX_FEE);
+    expect(maxFeeOf({ l1: '1' })).toEqual({ l1: 1_000_000, l2: 50_000 });
+    expect(maxFeeOf({ l2: '0.1' })).toEqual({ l1: 500_000, l2: 100_000 });
+    // The token addresses of the older document shape are unknown keys.
+    expect(maxFeeOf({ [NATIVE]: '1000000000000000', [USDC]: '2500000' })).toEqual(DEFAULT_RELAY_MAX_FEE);
+  });
+
+  it.each<[string, number]>([
+    ['0.000001', 1],
+    ['0.05', 50_000],
+    ['0.50', 500_000],
+    ['12', 12_000_000],
+    ['999999.999999', 999_999_999_999]
+  ])('reads the fee limit %s USD as %s micro-dollars', (usd, micro) => {
+    expect(parseBridgeConfig(on(relay({ maxFee: { l1: usd, l2: usd } })), 'testnet')?.relay?.maxFee).toEqual({
+      l1: micro,
+      l2: micro
+    });
+  });
+
+  it('accepts a base path and unknown keys', () => {
+    const parsed = parseBridgeConfig(on(relay({ baseUrl: `${baseUrl}/v1`, extra: 1 })), 'testnet');
+    expect(parsed?.relay?.baseUrl).toBe(`${baseUrl}/v1`);
+    expect(parsed?.relay).not.toHaveProperty('extra');
+  });
+
+  it('ignores the per-chain list of the older document shape', () => {
+    const chains = { sepolia: { executor: '0x2222222222222222222222222222222222222222', maxFee: {} } };
+    const parsed = parseBridgeConfig(on(relay({ chains })), 'testnet');
+    expect(parsed?.relay).not.toHaveProperty('chains');
+    expect(parsed?.relay?.executor).toBe('0x1111111111111111111111111111111111111111');
+    // A per-chain list without the values at the top level does not give them.
+    expect(parseBridgeConfig(on({ baseUrl, chains: { sepolia: relay() } }), 'testnet')).toBeNull();
+  });
+
+  it('reads an optional fee recipient in lowercase, and leaves it out when the section has none', () => {
+    const recipient = '0xFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFe';
+    const parsed = parseBridgeConfig(on(relay({ feeRecipient: recipient })), 'testnet');
+    expect(parsed?.relay?.feeRecipient).toBe(recipient.toLowerCase());
+    const without = parseBridgeConfig(on(relay()), 'testnet');
+    expect(without?.relay).not.toHaveProperty('feeRecipient');
+  });
+
+  it.each([
+    ['the switch on without a section', { features: { earn: true, relayDeposit: true } }],
+    ['a section while the switch is off', { features: { earn: true, relayDeposit: false }, relay: relay() }],
+    ['a section while the switch is absent', { relay: relay() }],
+    ['a nonboolean switch', { features: { earn: true, relayDeposit: 'true' }, relay: relay() }]
+  ])('rejects %s', (_name, overrides) => {
+    expect(parseBridgeConfig(doc(overrides), 'testnet')).toBeNull();
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a section that is not an object', baseUrl],
+    ['a section list', [relay()]],
+    ['no base URL', relay({ baseUrl: undefined })],
+    ['an http base URL', relay({ baseUrl: 'http://relay.example.org' })],
+    ['a base URL with a trailing slash', relay({ baseUrl: `${baseUrl}/` })],
+    ['a base URL with a query', relay({ baseUrl: `${baseUrl}?a=1` })],
+    ['no executor', relay({ executor: undefined })],
+    ['a short executor', relay({ executor: '0x1234' })],
+    ['a zero executor', relay({ executor: NATIVE })],
+    ['no Calibur section', relay({ calibur: undefined })],
+    ['a Calibur section that is not an object', relay({ calibur: 'Calibur' })],
+    ['a zero Calibur address', calibur({ address: NATIVE })],
+    ['a Calibur address that is not hex', calibur({ address: `0x${'g'.repeat(40)}` })],
+    ['a short runtime hash', calibur({ runtimeHash: `0x${'ab'.repeat(31)}` })],
+    ['a runtime hash without 0x', calibur({ runtimeHash: 'ab'.repeat(32) })],
+    ['an empty domain name', calibur({ domainName: '' })],
+    ['a domain name over 32 characters', calibur({ domainName: 'x'.repeat(33) })],
+    ['a domain name with a control character', calibur({ domainName: 'Cal\nibur' })],
+    ['an empty domain version', calibur({ domainVersion: '' })],
+    ['a domain version over 16 characters', calibur({ domainVersion: '1'.repeat(17) })],
+    ['a null fee map', relay({ maxFee: null })],
+    ['a fee list', relay({ maxFee: [] })],
+    ['a zero fee limit', relay({ maxFee: { l1: '0' } })],
+    ['a zero fee limit with a fraction', relay({ maxFee: { l2: '0.000000' } })],
+    ['a fee limit with a leading zero', relay({ maxFee: { l1: '00.5' } })],
+    ['a negative fee limit', relay({ maxFee: { l2: '-0.05' } })],
+    ['a fee limit with more than 6 fraction digits', relay({ maxFee: { l2: '0.0500001' } })],
+    ['a fee limit with no digit after the point', relay({ maxFee: { l1: '1.' } })],
+    ['a fee limit with no digit before the point', relay({ maxFee: { l2: '.05' } })],
+    ['a fee limit in exponent form', relay({ maxFee: { l2: '5e-2' } })],
+    ['a fee limit of 1,000,000 USD', relay({ maxFee: { l1: '1000000' } })],
+    ['a fee limit as a number', relay({ maxFee: { l2: 0.05 } })],
+    ['a null fee limit', relay({ maxFee: { l1: null } })],
+    ['a zero fee recipient', relay({ feeRecipient: NATIVE })],
+    ['a fee recipient that is not an address', relay({ feeRecipient: '0x1234' })],
+    ['a null fee recipient', relay({ feeRecipient: null })]
+  ])('rejects a section with %s', (_name, section) => {
+    expect(parseBridgeConfig(on(section), 'testnet')).toBeNull();
   });
 });
 
@@ -1448,5 +1598,40 @@ describe('geo place rules', () => {
 
   it('omits the section when the document names none', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.geo).toBeUndefined();
+  });
+});
+
+describe('updates.hardBreakpoints', () => {
+  it('omits updates when absent or when hardBreakpoints is omitted', () => {
+    expect(parseBridgeConfig(doc(), 'testnet')?.updates).toBeUndefined();
+    expect(parseBridgeConfig(doc({ updates: {} }), 'testnet')?.updates).toBeUndefined();
+  });
+
+  it('accepts an empty hardBreakpoints list and deduplicates repeated entries', () => {
+    expect(parseBridgeConfig(doc({ updates: { hardBreakpoints: [] } }), 'testnet')?.updates).toEqual({
+      hardBreakpoints: []
+    });
+    expect(
+      parseBridgeConfig(doc({ updates: { hardBreakpoints: ['1.18.0', '1.19.2', '1.18.0'] } }), 'testnet')?.updates
+    ).toEqual({
+      hardBreakpoints: ['1.18.0', '1.19.2']
+    });
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a non-object updates section', '1.18.0'],
+    ['an array updates section', ['1.18.0']],
+    ['a non-array hardBreakpoints field', { hardBreakpoints: '1.18.0' }],
+    ['a non-string entry in hardBreakpoints', { hardBreakpoints: [123] }],
+    ['an invalid semver entry', { hardBreakpoints: ['not-a-version'] }],
+    ['a prerelease semver entry', { hardBreakpoints: ['1.18.0-rc.1'] }],
+    ['a v-prefixed version entry', { hardBreakpoints: ['v1.18.0'] }],
+    ['a leading-zero version entry', { hardBreakpoints: ['01.18.0'] }],
+    [
+      'more entries than MAX_HARD_UPDATE_BREAKPOINTS allows',
+      { hardBreakpoints: Array.from({ length: MAX_HARD_UPDATE_BREAKPOINTS + 1 }, (_, i) => `1.0.${i}`) }
+    ]
+  ])('rejects %s', (_label, updates) => {
+    expect(parseBridgeConfig(doc({ updates }), 'testnet')).toBeNull();
   });
 });

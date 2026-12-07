@@ -9,16 +9,20 @@ import BottomNavDefault, { BottomNav, BottomNavItem } from './BottomNav';
 
 let mockReduce = false;
 
-// framer-motion: motion.* render as plain elements that surface what framer would receive (the
-// unread pulse is the one framer motion left in the nav). The highlight, the press and the icon pop
-// run on Web Animations, recorded by the `animate` stub below.
+// Framer props and Web Animations are recorded separately because jsdom does not render motion.
 jest.mock('framer-motion', () => {
   const ReactActual = jest.requireActual('react');
   const make = (tag: string) =>
     ReactActual.forwardRef(({ transition, animate, children, ...props }: any, ref: React.Ref<HTMLElement>) =>
       ReactActual.createElement(
         tag,
-        { ref, 'data-transition': JSON.stringify(transition), 'data-animate': JSON.stringify(animate), ...props },
+        {
+          ref,
+          'data-transition': JSON.stringify(transition),
+          'data-animate': JSON.stringify(animate),
+          'data-repeat': transition?.repeat === undefined ? undefined : String(transition.repeat),
+          ...props
+        },
         children
       )
     );
@@ -528,12 +532,16 @@ describe('BottomNav — unread indicator', () => {
     expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
   });
 
-  it('pulses the unread icon and leaves the read ones still', () => {
-    render(<BottomNav items={dotItems} activeId="settings" onChange={jest.fn()} />);
+  it('keeps the unread Activity indicator still while Home is selected', () => {
+    const unreadActivity = { id: 'activity', label: 'Activity', icon: <svg />, unread: { label: 'Unread' } };
+    renderNav({ items: [items[0]!, unreadActivity] });
 
-    const glyphOf = (tab: HTMLElement) => iconOf(tab).querySelector('[data-animate]');
-    expect(glyphOf(getTab('Home, Unread'))).toHaveAttribute('data-animate', JSON.stringify({ scale: [1, 1.06, 1] }));
-    expect(glyphOf(getTab('Settings'))).toBeNull();
+    const activity = getTab('Activity, Unread');
+    expect(activity).toContainElement(screen.getByTestId('bottom-nav-unread'));
+    expect(activity.querySelector('[data-repeat="Infinity"]')).toBeNull();
+    expect(played.some(({ element, options }) => activity.contains(element) && options.iterations === Infinity)).toBe(
+      false
+    );
   });
 
   it('does not run the pulse under reduced motion', () => {

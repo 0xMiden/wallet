@@ -2,7 +2,7 @@ import {
   Account,
   AccountFile,
   type AccountId,
-  AuthSecretKey,
+  type AuthSecretKey,
   Endpoint,
   type ConsumableNoteRecord,
   exportStore,
@@ -77,6 +77,7 @@ import { applyAfterSubmit, requestOrderOf, type RequestOrder } from './apply-aft
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
 import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
+import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
 import { buildGcSaleRequest } from './gc-sale-request';
 import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
 import { NoGuardianAccountsFoundError } from './guardian-recovery-errors';
@@ -137,6 +138,7 @@ import {
 } from '../guardian/account';
 import { GuardianHistoryDataError } from '../guardian/history-errors';
 import { withGuardianProbe } from '../guardian/native-http';
+import { normalizeFalconHotSecretKeyHex } from '../guardian/private-key-pair';
 import {
   assertRecoverySignerMatches,
   assertUndeployedStateFromSeed,
@@ -190,6 +192,7 @@ export interface RecoveredGuardianAccount {
   hdIndex: number;
   coldPublicKey: string;
   coldSecretKeyHex: string;
+  guardianWalletAuthScheme?: AuthScheme;
 }
 
 export type PreparedServedGuardianState = ServedGuardianState & {
@@ -201,6 +204,7 @@ export interface PreparedGuardianSeedEntry {
   coldPublicKey: string;
   coldSecretKeyHex: string;
   coldSecretKey: AuthSecretKey;
+  guardianWalletAuthScheme?: AuthScheme;
   state: PreparedServedGuardianState;
 }
 
@@ -215,6 +219,7 @@ export interface PreparedGuardianHotKeyRecovery {
   guardianEndpoint: string;
   accountIds: string[];
   hotPublicKey: string;
+  guardianWalletAuthScheme?: AuthScheme;
   states: PreparedServedGuardianState[];
   secretKey: AuthSecretKey;
   dispose: () => void;
@@ -1196,13 +1201,13 @@ export class MidenClientInterface {
    * with ZERO local MidenClientDB or keystore writes.
    */
   async prepareGuardianRecoveryBySeed(
-    deriveColdSeed: (hdIndex: number) => Uint8Array,
+    deriveColdSeed: DeriveGuardianColdSeed,
     guardianEndpoint: string
   ): Promise<PreparedGuardianSeedRecovery> {
     type Match = {
       hdIndex: number;
+      authScheme: AuthScheme;
       sk: AuthSecretKey;
-      coldSeed: Uint8Array;
       coldCommitment: string;
       coldPublicKey: string;
       coldSecretKeyHex: string;
@@ -1240,32 +1245,44 @@ export class MidenClientInterface {
         guardianEndpoint,
         async () => {
           for (let hdIndex = 0; hdIndex < MAX_RECOVERY_HD_INDEX; hdIndex++) {
-            refuseIfReplaced();
-            const coldSeed = deriveColdSeed(hdIndex);
-            const coldSk = AuthSecretKey.ecdsaWithRNG(coldSeed);
-            liveKeys.add(coldSk);
-            const coldPublicKeyHandle = coldSk.publicKey();
-            const coldPublicKey = Buffer.from(coldPublicKeyHandle.serialize().slice(1)).toString('hex');
-            const commitmentHandle = coldPublicKeyHandle.toCommitment();
-            const coldCommitment = commitmentHandle.toHex();
-            commitmentHandle.free();
-            coldPublicKeyHandle.free();
-            const coldSecretKeyHex = Buffer.from(coldSk.serialize()).toString('hex');
+            let matched = false;
+            for (const authScheme of ['ecdsa', 'falcon'] as const) {
+              refuseIfReplaced();
+              const coldSk = deriveGuardianColdKey(deriveColdSeed, hdIndex, authScheme);
+              liveKeys.add(coldSk);
+              const coldPublicKeyHandle = coldSk.publicKey();
+              const coldPublicKey = Buffer.from(coldPublicKeyHandle.serialize().slice(1)).toString('hex');
+              const commitmentHandle = coldPublicKeyHandle.toCommitment();
+              const coldCommitment = commitmentHandle.toHex();
+              commitmentHandle.free();
+              coldPublicKeyHandle.free();
+              const coldSecretKeyHex = Buffer.from(coldSk.serialize()).toString('hex');
 
-            const states = await this.lookupServedStatesByKey(coldSk, guardianEndpoint, acc =>
-              assertRecoverySignerMatches(acc, coldCommitment)
-            );
+              const states = await this.lookupServedStatesByKey(
+                coldSk,
+                guardianEndpoint,
+                acc => assertRecoverySignerMatches(acc, coldCommitment, authScheme),
+                authScheme
+              );
 
-            if (states.length === 0) {
-              releaseKey(coldSk);
-              // Tolerate a small gap before giving up, so a non-contiguous index or a
-              // transient empty guardian response doesn't silently drop later accounts.
-              consecutiveMisses++;
-              if (consecutiveMisses >= RECOVERY_GAP_LIMIT) break;
-              continue;
+              if (states.length === 0) {
+                releaseKey(coldSk);
+                continue;
+              }
+              matched = true;
+              found.push({
+                hdIndex,
+                authScheme,
+                sk: coldSk,
+                coldCommitment,
+                coldPublicKey,
+                coldSecretKeyHex,
+                states
+              });
             }
-            consecutiveMisses = 0;
-            found.push({ hdIndex, sk: coldSk, coldSeed, coldCommitment, coldPublicKey, coldSecretKeyHex, states });
+            // Count gaps by index so a miss in one scheme cannot hide a hit in the other.
+            consecutiveMisses = matched ? 0 : consecutiveMisses + 1;
+            if (consecutiveMisses >= RECOVERY_GAP_LIMIT) break;
           }
           // One client for every account, outside every WASM hold: a network read must not pin the client.
           const chain = await readAccountChainStates(
@@ -1280,7 +1297,12 @@ export class MidenClientInterface {
               const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
               // A never-deployed account has nothing on the chain to match yet, so it must be the one this phrase builds.
               if (verdict === 'undeployed') {
-                await assertUndeployedStateFromSeed(state, match.coldSeed, match.coldCommitment);
+                const coldSeed = deriveColdSeed(match.hdIndex, match.authScheme);
+                try {
+                  await assertUndeployedStateFromSeed(state, coldSeed, match.coldCommitment, match.authScheme);
+                } finally {
+                  coldSeed.fill(0);
+                }
               }
               judged.push({ ...match, state, verdict: verdict === 'undeployed' ? 'verified' : verdict });
             }
@@ -1292,11 +1314,12 @@ export class MidenClientInterface {
               releaseKey(match.sk);
             }
           }
-          return adoptable.map(({ hdIndex, sk, coldPublicKey, coldSecretKeyHex, state }) => ({
+          return adoptable.map(({ hdIndex, authScheme, sk, coldPublicKey, coldSecretKeyHex, state }) => ({
             hdIndex,
             coldPublicKey,
             coldSecretKeyHex,
             coldSecretKey: sk,
+            ...(authScheme === 'falcon' && { guardianWalletAuthScheme: authScheme }),
             state
           }));
         },
@@ -1329,9 +1352,22 @@ export class MidenClientInterface {
     const recovered: RecoveredGuardianAccount[] = [];
     let abortedByPoisonOrTrap = false;
     try {
-      for (const { hdIndex, coldPublicKey, coldSecretKeyHex, coldSecretKey, state } of prepared.entries) {
+      for (const {
+        hdIndex,
+        coldPublicKey,
+        coldSecretKeyHex,
+        coldSecretKey,
+        guardianWalletAuthScheme,
+        state
+      } of prepared.entries) {
         for (const accountId of await this.adoptServedStates([state], coldSecretKey)) {
-          recovered.push({ accountId, hdIndex, coldPublicKey, coldSecretKeyHex });
+          recovered.push({
+            accountId,
+            hdIndex,
+            coldPublicKey,
+            coldSecretKeyHex,
+            ...(guardianWalletAuthScheme && { guardianWalletAuthScheme })
+          });
         }
       }
       return recovered;
@@ -1353,23 +1389,22 @@ export class MidenClientInterface {
   private async lookupServedStatesByKey(
     sk: AuthSecretKey,
     guardianEndpoint: string,
-    verifyAccount?: (acc: Account) => Promise<void>
+    verifyAccount?: (acc: Account) => Promise<void>,
+    authScheme: AuthScheme = 'ecdsa'
   ): Promise<PreparedServedGuardianState[]> {
     // Refused before the lookup, which would show that operator the recovery's key.
     if (isOtherNetworkGuardian(guardianEndpoint, this.network)) {
       const { getMessage } = await import('lib/i18n');
       throw new Error(getMessage('guardianOtherNetwork'));
     }
-    const [{ assertWasmHoldCurrent, withWasmClientLock }, { MultisigClient, EcdsaSigner }] = await Promise.all([
-      import('../sdk/miden-client'),
-      import('@openzeppelin/miden-multisig-client')
-    ]);
+    const [{ assertWasmHoldCurrent, withWasmClientLock }, { MultisigClient, EcdsaSigner, FalconSigner }] =
+      await Promise.all([import('../sdk/miden-client'), import('@openzeppelin/miden-multisig-client')]);
 
     const lookupClient = new MultisigClient(this.client, {
       guardianEndpoint,
       midenRpcEndpoint: getEffectiveRpcUrl()
     });
-    const lookupSigner = new EcdsaSigner(sk);
+    const lookupSigner = authScheme === 'falcon' ? new FalconSigner(sk) : new EcdsaSigner(sk);
     const matches = await withRpcTimeout(() => lookupClient.recoverByKey(lookupSigner), 'recoverGuardianByKey', {
       timeoutMs: 30_000,
       retries: 0
@@ -1429,16 +1464,18 @@ export class MidenClientInterface {
   private async prepareHotKeyVerification(hotSecretKeyHex: string): Promise<{
     sk: AuthSecretKey;
     hotPublicKey: string;
+    authScheme: AuthScheme;
     verifyAccount: (acc: Account) => Promise<void>;
     noAccountMessage: string;
   }> {
-    const [{ deserializeHotSecretKey }, { getMessage }] = await Promise.all([
+    const [{ deserializeHotSecretKey, hasActiveFalconWalletSigner }, { getMessage }] = await Promise.all([
       import('../guardian/hot-key-import'),
       import('lib/i18n')
     ]);
 
     // Outside any hold: a trap leaves as itself, for the caller to retire, and frees nothing.
     const sk = deserializeHotSecretKey(hotSecretKeyHex);
+    const authScheme = normalizeFalconHotSecretKeyHex(hotSecretKeyHex) ? 'falcon' : 'ecdsa';
     const normalizeCommitment = (hex: string) => hex.replace(/^0x/i, '').toLowerCase();
     const { hotPublicKey, pastedCommitment } = readWasmHandle(sk.publicKey(), publicKey => ({
       hotPublicKey: Buffer.from(publicKey.serialize().slice(1)).toString('hex'),
@@ -1448,13 +1485,18 @@ export class MidenClientInterface {
     const verifyAccount = async (acc: Account) => {
       // Membership, not position: the signer set can hold more than one hot key, and a
       // membership change moves the slots. A key in no slot is rotated out.
-      if (hasSignerCommitment(acc, pastedCommitment)) return;
+      const active =
+        authScheme === 'falcon'
+          ? hasActiveFalconWalletSigner(acc, pastedCommitment)
+          : hasSignerCommitment(acc, pastedCommitment);
+      if (active) return;
       throw new Error(getMessage('importHotKeyNotActive'));
     };
 
     return {
       sk,
       hotPublicKey,
+      authScheme,
       verifyAccount,
       noAccountMessage: getMessage('importHotKeyNoAccount')
     };
@@ -1468,7 +1510,8 @@ export class MidenClientInterface {
     hotSecretKeyHex: string,
     guardianEndpoint: string
   ): Promise<PreparedGuardianHotKeyRecovery> {
-    const { sk, hotPublicKey, verifyAccount, noAccountMessage } = await this.prepareHotKeyVerification(hotSecretKeyHex);
+    const { sk, hotPublicKey, authScheme, verifyAccount, noAccountMessage } =
+      await this.prepareHotKeyVerification(hotSecretKeyHex);
     let disposed = false;
     let handedOff = false;
     const dispose = () => {
@@ -1480,7 +1523,16 @@ export class MidenClientInterface {
     try {
       const states = await withGuardianProbe(
         guardianEndpoint,
-        () => this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount),
+        async () => {
+          const served = await this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount, authScheme);
+          if (authScheme !== 'falcon' || served.length === 0) return served;
+          const chain = await readAccountChainStates(served.map(state => state.accountIdHex));
+          const judged = served.map(state => {
+            const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
+            return { state, verdict: verdict === 'undeployed' ? ('unverified' as const) : verdict };
+          });
+          return (await selectAdoptable(judged)).map(entry => entry.state);
+        },
         found => found.length > 0
       );
 
@@ -1493,6 +1545,7 @@ export class MidenClientInterface {
         guardianEndpoint,
         accountIds: states.map(s => s.accountId ?? s.accountIdHex),
         hotPublicKey,
+        ...(authScheme === 'falcon' && { guardianWalletAuthScheme: authScheme }),
         states,
         secretKey: sk,
         dispose
@@ -1511,11 +1564,15 @@ export class MidenClientInterface {
    */
   async adoptPreparedGuardianHotKeyRecovery(
     prepared: PreparedGuardianHotKeyRecovery
-  ): Promise<{ accountId: string; hotPublicKey: string }[]> {
+  ): Promise<{ accountId: string; hotPublicKey: string; guardianWalletAuthScheme?: AuthScheme }[]> {
     let abortedByPoisonOrTrap = false;
     try {
       const adopted = await this.adoptServedStates(prepared.states, prepared.secretKey);
-      return adopted.map(accountId => ({ accountId, hotPublicKey: prepared.hotPublicKey }));
+      return adopted.map(accountId => ({
+        accountId,
+        hotPublicKey: prepared.hotPublicKey,
+        ...(prepared.guardianWalletAuthScheme && { guardianWalletAuthScheme: prepared.guardianWalletAuthScheme })
+      }));
     } catch (error) {
       abortedByPoisonOrTrap = error instanceof WebAssembly.RuntimeError || isWasmClientPoisonedError(error);
       throw error;

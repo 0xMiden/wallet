@@ -17,7 +17,7 @@ import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
-import { _resetDisplayFeedForTest, writeDisplayFeed } from 'lib/prices/display-feed';
+import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
@@ -222,9 +222,15 @@ jest.mock('components/ui', () => ({
     state?: string;
     // Surfaced so a test can see what Home passes: a stub that drops it makes the call site
     // unobservable, which is how a fabricated change pill shipped.
-    delta?: unknown;
+    delta?: { absolute: string; percentage: string };
   }) => (
-    <div data-testid="balance-card" data-state={state} data-delta={delta === undefined ? 'none' : 'passed'}>
+    <div
+      data-testid="balance-card"
+      data-state={state}
+      data-delta={delta === undefined ? 'none' : 'passed'}
+      data-delta-absolute={delta?.absolute}
+      data-delta-percentage={delta?.percentage}
+    >
       <span data-testid="balance-account-number">{accountNumber}</span>
       <span data-testid="balance-account-id">{accountId}</span>
       <span data-testid="balance-account-alias">{accountAlias ?? 'none'}</span>
@@ -442,6 +448,123 @@ describe('Explore', () => {
 
   afterEach(() => {
     consoleErrorSpy.mockRestore();
+  });
+
+  describe('sidebar Home publisher', () => {
+    const extensionOrigin = 'chrome-extension://wallet/';
+    const postMessage = jest.fn();
+    let receive!: (message: unknown) => void;
+    let root: HTMLDivElement;
+    let view: HTMLDivElement;
+    let amount: HTMLSpanElement;
+    let mount: HTMLDivElement;
+    let unmount: (() => void) | undefined;
+    let originalPath: string;
+    let originalChrome: typeof chrome;
+    let visibility: PropertyDescriptor | undefined;
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(async () => {
+      jest.useFakeTimers();
+      mockPlatform.isMobile = false;
+      originalPath = window.location.href;
+      window.history.replaceState(null, '', '/sidepanel.html');
+      originalChrome = globalThis.chrome;
+      globalThis.chrome = {
+        runtime: {
+          id: 'wallet',
+          getURL: () => extensionOrigin,
+          connect: () => ({
+            postMessage,
+            disconnect: jest.fn(),
+            onDisconnect: { addListener: jest.fn() },
+            onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+          })
+        }
+      } as unknown as typeof chrome;
+      visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
+      Object.defineProperty(Element.prototype, 'checkVisibility', { value: () => true, configurable: true });
+
+      root = document.createElement('div');
+      root.id = 'root';
+      view = document.createElement('div');
+      view.dataset.sidebarHomeView = '';
+      const home = document.createElement('div');
+      home.dataset.pageLayer = '/';
+      const ready = document.createElement('span');
+      ready.dataset.sidebarHomePromptsReady = '';
+      ready.hidden = true;
+      amount = document.createElement('span');
+      amount.textContent = '100 USD';
+      mount = document.createElement('div');
+      home.append(ready, amount, mount);
+      view.appendChild(home);
+      root.appendChild(view);
+      document.body.appendChild(root);
+      await act(async () => {
+        ({ unmount } = render(<Explore />, { container: mount }));
+      });
+      await advance(200);
+    });
+
+    afterEach(() => {
+      unmount?.();
+      unmount = undefined;
+      root.remove();
+      if (visibility) Object.defineProperty(Element.prototype, 'checkVisibility', visibility);
+      else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+      globalThis.chrome = originalChrome;
+      window.history.replaceState(null, '', originalPath);
+      jest.useRealTimers();
+    });
+
+    it('publishes only after the departing slide is gone from the Home capture', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const slide = document.createElement('section');
+      slide.dataset.pageLayer = '/activity/group/category';
+      slide.textContent = 'Outgoing route';
+      act(() => {
+        delete view.dataset.sidebarHomeView;
+        view.appendChild(slide);
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => {
+        view.dataset.sidebarHomeView = '';
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => slide.remove());
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).not.toContain('Outgoing route');
+    });
+
+    it('publishes the settled amount once instead of publishing each animated text update', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const balance = amount;
+      for (const text of ['101 USD', '102 USD', '103 USD']) {
+        act(() => {
+          balance.textContent = text;
+        });
+        await advance(17);
+      }
+
+      expect(postMessage).not.toHaveBeenCalled();
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
   });
 
   describe('dust tokens', () => {
@@ -713,7 +836,7 @@ describe('Explore', () => {
       );
     };
 
-    it('shows the cached total when live prices have not loaded and the balance snapshot is in scope', async () => {
+    it('shows the cached total and movement when live prices have not loaded and the balance snapshot is in scope', async () => {
       mockRealBalance = true;
       mockCachedQuotes = cachedEth(0.5);
       mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
@@ -733,11 +856,61 @@ describe('Explore', () => {
       scopeSnapshot('https://other.example/rpc');
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       scopeSnapshot();
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$3.63');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+33.33%');
+    });
+
+    it('keeps the movement when a browser resume clears live quotes until refresh succeeds', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(-0.5);
+      mockTokenPrices = mockCachedQuotes;
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 8)];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+      const card = screen.getByTestId('balance-card');
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = {};
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = cachedEth(0.25);
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '+$2.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '+14.29%');
+    });
+
+    it('keeps the cached total but waits for a pending holding before showing its movement', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(0.5);
+      mockTokenPrices = {};
+      mockAllBalances = [
+        makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'Ether', 8),
+        makeToken(TEST_TOKEN_IBTC.faucetId, 'IBTC', 'Bitcoin', 1)
+      ];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^16\.00$/);
       expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+
+      mockTokenPrices = {
+        ...mockCachedQuotes,
+        BTC: { kind: 'market', price: 8, change24h: 0, percentageChange24h: 0, observedAt: Date.now() }
+      };
+      rerender(<Explore />);
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^24\.00$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$4.00');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+20.00%');
     });
 
     it('keeps a cache-only total as a dash until hidden tokens have loaded', async () => {
@@ -754,12 +927,13 @@ describe('Explore', () => {
 
       await renderExplore();
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       await act(async () => {
         resolveHidden(null);
       });
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
-      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'passed');
     });
 
     it('keeps the dash when a cached quote still cannot value the holding', async () => {
@@ -880,7 +1054,7 @@ describe('Explore', () => {
     });
 
     // Gamecoin on mainnet: listed, but no exchange quotes it. A fresh document cannot know that until its own feed run.
-    it('waits for the feed on a listed token no run has ruled out, and not once the last run did', async () => {
+    it('waits for a listed token until the feed rules it out, then waits again if the verdict is deleted', async () => {
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       mockRealBalance = true;
       mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
@@ -893,10 +1067,16 @@ describe('Explore', () => {
       const view = await renderExplore();
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
 
-      await writeDisplayFeed(getEffectiveNetworkName(), {}, ['GC']);
+      const network = getEffectiveNetworkName();
+      await writeDisplayFeed(network, {}, ['GC']);
       try {
         view.rerender(<Explore />);
         expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+
+        mockReadStorage.mockResolvedValueOnce(null);
+        await readDisplayFeed(network, Date.now(), '');
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
       } finally {
         _resetDisplayFeedForTest();
       }

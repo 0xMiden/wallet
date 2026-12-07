@@ -78,6 +78,13 @@ export const EARN_POSITIONS_LOAD_STAGES = [
 export const EARN_POSITIONS_LOAD_OUTCOMES = ['complete_failure', 'partial_failure'] as const;
 export const EARN_DEPOSIT_SUBMIT_ORIGINS = ['preflight', 'open_position'] as const;
 export const SWAP_SUBMIT_FAILURE_ORIGINS = ['review_submit_catch', 'run_swap_catch'] as const;
+export const FAUCET_FAILURE_PHASES = [
+  'local_request_guard',
+  'request_preparation',
+  'definitive_refusal',
+  'unrecorded'
+] as const;
+export type FaucetFailurePhase = (typeof FAUCET_FAILURE_PHASES)[number];
 export const CONFIRM_APPROVAL_FAILURE_ORIGINS = ['approve', 'decline', 'automatic_reconnect'] as const;
 export type ConfirmApprovalFailureOrigin = (typeof CONFIRM_APPROVAL_FAILURE_ORIGINS)[number];
 export type EarnPositionsLoadStage = (typeof EARN_POSITIONS_LOAD_STAGES)[number];
@@ -185,10 +192,14 @@ export type RecipientValidationStage = (typeof RECIPIENT_VALIDATION_STAGES)[numb
 type TokenScaleProducer = (typeof TOKEN_SCALE_PRODUCERS)[number];
 type InvalidAmountProducer = (typeof INVALID_AMOUNT_PRODUCERS)[number];
 export type GuardianOutageReason = (typeof GUARDIAN_OUTAGE_REASONS)[number];
+const ONE_CLICK_QUOTE_FAILURES = ['no_liquidity', 'invalid_recipient', 'http_refused', 'upstream', 'other'] as const;
+export type OneClickQuoteFailure = (typeof ONE_CLICK_QUOTE_FAILURES)[number];
+
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
   | { kind: 'earn_deposit_submit'; earnDepositSubmitOrigin: EarnDepositSubmitOrigin }
   | { kind: 'swap_submit_failure'; swapSubmitFailureOrigin: SwapSubmitFailureOrigin }
+  | { kind: 'faucet_failure'; faucetFailurePhase: FaucetFailurePhase }
   | { kind: 'confirm_approval_failure'; confirmApprovalFailureOrigin: ConfirmApprovalFailureOrigin }
   | {
       kind: 'bridge_balance_read';
@@ -223,6 +234,7 @@ export type UiEvidenceInput =
       earnPositionsLoadOutcome: EarnPositionsLoadOutcome;
     }
   | { kind: 'burn_fee'; burnFeeFailure: BurnFeeFailure }
+  | { kind: 'one_click_quote'; oneClickQuoteFailure: OneClickQuoteFailure }
   | { kind: 'mainnet_access_check'; mainnetAccessCheckFailure: MainnetAccessCheckFailure; uiFailureKind: UiFailureKind }
   | {
       kind: 'mainnet_access_code_rejection';
@@ -238,6 +250,7 @@ export type UiProducerDiagnostics = {
   earnPositionsLoadOutcome?: EarnPositionsLoadOutcome;
   earnDepositSubmitOrigin?: EarnDepositSubmitOrigin;
   swapSubmitFailureOrigin?: SwapSubmitFailureOrigin;
+  faucetFailurePhase?: FaucetFailurePhase;
   bridgeBalanceBranch?: BridgeBalanceBranch;
   bridgeBalanceStage?: BridgeBalanceStage;
   featureUnavailableFeature?: FeatureUnavailableFeature;
@@ -251,6 +264,7 @@ export type UiProducerDiagnostics = {
   tokenScaleProducer?: TokenScaleProducer;
   invalidAmountProducer?: InvalidAmountProducer;
   burnFeeFailure?: BurnFeeFailure;
+  oneClickQuoteFailure?: OneClickQuoteFailure;
   mainnetAccessCheckFailure?: MainnetAccessCheckFailure;
   mainnetAccessCodeRejectionOrigin?: MainnetAccessCodeRejectionOrigin;
   noteClaimFailureOrigin?: NoteClaimFailureOrigin;
@@ -265,6 +279,7 @@ export const UI_PRODUCER_KEYS = [
   'earnPositionsLoadOutcome',
   'earnDepositSubmitOrigin',
   'swapSubmitFailureOrigin',
+  'faucetFailurePhase',
   'bridgeBalanceBranch',
   'bridgeBalanceStage',
   'featureUnavailableFeature',
@@ -278,6 +293,7 @@ export const UI_PRODUCER_KEYS = [
   'tokenScaleProducer',
   'invalidAmountProducer',
   'burnFeeFailure',
+  'oneClickQuoteFailure',
   'mainnetAccessCheckFailure',
   'mainnetAccessCodeRejectionOrigin',
   'noteClaimFailureOrigin',
@@ -305,6 +321,11 @@ const groups = {
     id: 'raw_swap_submit_failed',
     surface: 'review',
     fields: { swapSubmitFailureOrigin: SWAP_SUBMIT_FAILURE_ORIGINS }
+  },
+  faucet_failure: {
+    id: 'raw_home_faucet_failed',
+    surface: 'prompt',
+    fields: { faucetFailurePhase: FAUCET_FAILURE_PHASES }
   },
   earn_positions_load: {
     id: 'earnPositionsLoadError',
@@ -361,6 +382,11 @@ const groups = {
     id: 'usdcxBurnFeeUnavailable',
     surface: 'field',
     fields: { burnFeeFailure: BURN_FEE_FAILURES }
+  },
+  one_click_quote: {
+    id: 'oneClickQuoteUnavailable',
+    surface: 'inline',
+    fields: { oneClickQuoteFailure: ONE_CLICK_QUOTE_FAILURES }
   },
   history_retry: {
     id: 'raw_history_retry_failed',

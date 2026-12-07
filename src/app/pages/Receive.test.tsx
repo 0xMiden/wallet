@@ -3,6 +3,7 @@ import React from 'react';
 import { Filesystem } from '@capacitor/filesystem';
 import { Share, type ShareResult } from '@capacitor/share';
 import { fireEvent, waitFor } from '@testing-library/react';
+import { animate } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
@@ -38,6 +39,7 @@ jest.mock('framer-motion', () => {
   ));
   return {
     ...actual,
+    animate: jest.fn(actual.animate),
     useReducedMotion: () => mockReduceMotion,
     motion: new Proxy(actual.motion, { get: (target: any, key: string) => (key === 'div' ? MotionDiv : target[key]) })
   };
@@ -380,6 +382,56 @@ describe('Receive - Address', () => {
       );
     });
   };
+
+  describe('Near Intents rainbow ring', () => {
+    const animation = jest.mocked(animate);
+    const ring = '[data-testid="segmented-control-rainbow-ring"]';
+    const ringLoop = [expect.anything(), 360, expect.objectContaining({ repeat: Infinity })];
+
+    beforeEach(() => {
+      mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
+      animation.mockClear();
+    });
+
+    it('does not start a loop when Receive first mounts behind Home', async () => {
+      mockPathname = '/';
+      const container = await renderReceive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('stops the loop on leaving Receive and restarts it on return', async () => {
+      const container = await renderReceive();
+      const tabs = container.querySelector('[data-testid="receive-tabs"]');
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+      const startIndex = animation.mock.calls.findIndex((call: readonly unknown[]) => call[1] === 360);
+      const stop = jest.spyOn(animation.mock.results[startIndex]!.value, 'stop');
+      animation.mockClear();
+
+      mockPathname = '/';
+      await setPageActive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).toBe(tabs);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+
+      mockPathname = '/receive';
+      await setPageActive(true);
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('shows the ring without a loop under reduced motion', async () => {
+      mockReduceMotion = true;
+      const container = await renderReceive();
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+  });
 
   it('keeps a selected faucet across Receive minimize and reopen without changing the live account QR or copy', async () => {
     testContainer = document.createElement('div');
@@ -798,9 +850,8 @@ describe('Receive - Address', () => {
     expect(container.querySelector('[data-testid="receive-page"]')).toHaveClass(stepFooterCushionClass());
   });
 
-  it('leaves the horizontal swipe to the home carousel', async () => {
-    // The pager is a native scroller: a body that allowed only `pan-y` would swallow the sideways
-    // pan, and one that scrolled sideways itself would take it.
+  it('pans on both axes and never scrolls sideways itself', async () => {
+    // Both axes stay free for a sideways scroller inside, and the body itself never becomes one.
     const container = await renderReceive();
 
     const page = container.querySelector<HTMLElement>('[data-testid="receive-page"]')!;
@@ -1401,7 +1452,7 @@ describe('Receive - receive_share telemetry', () => {
 
   /**
    * Let the route settle. Entering a pane no longer begins its flow on arrival:
-   * the carousel commits a route on every swipe release, so a route has to hold
+   * quick taps and back pops commit every route they pass, so a route has to hold
    * still to count as a visit — see `useRouteDwell`. Every render helper below
    * dwells by default, since that is what a real visit does; the tests that
    * exercise a transit are the ones that deliberately do not.
@@ -1540,9 +1591,9 @@ describe('Receive - receive_share telemetry', () => {
     expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
   });
 
-  it('reports nothing for a pane the carousel only swiped past', async () => {
+  it('reports nothing for a pane only passed through', async () => {
     // Receive sits between Send and Earn, so it is the pane transited most, and
-    // its flow completes on sight of the address — meaning a swipe past it used
+    // its flow completes on sight of the address, so passing through it used
     // to emit a `completed` share indistinguishable from a real one. No
     // duration filter on the reading side could separate them, because both
     // last milliseconds. This is why the gate is a dwell and not a route check.

@@ -726,6 +726,16 @@ export const useWalletStore = create<WalletStore>()(
       return res.result;
     },
 
+    signRelay: async (accountPublicKey, relayRequest) => {
+      const res = await request({
+        type: WalletMessageType.SignRelayRequest,
+        accountPublicKey,
+        request: relayRequest
+      });
+      assertResponse(res.type === WalletMessageType.SignRelayResponse);
+      return res.result;
+    },
+
     persistNewHotKey: async (newHotPubKey, newHotCiphertext) => {
       const res = await request({
         type: WalletMessageType.PersistNewHotKeyRequest,
@@ -1608,6 +1618,8 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           {
             threshold: number;
             signerCommitments: string[];
+            signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+            guardianScheme?: 'ecdsa' | 'falcon' | null;
             procedureThresholds: Record<string, number>;
             guardianCommitment?: string;
           }
@@ -1669,6 +1681,11 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           return {
             threshold: config.threshold,
             signerCommitments: config.signerCommitments,
+            signerSchemes: config.signerCommitments.map((commitment, index) => {
+              const signer = config.signers?.[index];
+              return signer?.commitment === commitment ? signer.scheme : null;
+            }),
+            guardianScheme: config.guardianScheme,
             procedureThresholds: Object.fromEntries(config.procedureThresholds),
             // Active guardian-operator commitment — a SEPARATE storage slot
             // (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) from `signerCommitments` above.

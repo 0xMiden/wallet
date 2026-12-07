@@ -3,7 +3,7 @@ import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
 import type { DerivedBridgeConfig, DerivedChainConfig } from './derive';
 import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
-import type { BridgeConfig } from './schema';
+import { RELAY_L1_CHAIN_IDS, type BridgeConfig, type RelayChainConfig, type RelayConfig } from './schema';
 import { bridgeConfigBaseUrl, bridgeConfigUrl } from './source';
 import {
   BridgeConfigUnavailableError,
@@ -21,7 +21,11 @@ import {
   getEpochPositionsUrl,
   getEvmChainId,
   getMidenUsdc,
+  getRelayChain,
+  getRelayConfig,
   selectBackupBaseUrl,
+  selectRelayChain,
+  selectRelayConfig,
   selectEarnMarket,
   selectEarnVault,
   selectEarnVaultCatalog,
@@ -443,6 +447,105 @@ describe('the encrypted backup base URL', () => {
     expect(getBackupBaseUrl()).toBe(BACKUP_URL);
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
     expect(getBackupBaseUrl()).toBeNull();
+  });
+});
+
+describe('the deposit-address relay', () => {
+  const RELAY: RelayConfig = {
+    baseUrl: 'https://relay.example.org',
+    executor: '0x1111111111111111111111111111111111111111',
+    calibur: {
+      address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+      runtimeHash: `0x${'ab'.repeat(32)}`,
+      domainName: 'Calibur',
+      domainVersion: '1.0.0'
+    },
+    maxFee: { l1: 500_000, l2: 50_000 },
+    feeRecipient: '0xfefefefefefefefefefefefefefefefefefefefe'
+  };
+  const SEPOLIA_RELAY: RelayChainConfig = {
+    key: 'sepolia',
+    chainId: 11155111,
+    executor: RELAY.executor,
+    calibur: RELAY.calibur,
+    maxFeeMicroUsd: RELAY.maxFee.l1,
+    feeRecipient: '0xfefefefefefefefefefefefefefefefefefefefe'
+  };
+  const RELAY_CONFIG: BridgeConfig = {
+    ...CONFIG,
+    supportedEvmChains: { ...CONFIG.supportedEvmChains, 'base-sepolia': { chainId: 84532, bridges: {} } },
+    features: { ...CONFIG.features, relayDeposit: true },
+    relay: RELAY
+  };
+  const on = snapshot(RELAY_CONFIG);
+
+  it('selects the section while the switch is on', () => {
+    expect(selectRelayConfig(on)).toEqual(RELAY);
+    expect(selectRelayChain(on, 11155111)).toEqual(SEPOLIA_RELAY);
+    expect(selectRelayChain(on, 11155111)?.feeRecipient).toBe('0xfefefefefefefefefefefefefefefefefefefefe');
+  });
+
+  it('applies the one set of values to every chain of supportedEvmChains, under its own key', () => {
+    expect(selectRelayChain(on, 84532)).toEqual({
+      ...SEPOLIA_RELAY,
+      key: 'base-sepolia',
+      chainId: 84532,
+      maxFeeMicroUsd: RELAY.maxFee.l2
+    });
+  });
+
+  it('gives the L1 fee limit to Ethereum and Sepolia, and the L2 fee limit to every other chain', () => {
+    const chains = {
+      ethereum: { chainId: 1, bridges: {} },
+      sepolia: { chainId: 11155111, bridges: {} },
+      base: { chainId: 8453, bridges: {} },
+      polygon: { chainId: 137, bridges: {} }
+    };
+    const all = snapshot({ ...RELAY_CONFIG, supportedEvmChains: chains });
+    expect([...RELAY_L1_CHAIN_IDS]).toEqual([1, 11155111]);
+    expect([1, 11155111, 8453, 137].map(chainId => selectRelayChain(all, chainId)?.maxFeeMicroUsd)).toEqual([
+      RELAY.maxFee.l1,
+      RELAY.maxFee.l1,
+      RELAY.maxFee.l2,
+      RELAY.maxFee.l2
+    ]);
+  });
+
+  it('leaves the fee recipient out of the chain view when the section has none', () => {
+    const { feeRecipient: _feeRecipient, ...withoutRecipient } = RELAY;
+    const noRecipient = snapshot({ ...RELAY_CONFIG, relay: withoutRecipient });
+    expect(selectRelayChain(noRecipient, 11155111)).not.toHaveProperty('feeRecipient');
+    expect(selectRelayChain(noRecipient, 11155111)?.executor).toBe(RELAY.executor);
+  });
+
+  it('selects null while no document is accepted, or while the switch is off or absent', () => {
+    expect(selectRelayConfig(EMPTY)).toBeNull();
+    expect(selectRelayConfig(snapshot())).toBeNull();
+    const off = snapshot({ ...CONFIG, features: { ...CONFIG.features, relayDeposit: false }, relay: RELAY });
+    expect(selectRelayConfig(off)).toBeNull();
+    expect(selectRelayChain(off, 11155111)).toBeNull();
+    expect(selectRelayChain(EMPTY, 11155111)).toBeNull();
+  });
+
+  it('selects no chain that the document does not list', () => {
+    expect(selectRelayChain(on, 1)).toBeNull();
+    expect(selectRelayChain(on, 999_999)).toBeNull();
+  });
+
+  it('selects null while the switch is on but the parsed config has no section', () => {
+    const { relay: _relay, ...withoutSection } = RELAY_CONFIG;
+    expect(selectRelayConfig(snapshot(withoutSection))).toBeNull();
+    expect(selectRelayChain(snapshot(withoutSection), 11155111)).toBeNull();
+  });
+
+  it("reads this realm's section without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getRelayConfig()).toEqual(RELAY);
+    expect(getRelayChain(11155111)).toEqual(SEPOLIA_RELAY);
+    expect(getRelayChain(1)).toBeNull();
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getRelayConfig()).toBeNull();
+    expect(getRelayChain(11155111)).toBeNull();
   });
 });
 
