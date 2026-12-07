@@ -1,7 +1,8 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import semver from 'semver';
 
 import { isRecord, isStrictVersion } from './guards';
+import { getNativeUpdateAvailabilityPlugin } from './native-plugin';
 import type { UpdateAvailability, UpdateAvailabilityAdapter } from './types';
 
 interface NativeCheckResult {
@@ -14,8 +15,6 @@ interface NativeUpdatePlugin {
   check(): Promise<unknown>;
   performUpdate(): Promise<{ started: boolean }>;
 }
-
-const NativeUpdateAvailability = registerPlugin<NativeUpdatePlugin>('UpdateAvailability');
 
 const parseResponse = (value: unknown): NativeCheckResult | null => {
   if (!isRecord(value) || !['available', 'none', 'unknown'].includes(value.status as string)) return null;
@@ -44,7 +43,7 @@ export class AndroidUpdateAdapter implements UpdateAvailabilityAdapter {
   readonly platform = 'android' as const;
 
   constructor(
-    private readonly plugin: NativeUpdatePlugin = NativeUpdateAvailability,
+    private readonly plugin: NativeUpdatePlugin = getNativeUpdateAvailabilityPlugin(),
     private readonly getPlatform: () => string = () => Capacitor.getPlatform()
   ) {}
 

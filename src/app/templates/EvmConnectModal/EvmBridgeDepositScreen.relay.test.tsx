@@ -81,6 +81,7 @@ jest.mock('lib/remote-config/values', () => {
   const usdc = '0x00000000000000000000000000000000000000c0';
   return {
     selectNativeEthFaucet: () => undefined,
+    selectNativeEthToken: () => undefined,
     selectAgglayerRecoveryConfig: () => ({
       chainId,
       contractAddress: '0x00000000000000000000000000000000000000b2',
@@ -283,6 +284,12 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
 jest.mock('lib/walletconnect/fees', () => ({ readNativeFeeFields: async () => ({}) }));
+// A relay source has no external wallet: the reviewed-wallet check never reads the connection.
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => {
+    throw new Error('A relay deposit read the external wallet connection');
+  }
+}));
 jest.mock('lib/walletconnect/native', () => ({
   isNativeReownAvailable: () => true,
   NativeReown: { sendTransaction: jest.fn() },

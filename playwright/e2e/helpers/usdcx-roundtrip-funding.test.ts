@@ -113,7 +113,7 @@ it('keeps invalid requests as failures', async () => {
 });
 
 it.each([false, true])('round-trip selector obeys the wallet minimum (grant=%s)', receivedGrant => {
-  expect(USDCX_MIN_BURN).toBe(5_000_000n);
+  expect(USDCX_MIN_BURN).toBe(1_000_000n);
   const selected = roundtripBurnUnits(10_000_000n, receivedGrant);
   expect(usdcxMinimumBurnShortfall(selected)).toBeUndefined();
 });
@@ -142,8 +142,8 @@ it('refuses one unit below the grant-funded reserve boundary', () => {
 });
 
 it('keeps the wallet floor when an explicit minimum is lower', () => {
-  expect(usdcxMinimumBurnShortfall(4_999_999n, 1n)).toEqual({ amount: '5' });
-  expect(usdcxMinimumBurnShortfall(5_000_000n, 1n)).toBeUndefined();
+  expect(usdcxMinimumBurnShortfall(999_999n, 1n)).toEqual({ amount: '1' });
+  expect(usdcxMinimumBurnShortfall(1_000_000n, 1n)).toBeUndefined();
 });
 
 it.each([false, true])('retains a higher faucet minimum (grant=%s)', receivedGrant => {

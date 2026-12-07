@@ -14,7 +14,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { Link } from 'lib/woozie';
 
 import { guardianRecoveredActionKey, historyEntryActionTitle } from './guardianHistoryLabels';
-import { IHistoryEntry } from './IHistoryEntry';
+import { HistoryEntryType, IHistoryEntry, midenNameRowTitle } from './IHistoryEntry';
 import TransactionIcon from './TransactionIcon';
 import {
   bridgeInRowDisplay,
@@ -28,6 +28,7 @@ import {
   isReceiveEntry
 } from './transactionUtils';
 import { useEpochReturnState } from './useEpochReturnState';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 
 type HistoryItemProps = {
   entry: IHistoryEntry;
@@ -74,6 +75,13 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
       : 'confirmed';
   const depositSettlement = settlement === 'confirmed' ? undefined : settlement;
 
+  const nameTitle =
+    entry.type === HistoryEntryType.CompletedTransaction &&
+    entry.transactionIcon !== 'FAILED' &&
+    !entry.isCancelled &&
+    !entry.isUnconfirmed
+      ? midenNameRowTitle(entry, t)
+      : undefined;
   const title = entry.guardianRecovered
     ? t(
         guardianRecoveredActionKey(entry.txType, {
@@ -86,9 +94,10 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
       ? t('faucetRequest')
       : entry.isUnconfirmed
         ? t('notConfirmed')
-        : entry.message === 'Transaction failed'
-          ? t('transactionFailedNotificationTitle')
-          : historyEntryActionTitle(entry, t);
+        : (nameTitle ??
+          (entry.message === 'Transaction failed'
+            ? t('transactionFailedNotificationTitle')
+            : historyEntryActionTitle(entry, t)));
   return (
     <div
       className={classNames(
@@ -126,11 +135,15 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
         <div className="flex shrink-0 max-w-1/2 flex-col items-end">
           <TokenAmount
             amount={entry.amount.toString()}
-            prefix={isReceive ? '+' : '-'}
+            prefix={entry.bridgeInWalletReplyUnconfirmed ? undefined : isReceive ? '+' : '-'}
             rounding={isReceive ? 'down' : 'up'}
             className={classNames(
               'max-w-full truncate font-heading text-sm font-medium leading-tight',
-              isReceive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+              entry.bridgeInWalletReplyUnconfirmed
+                ? 'text-ink'
+                : isReceive
+                  ? 'text-positive-tint-ink'
+                  : 'text-negative-tint-ink'
             )}
           />
           {entry.token && (
@@ -176,8 +189,13 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
   const { t } = useTranslation();
   const epochReturn = useEpochReturnState(entry, entry.address, entry.restoredFromBackup === true);
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  // The row is memoized, so it sets its own timer for the deadline of a NEAR Intents deposit.
+  useNearIntentsExpiryRender([entry]);
+  const now = Date.now();
   const { inLabel, outLabel, outAmount, providerLabel, network, status } =
-    entry.txType === 'bridged-send' ? bridgeRowDisplay(bridgeConfig, entry) : bridgeInRowDisplay(bridgeConfig, entry);
+    entry.txType === 'bridged-send'
+      ? bridgeRowDisplay(bridgeConfig, entry)
+      : bridgeInRowDisplay(bridgeConfig, entry, now);
 
   return (
     <div
@@ -211,7 +229,9 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
             {outAmount} {outLabel}
           </span>
         )}
-        <StatusBadge status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry) : status)} />
+        <StatusBadge
+          status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : status)}
+        />
       </div>
     </div>
   );

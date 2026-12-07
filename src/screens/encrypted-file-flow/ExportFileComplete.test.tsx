@@ -34,11 +34,11 @@ jest.mock('screens/generating-transaction/components', () => ({
 
 jest.mock('components/Button', () => ({
   Button: ({ onClick, title }: { onClick?: () => void; title: string }) => (
-    <button data-testid="done-button" onClick={onClick}>
+    <button data-testid={`${title}-button`} onClick={onClick}>
       {title}
     </button>
   ),
-  ButtonVariant: { Primary: 'Primary' }
+  ButtonVariant: { Primary: 'Primary', Secondary: 'Secondary' }
 }));
 
 // Keep the legacy fields until the RED run proves the old exporter still uses
@@ -96,8 +96,10 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 
 const mockIsMobile = jest.fn();
+const mockIsExtension = jest.fn();
 
 jest.mock('lib/platform', () => ({
+  isExtension: () => mockIsExtension(),
   isMobile: () => mockIsMobile()
 }));
 
@@ -176,6 +178,7 @@ describe('ExportFileComplete', () => {
     mockExportDb.mockResolvedValue('WALLET_DB_DUMP');
     mockMidenClientExportDb.mockResolvedValue('MIDEN_DB_DUMP');
     mockGetMidenClient.mockResolvedValue({ exportDb: mockMidenClientExportDb });
+    mockIsExtension.mockReturnValue(true);
     mockIsMobile.mockReturnValue(false);
     mockWriteFile.mockResolvedValue({ uri: 'file:///cache/my-wallet.json' });
     mockShare.mockResolvedValue(undefined);
@@ -494,6 +497,21 @@ describe('ExportFileComplete', () => {
     consoleErrorSpy.mockRestore();
   });
 
+  it('writes and shares nothing when the authentication prompt is cancelled', async () => {
+    mockExportWalletBackupMaterial.mockRejectedValueOnce(new Error('Authentication cancelled'));
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    renderComponent();
+    await screen.findByText('encryptedWalletFileExportFailedTitle');
+
+    expect(mockExportWalletBackupMaterial).toHaveBeenCalledTimes(1);
+    expect(mockEncryptJson).not.toHaveBeenCalled();
+    expect(mockWriteFile).not.toHaveBeenCalled();
+    expect(mockShare).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
+  });
+
   it('shows the generic failure description for a backend error it cannot name', async () => {
     mockExportWalletBackupMaterial.mockRejectedValueOnce(new Error('recursive use of an object'));
     const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -505,6 +523,26 @@ describe('ExportFileComplete', () => {
     expect(screen.queryByText('recursive use of an object')).not.toBeInTheDocument();
     consoleErrorSpy.mockRestore();
   });
+
+  it.each(['Authentication cancelled', 'Authentication failed'])(
+    'retries a failed export in place after "%s"',
+    async message => {
+      const onDone = jest.fn();
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockExportWalletBackupMaterial.mockRejectedValueOnce(new Error(message));
+      mockExportWalletBackupMaterial.mockRejectedValueOnce(new Error(message));
+      renderComponent({ onDone });
+
+      fireEvent.click(await screen.findByTestId('tryAgain-button'));
+      fireEvent.click(await screen.findByTestId('tryAgain-button'));
+
+      await screen.findByText('encryptedWalletFileExportedTitle1');
+      expect(mockExportWalletBackupMaterial.mock.calls).toEqual([['wallet-pass'], ['wallet-pass'], ['wallet-pass']]);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(onDone).not.toHaveBeenCalled();
+      jest.mocked(console.error).mockRestore();
+    }
+  );
 
   it('still offers a way out of the failure screen', async () => {
     mockExportWalletBackupMaterial.mockRejectedValue(new Error('quota exceeded'));
@@ -684,28 +722,75 @@ describe('ExportFileComplete', () => {
       jest.useRealTimers();
     });
 
-    it.each([false, true])(
-      'reports the export failure with a closed identity importedAccount=%s',
-      async importedAccount => {
-        mockExportWalletBackupMaterial.mockRejectedValueOnce(
-          new Error(importedAccount ? importedAccountBackupFailure(privateErrorFixture) : privateErrorFixture)
-        );
-        jest.spyOn(console, 'error').mockImplementation(() => {});
+    it.each([
+      ['snapshot', (error: Error) => mockExportWalletBackupMaterial.mockRejectedValueOnce(error)],
+      ['file_preparation', (error: Error) => mockEncryptJson.mockRejectedValueOnce(error)],
+      [
+        'browser_handoff',
+        (error: Error) =>
+          jest.mocked(URL.createObjectURL).mockImplementationOnce(() => {
+            throw error;
+          })
+      ]
+    ] as const)('reports only the browser export failure stage %s', async (stage, reject) => {
+      reject(new Error('synthetic export failure details'));
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await act(async () => {
+          renderComponent();
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('encryptedWalletFileExportFailedDesc');
+        expect(clickSpy).not.toHaveBeenCalled();
+        expect(mockWriteFile).not.toHaveBeenCalled();
+        expect(mockShare).not.toHaveBeenCalled();
+        dwellForError();
+        expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+          [
+            'encryptedWalletFileExportFailedDesc',
+            'inline',
+            { kind: 'backup_export_failure', backupExportFailureStage: stage }
+          ]
+        ]);
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    });
+
+    it('reports the imported-account export failure without a stage', async () => {
+      mockExportWalletBackupMaterial.mockRejectedValueOnce(
+        new Error(importedAccountBackupFailure(privateErrorFixture))
+      );
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
         await act(async () => {
           renderComponent();
         });
         expect(screen.getByRole('alert')).toHaveTextContent('encryptedWalletFileExportFailedTitle');
-        expect(screen.getByRole('alert')).toHaveTextContent(
-          importedAccount ? privateErrorFixture : 'encryptedWalletFileExportFailedDesc'
-        );
-        expect(reportUserVisibleError).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(privateErrorFixture);
         dwellForError();
-        expectDisplayReport(
-          importedAccount ? 'encryptedWalletFileExportFailedAccount' : 'encryptedWalletFileExportFailedDesc',
-          'inline'
-        );
+        expectDisplayReport('encryptedWalletFileExportFailedAccount', 'inline');
+      } finally {
+        consoleErrorSpy.mockRestore();
       }
-    );
+    });
+
+    it.each([false, true])('keeps the stage out of non-extension export warnings on mobile=%s', async mobile => {
+      mockIsExtension.mockReturnValue(false);
+      mockIsMobile.mockReturnValue(mobile);
+      mockExportWalletBackupMaterial.mockRejectedValueOnce(new Error('synthetic export failure details'));
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await act(async () => {
+          renderComponent();
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('encryptedWalletFileExportFailedDesc');
+        dwellForError();
+        expectDisplayReport('encryptedWalletFileExportFailedDesc', 'inline');
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    });
+
     it('does not report pending export progress', async () => {
       mockExportWalletBackupMaterial.mockReturnValue(new Promise(() => {}));
       await act(async () => {

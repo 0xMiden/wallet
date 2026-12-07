@@ -10,6 +10,22 @@ import { createLocationState, HistoryAction, navigate, resetHistoryPosition } fr
 import { BridgeDeposit } from './BridgeDeposit';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
+const mockBridgeEmittedSteps: unknown[] = [];
+const mockBeginFlow = jest.fn((_flow: string) => ({
+  flowId: 'flow-bridge-1',
+  runId: 'run-bridge-123456789012',
+  complete: jest.fn(),
+  cancel: jest.fn(),
+  fail: jest.fn(),
+  step: jest.fn()
+}));
+jest.mock('lib/telemetry', () => ({
+  beginFlow: (flow: string) => mockBeginFlow(flow),
+  classifyError: () => 'rpc'
+}));
+jest.mock('lib/telemetry/report-flow', () => ({
+  reportTelemetryEvent: (event: unknown) => mockBridgeEmittedSteps.push(event)
+}));
 
 // The network banner now tops this screen, so the wallet names the chain on every surface that
 // commits value. Its sheet and the effective-endpoint lookup are tested in their own suites;
@@ -127,6 +143,11 @@ jest.mock('components/ui/Button', () => ({
   )
 }));
 
+let mockSimulateChildEnterAmount = false;
+let mockDeposit: Promise<string> | undefined;
+let mockDepositResult: Promise<string> | undefined;
+let mockHoldDeposit = false;
+let mockReleaseDeposit: (() => void) | undefined;
 jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
   EvmBridgeDepositScreen: ({
     evmAddress,
@@ -134,7 +155,9 @@ jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
     pendingDepositId,
     onClose,
     onExit,
-    onConnectAnother
+    onConnectAnother,
+    fundFlow,
+    retainDepositAttempt
   }: {
     evmAddress: string;
     relaySource?: { address: string };
@@ -142,26 +165,58 @@ jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
     onClose: () => void;
     onExit?: () => void;
     onConnectAnother?: () => void;
-  }) => (
-    <div
-      data-testid="bridge-deposit-screen"
-      data-source={evmAddress}
-      data-relay={relaySource?.address ?? 'none'}
-      data-pending={pendingDepositId ?? 'none'}
-    >
-      <button type="button" onClick={onConnectAnother}>
-        switch
-      </button>
-      <button type="button" onClick={onClose}>
-        back
-      </button>
-      {onExit && (
-        <button type="button" onClick={onExit}>
-          exit
+    fundFlow?: {
+      enterStep?: (step: string) => void;
+      reportDeposit: (create: () => Promise<string>) => Promise<string>;
+    };
+    retainDepositAttempt?: () => () => void;
+  }) => {
+    React.useEffect(() => {
+      if (mockSimulateChildEnterAmount) fundFlow?.enterStep?.('select_amount');
+    }, [fundFlow]);
+    return (
+      <div
+        data-testid="bridge-deposit-screen"
+        data-source={evmAddress}
+        data-wallet={evmAddress}
+        data-relay={relaySource?.address ?? 'none'}
+        data-pending={pendingDepositId ?? 'none'}
+      >
+        <button type="button" onClick={onConnectAnother}>
+          switch
         </button>
-      )}
-    </div>
-  )
+        <button type="button" onClick={onClose}>
+          back
+        </button>
+        {onExit && (
+          <button type="button" onClick={onExit}>
+            exit
+          </button>
+        )}
+        {mockDeposit && (
+          <button
+            type="button"
+            onClick={() => {
+              const deposit = mockDeposit;
+              if (deposit) mockDepositResult = fundFlow?.reportDeposit(() => deposit);
+            }}
+          >
+            confirm deposit
+          </button>
+        )}
+        {mockHoldDeposit && (
+          <button
+            type="button"
+            onClick={() => {
+              mockReleaseDeposit = retainDepositAttempt?.();
+            }}
+          >
+            hold confirmation
+          </button>
+        )}
+      </div>
+    );
+  }
 }));
 
 jest.mock('app/icons/v2', () => ({
@@ -172,6 +227,9 @@ jest.mock('app/icons/v2', () => ({
 describe('BridgeDeposit (#875)', () => {
   beforeEach(() => {
     mockConnection = { address: undefined, connected: false };
+    mockSimulateChildEnterAmount = false;
+    mockBridgeEmittedSteps.length = 0;
+    mockBeginFlow.mockClear();
     mockBridgeIn = { state: 'available' };
     mockUsdcxDepositAvailable = false;
     mockEffectiveNetwork = 'testnet';
@@ -334,6 +392,9 @@ it('reports a displayed wallet connection failure after 1000 ms without its text
 describe('BridgeDeposit web connect failure (#2109)', () => {
   beforeEach(() => {
     mockConnection = { address: undefined, connected: false };
+    mockSimulateChildEnterAmount = false;
+    mockBridgeEmittedSteps.length = 0;
+    mockBeginFlow.mockClear();
     mockBridgeIn = { state: 'available' };
     mockOpenConnectModal = jest.fn();
     mockDisconnect = jest.fn();
@@ -451,5 +512,130 @@ describe('BridgeDeposit: the relay serves the account', () => {
     expect(notice).toHaveAttribute('data-cause', 'unreachable');
     expect(notice).toHaveTextContent('depositFlowUnavailableUnreachable');
     expect(warn).toHaveBeenCalledWith('[deposit] the Deposit flow is not available:', 'unreachable');
+  });
+});
+
+describe('BridgeDeposit fund step progression', () => {
+  beforeEach(() => {
+    mockBridgeEmittedSteps.length = 0;
+    mockBeginFlow.mockClear();
+    mockDeposit = undefined;
+    mockDepositResult = undefined;
+    mockHoldDeposit = false;
+    mockReleaseDeposit = undefined;
+  });
+
+  it('records select_amount on initial entry when an EVM wallet is already connected before child effect runs', () => {
+    mockSimulateChildEnterAmount = true;
+    mockConnection = { address: '0xabc', connected: true };
+    const view = render(<BridgeDeposit />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    view.unmount();
+
+    expect(mockBridgeEmittedSteps).toMatchObject([
+      { phase: 'step', flow: 'fund', step: 'select_amount', stepAction: 'close', order: 1 }
+    ]);
+  });
+
+  it('preserves connect_wallet -> select_amount transition when child mounts during walletReady false -> true', () => {
+    mockSimulateChildEnterAmount = true;
+    mockConnection = { address: undefined, connected: false };
+    const view = render(<BridgeDeposit />);
+
+    mockConnection = { address: '0xabc', connected: true };
+    view.rerender(<BridgeDeposit />);
+    view.unmount();
+
+    expect(mockBridgeEmittedSteps).toMatchObject([
+      { phase: 'step', flow: 'fund', step: 'connect_wallet', stepAction: 'continue', order: 1 },
+      { phase: 'step', flow: 'fund', step: 'select_amount', stepAction: 'leave', order: 2 }
+    ]);
+  });
+
+  it.each(['accepted', 'rejected'] as const)(
+    'settles the %s fund attempt once when EVM readiness drops and returns during reportDeposit',
+    async outcome => {
+      let settleDeposit!: () => void;
+      const failure = new Error('row creation failed');
+      mockDeposit = new Promise<string>((resolve, reject) => {
+        settleDeposit = outcome === 'accepted' ? () => resolve('bridge-tx') : () => reject(failure);
+      });
+      mockConnection = { address: '0xabc', connected: true };
+      const view = render(<BridgeDeposit />);
+      fireEvent.click(screen.getByRole('button', { name: 'confirm deposit' }));
+      const result = mockDepositResult;
+      expect(result).toBeDefined();
+      const outcomePromise = result?.then(
+        value => ({ value }),
+        reason => ({ reason })
+      );
+
+      mockConnection = { address: undefined, connected: false };
+      view.rerender(<BridgeDeposit />);
+      const showedConnect = screen.queryByRole('button', { name: 'bridgeConnectWalletAction' }) !== null;
+      mockConnection = { address: '0xabc', connected: true };
+      view.rerender(<BridgeDeposit />);
+
+      await act(async () => {
+        settleDeposit();
+        expect(await outcomePromise).toEqual(outcome === 'accepted' ? { value: 'bridge-tx' } : { reason: failure });
+      });
+
+      const flow = mockBeginFlow.mock.results[0]!.value;
+      expect(outcome === 'accepted' ? flow.complete : flow.fail).toHaveBeenCalledTimes(1);
+      expect(outcome === 'accepted' ? flow.fail : flow.complete).not.toHaveBeenCalled();
+      expect(showedConnect).toBe(false);
+      expect(flow.cancel).not.toHaveBeenCalled();
+    }
+  );
+
+  it('deliberate Close during a pending reportDeposit still drops late settlement', async () => {
+    let resolveDeposit!: (id: string) => void;
+    mockDeposit = new Promise<string>(resolve => {
+      resolveDeposit = resolve;
+    });
+    mockConnection = { address: '0xabc', connected: true };
+    const close = jest.fn();
+    render(<BridgeDeposit onClose={close} />);
+    fireEvent.click(screen.getByRole('button', { name: 'confirm deposit' }));
+    const result = mockDepositResult;
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+    await act(async () => {
+      resolveDeposit('bridge-tx');
+      await expect(result).resolves.toBe('bridge-tx');
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockBeginFlow.mock.results[0]!.value.complete).not.toHaveBeenCalled();
+  });
+
+  it('retains the reviewed wallet when a different EVM address appears during a retained attempt', () => {
+    mockHoldDeposit = true;
+    mockConnection = { address: '0xabc', connected: true };
+    const view = render(<BridgeDeposit />);
+    fireEvent.click(screen.getByRole('button', { name: 'hold confirmation' }));
+
+    mockConnection = { address: '0xdef', connected: true };
+    view.rerender(<BridgeDeposit />);
+
+    expect(screen.getByTestId('bridge-deposit-screen')).toHaveAttribute('data-wallet', '0xabc');
+    expect(screen.queryByRole('button', { name: 'bridgeConnectWalletAction' })).not.toBeInTheDocument();
+    act(() => mockReleaseDeposit?.());
+  });
+
+  it('retains the reviewed wallet through readiness loss before row creation', () => {
+    mockHoldDeposit = true;
+    mockConnection = { address: '0xabc', connected: true };
+    const view = render(<BridgeDeposit />);
+    fireEvent.click(screen.getByRole('button', { name: 'hold confirmation' }));
+
+    mockConnection = { address: undefined, connected: false };
+    view.rerender(<BridgeDeposit />);
+    expect(screen.getByTestId('bridge-deposit-screen')).toHaveAttribute('data-wallet', '0xabc');
+    expect(screen.queryByRole('button', { name: 'bridgeConnectWalletAction' })).not.toBeInTheDocument();
+
+    act(() => mockReleaseDeposit?.());
+    expect(screen.getByRole('button', { name: 'bridgeConnectWalletAction' })).toBeInTheDocument();
   });
 });

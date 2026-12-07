@@ -10,6 +10,7 @@ import {
 } from 'lib/epoch/testing/bridge-config';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
 import type { TokenPriceInfo } from 'lib/prices/binance';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
@@ -21,10 +22,26 @@ import { CommandShell } from 'screens/command/CommandShell';
 import { MidenAddressError } from 'utils/miden';
 
 import type { SendNetwork } from './bridge-networks';
-import { clearSendDraft, consumeSendDraft, setSendDraft } from './send-draft';
-import { settleSendFlow } from './send-telemetry';
-import { SendFlow } from './SendManager';
+import {
+  clearSendDraft,
+  compactSendAdmissionKey,
+  consumeSendDraft,
+  setSendDraft,
+  writeCompactSendAdmission
+} from './send-draft';
+import {
+  beginSendSubmitting,
+  enterSendFlow,
+  hasActiveSendSession,
+  hasOpenSendFlow,
+  reportSendStep,
+  settleSendFlow,
+  transitionSendStep
+} from './send-telemetry';
+import { RECIPIENT_VALIDATION_DEBOUNCE_MS, SendFlow } from './SendManager';
 import { SendFlowStep, UIToken } from './types';
+import type { EpochQuoteState } from './useEpochQuote';
+import { useNearIntentsSendQuote } from './useNearIntentsSendQuote';
 import { WalletType } from '../onboarding/types';
 
 // This verified-list fixture assigns explicit price assets to the test faucets.
@@ -69,6 +86,10 @@ let mockCardStack: { name: string }[] = [{ name: SendFlowStep.SelectRecipient }]
 let mockRenderRouteName: string | undefined;
 let mockRealNavigator = false;
 let mockLastAmountChange: ((value: string) => void) | undefined;
+// The anchorRef each recipient dropdown opens from, recorded so a test can prove it is that pill.
+let mockAccountsAnchor: React.RefObject<HTMLElement> | undefined;
+let mockAddContactAnchor: React.RefObject<HTMLElement> | undefined;
+let mockScanAnchor: React.RefObject<HTMLElement> | undefined;
 
 let mockSelectedToken: any = { id: 'T1', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 };
 let mockSelectedContact: any = { id: '0xcontact', name: 'Alice', isOwned: false, contactType: 'external' };
@@ -104,6 +125,8 @@ let mockBalancesLoading = false;
 let mockHiddenTokensLoaded = true;
 let mockHiddenTokenIds = new Set<string>();
 let mockRpcUrl = 'https://testnet.example';
+const mockEndpointListeners = new Set<() => void>();
+const nameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), mockRpcUrl]);
 const useAllTokensBaseMetadataMock = jest.fn(() => ({}) as any);
 const useFilteredContactsMock = jest.fn(() => ({ contacts: [] as any[] }));
 const useRecentRecipientsMock = jest.fn((_accountId?: string | null) => [] as any[]);
@@ -143,14 +166,29 @@ jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: () => clipboardRea
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: jest.fn(() => false) }));
 const mockedHasUnquotedDefaultPrice = jest.mocked(hasUnquotedDefaultPrice);
 
-type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock; step: jest.Mock };
+type TelemetryHandle = {
+  flowId?: string;
+  runId?: string;
+  complete: jest.Mock;
+  cancel: jest.Mock;
+  fail: jest.Mock;
+  step: jest.Mock;
+};
 const telemetryHandles: TelemetryHandle[] = [];
 const beginFlowMock = jest.fn((_flow: string) => {
-  const handle: TelemetryHandle = { complete: jest.fn(), cancel: jest.fn(), fail: jest.fn(), step: jest.fn() };
+  const handle: TelemetryHandle = {
+    flowId: `flow-sm-${telemetryHandles.length + 1}`,
+    runId: 'run-sm-123456789012',
+    complete: jest.fn(),
+    cancel: jest.fn(),
+    fail: jest.fn(),
+    step: jest.fn()
+  };
   telemetryHandles.push(handle);
   return handle;
 });
 const classifyErrorMock = jest.fn((_error: unknown) => 'unknown');
+const reportTelemetryEventMock = jest.fn();
 
 const closeTransactionModalMock = jest.fn();
 const setLastCompletedTxHashMock = jest.fn();
@@ -231,15 +269,19 @@ jest.mock('./SelectRecipient', () => ({
         <span data-testid="sr-valid">{String(props.isValidAddress)}</span>
         <span data-testid="sr-evidence">{JSON.stringify(props.errorDiagnostics ?? null)}</span>
         <span data-testid="sr-error">{props.error ?? ''}</span>
+        <span data-testid="sr-name">{props.recipientName ?? ''}</span>
         <textarea data-testid="sr-input" onChange={props.onAddressChange} />
         <span data-testid="sr-canadd">{String(props.canAddContact)}</span>
         <span data-testid="sr-recents">{JSON.stringify(props.recents)}</span>
         <span data-testid="sr-networks">{JSON.stringify(props.networks.map((n: any) => n.id))}</span>
-        <button data-testid="sr-addressbook" onClick={props.onAddressBook} />
-        <button data-testid="sr-addcontact" onClick={props.onAddContact} />
+        <button data-testid="sr-addressbook" ref={props.addressBookAnchorRef} onClick={props.onAddressBook} />
+        <button data-testid="sr-addcontact" ref={props.addContactAnchorRef} onClick={props.onAddContact} />
         <button data-testid="sr-selectrecent" onClick={() => props.onSelectRecent(props.recents[0])} />
-        {props.onScan && <button data-testid="sr-scan" onClick={props.onScan} />}
-        {props.onPaste && <button data-testid="sr-paste" onClick={props.onPaste} />}
+        {props.onScan && <button data-testid="sr-scan" ref={props.scanAnchorRef} onClick={props.onScan} />}
+        {props.onPaste && !props.address && <button data-testid="sr-paste" onClick={props.onPaste} />}
+        {!props.isValidAddress && (
+          <button data-testid="sr-network-miden" onClick={() => props.onSelectNetwork('miden')} />
+        )}
         {props.networks.map((network: { id: string }) => (
           <button
             key={network.id}
@@ -253,17 +295,20 @@ jest.mock('./SelectRecipient', () => ({
 }));
 
 jest.mock('./ScanQrDrawer', () => ({
-  ScanQrDrawer: (props: any) => (
-    <div data-testid="scan-qr-drawer">
-      <span data-testid="scan-open">{String(props.open)}</span>
-      <button
-        data-testid="scan-detected"
-        onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
-      />
-      <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
-      <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  ScanQrDrawer: (props: any) => {
+    mockScanAnchor = props.anchorRef;
+    return (
+      <div data-testid="scan-qr-drawer">
+        <span data-testid="scan-open">{String(props.open)}</span>
+        <button
+          data-testid="scan-detected"
+          onClick={() => props.onDetected('mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')}
+        />
+        <button data-testid="scan-error" onClick={() => props.onError('cameraPermissionDenied')} />
+        <button data-testid="scan-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 jest.mock('./SendAmount', () => ({
@@ -319,29 +364,35 @@ jest.mock('./SelectToken', () => ({
 }));
 
 jest.mock('./AccountsList', () => ({
-  AccountsListDrawer: (props: any) => (
-    <div data-testid="accounts-drawer">
-      <span data-testid="ad-open">{String(props.open)}</span>
-      <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
-      <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
-      <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
-      <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
-    </div>
-  )
+  AccountsListDrawer: (props: any) => {
+    mockAccountsAnchor = props.anchorRef;
+    return (
+      <div data-testid="accounts-drawer">
+        <span data-testid="ad-open">{String(props.open)}</span>
+        <span data-testid="ad-recipient">{props.recipientAccountId ?? ''}</span>
+        <span data-testid="ad-accounts">{JSON.stringify(props.accounts)}</span>
+        <button data-testid="ad-select" onClick={() => props.onSelectContact(mockSelectedContact)} />
+        <button data-testid="ad-close" onClick={() => props.onOpenChange(false)} />
+      </div>
+    );
+  }
 }));
 
 // The add-contact sheet has its own tests; stub it to its observable props.
 jest.mock('./AddContactDrawer', () => ({
-  AddContactDrawer: (props: any) => (
-    <div data-testid="add-contact-drawer">
-      <span data-testid="acd-open">{String(props.open)}</span>
-      <span data-testid="acd-address">{props.address ?? ''}</span>
-      <span data-testid="acd-network">{props.network ?? ''}</span>
-      <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
-      {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
-      <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
-    </div>
-  )
+  AddContactDrawer: (props: any) => {
+    mockAddContactAnchor = props.anchorRef;
+    return (
+      <div data-testid="add-contact-drawer">
+        <span data-testid="acd-open">{String(props.open)}</span>
+        <span data-testid="acd-address">{props.address ?? ''}</span>
+        <span data-testid="acd-network">{props.network ?? ''}</span>
+        <button data-testid="acd-close" onClick={() => props.onOpenChange(false)} />
+        {/* Lets a test put the sheet into the in-flight-write state the real SheetBody reports. */}
+        <button data-testid="acd-busy" onClick={() => props.onBusyChange?.(true)} />
+      </div>
+    );
+  }
 }));
 
 // Recents come from Dexie; drive them from the test instead of the real DB.
@@ -445,14 +496,20 @@ jest.mock('lib/usdcx/withdrawal', () => ({
 let mockEpochAmount: string | undefined;
 // The Epoch output token's contract: the test document's Sepolia Epoch USDC unless a case sets another.
 const TEST_EPOCH_USDC_ADDRESS = '0x2bb4ffd7e2c6d432b697554efd77fa13bdbefd69';
-let mockEpochAddress = TEST_EPOCH_USDC_ADDRESS;
+let mockEpochAddress: `0x${string}` = TEST_EPOCH_USDC_ADDRESS;
 let mockEpochDecimals = 6;
-const useEpochQuoteMock = jest.fn((_args: { faucetId?: string; enabled: boolean }) => ({
-  amount: mockEpochAmount,
-  loading: false,
-  address: mockEpochAddress,
-  decimals: mockEpochDecimals
-}));
+let mockEpochQuote: EpochQuoteState | undefined;
+const useEpochQuoteMock = jest.fn(
+  (_args: { faucetId?: string; enabled: boolean }): EpochQuoteState =>
+    mockEpochQuote ?? {
+      amount: mockEpochAmount,
+      symbol: 'USDC',
+      loading: false,
+      validity: { kind: 'provider' },
+      address: mockEpochAddress,
+      decimals: mockEpochDecimals
+    }
+);
 // Output quotes a case gives by contract. Any other contract goes to the real EVM price source.
 let mockEvmOutputQuotes: Record<string, TokenPriceInfo> = {};
 jest.mock('lib/prices/evm', () => {
@@ -468,6 +525,10 @@ jest.mock('lib/prices/evm', () => {
 jest.mock('./useEpochQuote', () => ({
   useEpochQuote: (args: any) => useEpochQuoteMock(args)
 }));
+jest.mock('./useNearIntentsSendQuote', () => {
+  const actual = jest.requireActual<typeof import('./useNearIntentsSendQuote')>('./useNearIntentsSendQuote');
+  return { ...actual, useNearIntentsSendQuote: jest.fn(actual.useNearIntentsSendQuote) };
+});
 
 jest.mock('./SendRoute', () => ({
   SendRoute: (props: any) =>
@@ -518,7 +579,11 @@ jest.mock('app/hooks/useHiddenTokens', () => ({
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   ...jest.requireActual('lib/miden-chain/effective-endpoints'),
-  getEffectiveRpcUrl: () => mockRpcUrl
+  getEffectiveRpcUrl: () => mockRpcUrl,
+  subscribeEffectiveEndpoints: (listener: () => void) => {
+    mockEndpointListeners.add(listener);
+    return () => mockEndpointListeners.delete(listener);
+  }
 }));
 let mockBaseFee: number | null = 0;
 jest.mock('app/hooks/useVerificationBaseFee', () => ({
@@ -597,11 +662,25 @@ jest.mock('lib/i18n/numbers', () => ({
   amountExceedsTokenDecimals: (...a: [string, number]) =>
     jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers').amountExceedsTokenDecimals(...a)
 }));
+// The Miden Name lookup and the network deployment check. By default the network
+// has no deployment, so the suites above see the plain address behaviour.
+let mockNameSupported = false;
+const resolveMidenNameMock = jest.fn<Promise<string | null>, [string, { signal?: AbortSignal }?]>();
+jest.mock('lib/miden/name/config', () => ({
+  ...jest.requireActual('lib/miden/name/config'),
+  isMidenNameSupported: () => mockNameSupported
+}));
+jest.mock('lib/miden/name/resolver', () => ({
+  resolveMidenName: (label: string, options?: { signal?: AbortSignal }) => resolveMidenNameMock(label, options)
+}));
 // The real `./send-telemetry` is kept so the cross-route handoff it exists for is
 // exercised for real; only the reporting primitive underneath it is mocked.
 jest.mock('lib/telemetry', () => ({
   beginFlow: (flow: string) => beginFlowMock(flow),
   classifyError: (error: unknown) => classifyErrorMock(error)
+}));
+jest.mock('lib/telemetry/report-flow', () => ({
+  reportTelemetryEvent: (event: unknown) => reportTelemetryEventMock(event)
 }));
 
 // ---------------------------------------------------------------------------
@@ -621,6 +700,7 @@ beforeEach(() => {
   mockRealNavigator = false;
   mockLastAmountChange = undefined;
   mockEpochAmount = undefined;
+  mockEpochQuote = undefined;
   mockEpochAddress = TEST_EPOCH_USDC_ADDRESS;
   mockEpochDecimals = 6;
   mockEvmOutputQuotes = {};
@@ -654,6 +734,7 @@ beforeEach(() => {
 
   walletStoreState.isTransactionModalOpen = false;
   walletStoreState.lastCompletedTxHash = null;
+  mockNameSupported = false;
 
   // Capture the back-button handler the way registration actually picks one. The real hook
   // registers inside `useEffect(..., [...deps, onScreen])` with `handler` deliberately excluded
@@ -795,6 +876,12 @@ describe('stale transaction modal dismissal', () => {
 // Mobile back handler branches.
 // ---------------------------------------------------------------------------
 describe('Command Send uses the real SendManager form', () => {
+  const validQuote: EpochQuoteState = {
+    amount: '1.98',
+    symbol: 'USDC',
+    loading: false,
+    validity: { kind: 'provider' }
+  };
   const bridgeCommand = () => (
     <CommandShell
       scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
@@ -803,7 +890,8 @@ describe('Command Send uses the real SendManager form', () => {
       <SendFlow isLoading={false} />
     </CommandShell>
   );
-  const openBridge = () => {
+  const openBridge = (quote = validQuote) => {
+    mockEpochQuote = quote;
     useAllBalancesMock.mockReturnValue({
       data: [
         { tokenId: 'T1', metadata: { symbol: 'TKN', decimals: 6 }, balance: 500 },
@@ -813,10 +901,210 @@ describe('Command Send uses the real SendManager form', () => {
     mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 6, scaleIsKnown: true, balance: 500, fiatPrice: 1 };
     const view = render(bridgeCommand());
     fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0xrecipient' } });
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
     fireEvent.click(screen.getByTestId('td-select'));
     fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
     return view;
   };
+
+  it('keeps the Command send draft destination consistent as typing and contacts change the recipient', async () => {
+    const evmAddress = `0x${'1'.repeat(40)}`;
+    const midenAddress = 'mtst1recipient';
+    isValidMidenAddressMock.mockImplementation(address => address === midenAddress || address.length === 42);
+    mockNameSupported = true;
+    resolveMidenNameMock.mockResolvedValue(midenAddress);
+    jest.useFakeTimers();
+
+    function SavedDestination() {
+      const draft = useCommandDrafts().readDraft('send');
+      return <output data-testid="draft-destination">{draft ? (draft.bridgeNetwork ?? '') : 'no draft'}</output>;
+    }
+    const command = (key: string) => (
+      <CommandShell
+        scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <SendFlow key={key} isLoading={false} />
+        <SavedDestination />
+      </CommandShell>
+    );
+    const destinations = () => ({
+      live: screen.getByTestId('sr-network').textContent,
+      saved: screen.getByTestId('draft-destination').textContent
+    });
+    const typeRecipient = async (value: string) => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value } });
+      await act(async () => {
+        jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS);
+      });
+    };
+
+    try {
+      const view = render(command('initial'));
+      fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0' } });
+      const partial = destinations();
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+      await typeRecipient('0x');
+      const incomplete = destinations();
+      await typeRecipient(evmAddress);
+      const matching = destinations();
+
+      mockSelectedContact = { ...mockSelectedContact, id: `0x${'2'.repeat(40)}` };
+      fireEvent.click(screen.getByTestId('ad-select'));
+      const networklessContact = destinations();
+      mockSelectedContact = { ...mockSelectedContact, id: `0x${'3'.repeat(40)}`, network: 'base-sepolia' };
+      fireEvent.click(screen.getByTestId('ad-select'));
+      const explicitContact = destinations();
+
+      await typeRecipient('recipient.miden');
+      const resolvedMiden = destinations();
+      view.rerender(command('remounted'));
+      await act(async () => {
+        jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS);
+      });
+
+      expect({
+        partial,
+        incomplete,
+        matching,
+        networklessContact,
+        explicitContact,
+        resolvedMiden,
+        remounted: destinations()
+      }).toEqual({
+        partial: { live: 'sepolia', saved: 'sepolia' },
+        incomplete: { live: 'sepolia', saved: 'sepolia' },
+        matching: { live: 'sepolia', saved: 'sepolia' },
+        networklessContact: { live: 'sepolia', saved: 'sepolia' },
+        explicitContact: { live: 'base-sepolia', saved: 'base-sepolia' },
+        resolvedMiden: { live: 'miden', saved: '' },
+        remounted: { live: 'miden', saved: '' }
+      });
+    } finally {
+      resolveMidenNameMock.mockReset();
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    { network: 'solana', displayed: '' },
+    { network: 'miden', displayed: '' },
+    { network: 'sepolia', displayed: 'sepolia' }
+  ])('reconciles $network when malformed EVM text is pasted into Command Send', ({ network, displayed }) => {
+    isMobileMock.mockReturnValue(false);
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    render(bridgeCommand());
+
+    fireEvent.click(screen.getByTestId(`sr-network-${network}`));
+    fireEvent.input(screen.getByTestId('sr-input'), { inputType: 'insertFromPaste', target: { value: '0x' } });
+
+    expect(screen.getByTestId('sr-network').textContent).toBe(displayed);
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('clears a stale Solana selection from the restored Command draft', () => {
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+
+    function RestoredSend() {
+      const { readDraft, writeDraft } = useCommandDrafts();
+      const draft = readDraft('send');
+      if (!draft) {
+        return (
+          <button
+            onClick={() =>
+              writeDraft('send', {
+                amount: '7',
+                recipientAddress: '0xrecipient',
+                tokenId: 'T1',
+                bridgeNetwork: 'solana'
+              })
+            }
+          >
+            Restore Send
+          </button>
+        );
+      }
+      return (
+        <>
+          <SendFlow isLoading={false} />
+          <output data-testid="draft-destination">{draft.bridgeNetwork}</output>
+        </>
+      );
+    }
+
+    render(
+      <CommandShell
+        scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <RestoredSend />
+      </CommandShell>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Send' }));
+
+    expect(screen.getByTestId('draft-destination')).toBeEmptyDOMElement();
+  });
+
+  it('enables the Command NEAR Intents preview only for a valid recipient on the selected network', () => {
+    const evmAddress = `0x${'1'.repeat(40)}`;
+    isValidMidenAddressMock.mockImplementation(address => address === evmAddress);
+    mockOfferedNetworks = [{ id: 'sepolia', name: 'Sepolia', chainId: 11155111, nearIntentsChainId: 'eth' }];
+    try {
+      render(bridgeCommand());
+      fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0x' } });
+      const previewCalls = jest.mocked(useNearIntentsSendQuote).mock.calls;
+      const incomplete = previewCalls.at(-1)?.[0].enabled;
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: evmAddress } });
+
+      expect([incomplete, previewCalls.at(-1)?.[0].enabled]).toEqual([false, true]);
+    } finally {
+      mockOfferedNetworks = undefined;
+    }
+  });
+
+  it.each<EpochQuoteState>([
+    { loading: true, symbol: 'USDC' },
+    { loading: false, symbol: 'USDC', error: 'Simulated quote failure' },
+    { ...validQuote, validity: { kind: 'time', expiresAt: 1 } },
+    { ...validQuote, amount: '0' }
+  ])('requires a current dynamic quote for Review when Epoch reports %j', async quote => {
+    openBridge(quote);
+
+    expect(screen.getByTestId('command-send-review')).toBeDisabled();
+    screen.getByTestId('sa-input').focus();
+    await userEvent.keyboard('{Enter}');
+    fireEvent.click(screen.getByTestId('route-confirm'));
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('can Review AggLayer while the dynamic Epoch quote failed', () => {
+    mockTokenRoutes = { epoch: true, agglayer: true };
+    openBridge({ loading: false, symbol: 'USDC', error: 'Simulated quote failure' });
+    expect(screen.getByTestId('command-send-review')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('route-select-slow'));
+    expect(screen.getByTestId('command-send-review')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('command-send-review'));
+    expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining('route=agglayer'));
+  });
+
+  it('rechecks the dynamic quote expiration at the moment of handoff', () => {
+    const now = jest.spyOn(Date, 'now');
+    const expiresAt = Date.now() + 60_000;
+    try {
+      openBridge({ ...validQuote, validity: { kind: 'time', expiresAt } });
+      expect(screen.getByTestId('command-send-review')).toBeEnabled();
+
+      now.mockReturnValue(expiresAt);
+      fireEvent.click(screen.getByTestId('route-confirm'));
+      expect(navigateMock).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
 
   it.each(['loading', 'unsupported', 'error'] as const)(
     'refuses Command Review and direct Enter while Slow registry is %s',
@@ -915,14 +1203,26 @@ describe('Command Send uses the real SendManager form', () => {
   });
 
   it.each([
-    ['pending', '/send/review?'],
-    ['admitted', '/generating-transaction-full/original-bridge-row']
-  ])('resumes the original %s bridge Send from the already-open composer', async (status, destination) => {
+    ['pending', 'bridge', '/send/review?', 'none'],
+    ['admitted', 'bridge', '/generating-transaction-full/original-bridge-row', 'none'],
+    ['pending', 'Miden Name', '/send/review?', 'matching'],
+    ['pending', 'Miden Name', '/send/review?', 'old registry'],
+    ['pending', 'Miden Name', '/send/review?', 'different address']
+  ])('resumes the original %s %s Send to %s with %s metadata', async (status, kind, destination, nameMetadata) => {
     mockTokenRoutes = { epoch: true, agglayer: true };
     useAllBalancesMock.mockReturnValue({
       data: [{ tokenId: 'T1', metadata: { symbol: 'TKN', decimals: 6 }, balance: 500 }]
     });
-    const intent = JSON.stringify(['original-handoff', '2', '0xrecipient', 'T1', 'sepolia', 'agglayer']);
+    const bridge = kind === 'bridge';
+    const recipientAddress = bridge ? '0xrecipient' : 'mtst1alice';
+    if (!bridge) {
+      mockNameSupported = true;
+      isValidMidenAddressMock.mockImplementation(address => address === recipientAddress);
+      if (nameMetadata === 'old registry') resolveMidenNameMock.mockResolvedValueOnce(recipientAddress);
+    }
+    const bridgeNetwork = bridge ? 'sepolia' : undefined;
+    const bridgeRoute = bridge ? 'agglayer' : undefined;
+    const intent = JSON.stringify(['original-handoff', '2', recipientAddress, 'T1', bridgeNetwork, bridgeRoute]);
     function Session() {
       const drafts = useCommandDrafts();
       const [back, setBack] = React.useState(false);
@@ -937,10 +1237,18 @@ describe('Command Send uses the real SendManager form', () => {
             drafts.writeDraft('send', {
               reviewId: 'original-handoff',
               amount: '2',
-              recipientAddress: '0xrecipient',
+              recipientAddress,
               tokenId: 'T1',
-              bridgeNetwork: 'sepolia',
-              bridgeRoute: 'agglayer'
+              bridgeNetwork,
+              bridgeRoute,
+              ...(!bridge && {
+                midenName: {
+                  label: 'alice',
+                  address: nameMetadata === 'different address' ? 'mtst1alternate' : recipientAddress,
+                  input: 'Alice.miden',
+                  registryScope: nameMetadata === 'old registry' ? 'old registry scope' : nameRegistryScope()
+                }
+              })
             });
             drafts.beginSendAdmission(intent);
             setBack(true);
@@ -965,9 +1273,16 @@ describe('Command Send uses the real SendManager form', () => {
     expect(navigateMock).toHaveBeenCalledTimes(1);
     const expected = status === 'pending' ? 'commandReviewId=original-handoff' : destination;
     expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining(expected));
+    const params = new URL(navigateMock.mock.calls[0][0], 'https://wallet.invalid').searchParams;
+    expect(params.get('to')).toBe(status === 'pending' ? recipientAddress : null);
+    expect(params.get('name')).toBe(nameMetadata === 'matching' ? 'alice.miden' : null);
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(
+      bridge || nameMetadata === 'different address' ? recipientAddress : 'Alice.miden'
+    );
   });
 
   it('edits recipient and exact six-decimal amount together, then restores both after review Back', () => {
+    mockEpochQuote = validQuote;
     useAllBalancesMock.mockReturnValue({
       data: [
         { tokenId: 'T1', metadata: { symbol: 'TKN', decimals: 6 }, balance: 500 },
@@ -985,6 +1300,7 @@ describe('Command Send uses the real SendManager form', () => {
     );
     const view = render(command(false));
     fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0xrecipient' } });
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
     fireEvent.click(screen.getByTestId('td-select'));
     fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '7.123456' } });
     expect(screen.getByTestId('sa-amount')).toHaveTextContent('7.123456');
@@ -1360,14 +1676,63 @@ describe('adding an unknown recipient to contacts', () => {
 // Recipient address entry + validation.
 // ---------------------------------------------------------------------------
 describe('recipient address entry', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const type = (value: string) =>
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value } });
+    });
+  /** The user stopped typing: the validation runs. */
+  const stopTyping = () =>
+    act(() => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS);
+    });
+
+  it('shows the recipient error only after the user stopped typing for a second', () => {
+    renderFlow();
+    type('not-an-address');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+
+    act(() => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS - 1);
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+  });
+
+  it('restarts the wait on every keystroke', () => {
+    renderFlow();
+    type('not-an');
+    act(() => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS - 1);
+    });
+    type('not-an-address');
+    act(() => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS - 1);
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+  });
+
   it('binds unexpected validation to the current form error and clears it for an empty recipient', () => {
     renderFlow();
-    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'not-an-address' } });
+    type('not-an-address');
+    stopTyping();
     expect(JSON.parse(screen.getByTestId('sr-evidence').textContent!)).toEqual({
       kind: 'recipient_validation',
       recipientValidationStage: 'validator_exception'
     });
-    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '   ' } });
+    type('   ');
+    stopTyping();
     expect(screen.getByTestId('sr-evidence')).toHaveTextContent('null');
     expect(screen.getByTestId('sr-error')).toBeEmptyDOMElement();
   });
@@ -1375,41 +1740,47 @@ describe('recipient address entry', () => {
   it('sets and clears the recipient error as the address becomes invalid/valid', () => {
     renderFlow();
     // Invalid address -> manual error, isValidAddress false.
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'not-an-address' } });
-    });
+    type('not-an-address');
+    stopTyping();
     expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
     expect(screen.getByTestId('sr-address')).toHaveTextContent('not-an-address');
 
-    // Valid address -> error cleared, isValidAddress true.
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0xvalid' } });
-    });
+    // A new keystroke removes the error at once; a valid address keeps it away.
+    type('0xvalid');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    stopTyping();
     expect(screen.getByTestId('sr-error')).toHaveTextContent('');
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
   });
 
-  it('clears the recipient error when the address is emptied', () => {
+  it('clears the recipient error when the address is emptied, and validates nothing', () => {
     renderFlow();
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'not-an-address' } });
-    });
+    type('not-an-address');
+    stopTyping();
     expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
 
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '   ' } });
-    });
+    type('   ');
+    stopTyping();
     expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+  });
+
+  it('clears the typing validation on unmount', () => {
+    const view = renderFlow();
+    type('not-an-address');
+    view.unmount();
+    isValidMidenAddressMock.mockClear();
+    stopTyping();
+    expect(isValidMidenAddressMock).not.toHaveBeenCalled();
   });
 
   it('rejects the current Miden account as a typed recipient', () => {
     isValidMidenAddressMock.mockImplementation((address: string) => address === 'me-pk');
     renderFlow();
 
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'me-pk' } });
-    });
+    type('me-pk');
+    stopTyping();
 
     expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
@@ -1418,9 +1789,8 @@ describe('recipient address entry', () => {
   it('uses the Ethereum-specific error for a malformed 0x recipient', () => {
     renderFlow();
 
-    act(() => {
-      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0x' } });
-    });
+    type('0x');
+    stopTyping();
 
     expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
   });
@@ -1443,7 +1813,7 @@ describe('recipient address entry', () => {
     expect(screen.getByTestId('ad-recipient')).toHaveTextContent('0xpicked');
   });
 
-  it('selects the only bridge network for a valid 0x recipient, so Confirm is ready', () => {
+  it('requires an explicit network even for the only offered destination', () => {
     mockBridgeNetworks = [{ id: 'sepolia', name: 'Sepolia', chainId: 11155111 }];
     try {
       mockSelectedContact = { id: '0xpicked', name: 'Bob', isOwned: false, contactType: 'external' };
@@ -1452,13 +1822,15 @@ describe('recipient address entry', () => {
         fireEvent.click(screen.getByTestId('ad-select'));
       });
 
+      expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+      fireEvent.click(screen.getByTestId('sr-network-sepolia'));
       expect(screen.getByTestId('sr-network')).toHaveTextContent('sepolia');
     } finally {
       mockBridgeNetworks = [];
     }
   });
 
-  it('selects the first offered network once when Sepolia is not offered', () => {
+  it('requires an explicit network when more than one destination is offered', () => {
     mockOfferedNetworks = [
       { id: 'base-sepolia', name: 'Base Sepolia', chainId: 84532 },
       { id: 'arc-testnet', name: 'Arc Testnet', chainId: 5042002 }
@@ -1470,6 +1842,32 @@ describe('recipient address entry', () => {
       act(() => {
         fireEvent.click(screen.getByTestId('ad-select'));
       });
+
+      expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+      fireEvent.click(screen.getByTestId('sr-network-arc-testnet'));
+      expect(screen.getByTestId('sr-network')).toHaveTextContent('arc-testnet');
+    } finally {
+      mockOfferedNetworks = undefined;
+      mockBridgeNetworks = [];
+    }
+  });
+
+  it('keeps the destination picked before the recipient types an EVM address', () => {
+    mockOfferedNetworks = [
+      { id: 'sepolia', name: 'Sepolia', chainId: 11155111 },
+      { id: 'base-sepolia', name: 'Base Sepolia', chainId: 84532 }
+    ];
+    mockBridgeNetworks = mockOfferedNetworks;
+    try {
+      renderFlow();
+
+      fireEvent.click(screen.getByTestId('sr-network-base-sepolia'));
+      type('0');
+      stopTyping();
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+      expect(screen.getByTestId('sr-network')).toHaveTextContent('base-sepolia');
+
+      type('0xrecipient');
 
       expect(screen.getByTestId('sr-network')).toHaveTextContent('base-sepolia');
     } finally {
@@ -1559,6 +1957,15 @@ describe('recipient address entry', () => {
     expect(screen.getByTestId('sr-error')).toHaveTextContent(expectedError);
   });
 
+  it('hangs each recipient dropdown from its own pill, not the shared pill row', () => {
+    isScanAvailableMock.mockReturnValue(true);
+    renderFlow();
+
+    expect(mockAccountsAnchor?.current).toBe(screen.getByTestId('sr-addressbook'));
+    expect(mockAddContactAnchor?.current).toBe(screen.getByTestId('sr-addcontact'));
+    expect(mockScanAnchor?.current).toBe(screen.getByTestId('sr-scan'));
+  });
+
   it('surfaces a QR scanner error other than cancellation', async () => {
     isScanAvailableMock.mockReturnValue(true);
     scanQRCodeMock.mockResolvedValue({ success: false, errorKey: 'cameraDenied' });
@@ -1596,6 +2003,91 @@ describe('recipient address entry', () => {
 
     expect(screen.getByTestId('sr-address')).toHaveTextContent('me-pk');
     expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
+  });
+
+  it('clears an incompatible network after pasting a valid EVM address', async () => {
+    const address = `0x${'1'.repeat(40)}`;
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: address });
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-solana'));
+    expect(screen.getByTestId('sr-address')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^solana$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(address);
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '' } });
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    { network: 'solana', displayed: '' },
+    { network: 'miden', displayed: '' },
+    { network: 'sepolia', displayed: 'sepolia' }
+  ])(
+    'reconciles $network after pasting malformed EVM text from the native clipboard',
+    async ({ network, displayed }) => {
+      clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: '0x' });
+      mockNearIntentsNetworks = [SOLANA_NETWORK];
+      renderFlow();
+
+      fireEvent.click(screen.getByTestId(`sr-network-${network}`));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('sr-paste'));
+      });
+
+      expect(screen.getByTestId('sr-network').textContent).toBe(displayed);
+      expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+      expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+    }
+  );
+
+  it('clears a Solana selection when malformed EVM text is pasted into the stepped Send textarea', () => {
+    isMobileMock.mockReturnValue(false);
+    isValidMidenAddressMock.mockReturnValue(false);
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-solana'));
+    fireEvent.input(screen.getByTestId('sr-input'), { inputType: 'insertFromPaste', target: { value: '0x' } });
+
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(/^0x$/);
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('clears a stale Solana selection when a valid EVM recipient is restored from a compact draft', () => {
+    mockNearIntentsNetworks = [SOLANA_NETWORK];
+    setSendDraft({ amount: '7', recipientAddress: '0xrecipient', tokenId: 'T1', bridgeNetwork: 'solana' });
+    renderFlow();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+
+    type('0');
+
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+  });
+
+  it('clears the previous network after pasting unrecognized text', async () => {
+    clipboardReadMock.mockResolvedValue({ type: 'text/plain', value: 'not an address' });
+    renderFlow();
+
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
+    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^sepolia$/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sr-paste'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('not an address');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
   });
 
   it('leaves the address untouched when the clipboard is empty or unreadable', async () => {
@@ -2556,6 +3048,7 @@ describe('send telemetry', () => {
     settleSendFlow(flow => flow.cancel());
     beginFlowMock.mockClear();
     classifyErrorMock.mockClear();
+    reportTelemetryEventMock.mockClear();
     telemetryHandles.length = 0;
   });
 
@@ -2624,6 +3117,44 @@ describe('send telemetry', () => {
     expect(handleAt(0).complete).not.toHaveBeenCalled();
   });
 
+  const latestReviewEntry = () => {
+    const url: string = navigateMock.mock.calls.at(-1)?.[0];
+    return new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('reviewEntry');
+  };
+
+  it('compact continue to review puts an opaque reviewEntry on the review location', () => {
+    reachReview('5', 'mtst1recipient');
+    expect(latestReviewEntry()).toMatch(/^[a-f0-9-]{36}$/i);
+  });
+
+  it('a second compact handoff mints a different reviewEntry for the same amount recipient and token', () => {
+    const firstReview = reachReview('5', 'mtst1recipient');
+    const first = latestReviewEntry();
+    firstReview.unmount();
+    consumeSendDraft();
+    reachReview('5', 'mtst1recipient');
+
+    expect(latestReviewEntry()).not.toBe(first);
+  });
+
+  it('reopens the pending review entry from its restored draft after the lock', () => {
+    const reviewEntry = 'parked-draft-review-entry';
+    const key = compactSendAdmissionKey(reviewEntry, {
+      accountId: 'me-pk',
+      network: getEffectiveNetworkName(),
+      rpcUrl: mockRpcUrl
+    });
+    writeCompactSendAdmission(key, { sessionToken: 0 });
+    setSendDraft({ amount: '5', recipientAddress: 'mtst1recipient', tokenId: 'T1', reviewEntry });
+    try {
+      reachReview('5', 'mtst1recipient');
+
+      expect(latestReviewEntry()).toBe(reviewEntry);
+    } finally {
+      writeCompactSendAdmission(key);
+    }
+  });
+
   it('keeps the flow open across the handoff to the review page', () => {
     const { unmount } = reachReview('5', 'mtst1recipient');
     expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining('/send/review'));
@@ -2649,11 +3180,11 @@ describe('send telemetry', () => {
     expect(beginFlowMock).not.toHaveBeenCalled();
   });
 
-  it('reports nothing for a pane the carousel only swiped past', () => {
-    // Reaching Swap from Overview is four swipe releases, and each release
-    // navigates — so /send is committed on the way past. Before the dwell gate
-    // that emitted a matched, plausible, entirely meaningless send: begun and
-    // abandoned at `select_recipient`, by a finger that never stopped there.
+  it('reports nothing for a pane only passed through', () => {
+    // Quick taps and back pops through Send each navigate, so /send is
+    // committed on the way past. Before the dwell gate that emitted a matched,
+    // plausible, entirely meaningless send: begun and abandoned at
+    // `select_recipient`, by a user who never stopped there.
     mockPathname = '/';
     const view = renderFlow();
 
@@ -2685,6 +3216,443 @@ describe('send telemetry', () => {
     expect(telemetryPayload()).not.toContain('mtst1recipientaddress');
     expect(telemetryPayload()).not.toContain('4200');
   });
+
+  it('completes and clears the open send flow on Command admitted-send shortcut', async () => {
+    mockTokenRoutes = { epoch: true, agglayer: true };
+    useAllBalancesMock.mockReturnValue({
+      data: [
+        { tokenId: 'T1', metadata: { symbol: 'TKN', decimals: 6 }, balance: 500 },
+        { tokenId: 'MIDEN-ID', metadata: { symbol: 'MIDEN', decimals: 6 }, balance: 10 }
+      ]
+    });
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 6, scaleIsKnown: true, balance: 500, fiatPrice: 1 };
+    const intent = JSON.stringify(['original-handoff', '2', '0xrecipient', 'T1', 'sepolia', 'agglayer']);
+    function Session() {
+      const drafts = useCommandDrafts();
+      const [ready, setReady] = React.useState(false);
+      return ready ? (
+        <>
+          <SendFlow isLoading={false} />
+          <button onClick={() => drafts.finishSendAdmission(intent, 'tx-admitted-1')}>Queue completed</button>
+        </>
+      ) : (
+        <button
+          onClick={() => {
+            drafts.writeDraft('send', {
+              reviewId: 'original-handoff',
+              amount: '2',
+              recipientAddress: '0xrecipient',
+              tokenId: 'T1',
+              bridgeNetwork: 'sepolia',
+              bridgeRoute: 'agglayer'
+            });
+            drafts.beginSendAdmission(intent);
+            setReady(true);
+          }}
+        >
+          Seed pending
+        </button>
+      );
+    }
+
+    const view = render(
+      <CommandShell
+        scope={{ accountId: 'me-pk', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <Session />
+      </CommandShell>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Seed pending' }));
+    dwell();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('command-send-review')).toBeEnabled();
+    expect(hasOpenSendFlow()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queue completed' }));
+    fireEvent.click(screen.getByTestId('command-send-review'));
+    expect(navigateMock).toHaveBeenCalledWith('/generating-transaction-full/tx-admitted-1');
+    expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
+    expect(hasOpenSendFlow()).toBe(false);
+
+    view.unmount();
+    expect(handleAt(0).cancel).not.toHaveBeenCalled();
+
+    renderSend();
+    expect(beginFlowMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('adopts returning active send session immediately on remount and cancels if left before 600ms while preserving dwell gate for fresh swipes', () => {
+    enterSendFlow();
+    reportSendStep('review');
+    transitionSendStep('back');
+    expect(hasActiveSendSession()).toBe(true);
+
+    mockPathname = '/send';
+    const returning = renderFlow();
+    act(() => void jest.advanceTimersByTime(100));
+    returning.unmount();
+
+    expect(beginFlowMock).toHaveBeenCalledTimes(1);
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+    expect(hasActiveSendSession()).toBe(false);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-sm-1',
+        step: 'select_recipient',
+        stepAction: 'leave',
+        complete: true
+      })
+    );
+
+    // Fresh swipe past /send without an active session still enforces the 600ms dwell gate.
+    mockPathname = '/';
+    const swipe = renderFlow();
+    mockPathname = '/send';
+    swipe.rerender(<SendFlow isLoading={false} />);
+    act(() => void jest.advanceTimersByTime(100));
+    swipe.unmount();
+    expect(beginFlowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears handoff guard and re-enters step on retained mobile slide return, including after submit failure', () => {
+    const first = reachReview('5', 'mtst1recipient');
+    mockPathname = '/send/review';
+    first.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      reportSendStep('review');
+      transitionSendStep('back');
+    });
+
+    mockPathname = '/send';
+    first.rerender(<SendFlow isLoading={false} />);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    mockPathname = '/';
+    first.rerender(<SendFlow isLoading={false} />);
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+    expect(reportTelemetryEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'step',
+        flow: 'send',
+        flowId: 'flow-sm-1',
+        step: 'select_amount',
+        stepAction: 'leave',
+        complete: true
+      })
+    );
+    first.unmount();
+
+    // Returning to retained SendManager after a failed Review submit opens a fresh flow.
+    mockPathname = '/send';
+    const second = reachReview('5', 'mtst1recipient');
+    mockPathname = '/send/review';
+    second.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      beginSendSubmitting(false);
+      settleSendFlow(flow => flow.fail('rpc'));
+      transitionSendStep('back');
+    });
+
+    mockPathname = '/send';
+    second.rerender(<SendFlow isLoading={false} />);
+    expect(beginFlowMock).toHaveBeenCalledTimes(3);
+    expect(hasOpenSendFlow()).toBe(true);
+
+    mockPathname = '/';
+    second.rerender(<SendFlow isLoading={false} />);
+    expect(handleAt(2).cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Miden Name recipient (`alice.miden`), on a network with a Miden Name deployment.
+// ---------------------------------------------------------------------------
+describe('Miden Name recipient', () => {
+  const DEBOUNCE_MS = 400;
+  let warnSpy: jest.SpyInstance;
+
+  interface Deferred {
+    promise: Promise<string | null>;
+    resolve: (value: string | null) => void;
+  }
+
+  function deferredAddress(): Deferred {
+    let resolve: (value: string | null) => void = () => undefined;
+    const promise = new Promise<string | null>(res => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  const typeRecipient = (value: string) => {
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value } });
+    });
+  };
+
+  /**
+   * Let the lookup debounce and the typing validation fire, and the lookup
+   * promise settle. The typing validation waits longer than the lookup.
+   */
+  const runLookup = async () => {
+    await act(async () => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockNameSupported = true;
+    resolveMidenNameMock.mockReset();
+    // Resolved bech32 addresses do not start with 0x, so they are Miden addresses here.
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1') || addr === 'me-pk');
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    warnSpy.mockRestore();
+  });
+
+  it('on a network without a deployment, a name input shows the address error and does no lookup', async () => {
+    mockNameSupported = false;
+    renderFlow();
+
+    typeRecipient('alice.miden');
+    await runLookup();
+
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+  });
+
+  it('does no lookup for a bech32 address', async () => {
+    renderFlow();
+
+    typeRecipient('mtst1recipient');
+    await runLookup();
+
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+  });
+
+  it('shows resolving, then the name, and sends the resolved address with the name to review', async () => {
+    resolveMidenNameMock.mockResolvedValue('mtst1alice');
+    const view = renderFlow();
+
+    typeRecipient('Alice.miden');
+    // No lookup state on the field while the user types.
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+
+    // The lookup waits for the debounce.
+    act(() => {
+      jest.advanceTimersByTime(DEBOUNCE_MS - 1);
+    });
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+
+    await runLookup();
+    expect(resolveMidenNameMock).toHaveBeenCalledTimes(1);
+    expect(resolveMidenNameMock.mock.calls[0]?.[0]).toBe('alice');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('alice.miden');
+
+    // Continue to the amount step and on to review.
+    mockCardStack = [{ name: SendFlowStep.SelectRecipient }, { name: SendFlowStep.SelectAmount }];
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 2, balance: 1e9, fiatPrice: 1 };
+    view.rerender(<SendFlow isLoading={false} />);
+    expect(screen.getByTestId('sa-recipient')).toHaveTextContent('alice.miden');
+    act(() => {
+      fireEvent.click(screen.getByTestId('td-select'));
+    });
+    act(() => {
+      fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '5' } });
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('sa-confirm'));
+    });
+
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    const url: string = navigateMock.mock.calls[0][0];
+    const params = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    expect(url.startsWith('/send/review?')).toBe(true);
+    expect(params.get('to')).toBe('mtst1alice');
+    expect(params.get('name')).toBe('alice.miden');
+
+    // The draft keeps the name, so backing out of review shows it again.
+    expect(consumeSendDraft()).toEqual({
+      amount: '5',
+      recipientAddress: 'Alice.miden',
+      tokenId: 'T1',
+      bridgeNetwork: undefined,
+      bridgeRoute: undefined,
+      midenName: { label: 'alice', address: 'mtst1alice', input: 'Alice.miden', registryScope: nameRegistryScope() }
+    });
+  });
+
+  it('recognizes a saved contact by the resolved name address', async () => {
+    useFilteredContactsMock.mockReturnValue({ contacts: [{ address: 'mtst1alice', name: 'Alice' }] });
+    resolveMidenNameMock.mockResolvedValue('mtst1alice');
+    renderFlow();
+    typeRecipient('alice.miden');
+    await runLookup();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+  });
+
+  it('blocks a name that is not found', async () => {
+    resolveMidenNameMock.mockResolvedValue(null);
+    renderFlow();
+
+    typeRecipient('ghost.miden');
+    await runLookup();
+
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('midenNameNotFound');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+  });
+
+  it('shows the lookup failure when the lookup throws', async () => {
+    resolveMidenNameMock.mockRejectedValue(new Error('rpc down'));
+    renderFlow();
+
+    typeRecipient('alice.miden');
+    await runLookup();
+
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('midenNameResolveFailed');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+  });
+
+  it('ignores the result of a lookup for an input that changed', async () => {
+    const alice = deferredAddress();
+    const bob = deferredAddress();
+    resolveMidenNameMock.mockReturnValueOnce(alice.promise).mockReturnValueOnce(bob.promise);
+    renderFlow();
+
+    typeRecipient('alice.miden');
+    await act(async () => {
+      jest.advanceTimersByTime(DEBOUNCE_MS);
+    });
+    typeRecipient('bob.miden');
+    // The change aborts the first lookup.
+    expect(resolveMidenNameMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    // The user stopped typing: the field shows the lookup of bob.
+    await act(async () => {
+      jest.advanceTimersByTime(RECIPIENT_VALIDATION_DEBOUNCE_MS);
+    });
+
+    // The old lookup settles late: nothing changes.
+    await act(async () => {
+      alice.resolve('mtst1alice');
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('midenNameResolving');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+
+    await act(async () => {
+      bob.resolve('mtst1bob');
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('bob.miden');
+  });
+
+  it('blocks a name that resolves to the current account', async () => {
+    resolveMidenNameMock.mockResolvedValue('me-pk');
+    renderFlow();
+
+    typeRecipient('me.miden');
+    await act(async () => {
+      jest.advanceTimersByTime(DEBOUNCE_MS);
+    });
+
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
+    navigateToMock.mockClear();
+    fireEvent.click(screen.getByTestId('sr-confirm'));
+    expect(navigateToMock).not.toHaveBeenCalledWith(SendFlowStep.SelectAmount);
+  });
+
+  it('blocks the review handoff for a name that resolves to the current account', async () => {
+    resolveMidenNameMock.mockResolvedValue('me-pk');
+    const view = renderFlow();
+
+    typeRecipient('me.miden');
+    await act(async () => {
+      jest.advanceTimersByTime(DEBOUNCE_MS);
+    });
+
+    mockCardStack = [{ name: SendFlowStep.SelectRecipient }, { name: SendFlowStep.SelectAmount }];
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 2, balance: 1e9, fiatPrice: 1 };
+    view.rerender(<SendFlow isLoading={false} />);
+    fireEvent.click(screen.getByTestId('td-select'));
+    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '5' } });
+    navigateMock.mockClear();
+
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('clears the debounce timer on unmount', async () => {
+    const view = renderFlow();
+
+    typeRecipient('alice.miden');
+    view.unmount();
+    await act(async () => {
+      jest.advanceTimersByTime(DEBOUNCE_MS * 2);
+    });
+
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+  });
+
+  it('checks a restored name again when the RPC changes while Send stays mounted', async () => {
+    setSendDraft({
+      amount: '5',
+      recipientAddress: 'alice.miden',
+      tokenId: 'T1',
+      midenName: { label: 'alice', address: 'mtst1alice', input: 'alice.miden', registryScope: nameRegistryScope() }
+    });
+    renderFlow();
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    resolveMidenNameMock.mockResolvedValueOnce('mtst1alternate');
+    act(() => {
+      mockRpcUrl = 'https://another-rpc.example';
+      mockEndpointListeners.forEach(listener => listener());
+    });
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-name')).toBeEmptyDOMElement();
+    await runLookup();
+    expect(resolveMidenNameMock).toHaveBeenCalledWith('alice', expect.objectContaining({ signal: expect.anything() }));
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+  });
+
+  it('restores a resolved name from the draft without a new lookup', async () => {
+    setSendDraft({
+      amount: '5',
+      recipientAddress: 'alice.miden',
+      tokenId: 'T1',
+      midenName: { label: 'alice', address: 'mtst1alice', input: 'alice.miden', registryScope: nameRegistryScope() }
+    });
+    mockCardStack = [{ name: SendFlowStep.SelectRecipient }];
+    renderFlow();
+    await runLookup();
+
+    expect(resolveMidenNameMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('alice.miden');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2702,7 +3670,7 @@ describe('fast-route fee', () => {
   });
 
   const renderRouteStep = (metadata: Record<string, unknown>, tokenId = 'T1', { amount = '5', quote = '4' } = {}) => {
-    setSendDraft({ amount, recipientAddress: '0xrecip', tokenId });
+    setSendDraft({ amount, recipientAddress: '0xrecip', tokenId, bridgeNetwork: 'sepolia' });
     mockCardStack = [{ name: SendFlowStep.Route }];
     mockEpochAmount = quote;
     useAllBalancesMock.mockReturnValue({ data: [{ tokenId, metadata, balance: 42, fiatPrice: 0 }] });
@@ -2819,8 +3787,8 @@ const pickToken = (token: Pick<UIToken, 'id' | 'name' | 'decimals' | 'balance' |
   });
 };
 
-const pickEvmRecipient = () => {
-  mockSelectedContact = { id: '0xrecip', name: 'R', isOwned: false, contactType: 'external' };
+const pickEvmRecipient = (network?: string) => {
+  mockSelectedContact = { id: '0xrecip', name: 'R', isOwned: false, contactType: 'external', network };
   act(() => {
     fireEvent.click(screen.getByTestId('ad-select'));
   });
@@ -2854,7 +3822,7 @@ describe('USDCx withdrawal wiring', () => {
   it('keeps Arc selected and clears another token picked after USDCx', () => {
     const { rerender } = renderFlow();
     pickToken(usdcxToken);
-    pickEvmRecipient();
+    pickEvmRecipient('arc-testnet');
     expect(screen.getByTestId('sr-network')).toHaveTextContent(/^arc-testnet$/);
 
     pickToken(otherToken);
@@ -2875,7 +3843,7 @@ describe('USDCx withdrawal wiring', () => {
     expect(offeredNetworks()).toEqual(['arc-testnet', 'sepolia', 'arbitrum-sepolia', 'base-sepolia']);
   });
 
-  it('offers Sepolia alone where USDCx withdrawals do not exist and moves a saved USDCx-only destination there', () => {
+  it('offers Sepolia and clears a saved destination that is no longer eligible', () => {
     mockUsdcxWithdrawalNetwork = false;
     const { rerender } = renderFlow();
     pickToken(otherToken);
@@ -2885,6 +3853,8 @@ describe('USDCx withdrawal wiring', () => {
     });
 
     expect(offeredNetworks()).toEqual(['sepolia']);
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByTestId('sr-network-sepolia'));
     expect(screen.getByTestId('sr-network')).toHaveTextContent(/^sepolia$/);
     expect(screen.getByTestId('td-usdcx-only')).toHaveTextContent('false');
     mockCardStack = [{ name: SendFlowStep.SelectAmount }];
@@ -2892,7 +3862,7 @@ describe('USDCx withdrawal wiring', () => {
     expect(screen.getByTestId('sa-token')).toHaveTextContent('TKN');
   });
 
-  it('moves a USDCx-only destination to Sepolia when the effective network stops offering it', () => {
+  it('clears a selected destination when the effective network stops offering it', () => {
     const { rerender } = renderFlow();
     pickEvmRecipient();
     fireEvent.click(screen.getByTestId('sr-network-arc-testnet'));
@@ -2900,7 +3870,8 @@ describe('USDCx withdrawal wiring', () => {
 
     mockUsdcxWithdrawalNetwork = false;
     rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sr-network')).toHaveTextContent(/^sepolia$/);
+    expect(screen.getByTestId('sr-network')).toBeEmptyDOMElement();
+    expect(useEpochQuoteMock).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   });
 
   it.each(['arc-testnet', 'base-sepolia', 'arbitrum-sepolia'])(
@@ -3336,7 +4307,7 @@ it('keeps the asset and its amount when only the bridge config changes', () => {
 it('returns to Epoch once a failed Epoch read recovers', () => {
   mockCardStack = [{ name: SendFlowStep.Route }];
   const { rerender } = renderFlow();
-  pickEvmRecipient();
+  pickEvmRecipient('sepolia');
   pickToken({ id: 'T1', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 });
   expect(screen.getByTestId('route-selected')).toHaveTextContent(/^epoch$/);
   try {
@@ -3357,7 +4328,7 @@ it('returns to Epoch once a failed Epoch read recovers', () => {
 
 it('keeps a confirmed AggLayer route after the Epoch read recovers', () => {
   const { rerender } = renderFlow();
-  pickEvmRecipient();
+  pickEvmRecipient('sepolia');
   pickToken({ id: 'T1', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 });
   mockCardStack = [{ name: SendFlowStep.SelectAmount }];
   rerender(<SendFlow isLoading={false} />);
@@ -3383,7 +4354,7 @@ it('keeps the asset and its amount when the destination drops out of the offered
   mockOfferedNetworks = [{ id: 'sepolia', name: 'Sepolia', chainId: 11155111 }];
   try {
     const { rerender } = renderFlow();
-    pickEvmRecipient();
+    pickEvmRecipient('sepolia');
     const token = { id: 'flaky-read', name: 'TKN', decimals: 2, balance: 100, fiatPrice: 1 };
     pickToken(token);
     mockCardStack = [{ name: SendFlowStep.SelectAmount }];
@@ -3411,7 +4382,7 @@ it('clears an unsupported asset and its amount after the destination changes', (
   rerender(<SendFlow isLoading={false} />);
   fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
   mockUnsupportedSendTokens.add(unsupported.id);
-  pickEvmRecipient();
+  pickEvmRecipient('sepolia');
   expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
   expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
 });
@@ -3426,8 +4397,8 @@ describe('NEAR Intents send wiring', () => {
     });
   };
 
-  const pickContact = (id: string) => {
-    mockSelectedContact = { id, name: 'R', isOwned: false, contactType: 'external' };
+  const pickContact = (id: string, network?: 'sepolia') => {
+    mockSelectedContact = { id, name: 'R', isOwned: false, contactType: 'external', network };
     act(() => {
       fireEvent.click(screen.getByTestId('ad-select'));
     });
@@ -3506,7 +4477,7 @@ describe('NEAR Intents send wiring', () => {
     pickContact(MOCK_SOLANA_ADDRESS);
     expect(screen.getByTestId('route-selected')).toHaveTextContent(/^near-intents$/);
 
-    pickContact('0xrecip');
+    pickContact('0xrecip', 'sepolia');
     expect(screen.getByTestId('route-selected')).toHaveTextContent(/^epoch$/);
     expect(screen.getByTestId('route-bridges')).toHaveTextContent(/^true$/);
     expect(screen.getByTestId('route-near-intents')).toHaveTextContent(/^$/);
@@ -3518,7 +4489,7 @@ describe('NEAR Intents send wiring', () => {
     try {
       mockCardStack = [{ name: SendFlowStep.Route }];
       renderFlow();
-      pickContact('0xrecip');
+      pickContact('0xrecip', 'sepolia');
       mockSelectedToken = { id: 'USDCX', name: 'USDCx', decimals: 6, balance: 100, fiatPrice: 1 };
       act(() => {
         fireEvent.click(screen.getByTestId('td-select'));
@@ -3546,7 +4517,7 @@ describe('NEAR Intents send wiring', () => {
     try {
       mockCardStack = [{ name: SendFlowStep.SelectAmount }];
       const { rerender } = renderFlow();
-      pickContact('0xrecip');
+      pickContact('0xrecip', 'sepolia');
       expect(screen.getByTestId('sa-token')).toHaveTextContent('TKN');
       expect(screen.getByTestId('td-chain')).toHaveTextContent('11155111');
 

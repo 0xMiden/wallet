@@ -78,15 +78,19 @@ it('uses the protected full request rather than altered marker fields', async ()
     accessCode: 'fixture code'
   });
   mockData.set(PLATFORM_RESET_STORAGE_KEY, { nonce, options: { keepEndpointOverride: false } });
-  await performAuthorizedExtensionReset(nonce);
+  await performAuthorizedExtensionReset(nonce, () => {
+    mockSteps.push('revoke');
+  });
   expect(mockWipe).toHaveBeenCalledWith({ keepEndpointOverride: true });
-  expect(mockSteps).toEqual(['lock', 'wipe', 'network', 'code']);
+  expect(mockSteps).toEqual(['revoke', 'lock', 'wipe', 'network', 'code']);
   expect(mockData.has('vault_key_password')).toBe(false);
   expect(mockData.has(PLATFORM_RESET_STORAGE_KEY)).toBe(false);
 });
 it('refuses a different nonce without changing wallet data', async () => {
   await authorizeExtensionReset({ keepEndpointOverride: true });
-  await expect(performAuthorizedExtensionReset('A'.repeat(43))).rejects.toThrow();
+  const beforePendingReset = jest.fn();
+  await expect(performAuthorizedExtensionReset('A'.repeat(43), beforePendingReset)).rejects.toThrow();
+  expect(beforePendingReset).not.toHaveBeenCalled();
   expect(mockData.get('vault_key_password')).toBe('fixture protector');
 });
 it('recovers the authorized intent even if the page closes before writing its marker', async () => {
@@ -98,9 +102,11 @@ it('recovers the authorized intent even if the page closes before writing its ma
 });
 it('does not repeat a completed reset after a delayed duplicate request', async () => {
   const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });
-  await performAuthorizedExtensionReset(nonce);
+  const beforePendingReset = jest.fn();
+  await performAuthorizedExtensionReset(nonce, beforePendingReset);
   mockData.set('vault_key_password', 'new wallet protector');
-  await performAuthorizedExtensionReset(nonce);
+  await performAuthorizedExtensionReset(nonce, beforePendingReset);
+  expect(beforePendingReset).toHaveBeenCalledTimes(1);
   expect(mockWipe).toHaveBeenCalledTimes(1);
   expect(mockData.get('vault_key_password')).toBe('new wallet protector');
 });

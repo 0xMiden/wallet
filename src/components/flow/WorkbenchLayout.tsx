@@ -35,9 +35,23 @@ export function WorkbenchLayout({
       data-testid="command-workbench"
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-7 sm:py-5">
-        {onBack && <IconButton icon={IconName.ArrowLeft} label={t('back')} onClick={onBack} />}
+        {onBack && (
+          <IconButton
+            icon={IconName.ArrowLeft}
+            label={t('back')}
+            onClick={onBack}
+            className="focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+          />
+        )}
         <h1 className="min-w-0 flex-1 text-title-tab">{title}</h1>
-        {onMinimize && <IconButton icon={IconName.Close} label={t('minimize')} onClick={onMinimize} />}
+        {onMinimize && (
+          <IconButton
+            icon={IconName.Close}
+            label={t('minimize')}
+            onClick={onMinimize}
+            className="focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+          />
+        )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-6">
         {composition}

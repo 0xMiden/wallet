@@ -14,11 +14,16 @@ function diagnosticRequestType(payload: unknown): unknown {
   }
 }
 
+export interface IntercomRequestOptions {
+  signal?: AbortSignal;
+  rejectOnDisconnect?: boolean;
+}
+
 /**
  * Interface for intercom clients (extension, mobile, and desktop)
  */
 export interface IIntercomClient {
-  request(payload: any, options?: { signal?: AbortSignal }): Promise<any>;
+  request(payload: any, options?: IntercomRequestOptions): Promise<any>;
   subscribe(callback: (data: any) => void): () => void;
 }
 
@@ -86,7 +91,7 @@ class MobileIntercomClientWrapper implements IIntercomClient {
     return this.adapterPromise;
   }
 
-  async request(payload: any, options?: { signal?: AbortSignal }): Promise<any> {
+  async request(payload: any, options?: IntercomRequestOptions): Promise<any> {
     const requestType = diagnosticRequestType(payload);
     try {
       const adapter = await this.getAdapter();
@@ -123,7 +128,7 @@ class DesktopIntercomClientWrapper implements IIntercomClient {
     return this.adapterPromise;
   }
 
-  async request(payload: any, options?: { signal?: AbortSignal }): Promise<any> {
+  async request(payload: any, options?: IntercomRequestOptions): Promise<any> {
     const requestType = diagnosticRequestType(payload);
     try {
       const adapter = await this.getAdapter();
@@ -213,7 +218,7 @@ export class IntercomClient implements IIntercomClient {
   /**
    * Makes a request to background process and returns a response promise
    */
-  async request(payload: any, options?: { signal?: AbortSignal }): Promise<any> {
+  async request(payload: any, options?: IntercomRequestOptions): Promise<any> {
     const requestType = diagnosticRequestType(payload);
     try {
       await this.portReady;
@@ -235,6 +240,7 @@ export class IntercomClient implements IIntercomClient {
           // let its onMessage throw through cleanup.
           try {
             port.onMessage.removeListener(listener);
+            if (options?.rejectOnDisconnect) port.onDisconnect.removeListener(onDisconnect);
           } catch {
             /* noop */
           }
@@ -250,8 +256,13 @@ export class IntercomClient implements IIntercomClient {
           cleanup();
           reject(new Error('Aborted'));
         };
+        const onDisconnect = () => {
+          cleanup();
+          reject(new Error('Extension connection closed'));
+        };
 
         port.onMessage.addListener(listener);
+        if (options?.rejectOnDisconnect) port.onDisconnect.addListener(onDisconnect);
         if (options?.signal) {
           if (options.signal.aborted) {
             onAbort();

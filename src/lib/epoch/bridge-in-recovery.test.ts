@@ -70,11 +70,18 @@ jest.mock('lib/miden/front/storage', () => ({
 const mockConnection = jest.fn();
 const mockSwitchChain = jest.fn(async (_chainId: number) => undefined);
 const mockWriteContract = jest.fn(async (_request: unknown) => '0xregister');
+const mockBuildWalletClient = jest.fn((_address: string, _opts?: unknown) => ({
+  chain: { id: 11155111, name: 'Sepolia' },
+  writeContract: mockWriteContract
+}));
+// The source of a bridge (`getEvmSourceConnection`) and the connected external wallet (`getEvmConnection`). The
+// source answers as the external wallet unless a case gives it its own answer.
+const mockSourceConnection = jest.fn((_sourceAddress?: string, _chainId?: number) => mockConnection());
 jest.mock('./client', () => ({
   getEvmConnection: () => mockConnection(),
-  getEvmSourceConnection: () => mockConnection(),
+  getEvmSourceConnection: (sourceAddress?: string, chainId?: number) => mockSourceConnection(sourceAddress, chainId),
   switchWebWalletChain: (chainId: number) => mockSwitchChain(chainId),
-  buildEpochWalletClient: async () => ({ chain: { id: 11155111, name: 'Sepolia' }, writeContract: mockWriteContract }),
+  buildEpochWalletClient: async (address: string, opts?: unknown) => mockBuildWalletClient(address, opts),
   epochChain: (id: number) => ({ id, name: 'Sepolia' })
 }));
 
@@ -160,6 +167,7 @@ beforeEach(() => {
   storage.clear();
   seedRow();
   jest.clearAllMocks();
+  mockSourceConnection.mockReset().mockImplementation(() => mockConnection());
   mockConnection.mockResolvedValue({ address: SPONSOR, isNative: true });
   sdk.getForcedWithdrawalStatus.mockResolvedValue({ status: 'Disabled', enabledAt: 0n });
   lockBalance('1000000');
@@ -577,10 +585,14 @@ describe('a relay sponsor', () => {
 
   it('retries with no external wallet and no chain switch, and binds the SDK to the relay address', async () => {
     mockFindRelaySource.mockReturnValue({ accountPublicKey: 'miden-account', address: SPONSOR });
-    mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
+    // No external wallet is connected: only the source read can name the relay sponsor.
+    mockConnection.mockResolvedValue({ address: undefined, isNative: false });
+    mockSourceConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
 
     await expect(retryLockedDeposit('row-1')).resolves.toBe('77');
 
+    expect(mockSourceConnection).toHaveBeenCalledWith(SPONSOR, 11155111);
+    expect(mockConnection).not.toHaveBeenCalled();
     expect(mockSwitchChain).not.toHaveBeenCalled();
     expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.objectContaining({ chainId: 11155111, account: SPONSOR }));
   });
@@ -589,6 +601,58 @@ describe('a relay sponsor', () => {
     mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 1, isNative: false });
     await expect(retryLockedDeposit('row-1')).rejects.toMatchObject({ reason: 'wrongChain' });
     expect(mockSwitchChain).toHaveBeenCalledWith(11155111);
+  });
+
+  describe('in deduct mode', () => {
+    const REF = { sponsorAddress: SPONSOR, chainId: 11155111, lockId: '42' };
+    const relayFeeFor = jest.fn();
+    // Each entry point that sends from the sponsor. Its later steps can fail on these mocks: the SDK it built is what
+    // is checked.
+    const entryPoints: [string, (opts?: { relayFeeFor?: typeof relayFeeFor }) => Promise<unknown>][] = [
+      ['retryLockedDeposit', opts => retryLockedDeposit('row-1', opts)],
+      ['startLockedDepositWithdrawal', opts => startLockedDepositWithdrawal('row-1', opts)],
+      ['finishLockedDepositWithdrawal', opts => finishLockedDepositWithdrawal('row-1', opts)],
+      ['startLockWithdrawal', opts => startLockWithdrawal(REF, opts)],
+      ['finishLockWithdrawal', opts => finishLockWithdrawal(REF, opts)],
+      ['cancelLockWithdrawal', opts => cancelLockWithdrawal(REF, opts)]
+    ];
+
+    beforeEach(() => {
+      mockFindRelaySource.mockReturnValue({ accountPublicKey: 'miden-account', address: SPONSOR });
+      mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
+    });
+
+    it.each(entryPoints)('%s gives the reviewed fee of each relay send to the SDK', async (_name, run) => {
+      await run({ relayFeeFor }).catch(() => undefined);
+
+      expect(mockGetEpochSdk).toHaveBeenCalledWith(
+        expect.objectContaining({ account: SPONSOR, relayHooks: { feeFor: relayFeeFor } })
+      );
+    });
+
+    it.each(entryPoints)('%s gives the SDK no relay hooks without a reviewed fee', async (_name, run) => {
+      await run().catch(() => undefined);
+
+      expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+    });
+
+    it('gives the reviewed fee to the wallet client that registers the compact again', async () => {
+      await expect(retryLockedDeposit('row-1', { relayFeeFor })).resolves.toBe('77');
+
+      expect(mockBuildWalletClient).toHaveBeenCalledWith(SPONSOR, {
+        chainOverride: 11155111,
+        relayHooks: { feeFor: relayFeeFor }
+      });
+    });
+
+    it('gives an external wallet no relay hooks', async () => {
+      mockFindRelaySource.mockReturnValue(null);
+      mockConnection.mockResolvedValue({ address: SPONSOR, isNative: true });
+
+      await expect(retryLockedDeposit('row-1', { relayFeeFor })).resolves.toBe('77');
+
+      expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+    });
   });
 });
 

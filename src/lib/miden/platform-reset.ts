@@ -73,7 +73,7 @@ export async function authorizeExtensionReset(options: ExtensionResetOptions): P
   });
 }
 
-async function finishResetInTurn(expectedNonce?: string): Promise<void> {
+async function finishResetInTurn(expectedNonce?: string, beforePendingReset?: () => void): Promise<void> {
   const authorization = await authorizationTurn(async table => authorizationFrom(await table.get('reset')));
   if (authorization === null) {
     if (expectedNonce !== undefined) throw new Error('Reset authorization unavailable');
@@ -83,6 +83,7 @@ async function finishResetInTurn(expectedNonce?: string): Promise<void> {
     throw new Error('Reset authorization changed');
   const { nonce } = authorization;
   if (authorization.phase === 'pending') {
+    beforePendingReset?.();
     const provider = getStorageProvider();
     await provider.set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
     const { lockForResetInTurn } = await import('lib/miden/back/actions');
@@ -111,9 +112,9 @@ async function finishResetInTurn(expectedNonce?: string): Promise<void> {
   if (object(marker) && marker.nonce === nonce) await provider.remove([PLATFORM_RESET_STORAGE_KEY]);
 }
 
-export async function performAuthorizedExtensionReset(nonce: string): Promise<void> {
+export async function performAuthorizedExtensionReset(nonce: string, beforePendingReset?: () => void): Promise<void> {
   if (typeof nonce !== 'string' || decodePlatformBytes(nonce).length !== 32) throw new Error('Invalid reset nonce');
-  return getAccountsWriteQueue().add(() => finishResetInTurn(nonce));
+  return getAccountsWriteQueue().add(() => finishResetInTurn(nonce, beforePendingReset));
 }
 export async function resumeExtensionReset(): Promise<void> {
   const authorization = await authorizationTurn(async table => authorizationFrom(await table.get('reset')));

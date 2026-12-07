@@ -42,7 +42,7 @@ export function CommandDock({ activeAction }: { activeAction?: CommandAction }):
           size="sm"
           variant={ButtonVariant.CommandShortcut}
           aria-current={activeAction === action ? 'page' : undefined}
-          className="isolate h-auto min-h-14 gap-1.5 rounded-2xl px-1 py-2 text-caption hover:bg-fill-pressed hover:text-accent-tint-ink focus-visible:ring-offset-0 aria-[current=page]:text-accent-tint-ink sm:px-2"
+          className="isolate h-auto min-h-14 gap-1.5 rounded-2xl px-1 py-2 text-caption hover:bg-fill-pressed hover:text-accent-tint-ink focus-visible:ring-accent-tint-ink focus-visible:ring-offset-0 dark:focus-visible:ring-accent-primary aria-[current=page]:text-accent-tint-ink sm:px-2"
           onClick={() => navigate(COMMAND_DESTINATIONS[action])}
         >
           {activeAction === action && (
@@ -53,7 +53,7 @@ export function CommandDock({ activeAction }: { activeAction?: CommandAction }):
               initial={false}
               transition={highlight}
               style={{ borderRadius: '1rem' }}
-              className="pointer-events-none absolute inset-0 -z-10 bg-accent-tint ring-1 ring-inset ring-accent-primary/30"
+              className="pointer-events-none absolute inset-0 -z-10 bg-accent-tint ring-1 ring-inset ring-accent-tint-ink dark:ring-accent-primary/30"
             />
           )}
           <Icon name={icon} aria-hidden="true" className="h-5 w-5 shrink-0" />

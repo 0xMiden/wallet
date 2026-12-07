@@ -16,7 +16,7 @@ import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 export type AcceptAllState = 'absent' | 'idle' | 'busy';
 
 export interface PendingSample {
-  /** The hash route is `/history` with `filter=pending`. */
+  /** The Activity pane is active on `/history` with `filter=pending`. */
   onPending: boolean;
   /**
    * Listed transfers: pending, failed or claiming cards. A claimed, checking or unavailable note is not
@@ -25,15 +25,12 @@ export interface PendingSample {
   rows: number;
   /** A claim in flight keeps Accept All mounted in its loading state (`aria-busy`). */
   acceptAll: AcceptAllState;
-  /**
-   * `ClaimsLoadingBar` is up: notes are still being read or checked, and a note being checked is
-   * hidden, so an empty list now proves nothing. A progressbar from elsewhere can only hold a drain
-   * back (up to its deadline), never fake one; the pending route mounts none but ClaimsLoadingBar.
-   */
+  /** `ClaimsLoadingBar` is up while pending notes are being read or checked. */
   loading: boolean;
 }
 
-const ACCEPT_ALL = `document.querySelector('[data-testid="pending-row-accept-all"]')`;
+const ACTIVITY_PANE = `document.querySelector('[data-tab-pane="activity"]:not([inert])')`;
+const ACCEPT_ALL = `pane?.querySelector('[data-testid="pending-row-accept-all"]')`;
 const IS_BUSY = `(b.disabled || b.getAttribute('aria-disabled') === 'true' || b.getAttribute('aria-busy') === 'true')`;
 
 export function buildPendingSampleScript(): string {
@@ -42,19 +39,20 @@ export function buildPendingSampleScript(): string {
     `var q = h.indexOf('?'); ` +
     `var path = (q === -1 ? h : h.slice(0, q)).replace(/^#/, ''); ` +
     `var filter = q === -1 ? null : new URLSearchParams(h.slice(q + 1)).get('filter'); ` +
+    `var pane = ${ACTIVITY_PANE}; ` +
     `var b = ${ACCEPT_ALL}; ` +
     `return { ` +
-    `onPending: path === '/history' && filter === 'pending', ` +
-    `rows: document.querySelectorAll('[data-testid="pending-activity-row"]').length, ` +
+    `onPending: !!pane && path === '/history' && filter === 'pending', ` +
+    `rows: pane?.querySelectorAll('[data-testid="pending-activity-row"]').length ?? 0, ` +
     `acceptAll: !b ? 'absent' : ${IS_BUSY} ? 'busy' : 'idle', ` +
-    `loading: document.querySelector('[role="progressbar"]') !== null ` +
+    `loading: !!pane?.querySelector('[role="progressbar"]:not([aria-valuenow])') ` +
     `};`
   );
 }
 
 /** Clicks Accept All only while it is idle; answers whether it clicked. */
 export function buildClickAcceptAllScript(): string {
-  return `var b = ${ACCEPT_ALL}; if (!b || ${IS_BUSY}) return false; b.click(); return true;`;
+  return `var pane = ${ACTIVITY_PANE}; var b = ${ACCEPT_ALL}; if (!b || ${IS_BUSY}) return false; b.click(); return true;`;
 }
 
 export function isDrained(sample: PendingSample): boolean {
@@ -267,4 +265,56 @@ export async function claimFromPendingList(page: MobileClaimPage, options: Mobil
   }
   await pumpProveTimings();
   await page.navigateHome();
+}
+
+/**
+ * Stuff synthetic metadata into the wallet's Zustand `assetsMetadata` for the given hex faucet
+ * ids. On mobile there is no `chrome.storage.local` fallback to populate metadata for custom test
+ * faucets, so the test injects synthetic `TST` metadata after `__TEST_HEX_TO_BECH32_FAUCET__` is
+ * exposed so `attachMetadataToNotes` does not drop incoming notes.
+ */
+export async function injectTestMetadataForFaucets(
+  evalJs: (js: string) => Promise<unknown>,
+  hexFaucetIds: string[]
+): Promise<void> {
+  if (hexFaucetIds.length === 0) return;
+
+  const pollMs = 60_000;
+  const intervalMs = 500;
+  const hexJson = JSON.stringify(hexFaucetIds);
+
+  const start = Date.now();
+  let hookReady = false;
+  while (Date.now() - start < pollMs) {
+    const ready = await evalJs(`return typeof window.__TEST_HEX_TO_BECH32_FAUCET__ === 'function';`)
+      .then(Boolean)
+      .catch(() => false);
+    if (ready) {
+      hookReady = true;
+      break;
+    }
+    await sleep(intervalMs);
+  }
+  if (!hookReady) {
+    // eslint-disable-next-line no-console
+    console.log('[injectTestMetadataForFaucets] hook never exposed; skipping');
+    return;
+  }
+
+  const result = await evalJs(
+    `var conv = window.__TEST_HEX_TO_BECH32_FAUCET__; ` +
+      `var bech32 = ${hexJson}.map(hex => conv(hex)); ` +
+      `var injected = {}; ` +
+      `for (var i = 0; i < bech32.length; i++) injected[bech32[i]] = { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }; ` +
+      `var s = window.__TEST_STORE__; ` +
+      `if (!s) return { error: 'no __TEST_STORE__' }; ` +
+      `var st = s.getState(); ` +
+      `var before = Object.keys(st.assetsMetadata || {}); ` +
+      `if (typeof st.setAssetsMetadata === 'function') { st.setAssetsMetadata(injected); } ` +
+      `else { s.setState({ assetsMetadata: Object.assign({}, st.assetsMetadata || {}, injected) }); } ` +
+      `var after = Object.keys(s.getState().assetsMetadata || {}); ` +
+      `return { before: before, injected: bech32, after: after };`
+  ).catch((e: Error) => ({ error: e.message }));
+  // eslint-disable-next-line no-console
+  console.log(`[injectTestMetadataForFaucets] hex=${hexJson} -> ${JSON.stringify(result)}`);
 }

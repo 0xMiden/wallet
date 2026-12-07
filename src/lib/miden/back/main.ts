@@ -1,6 +1,14 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
+import {
+  hiddenTokenStorageKey,
+  registerSidebarHomeCache,
+  SIDEBAR_SYNC_VAULT_KEY,
+  sidebarVaultProof,
+  sidebarVisibilityKey
+} from 'lib/extension/sidebar-home-cache';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
 import { queueNoteImport } from 'lib/miden/activity';
@@ -47,7 +55,11 @@ import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { beginStartupProbe } from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
-import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  loadEndpointOverrides,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
   captureNativeAssetSnapshot,
@@ -56,8 +68,17 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
 import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
-import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { ReportTelemetryEventRequest, WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
+import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import {
+  ReportTelemetryEventRequest,
+  type SyncData,
+  WalletMessageType,
+  WalletRequest,
+  WalletResponse,
+  WalletStatus
+} from 'lib/shared/types';
+import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
 import { logger } from 'shared/logger';
 
 import { TRANSACTION_STAGES, type ITransactionStage } from '../db/types';
@@ -78,6 +99,8 @@ let frontStore: ReturnType<typeof store.map> | null = null;
 // Settles once start() has hydrated the endpoint override and the bridge config, which handlers read synchronously.
 let startupHydration: Promise<void> = Promise.resolve();
 let startupHydrated = false;
+let sidebarHomeInvalidation: (() => void) | undefined;
+let locksPending = 0;
 
 function afterInitialStartup(action: () => void) {
   if (startupHydrated) action();
@@ -179,6 +202,73 @@ export async function start() {
   // the first balance / metadata consumer after SW start already has it cached.
   // Cheap (one RPC round-trip on cache miss, no-op on hit).
   primeNativeAssetId();
+
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
+    const handleSidebarHomeConnect = registerSidebarHomeCache(
+      () => {
+        const state = store.getState();
+        const config = getBridgeConfigSnapshot();
+        if (
+          locksPending ||
+          state.status !== WalletStatus.Ready ||
+          !state.vault ||
+          !state.currentAccount ||
+          !config.hydrated ||
+          !config.config ||
+          (config.geo?.state === 'ready' && !config.geo.allowed.wallet) ||
+          evaluateHardUpdateBreakpoint(getCurrentWalletVersion(), config.config.updates?.hardBreakpoints)
+        ) {
+          return null;
+        }
+        return {
+          accountId: state.currentAccount.publicKey,
+          session: state.vault,
+          network: cacheScope(),
+          networkName: getEffectiveNetworkName()
+        };
+      },
+      invalidate => {
+        sidebarHomeInvalidation = invalidate;
+        store.watch(() => invalidate(false));
+        subscribeEffectiveEndpoints(invalidate);
+        subscribeBridgeConfig(() => invalidate(false));
+        chrome.storage?.onChanged?.addListener((changes, area) => {
+          const accountId = store.getState().currentAccount?.publicKey;
+          if (area === 'local' && accountId && hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) in changes) {
+            invalidate(false);
+          }
+        });
+      },
+      async (accountId, vaultKey, visibilityKey) => {
+        const hiddenKey = hiddenTokenStorageKey(getEffectiveNetworkName(), accountId);
+        const stored = await chrome.storage.local.get([
+          WALLET_LAST_PAGE_CLOSURE_KEY,
+          SIDEBAR_SYNC_VAULT_KEY,
+          PLATFORM_RESET_STORAGE_KEY,
+          hiddenKey
+        ]);
+        if (stored[PLATFORM_RESET_STORAGE_KEY] !== undefined) return false;
+        // Older stores have no compact proof until the next successful sync write.
+        const proof: ReturnType<typeof sidebarVaultProof> =
+          stored[SIDEBAR_SYNC_VAULT_KEY] === undefined
+            ? sidebarVaultProof(
+                (await chrome.storage.local.get('miden_sync_data')).miden_sync_data as SyncData | undefined
+              )
+            : stored[SIDEBAR_SYNC_VAULT_KEY];
+        const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
+        return (
+          Number.isFinite(age) &&
+          age >= 0 &&
+          age < WALLET_AUTOLOCK_TIME &&
+          proof?.accountId === accountId &&
+          `${proof.rpcUrl}|${proof.effectiveNetwork}` === cacheScope() &&
+          proof.vaultKey === vaultKey &&
+          sidebarVisibilityKey(stored[hiddenKey]) === visibilityKey
+        );
+      }
+    );
+    Reflect.set(globalThis, '__midenSidebarHomeConnect', handleSidebarHomeConnect);
+  }
 
   frontStore = store.map(toFront);
   frontStore.watch(() => {
@@ -294,6 +384,7 @@ function registerOffscreenSignHandler(): void {
           publicKeyB64?: unknown;
           signingInputsB64?: unknown;
           stage?: ITransactionStage;
+          action?: unknown;
           evidence?: unknown;
           category?: ConnectivityCategory;
           active?: boolean;
@@ -418,6 +509,11 @@ function registerOffscreenSignHandler(): void {
     if (m.type === OFFSCREEN_SUBMIT_GATE) {
       if (typeof m.op_id !== 'string') return false;
       const opId = m.op_id;
+      const action = m.action === 'retract' ? 'retract' : m.action === 'enter' ? 'enter' : undefined;
+      if (m.action !== undefined && action === undefined) {
+        sendResponse({ ok: false, error: 'Invalid submit gate action' });
+        return true;
+      }
       const evidence = parseSubmitEvidence(m.evidence);
       startupHydration
         .then(() =>
@@ -425,6 +521,7 @@ function registerOffscreenSignHandler(): void {
             target: SW_TARGET,
             type: OFFSCREEN_SUBMIT_GATE,
             op_id: opId,
+            ...(action ? { action } : {}),
             evidence
           })
         )
@@ -504,7 +601,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
   switch (req?.type) {
     case WalletMessageType.PlatformResetRequest: {
       const { performAuthorizedExtensionReset } = await import('lib/miden/platform-reset');
-      await performAuthorizedExtensionReset(req.nonce);
+      let resetStarted = false;
+      try {
+        await performAuthorizedExtensionReset(req.nonce, () => {
+          resetStarted = true;
+          locksPending++;
+          sidebarHomeInvalidation?.();
+        });
+      } finally {
+        if (resetStarted) locksPending--;
+      }
       if (!intercom.isConnected(_port)) (await import('webextension-polyfill')).default.runtime.reload();
       return { type: WalletMessageType.PlatformResetResponse };
     }
@@ -702,8 +808,14 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
       return { type: WalletMessageType.UnlockResponse };
     case WalletMessageType.LockRequest:
-      await Actions.lock();
-      return { type: WalletMessageType.LockResponse };
+      locksPending++;
+      sidebarHomeInvalidation?.();
+      try {
+        await Actions.lock();
+        return { type: WalletMessageType.LockResponse };
+      } finally {
+        locksPending--;
+      }
     case WalletMessageType.CreateAccountRequest:
       await Actions.createHDAccount(req.walletType, req.name);
       return { type: WalletMessageType.CreateAccountResponse };
@@ -751,6 +863,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
+    case WalletMessageType.GuardianSignatureSchemeStatusRequest:
+      return {
+        type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+        status: await Actions.getGuardianSignatureSchemeStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.SwitchGuardianSignatureSchemeRequest: {
+      const transactionId = await Actions.switchGuardianSignatureScheme(req.accountPublicKey, req.reviewToken);
+      startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      return { type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId };
+    }
     case WalletMessageType.PrepareRecoveryRequest:
       return {
         type: WalletMessageType.PrepareRecoveryResponse,
@@ -830,7 +952,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         protectors: await Actions.getStrictAuthenticationProtectors()
       };
     case WalletMessageType.VerifyStrictActionAuthenticationRequest:
-      await Actions.verifyStrictActionAuthentication(req.credential);
+      await Actions.verifyStrictActionAuthentication(req.credential, req.purpose);
       return { type: WalletMessageType.VerifyStrictActionAuthenticationResponse };
     case WalletMessageType.SignTransactionRequest:
       const signature = await Actions.signTransaction(req.publicKey, req.signingInputs);

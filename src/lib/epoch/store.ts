@@ -21,6 +21,7 @@ import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
   type CrossChainQuote,
@@ -211,22 +212,36 @@ function relaySdkAccount(connection: EvmConnection, sourceAddress: string): { ac
   return { account: sourceAddress, chainId: connection.chainId };
 }
 
-/** The relay hooks of a relay source's SDK: the fee of each send in `deduct` mode. Empty for an external wallet. */
-function relaySdkHooks(connection: EvmConnection, feeFor: RelaySendFee | undefined): { relayHooks?: RelaySendHooks } {
-  if (!connection.isRelay || feeFor === undefined) return {};
-  return { relayHooks: { feeFor } };
+/**
+ * The send hooks of a relay source's SDK: `onJob` of this attempt, and the fee of each send in `deduct` mode. Empty
+ * when the SDK is not bound to the relay address (`relaySdkAccount`), so an external wallet's SDK gets none.
+ */
+function relaySdkHooks(
+  connection: EvmConnection,
+  sourceAddress: string,
+  feeFor: RelaySendFee | undefined,
+  onJob: NonNullable<RelaySendHooks['onJob']>
+): { relayHooks?: RelaySendHooks } {
+  if (relaySdkAccount(connection, sourceAddress).account === undefined) return {};
+  return { relayHooks: { onJob, ...(feeFor === undefined ? {} : { feeFor }) } };
 }
 
 /**
  * The relay job that a relay send of this attempt left open (`RelayUnknownOutcomeError`, `RelayStillPendingError`), or
- * undefined. The cause chain of `err` is read first. The Epoch SDK gives a send error back as a new error with the
- * text alone, so the attempt's watch of open jobs is read next; the last job is the last send.
+ * undefined. Only a job that this attempt sent counts (`attemptJobIds`, from its `onJob`): another send from the same
+ * relay address reports to the same watch. The cause chain of `err` is read first. The Epoch SDK gives a send error
+ * back as a new error with the text alone, so the open-job reports of the attempt's watch are read next, the last one
+ * first.
  */
-function openRelayJobOf(err: unknown, watch: OpenRelayJobWatch | undefined): RelayJobRef | undefined {
+function openRelayJobOf(
+  err: unknown,
+  watch: OpenRelayJobWatch | undefined,
+  attemptJobIds: ReadonlySet<string>
+): RelayJobRef | undefined {
   const typed = openRelayJobError(err);
-  if (typed !== undefined) return typed.job;
+  if (typed !== undefined && attemptJobIds.has(typed.job.id)) return typed.job;
   const jobs = watch?.jobs() ?? [];
-  return jobs[jobs.length - 1];
+  return [...jobs].reverse().find(job => attemptJobIds.has(job.id));
 }
 
 function assertOwnedEpochQuote(row: ITransaction, operation: BridgeOperationSnapshot, quote: Quote): void {
@@ -330,6 +345,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
     const request = latestRequest;
     let claimedOperation: BridgeOperationSnapshot | undefined;
     let relayWatch: OpenRelayJobWatch | undefined;
+    const attemptJobIds = new Set<string>();
     try {
       if (tagged && row && operation) {
         assertOwnedEpochQuote(row, operation, quote);
@@ -354,6 +370,12 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       if (tagged && request !== latestRequest) throw new Error('Bridge operation terms changed');
       set({ status: 'signing', error: null, bridgeReceiveTxId: bridgeReceiveTxId ?? null, compactWatchClosed: false });
       const inputs: IBridgedReceiveExtraInputs | undefined = row?.extraInputs;
+      const reviewedAddress = operation?.review.accounts.evmAddress ?? quote.params.evmSourceAddress;
+      const matchesReviewedAddress = (address: string | undefined) =>
+        address?.toLowerCase() === reviewedAddress.toLowerCase();
+      if (inputs?.sourceAddress !== undefined && !matchesReviewedAddress(inputs.sourceAddress)) {
+        throw walletRaised(new Error('Bridge operation terms changed'));
+      }
       // viem's writeContract rejects when walletClient.chain.id (Sepolia)
       // doesn't match the wallet's currently-selected chain. The WC session
       // namespace declares Sepolia but MetaMask's active chain can still be
@@ -366,13 +388,19 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const reviewedSource = quote.params.evmSourceAddress;
       let connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
       // A USDCx deposit switches the web wallet to Arc or Base, so switch it back before the checks below.
-      if (connection.address && !connection.isRelay && !connection.isNative && connection.chainId !== sourceChainId) {
+      if (
+        matchesReviewedAddress(connection.address) &&
+        !connection.isRelay &&
+        !connection.isNative &&
+        connection.chainId !== sourceChainId
+      ) {
         await switchWebWalletChain(sourceChainId);
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
       }
       if (!connection.address) {
         throw walletRaised(new Error('Connect an EVM wallet first'));
       }
+      if (!matchesReviewedAddress(connection.address)) throw walletRaised(new Error('Bridge operation terms changed'));
       const sourceAddress = connection.address;
       if (!connection.isNative && connection.chainId !== sourceChainId) {
         throw walletRaised(
@@ -382,11 +410,25 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         );
       }
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
+      let nativeSendFailure: ReownNativeFailure | undefined;
+      // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
+      const onNativeSendFailure = (failure: ReownNativeFailure) => {
+        nativeSendFailure = failure;
+      };
       const sdk = await getEpochSdk({
         chainId: sourceChainId,
         allocatorUrl,
+        account: reviewedAddress as `0x${string}`,
         ...relaySdkAccount(connection, reviewedSource),
-        ...relaySdkHooks(connection, opts?.relayFeeFor)
+        // Each relay send gives its job here before its POST: an untagged row keeps it, so a realm that closes before
+        // the solve settles leaves the job for the reconciler. A write that fails stops the send before the POST.
+        ...relaySdkHooks(connection, reviewedSource, opts?.relayFeeFor, async job => {
+          attemptJobIds.add(job.id);
+          if (bridgeReceiveTxId && !tagged) {
+            await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: job });
+          }
+        }),
+        ...(connection.isNative ? { onNativeSendFailure } : {})
       });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
       const assertOwnedCurrent = async () => {
@@ -419,9 +461,20 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       if (connection.isRelay && isAddress(sourceAddress, { strict: false })) {
         relayWatch = watchOpenRelayJobs(sourceChainId, sourceAddress);
       }
-      const intent = claimedOperation
-        ? await buildEVMToMidenIntent(sdk, buildParams, assertOwnedCurrent)
-        : await buildEVMToMidenIntent(sdk, buildParams);
+      const assertReviewedSigner = async () => {
+        connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
+        if (
+          !matchesReviewedAddress(connection.address) ||
+          (!connection.isNative && connection.chainId !== sourceChainId)
+        ) {
+          throw walletRaised(new Error('Bridge operation terms changed'));
+        }
+      };
+      const intent = await buildEVMToMidenIntent(
+        sdk,
+        buildParams,
+        claimedOperation ? assertOwnedCurrent : assertReviewedSigner
+      );
       const nonce = intent.intentNonce ?? intent.solveResult?.nonce;
       const evmTxHash = intent.solveResult?.depositResult?.transactionHash ?? intent.solveResult?.hash;
       if (claimedOperation) {
@@ -435,14 +488,21 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         if (!saved) throw new Error('Bridge source attempt changed');
         if (!intent.error && !evmTxHash && !nonce) throw new Error('Bridge source outcome is uncertain');
       }
-      if (!tagged) console.log('[epoch] EVM→Miden intent', intent);
-      if (intent.error) {
-        if (!tagged || request === latestRequest) set({ status: 'failed', intent, error: intent.error });
+      const solveError = intent.error;
+      const nativeFailure = solveError ? nativeSendFailure : undefined;
+      const unconfirmed = nativeFailure?.nativeOrigin === 'request_expired';
+      if (!tagged && !unconfirmed) console.log('[epoch] EVM→Miden intent', intent);
+      if (solveError) {
+        const errorId = 'bridgeWalletReplyUnconfirmed';
+        if (!tagged || request === latestRequest) {
+          const error = unconfirmed ? errorId : solveError;
+          set({ status: 'failed', intent: unconfirmed ? { ...intent, error, nativeFailure } : intent, error });
+        }
         if (bridgeReceiveTxId && !tagged) {
           const stranded = intent.strandedDeposit;
           // A relay send whose outcome is not known can still execute, so the row keeps its job and stays open. A
           // deposit that the lock already shows is stranded, and the stranded rule below decides.
-          const openJob = stranded ? undefined : openRelayJobOf(undefined, relayWatch);
+          const openJob = stranded ? undefined : openRelayJobOf(undefined, relayWatch, attemptJobIds);
           if (openJob !== undefined) {
             await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: openJob });
             return;
@@ -461,15 +521,20 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             intentData: intent.intentData,
             lockedAt: Math.floor(Date.now() / 1000)
           };
-          // The Epoch SDK's own text, viem's flattened answer, so its report reads it as the cause.
+          // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
+          let diagnosticCause: string | Error = solveError;
+          if (unconfirmed && nativeFailure) {
+            const marked = new Error(solveError);
+            if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
+          }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
-            error: intent.error,
+            ...(unconfirmed ? { errorId } : { error: solveError }),
             ...(epochLockedDeposit ? { epochLockedDeposit, epochAllocatorUrl: allocatorUrl } : {}),
             failure: {
               step: 'epoch_solve',
               // A relay source has no external wallet request client.
               ...(connection.isRelay ? {} : { requestClient: connection.isNative ? 'native_reown' : 'wagmi' }),
-              cause: intent.error
+              cause: diagnosticCause
             }
           });
         }
@@ -521,7 +586,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       if (bridgeReceiveTxId) {
         // A relay send whose outcome is not known can still execute: the row keeps its job and stays open, as a
         // tagged attempt does.
-        const openJob = openRelayJobOf(err, relayWatch);
+        const openJob = openRelayJobOf(err, relayWatch, attemptJobIds);
         if (openJob !== undefined) {
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: openJob }).catch(
             () => undefined

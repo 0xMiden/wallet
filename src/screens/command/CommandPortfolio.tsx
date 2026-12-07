@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { AnimatedNumber, Button, ButtonVariant, SegmentedControl, SectionHeader } from 'components/ui';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
-import type { ITransaction } from 'lib/miden/db/types';
+import { compareAccountIds } from 'lib/miden/activity/utils';
+import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
+import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import {
   recordPortfolioObservation,
   readPortfolioObservations,
@@ -31,11 +33,11 @@ const PORTFOLIO_COLUMN_PADDING = 'px-5 py-6 sm:px-8';
 const PORTFOLIO_HEADER = 'flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1';
 const PRESET_RANGES = { '1D': 1, '1W': 7, '1M': 30, '3M': 90, '1Y': 365 } as const;
 const ALLOCATION_COLORS = [
-  'text-accent-primary',
+  'text-accent-tint-ink dark:text-accent-primary',
   'text-accent-receive-ink',
   'text-accent-swap-ink',
   'text-accent-earn-ink',
-  'text-accent-tint-ink'
+  'text-accent-send-ink dark:text-accent-tint-ink'
 ] as const;
 type HistoryRange = keyof typeof PRESET_RANGES;
 const RANGE_ITEMS: { id: HistoryRange; label: string }[] = [
@@ -131,8 +133,19 @@ export function CommandPortfolio({
 
   useEffect(() => {
     let cancelled = false;
-    void Repo.transactions
-      .toArray()
+    const loadRows = readTransactionIndexChunks(
+      Repo.transactions,
+      statusTypeIndexSpecs([
+        [ITransactionStatus.Completed, 'consume'],
+        [ITransactionStatus.Completed, 'bridged-receive'],
+        [ITransactionStatus.Completed, 'earn-withdraw'],
+        [ITransactionStatus.Completed, 'send'],
+        [ITransactionStatus.Completed, 'bridged-send'],
+        [ITransactionStatus.Completed, 'earn-deposit']
+      ]),
+      row => compareAccountIds(row.accountId, stableScope.accountId)
+    );
+    void loadRows
       .then(rows => {
         if (!cancelled) setActivityRows({ key, rows });
       })
@@ -142,7 +155,7 @@ export function CommandPortfolio({
     return () => {
       cancelled = true;
     };
-  }, [key, capturedAt, value]);
+  }, [key, stableScope.accountId, capturedAt, value]);
 
   const activityHistory = useMemo(
     () =>
@@ -270,7 +283,7 @@ export function CommandPortfolio({
     });
   return (
     <div className="mx-auto grid w-full min-w-0 max-w-[90rem] grid-cols-1 gap-6 px-4 py-6 sm:px-8 lg:grid-cols-12 lg:px-[4vw] lg:py-10">
-      <CommandAiBar scope={scope} assets={portfolio.assets} tokenPrices={portfolio.tokenPrices} />
+      <CommandAiBar scope={scope} assets={portfolio.actionBalances} tokenPrices={portfolio.livePrices} />
       <div
         data-testid="command-portfolio-surface"
         className="relative isolate grid min-w-0 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
@@ -343,12 +356,12 @@ export function CommandPortfolio({
                   data-testid="command-chart-delta"
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-caption font-semibold tabular-nums ${
                     periodDelta.amount >= 0
-                      ? 'border-accent-receive-ink/30 bg-accent-receive-ink/10 text-accent-receive-ink'
-                      : 'border-negative-tint-ink/30 bg-negative-tint/15 text-negative-tint-ink'
+                      ? 'border-positive-tint-ink/30 bg-positive-tint text-positive-tint-ink dark:border-accent-receive-ink/30 dark:bg-accent-receive-ink/10 dark:text-accent-receive-ink'
+                      : 'border-negative-tint-ink/30 bg-negative-tint text-negative-tint-ink dark:bg-negative-tint/15'
                   }`}
                 >
                   <span>{deltaAmountLabel}</span>
-                  {deltaPercentageLabel !== null && <span className="opacity-85">{deltaPercentageLabel}</span>}
+                  {deltaPercentageLabel !== null && <span className="dark:opacity-85">{deltaPercentageLabel}</span>}
                 </span>
               )}
             </div>
@@ -373,7 +386,7 @@ export function CommandPortfolio({
                 <>
                   <span
                     aria-hidden="true"
-                    className="mx-auto size-2 rounded-full bg-accent-primary ring-4 ring-accent-tint"
+                    className="mx-auto size-2 rounded-full bg-accent-tint-ink ring-4 ring-accent-tint dark:bg-accent-primary"
                   />
                   <p className="text-body-sm text-ink tabular-nums">{inspected}</p>
                 </>
@@ -407,7 +420,7 @@ export function CommandPortfolio({
                   <span
                     key={tick.top}
                     aria-hidden="true"
-                    className="pointer-events-none absolute right-1 -translate-y-1/2 rounded bg-page/75 px-1 text-[11px] text-muted/75 [backdrop-filter:blur(4px)] [-webkit-backdrop-filter:blur(4px)] tabular-nums"
+                    className="pointer-events-none absolute right-1 -translate-y-1/2 rounded bg-page/75 px-1 text-[11px] text-muted dark:text-muted/75 [backdrop-filter:blur(4px)] [-webkit-backdrop-filter:blur(4px)] tabular-nums"
                     style={{ top: `${tick.top}%` }}
                   >
                     ${formatAmountDisplay(tick.value, displayOptions)}
@@ -428,12 +441,12 @@ export function CommandPortfolio({
                     </div>
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 w-px bg-linear-to-b from-transparent via-accent-primary/75 to-transparent shadow-[0_0_8px_var(--accent-primary)]"
+                      className="pointer-events-none absolute inset-y-0 w-px bg-linear-to-b from-transparent via-accent-tint-ink dark:via-accent-primary/75 to-transparent shadow-[0_0_8px_var(--accent-primary)]"
                       style={{ left: `${activePoint.x}%` }}
                     >
                       <span
                         data-testid="command-chart-marker"
-                        className="absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-page bg-accent-tint-ink shadow-[0_0_12px_var(--accent-primary)] ring-2 ring-accent-primary/60"
+                        className="absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-page bg-accent-tint-ink shadow-[0_0_12px_var(--accent-primary)] ring-2 ring-accent-tint-ink dark:ring-accent-primary/60"
                         style={{ top: `${activePoint.y}%` }}
                       />
                     </div>
@@ -442,7 +455,7 @@ export function CommandPortfolio({
               </div>
               <div
                 aria-hidden="true"
-                className="mx-2 mt-1 flex items-center justify-between text-[11px] text-muted/75 tabular-nums"
+                className="mx-2 mt-1 flex items-center justify-between text-[11px] text-muted dark:text-muted/75 tabular-nums"
               >
                 <span>{formatAxisTime(rangeStart)}</span>
                 <span>{formatAxisTime(rangeStart + rangeMs / 2)}</span>
@@ -456,7 +469,7 @@ export function CommandPortfolio({
                 aria-label={t('commandInspectHistory')}
                 aria-valuetext={inspected}
                 onChange={event => setSelected(Number(event.target.value))}
-                className="mx-2 block w-[calc(100%-1rem)] accent-accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary"
+                className="mx-2 block w-[calc(100%-1rem)] accent-accent-tint-ink dark:accent-accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
               />
               <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 px-2">
                 <output className="text-caption text-ink tabular-nums">{inspected}</output>
@@ -546,7 +559,7 @@ export function CommandPortfolio({
           assets={portfolio.assets}
           prices={portfolio.tokenPrices}
           hidden={hidden}
-          current={portfolio.current}
+          current={portfolio.shown}
         />
       </div>
       {recentActions && <div className="min-w-0 lg:col-span-5">{recentActions}</div>}

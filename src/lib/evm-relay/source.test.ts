@@ -3,7 +3,7 @@ import { sepolia } from 'viem/chains';
 import { getChain } from 'lib/walletconnect/config';
 
 import { RelayUnavailableError } from './errors';
-import { buildRelayProvider, buildRelayWalletClient, findRelaySource, relayServesChain, relaySourceOf } from './source';
+import { buildRelayProvider, findRelaySource, relayServesChain, relaySourceOf } from './source';
 import { CHAIN, RELAY_ADDRESS, upperHex } from './testing';
 
 const SEPOLIA_RELAY = { ...CHAIN, key: 'sepolia', chainId: sepolia.id };
@@ -21,10 +21,8 @@ jest.mock('lib/store', () => ({
   useWalletStore: { getState: () => ({ accounts: mockAccounts, signRelay: mockSignRelay }) }
 }));
 const mockCreateProvider = jest.fn();
-const mockCreateWalletClient = jest.fn();
 jest.mock('./provider', () => ({
-  createRelayProvider: (...args: unknown[]) => mockCreateProvider(...args),
-  createRelayWalletClient: (...args: unknown[]) => mockCreateWalletClient(...args)
+  createRelayProvider: (...args: unknown[]) => mockCreateProvider(...args)
 }));
 
 const SOURCE = { accountPublicKey: 'miden-a', address: RELAY_ADDRESS };
@@ -105,7 +103,7 @@ describe('buildRelayProvider', () => {
 
   it('passes feeFor to the provider, so each send asks for its own fee', () => {
     const feeFor = jest.fn();
-    buildRelayWalletClient(SOURCE, sepolia.id, { feeFor });
+    buildRelayProvider(SOURCE, sepolia.id, { feeFor });
     expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining({ feeFor, fee: undefined }));
   });
 
@@ -122,21 +120,5 @@ describe('buildRelayProvider', () => {
   it('throws RelayUnavailableError for a chain that the relay does not serve', () => {
     expect(() => buildRelayProvider(SOURCE, 8453)).toThrow(RelayUnavailableError);
     expect(mockCreateProvider).not.toHaveBeenCalled();
-  });
-});
-
-describe('buildRelayWalletClient', () => {
-  it('gives a wallet client over the provider on the wallet chain definition', () => {
-    mockCreateWalletClient.mockReturnValue('client');
-
-    expect(buildRelayWalletClient(SOURCE, sepolia.id)).toBe('client');
-
-    const [provider, chain] = mockCreateWalletClient.mock.calls[0];
-    expect(provider).toEqual({ chainId: sepolia.id, address: RELAY_ADDRESS });
-    expect(chain).toMatchObject({ id: sepolia.id, rpcUrls: { default: { http: [getChain(sepolia.id)?.rpcUrl] } } });
-  });
-
-  it('throws RelayUnavailableError for a chain that the relay does not serve', () => {
-    expect(() => buildRelayWalletClient(SOURCE, 8453)).toThrow(RelayUnavailableError);
   });
 });

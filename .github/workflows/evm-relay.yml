@@ -5,12 +5,14 @@ name: EVM relay service
 # pr.yml with the rest of the repository. This workflow checks the parts that
 # job does not: the Worker's own type-check, the deploy probe, the release
 # check of the deploy workflow and a dry-run bundle against the committed
-# wrangler.jsonc. It deploys nothing.
+# wrangler.jsonc. It deploys nothing. The Worker also compiles
+# src/lib/evm-relay/batch, so a change there runs these checks too.
 
 on:
   pull_request:
     paths:
       - 'services/evm-relay/**'
+      - 'src/lib/evm-relay/batch/**'
       - 'scripts/feature-eligibility-deploy-source.mjs'
       - '.github/workflows/evm-relay.yml'
       - '.github/workflows/deploy-evm-relay.yml'

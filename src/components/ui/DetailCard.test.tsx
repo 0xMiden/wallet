@@ -357,3 +357,25 @@ describe('DetailDisclosure', () => {
     expect(screen.getByTestId('advanced-summary')).not.toHaveClass('text-muted');
   });
 });
+
+it('hands its ref to the row, so a dropdown can hang from it', () => {
+  const ref = React.createRef<HTMLElement>();
+  render(
+    <DetailRow ref={ref} label="Type" onClick={() => {}} data-testid="row">
+      Private
+    </DetailRow>
+  );
+  expect(ref.current).toBe(screen.getByTestId('row'));
+});
+
+it('hands its ref to a row without its own press, so a dropdown can hang from it', () => {
+  const ref = React.createRef<HTMLElement>();
+  render(
+    <DetailRow ref={ref} label="Expires" action={{ label: 'Edit', onClick: () => {} }} data-testid="row">
+      In 1 day
+    </DetailRow>
+  );
+  expect(ref.current).toBe(screen.getByTestId('row'));
+  expect(ref.current?.tagName).toBe('DIV');
+  expect(ref.current).toContainElement(screen.getByRole('button', { name: 'Edit' }));
+});

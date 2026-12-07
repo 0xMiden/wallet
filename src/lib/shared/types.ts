@@ -1,3 +1,4 @@
+import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import type {
   PersistedSpendingLimit,
@@ -57,6 +58,10 @@ export enum WalletMessageType {
   RemoveSeedPhraseResponse = 'REMOVE_SEED_PHRASE_RESPONSE',
   ProvideRecoverySeedRequest = 'PROVIDE_RECOVERY_SEED_REQUEST',
   ProvideRecoverySeedResponse = 'PROVIDE_RECOVERY_SEED_RESPONSE',
+  GuardianSignatureSchemeStatusRequest = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_REQUEST',
+  GuardianSignatureSchemeStatusResponse = 'GUARDIAN_SIGNATURE_SCHEME_STATUS_RESPONSE',
+  SwitchGuardianSignatureSchemeRequest = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_REQUEST',
+  SwitchGuardianSignatureSchemeResponse = 'SWITCH_GUARDIAN_SIGNATURE_SCHEME_RESPONSE',
   PrepareRecoveryRequest = 'PREPARE_RECOVERY_REQUEST',
   PrepareRecoveryResponse = 'PREPARE_RECOVERY_RESPONSE',
   ReleaseRecoveryRequest = 'RELEASE_RECOVERY_REQUEST',
@@ -438,7 +443,37 @@ export interface GetStateResponse extends WalletMessageBase {
 export type GuardianRecoveryAction =
   | { type: 'switch-guardian'; accountId: string; newGuardianEndpoint: string }
   | { type: 'replace-hot-key'; accountId: string; revokedSignerCommitment?: string }
+  | ({ type: 'switch-signature-scheme'; accountId: string; targetScheme: AuthScheme } & GuardianSignatureSwitchTerms)
   | { type: 'update-procedure-threshold'; accountId: string; procedure: string; threshold: number };
+
+export interface GuardianSignatureSwitchTerms {
+  guardianEndpoint: string;
+  initialCommitment: string;
+  guardianCommitment: string;
+  oldSignerCommitments: [string, string];
+  targetScheme?: AuthScheme;
+  maxFee: string;
+  newHotCommitment?: string;
+  newColdCommitment?: string;
+}
+
+export interface GuardianSignatureSchemeStatus {
+  scheme: AuthScheme | null;
+  pending: boolean;
+  pendingTransactionId?: string;
+  eligibility: {
+    canSwitch: boolean;
+    reason?:
+      | 'unsupported-account'
+      | 'guardian-unqualified'
+      | 'account-not-ready'
+      | 'multiple-devices'
+      | 'insufficient-fee';
+  };
+  feeMaximum?: string;
+  reviewToken?: string;
+  quoteFailed?: boolean;
+}
 
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
@@ -465,8 +500,7 @@ export interface ReadyWalletState extends WalletState {
  * Auth scheme an account uses for signing.
  *
  * Mirrors `@miden-sdk/miden-sdk` `AuthSchemeType` ("falcon" | "ecdsa").
- * Miden accounts cannot rotate auth, so this field is fixed at account
- * creation time and never mutated.
+ * For the genesis scheme on a WalletAccount, this stays fixed at account creation.
  */
 export type AuthScheme = 'falcon' | 'ecdsa';
 
@@ -583,6 +617,8 @@ export interface WalletAccount {
   hotKeyRotatedOut?: HotKeyRotatedOutVerdict;
   /** Auth scheme this account was created with. See {@link AuthScheme}. */
   authScheme: AuthScheme;
+  /** Active scheme of both Wallet keys after a confirmed Guardian signature switch. */
+  guardianWalletAuthScheme?: AuthScheme;
   /**
    * Key-derivation scheme this account's seed was derived under. See
    * {@link KeyDerivation}. Absent on imported accounts (`hdIndex: -1`), which
@@ -805,6 +841,23 @@ export interface ProvideRecoverySeedRequest extends WalletMessageBase {
 export interface ProvideRecoverySeedResponse extends WalletMessageBase {
   type: WalletMessageType.ProvideRecoverySeedResponse;
 }
+export interface GuardianSignatureSchemeStatusRequest extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusRequest;
+  accountPublicKey: string;
+}
+export interface GuardianSignatureSchemeStatusResponse extends WalletMessageBase {
+  type: WalletMessageType.GuardianSignatureSchemeStatusResponse;
+  status: GuardianSignatureSchemeStatus;
+}
+export interface SwitchGuardianSignatureSchemeRequest extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeRequest;
+  accountPublicKey: string;
+  reviewToken: string;
+}
+export interface SwitchGuardianSignatureSchemeResponse extends WalletMessageBase {
+  type: WalletMessageType.SwitchGuardianSignatureSchemeResponse;
+  transactionId: string;
+}
 export interface PrepareRecoveryRequest extends WalletMessageBase {
   type: WalletMessageType.PrepareRecoveryRequest;
   transactionId: string;
@@ -980,6 +1033,7 @@ export interface GetStrictAuthenticationProtectorsResponse extends WalletMessage
 export interface VerifyStrictActionAuthenticationRequest extends WalletMessageBase {
   type: WalletMessageType.VerifyStrictActionAuthenticationRequest;
   credential?: string;
+  purpose: AuthPurpose;
 }
 
 export interface VerifyStrictActionAuthenticationResponse extends WalletMessageBase {
@@ -1488,6 +1542,8 @@ export type WalletRequest =
   | RevealHotKeyRequest
   | RemoveSeedPhraseRequest
   | ProvideRecoverySeedRequest
+  | GuardianSignatureSchemeStatusRequest
+  | SwitchGuardianSignatureSchemeRequest
   | PrepareRecoveryRequest
   | ReleaseRecoveryRequest
   | RevealMnemonicRequest
@@ -1570,6 +1626,8 @@ export type WalletResponse =
   | RevealHotKeyResponse
   | RemoveSeedPhraseResponse
   | ProvideRecoverySeedResponse
+  | GuardianSignatureSchemeStatusResponse
+  | SwitchGuardianSignatureSchemeResponse
   | PrepareRecoveryResponse
   | ReleaseRecoveryResponse
   | RevealMnemonicResponse

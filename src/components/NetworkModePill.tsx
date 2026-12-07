@@ -87,6 +87,7 @@ export const NetworkModePill: FC<{ 'data-testid'?: string }> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
+  const pillRef = useRef<HTMLElement>(null);
 
   const networkKey = getTestNetworkNameKey();
   const network = networkKey ? t(networkKey) : '';
@@ -99,6 +100,7 @@ export const NetworkModePill: FC<{ 'data-testid'?: string }> = ({
   return (
     <>
       <Pill
+        ref={pillRef}
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -117,7 +119,7 @@ export const NetworkModePill: FC<{ 'data-testid'?: string }> = ({
         </span>
       </Pill>
 
-      <NetworkModeSheet open={open} onOpenChange={setOpen} />
+      <NetworkModeSheet open={open} onOpenChange={setOpen} anchorRef={pillRef} />
     </>
   );
 };

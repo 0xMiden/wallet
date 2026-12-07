@@ -34,6 +34,7 @@
 		A1C4E9D207F1B3A65D2E8410 /* ScreenshotGuardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8411 /* ScreenshotGuardPlugin.swift */; };
 		F51C034480B39F241125D70F /* SecretClipboardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA9F680CB0BA155E2ED1238 /* SecretClipboardPlugin.swift */; };
 		C4D5E6F708192A3B4C5D6E70 /* GuardianProbeHttpPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D5E6F708192A3B4C5D6E71 /* GuardianProbeHttpPlugin.swift */; };
+		D2C9955761B9860A9A67F100 /* UsdcxWithdrawalHttpPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C9955761B9860A9A67F101 /* UsdcxWithdrawalHttpPlugin.swift */; };
 		A1C4E9D207F1B3A65D2E8420 /* HighRefreshRatePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */; };
 		A1C4E9D207F1B3A65D2E8430 /* BackgroundExecutionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */; };
 		B7EAD0C0FFEE000000000001 /* BreadConnectOpenerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */; };
@@ -81,6 +82,7 @@
 		A1C4E9D207F1B3A65D2E8411 /* ScreenshotGuardPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreenshotGuardPlugin.swift; sourceTree = "<group>"; };
 		BCA9F680CB0BA155E2ED1238 /* SecretClipboardPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SecretClipboardPlugin.swift; sourceTree = "<group>"; };
 		C4D5E6F708192A3B4C5D6E71 /* GuardianProbeHttpPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GuardianProbeHttpPlugin.swift; sourceTree = "<group>"; };
+		D2C9955761B9860A9A67F101 /* UsdcxWithdrawalHttpPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UsdcxWithdrawalHttpPlugin.swift; sourceTree = "<group>"; };
 		A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HighRefreshRatePlugin.swift; sourceTree = "<group>"; };
 		A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackgroundExecutionPlugin.swift; sourceTree = "<group>"; };
 		B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BreadConnectOpenerPlugin.swift; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 				A1C4E9D207F1B3A65D2E8411 /* ScreenshotGuardPlugin.swift */,
 				BCA9F680CB0BA155E2ED1238 /* SecretClipboardPlugin.swift */,
 				C4D5E6F708192A3B4C5D6E71 /* GuardianProbeHttpPlugin.swift */,
+				D2C9955761B9860A9A67F101 /* UsdcxWithdrawalHttpPlugin.swift */,
 				A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */,
 				A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */,
 				B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */,
@@ -319,6 +322,7 @@
 				A1C4E9D207F1B3A65D2E8410 /* ScreenshotGuardPlugin.swift in Sources */,
 				F51C034480B39F241125D70F /* SecretClipboardPlugin.swift in Sources */,
 				C4D5E6F708192A3B4C5D6E70 /* GuardianProbeHttpPlugin.swift in Sources */,
+				D2C9955761B9860A9A67F100 /* UsdcxWithdrawalHttpPlugin.swift in Sources */,
 				A1C4E9D207F1B3A65D2E8420 /* HighRefreshRatePlugin.swift in Sources */,
 				A1C4E9D207F1B3A65D2E8430 /* BackgroundExecutionPlugin.swift in Sources */,
 				B7EAD0C0FFEE000000000001 /* BreadConnectOpenerPlugin.swift in Sources */,
@@ -510,7 +514,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 27;
 				DEVELOPMENT_TEAM = LHU7B7J5WL;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = App/Info.plist;
@@ -519,7 +523,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.18.2;
+				MARKETING_VERSION = 1.19.1;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -535,7 +539,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 27;
 				DEVELOPMENT_TEAM = LHU7B7J5WL;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				INFOPLIST_FILE = App/Info.plist;
@@ -544,7 +548,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.18.2;
+				MARKETING_VERSION = 1.19.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

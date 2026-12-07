@@ -18,7 +18,8 @@ import {
   saveMainnetNearCheckpoint,
   type MainnetNearCheckpoint
 } from './mainnet-near-checkpoint';
-import { sanitizedTail } from '../../../scripts/mainnet-log-tail.mjs';
+import { sanitizedErrorCause } from '../../../scripts/mainnet-log-tail.mjs';
+import { NEAR_PRESEND_KEYS } from '../../../scripts/mainnet-swap-artifacts.mjs';
 import { verifyRetiredNearReturnAbsence } from './mainnet-near-return-absence';
 import { nearNativeRequestDiagnostic } from './mainnet-near-native-request-diagnostic';
 import { armRecallBlocks } from './recall';
@@ -40,6 +41,7 @@ import {
 import { createMainnetOneClickOriginFetcher } from './mainnet-one-click-origin';
 import { fetchMainnetOneClickUsdPrices, mainnetOneClickPriceId } from './mainnet-one-click-prices';
 import {
+  preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
   signedMainnetNearFees,
@@ -109,29 +111,27 @@ const auditedUnspentNearNonce = new Map([
   ['45334301017', 90],
   // Its forward launch hung in the second wallet's fixture before any quote; 100 is the Arbitrum nonce read on 11-26
   // after the Ethereum Epoch loop, and balances equal the checkpoint.
-  ['45828549283', 100]
+  ['45828549283', 100],
+  // Its fresh 1Click quote failed checkpoint validation when saved, before Send review, so nothing was signed or sent;
+  // 108 is the Arbitrum nonce read on 11-29, and balances equal the checkpoint.
+  ['46112750047', 108]
 ]);
 
-const unquotedUnspentNearRuns = new Set(['45334301017', '45828549283']);
+const unquotedUnspentNearRuns = new Set(['45334301017', '45828549283', '46112750047']);
 
 const STAGE_FILE = 'test-results/mainnet-near-forward-stage.json';
 
 // Keeps the discarded cause of a blocked stage in the public stage file and the process log; the caller still throws its own generic error.
 // A generic wrapper carries the real error as its cause, so the deepest one is recorded: the stage can be recorded twice.
+/** The forward requote window ended below the prepared minimum and the authority closed unspent before any send. */
+export class MainnetNearForwardUnspent extends Error {
+  override name = 'MainnetNearForwardUnspent';
+}
+
 export function recordNearStageCause(error: unknown): void {
   let cause: string;
   try {
-    const secrets = Object.entries(process.env)
-      .filter(([key]) => key.startsWith('E2E_MAINNET_'))
-      .map(([, value]) => value ?? '');
-    let root = error;
-    for (let depth = 0; depth < 5 && root instanceof Error && root.cause !== undefined; depth++) root = root.cause;
-    const raw = root instanceof Error ? `${root.name}: ${root.message.split('\n')[0]}` : String(root).split('\n')[0];
-    cause = sanitizedTail(raw ?? '', secrets)
-      .replace(/https?:\/\/\S+/gi, '[url]')
-      .replace(/\?\S+/g, '?[query]')
-      .replace(/\s+/g, ' ')
-      .slice(0, 300);
+    cause = sanitizedErrorCause(error);
     console.error(`Native NEAR stage cause: ${cause}`);
   } catch {
     try {
@@ -188,10 +188,11 @@ export async function runMainnetNearStage(
   });
   if (mode === 'recover') {
     let readOnlyRecorded = false;
+    const pinned = Boolean(previous && auditedUnspentNearNonce.has(previous.sourceRunId));
     if (
       process.env.MAINNET_NEAR_PREAUTH_UNSPENT === 'true' &&
       previous &&
-      auditedUnspentNearNonce.has(previous.sourceRunId)
+      (pinned || previous.evm.nonce !== undefined)
     ) {
       const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
       if (!keyPair) throw new Error('Original Guardian is required for live NEAR unspent verification');
@@ -204,7 +205,7 @@ export async function runMainnetNearStage(
       mkdirSync('test-results', { recursive: true });
       writeFileSync(
         'test-results/mainnet-near-recovery.json',
-        `${JSON.stringify({ recoveryOnly: true, sourceRunId: previous.sourceRunId })}\n`
+        `${JSON.stringify(pinned ? { recoveryOnly: true, sourceRunId: previous.sourceRunId } : { recoveryOnly: false })}\n`
       );
       return;
     }
@@ -330,6 +331,8 @@ export async function runMainnetNearStage(
       observe({ outcome: 'bridge_completion_asserted' });
     } catch (error) {
       recordNearStageCause(error);
+      if (error instanceof MainnetNearForwardUnspent)
+        info?.skip(true, 'NEAR leg skipped: no quote reached the prepared minimum, nothing was sent');
       throw new Error(
         'Native NEAR stage blocked; retain original public authority and never retry uncertain submissions'
       );
@@ -435,6 +438,13 @@ export async function runMainnetNearStage(
       }
     }
   );
+  const nonceClient = createPublicClient({
+    chain: mainnetChain(state.evm.chainId),
+    transport: http(mainnetRpc(state.evm.chainId))
+  });
+  state.evm.nonce = await preparedMainnetNearNonce(blockTag =>
+    nonceClient.getTransactionCount({ address: getAddress(state.evm.account), blockTag })
+  );
   saveMainnetNearCheckpoint(MAINNET_NEAR_STATE_PATH, state);
   if (info) {
     const prepared = observeNightly(info, {
@@ -526,42 +536,68 @@ export async function runMainnetNearForward(
   const blocker = await plantQueueBlocker(wallet.page);
   // Receive cannot start from Miden, so the wet quote is requested here with the fetcher that carries the
   // extension origin, and the principal is then paid to its deposit address by the normal Send flow.
-  const quote = await requestOneClickQuote(
-    setup.config,
-    {
-      originAsset: native,
-      destinationAsset: evm,
-      amount: state.principal,
-      refundTo: state.account,
-      recipient: state.evm.account,
-      deadline: new Date(Date.now() + 300_000).toISOString(),
-      slippageTolerance: 100
-    },
-    false,
-    createMainnetOneClickOriginFetcher(state.serviceUrl, wallet.extensionId)
-  );
-  const requestDeadline = quote.quoteRequest.deadline;
-  if (
-    !requestDeadline ||
-    !quote.quote.depositAddress ||
-    quote.quote.depositMemo !== undefined ||
-    quote.quote.refundFee === undefined
-  )
-    throw new Error('Native NEAR requires an exact simple deposit with original expiry and bounded refund');
-  assertOneClickQuoteBinding(
-    {
-      originAsset: native,
-      destinationAsset: evm,
-      amount: state.principal,
-      refundTo: state.account,
-      recipient: state.evm.account,
-      deadline: requestDeadline,
-      slippageTolerance: 100
-    },
-    quote,
-    false,
-    setup.config
-  );
+  const requestForwardQuote = async () => {
+    const candidate = await requestOneClickQuote(
+      setup.config,
+      {
+        originAsset: native,
+        destinationAsset: evm,
+        amount: state.principal,
+        refundTo: state.account,
+        recipient: state.evm.account,
+        deadline: new Date(Date.now() + 300_000).toISOString(),
+        slippageTolerance: 100
+      },
+      false,
+      createMainnetOneClickOriginFetcher(state.serviceUrl, wallet.extensionId)
+    );
+    const candidateDeadline = candidate.quoteRequest.deadline;
+    if (
+      !candidateDeadline ||
+      !candidate.quote.depositAddress ||
+      candidate.quote.depositMemo !== undefined ||
+      candidate.quote.refundFee === undefined
+    )
+      throw new Error('Native NEAR requires an exact simple deposit with original expiry and bounded refund');
+    assertOneClickQuoteBinding(
+      {
+        originAsset: native,
+        destinationAsset: evm,
+        amount: state.principal,
+        refundTo: state.account,
+        recipient: state.evm.account,
+        deadline: candidateDeadline,
+        slippageTolerance: 100
+      },
+      candidate,
+      false,
+      setup.config
+    );
+    return {
+      quote: candidate,
+      requestDeadline: candidateDeadline,
+      depositAddress: candidate.quote.depositAddress,
+      refundFee: candidate.quote.refundFee
+    };
+  };
+  // A fresh quote often sits a unit below the one prepare saw, so it is re-requested against the unchanged floor
+  // while the 600 s authority still leaves about 300 s for review, arm, build and the acknowledgement wait.
+  const lastRequest = Date.parse(state.pricedAt) + 300_000;
+  let { quote, requestDeadline, depositAddress, refundFee } = await requestForwardQuote();
+  while (BigInt(quote.quote.minAmountOut) < BigInt(state.forwardMinimum)) {
+    if (signal.aborted) throw new Error('Native NEAR forward aborted while waiting for a quote at its floor');
+    if (Date.now() + 20_000 > lastRequest) {
+      // Nothing was saved, armed or sent, so the next run starts fresh instead of waiting on a hand-written pin.
+      state.phase = 'unspent';
+      await persist();
+      writeFileSync(`${gatePath}.unspent.ready`, `${JSON.stringify({ sourceRunId: state.sourceRunId })}\n`);
+      throw new MainnetNearForwardUnspent(
+        'Native NEAR forward quote stayed below the prepared floor; nothing was sent'
+      );
+    }
+    await delay(20_000);
+    ({ quote, requestDeadline, depositAddress, refundFee } = await requestForwardQuote());
+  }
   const deadline = assertOneClickFundingDeadline(requestDeadline, quote.quote.deadline);
   if (usesMainnetNearSignedEconomics(setup.config)) {
     const nativePrice = BigInt(state.native.usdMicros);
@@ -599,18 +635,18 @@ export async function runMainnetNearForward(
   state.forwardQuote = {
     quoteHash: hashOneClickQuote(quote),
     correlationId: quote.correlationId,
-    depositAddress: quote.quote.depositAddress,
+    depositAddress,
     deadline,
     amountIn: quote.quote.amountIn,
     minimumOutput: quote.quote.minAmountOut,
-    refundFee: quote.quote.refundFee
+    refundFee
   };
   await persist();
   recordNearForwardStage('review');
   // NEAR's exact deposit authorization accepts plain P2ID, not the ordinary Send reclaim default.
   await armRecallBlocks(wallet.page, null);
   await wallet.prepareSendReview({
-    recipientAddress: quote.quote.depositAddress,
+    recipientAddress: depositAddress,
     amount: fromBaseUnits(BigInt(state.principal), 6),
     isPrivate: false,
     tokenSymbol: 'USDCX'
@@ -619,7 +655,7 @@ export async function runMainnetNearForward(
   recordNearForwardStage('arm');
   const handle = await armMainnetSendAuthorization(wallet.page, {
     accountId: state.accountHex,
-    recipientId: canonicalMainnetLoopFaucet(quote.quote.depositAddress),
+    recipientId: canonicalMainnetLoopFaucet(depositAddress),
     faucetId: state.native.hex,
     amount: state.principal,
     expiresAt: Math.min(Date.parse(deadline), Date.parse(state.pricedAt) + 600_000)
@@ -628,7 +664,7 @@ export async function runMainnetNearForward(
   await wallet.submitSendReview();
   recordNearForwardStage('queue');
   const queued = await waitForSendRow(wallet.page, {
-    recipient: quote.quote.depositAddress,
+    recipient: depositAddress,
     amountBaseUnits: BigInt(state.principal),
     status: TxStatus.Queued
   });
@@ -674,7 +710,7 @@ export async function runMainnetNearForward(
   });
   recordNearForwardStage('acknowledged');
   await waitForSendRow(wallet.page, {
-    recipient: quote.quote.depositAddress,
+    recipient: depositAddress,
     amountBaseUnits: BigInt(state.principal),
     status: TxStatus.Completed,
     requireTransactionId: true,
@@ -710,20 +746,15 @@ export async function runMainnetNearForward(
   const fetcher = createMainnetOneClickOriginFetcher(state.serviceUrl, wallet.extensionId);
   // Nothing in the wallet tracks this leg, so the one deposit notification is explicit. A failure is read back
   // through the status poll below and never resends funds.
-  await submitOneClickDeposit(
-    setup.config,
-    quote.quote.depositAddress,
-    creator.transactionId,
-    undefined,
-    quote,
-    fetcher
-  ).catch(() => undefined);
+  await submitOneClickDeposit(setup.config, depositAddress, creator.transactionId, undefined, quote, fetcher).catch(
+    () => undefined
+  );
   let settled: OneClickStatusResponse | undefined;
   await expect
     .poll(
       async () => {
         if (signal.aborted) throw new Error('Native NEAR settlement was aborted');
-        settled = await fetchOneClickStatus(setup.config, quote.quote.depositAddress ?? '', undefined, quote, fetcher);
+        settled = await fetchOneClickStatus(setup.config, depositAddress, undefined, quote, fetcher);
         if (settled.status === 'FAILED' || settled.status === 'REFUNDED')
           throw new Error('Original native NEAR deposit requires recovery; never retry funding');
         return settled.status;
@@ -1288,12 +1319,16 @@ export async function verifyUnstartedNearForward(
   parseMainnetNearCheckpoint(state);
   const quote = state.forwardQuote;
   const windowEnd = Math.max(Date.parse(state.createdAt), Date.parse(state.pricedAt)) + 600_000;
-  const expectedNonce = auditedUnspentNearNonce.get(state.sourceRunId);
+  const pinnedNonce = auditedUnspentNearNonce.get(state.sourceRunId);
+  // Pinned runs keep their audited nonce; a checkpoint with a nonce recorded at prepare must hold nothing beyond it.
+  const expectedNonce = pinnedNonce ?? state.evm.nonce;
+  const recorded = pinnedNonce === undefined;
   if (
     expectedNonce === undefined ||
+    (recorded && !Object.keys(state).every(key => NEAR_PRESEND_KEYS.includes(key) || key === 'forwardQuote')) ||
     state.authorizationRunId !== state.sourceRunId ||
     state.phase !== 'forward-authorized' ||
-    (!quote && !unquotedUnspentNearRuns.has(state.sourceRunId)) ||
+    (!quote && !recorded && !unquotedUnspentNearRuns.has(state.sourceRunId)) ||
     state.sendAuthority ||
     state.forwardMidenTxId ||
     state.forwardEvmTxHash ||
@@ -1312,7 +1347,7 @@ export async function verifyUnstartedNearForward(
     state.realizedCostUsdMicros !== undefined ||
     state.paidMidenFees !== '0' ||
     state.paidEvmFees !== '0' ||
-    state.evm.chainId !== 42161 ||
+    (state.evm.chainId !== 42161 && !recorded) ||
     !Number.isFinite(windowEnd) ||
     Date.now() <= windowEnd ||
     (quote && Date.now() <= Date.parse(quote.deadline)) ||

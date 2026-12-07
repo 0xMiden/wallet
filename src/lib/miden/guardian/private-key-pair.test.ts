@@ -10,6 +10,17 @@ describe('private key pair transfer', () => {
     expect(pair).toEqual({ hotPrivateKey: HOT, evmPrivateKey: EVM });
     expect(pair && encodePrivateKeyPair(pair)).toBe(`${HOT}:${EVM}`);
   });
+  it('round-trips exported Falcon hot keys and still requires an EVM scalar', () => {
+    const raw = 'a7'.repeat(1281);
+    for (const hotPrivateKey of [raw, `02${raw}`]) {
+      const pair = parsePrivateKeyPair(` 0x${hotPrivateKey.toUpperCase()}:0x${EVM} `);
+      expect(pair).toEqual({ hotPrivateKey, evmPrivateKey: EVM });
+      expect(pair && encodePrivateKeyPair(pair)).toBe(`${hotPrivateKey}:${EVM}`);
+      expect(parsePrivateKeyPair(`${HOT}:${hotPrivateKey}`)).toBeNull();
+    }
+    expect(parsePrivateKeyPair(`03${raw}:${EVM}`)).toBeNull();
+  });
+
   it.each(['', HOT, `${HOT}:`, `:${EVM}`, `${HOT}:${EVM}:`, `miden:${HOT}:${EVM}`])(
     'rejects missing or extra fields (%s)',
     payload => {

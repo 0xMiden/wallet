@@ -61,6 +61,26 @@ export function sanitizedTail(text, secrets = []) {
     .join('\n');
 }
 
+// One public line naming why a loop stopped: the deepest wrapped cause, sanitized like a log tail and bounded.
+export function sanitizedErrorCause(error, env = process.env) {
+  const secrets = Object.entries(env)
+    .filter(([key]) => key.startsWith('E2E_MAINNET_'))
+    .map(([, value]) => value ?? '');
+  let root = error;
+  for (let depth = 0; depth < 5 && root instanceof Error && root.cause !== undefined; depth++) root = root.cause;
+  const raw =
+    root instanceof Error
+      ? `${root.name}: ${root.message}`
+      : typeof root?.message === 'string'
+        ? root.message
+        : String(root);
+  return sanitizedTail(raw.split('\n')[0] ?? '', secrets)
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/\?\S+/g, '?[query]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 300);
+}
+
 function readTail(path) {
   const size = statSync(path).size;
   const length = Math.min(size, MAX_BYTES);

@@ -235,10 +235,13 @@ describe('POST /v1/quote', () => {
   });
 
   it('answers 502 rpc_unavailable when the chain read fails', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const harness = harnessFor();
-    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    harness.reader.error = new RpcUnavailableError('RPC HTTP 503');
     await expectError(await postQuote(harness, quoteBody()), 502, 'rpc_unavailable');
     expect(harness.prices.requests).toEqual([]);
+    expect(warn.mock.calls).toEqual([['evm-relay: quote RPC failed on chain 8453: RPC HTTP 503']]);
+    expect(warn.mock.calls[0]?.[0]).not.toContain('https://');
   });
 
   it('answers 503 and logs one fixed line when the calibration batch fails', async () => {
@@ -386,12 +389,15 @@ describe('POST /v1/estimate', () => {
   });
 
   it('answers 502 rpc_unavailable and 503 price_unavailable as the quote does', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const harness = harnessFor();
     harness.prices.prices.clear();
     await expectError(await postEstimate(harness, quoteBody()), 503, 'price_unavailable');
-    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    harness.reader.error = new RpcUnavailableError('RPC HTTP 503');
     await expectError(await postEstimate(harness, quoteBody()), 502, 'rpc_unavailable');
     expect(harness.reader.quoteCalls).toHaveLength(2);
+    expect(warn.mock.calls).toEqual([['evm-relay: estimate RPC failed on chain 8453: RPC HTTP 503']]);
+    expect(warn.mock.calls[0]?.[0]).not.toContain('https://');
   });
 
   it('shares the read budget of the address with the quote', async () => {
