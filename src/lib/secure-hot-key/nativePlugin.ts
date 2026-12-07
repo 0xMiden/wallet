@@ -80,6 +80,18 @@ export async function deleteHotKey(ciphertext: string): Promise<void> {
   await pluginCall(() => HotKey.deleteHotKey({ ciphertext }));
 }
 
+/**
+ * Ask the native plugin for the blob to store for this key. The result is the input when the
+ * key is already in the current wrap format. This is not a transaction step, so a failure
+ * gets no device-key mark.
+ */
+export async function rewrapHotKey(ciphertext: string): Promise<string> {
+  assertMobile();
+
+  const result = await HotKey.rewrapHotKey({ ciphertext });
+  return result.ciphertext;
+}
+
 export async function revealHotKey(ciphertext: string, approval?: string): Promise<string> {
   assertMobile();
 

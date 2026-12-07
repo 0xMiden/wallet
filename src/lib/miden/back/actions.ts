@@ -643,6 +643,8 @@ function unlockUsing(createVault: () => Promise<Vault>, canAdopt: () => boolean)
         await vault
           .backfillRelayEvmAddresses()
           .catch(e => console.warn('[unlock] relay address backfill failed (non-fatal):', e));
+        // Best-effort also: a hot key that stays in an older wrap format still signs.
+        await vault.rewrapHotKeys().catch(e => console.warn('[unlock] hot key rewrap failed (non-fatal):', e));
         const accounts = await vault.fetchAccounts();
         const settings = await vault.fetchSettings();
         const currentAccount = await vault.getCurrentAccount();

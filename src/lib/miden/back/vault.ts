@@ -3107,6 +3107,33 @@ export class Vault {
   }
 
   /**
+   * Move the hot key of each account to the current wrap format of the native plugin (see `rewrapHotKey` in
+   * `lib/secure-hot-key`), and store each blob that changed. Only mobile has a native wrapper. Unlock runs it on the
+   * accounts write queue, so no account write can release a key between the read and the write of its blob. A key
+   * that fails is logged and skipped: its old blob still signs, and the next unlock tries it again. When no blob
+   * changes, it writes nothing, so a second run is a no-op.
+   */
+  async rewrapHotKeys(): Promise<void> {
+    if (!isMobile()) return;
+    const hotPublicKeys = new Set<string>();
+    for (const account of await this.fetchAccounts()) {
+      if (account.hotPublicKey) hotPublicKeys.add(account.hotPublicKey);
+    }
+    for (const hotPublicKey of hotPublicKeys) {
+      try {
+        const storageKey = accAuthSecretKeyStrgKey(hotPublicKey);
+        if (!(await isStored(storageKey))) continue;
+        const ciphertext = await fetchAndDecryptOne<string>(storageKey, this.vaultKey);
+        const rewrapped = await secureHotKey.rewrapHotKey(ciphertext);
+        if (rewrapped === ciphertext) continue;
+        await encryptAndSaveMany([[storageKey, rewrapped]], this.vaultKey);
+      } catch (error) {
+        console.warn('[Vault.rewrapHotKeys] skipped a hot key:', error);
+      }
+    }
+  }
+
+  /**
    * The compressed public key of the backup sync key, as lowercase hex, or null
    * when this wallet has no sync key (no stored phrase and no stored sync key).
    */

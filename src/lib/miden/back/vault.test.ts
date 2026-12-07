@@ -256,9 +256,11 @@ jest.mock('../sdk/miden-client', () => {
 // value per case via the captured mock fns.
 const mockRevealHotKey = jest.fn(async (_ciphertext: string) => 'reveal-stub');
 const mockDeleteHotKey = jest.fn(async (_ciphertext: string) => {});
+const mockRewrapHotKey = jest.fn(async (ciphertext: string) => ciphertext);
 jest.mock('lib/secure-hot-key', () => ({
   revealHotKey: (...a: unknown[]) => mockRevealHotKey(...(a as [string])),
   deleteHotKey: (...a: unknown[]) => mockDeleteHotKey(...(a as [string])),
+  rewrapHotKey: (ciphertext: string) => mockRewrapHotKey(ciphertext),
   generateHotKey: jest.fn(),
   signHotDigest: jest.fn()
 }));
@@ -2497,6 +2499,104 @@ describe('Vault.swapHotKey', () => {
     expect(account?.requiresHotKeyRotation).toBe(false);
     expect(account?.hotKeyRotationRequest).toBeUndefined();
     expect(mockDeleteHotKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('Vault.rewrapHotKeys', () => {
+  const guardianAccount = (publicKey: string, hotPublicKey: string): WalletAccount => ({
+    publicKey,
+    name: publicKey,
+    isPublic: false,
+    type: WalletType.Guardian,
+    hdIndex: 0,
+    authScheme: 'ecdsa',
+    hotPublicKey,
+    coldPublicKey: `${hotPublicKey}-cold`
+  });
+
+  const seedHotKeys = async (blobs: [string, string][]) => {
+    const vault = await seedVault('pw');
+    const vaultKey: CryptoKey = Reflect.get(vault, 'vaultKey');
+    const accounts = blobs.map(([hotPublicKey], index) => guardianAccount(`guardian-acc-${index}`, hotPublicKey));
+    await encryptAndSaveMany(
+      [
+        [keys.accounts, accounts],
+        ...blobs.map(([hotPublicKey, blob]): [string, string] => [keys.accAuthSecretKey(hotPublicKey), blob])
+      ],
+      vaultKey
+    );
+    return { vault, vaultKey };
+  };
+
+  const storedBlob = (hotPublicKey: string, vaultKey: CryptoKey) =>
+    fetchAndDecryptOne<string>(keys.accAuthSecretKey(hotPublicKey), vaultKey);
+
+  // The encrypted value as storage holds it. Each write uses a new random IV, so an equal value
+  // before and after shows that no write occurred.
+  const rawStoredValue = async (hotPublicKey: string) => {
+    const digest = await crypto.subtle.digest('SHA-256', Buffer.from(keys.accAuthSecretKey(hotPublicKey), 'utf-8'));
+    return memoryStore[Buffer.from(digest).toString('hex')];
+  };
+
+  beforeEach(() => {
+    mockRewrapHotKey.mockReset();
+    mockRewrapHotKey.mockImplementation(async ciphertext => ciphertext);
+    isMobile.mockReturnValue(true);
+  });
+
+  it('stores the new blob of a key that native moved to the current format', async () => {
+    const { vault, vaultKey } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle');
+
+    await vault.rewrapHotKeys();
+
+    expect(mockRewrapHotKey).toHaveBeenCalledWith('tag:legacy');
+    expect(await storedBlob('hot-a', vaultKey)).toBe('v2:tag:handle');
+  });
+
+  it('writes nothing for a key that is already in the current format', async () => {
+    const { vault, vaultKey } = await seedHotKeys([['hot-a', 'v2:tag:handle']]);
+    const before = await rawStoredValue('hot-a');
+
+    await vault.rewrapHotKeys();
+
+    expect(before).toBeDefined();
+    expect(await rawStoredValue('hot-a')).toBe(before);
+    expect(await storedBlob('hot-a', vaultKey)).toBe('v2:tag:handle');
+  });
+
+  it('keeps the old blob of a key that fails and continues with the next key', async () => {
+    const { vault, vaultKey } = await seedHotKeys([
+      ['hot-a', 'tag:legacy-a'],
+      ['hot-b', 'tag:legacy-b']
+    ]);
+    mockRewrapHotKey.mockRejectedValueOnce(new Error('KEY_NOT_FOUND'));
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle-b');
+
+    await expect(vault.rewrapHotKeys()).resolves.toBeUndefined();
+
+    expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy-a');
+    expect(await storedBlob('hot-b', vaultKey)).toBe('v2:tag:handle-b');
+  });
+
+  it('skips an account whose hot key blob is not stored', async () => {
+    const { vault } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    await removeMany([keys.accAuthSecretKey('hot-a')]);
+
+    await expect(vault.rewrapHotKeys()).resolves.toBeUndefined();
+
+    expect(mockRewrapHotKey).not.toHaveBeenCalled();
+    expect(await isStored(keys.accAuthSecretKey('hot-a'))).toBe(false);
+  });
+
+  it('does nothing off mobile, where no native wrapper exists', async () => {
+    const { vault, vaultKey } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    isMobile.mockReturnValue(false);
+
+    await vault.rewrapHotKeys();
+
+    expect(mockRewrapHotKey).not.toHaveBeenCalled();
+    expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy');
   });
 });
 
