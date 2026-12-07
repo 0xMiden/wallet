@@ -1,0 +1,346 @@
+import { encodeFunctionData, recoverTypedDataAddress, type Address, type Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+
+import { batchNonceOf } from 'lib/evm-relay/batch';
+import { derivePerpsBurnerKey } from 'lib/miden/perps-key/derive';
+import {
+  HYPERLIQUID_L1_DOMAIN,
+  HYPERLIQUID_L1_TYPES,
+  hashPerpsL1Action,
+  hashPerpsUserAction
+} from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
+import { encodeHookFrame } from 'lib/usdcx/executor';
+import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
+import { encodeAbiParameters } from 'viem';
+
+const memoryStore: Record<string, unknown> = {};
+jest.mock('lib/platform/storage-adapter', () => ({
+  getStorageProvider: jest.fn(() => ({
+    get: async (keys: string[]) => {
+      const out: Record<string, unknown> = {};
+      for (const k of keys) if (k in memoryStore) out[k] = memoryStore[k];
+      return out;
+    },
+    set: async (items: Record<string, unknown>) => {
+      Object.assign(memoryStore, items);
+    },
+    remove: async (keys: string[]) => {
+      for (const k of keys) delete memoryStore[k];
+    }
+  })),
+  StorageProvider: class {}
+}));
+
+const mockGetMidenClient = jest.fn(async () => {
+  throw new Error('WASM client must NEVER be initialized on Perps hot paths');
+});
+let activeWasmHold: unknown = null;
+jest.mock('../sdk/miden-client', () => ({
+  getMidenClient: () => mockGetMidenClient(),
+  resetMidenClient: jest.fn(async () => {}),
+  installRealmKeystore: jest.fn(),
+  uninstallRealmKeystore: jest.fn(),
+  isRealmKeystoreInstalled: () => true,
+  getCurrentWasmLockHold: () => activeWasmHold,
+  assertWasmHoldCurrent: (hold: unknown) => {
+    if (!activeWasmHold || hold !== activeWasmHold) {
+      throw new Error('Wasm lock hold mismatch');
+    }
+  },
+  withWasmClientLock: async <T>(fn: () => Promise<T>) => {
+    const hold = {};
+    activeWasmHold = hold;
+    try {
+      return await fn();
+    } finally {
+      if (activeWasmHold === hold) activeWasmHold = null;
+    }
+  },
+  runWhenClientIdle: () => {}
+}));
+jest.mock('lib/miden/sdk/miden-client', () => jest.requireMock('../sdk/miden-client'));
+
+const mockVerifyProtector = jest.fn(async () => {});
+jest.mock('lib/miden/repo', () => {
+  const rows: Array<Record<string, unknown>> = [];
+  return {
+    __perpsRows: rows,
+    transactions: {
+      where: () => ({ anyOf: () => ({ filter: () => ({ limit: () => ({ toArray: async () => [] }) }) }) }),
+      filter: () => ({ toArray: async () => [] })
+    },
+    perpsTransfers: {
+      filter: (fn: (r: Record<string, unknown>) => boolean) => ({
+        first: async () => rows.find(fn)
+      }),
+      clear: async () => {
+        rows.length = 0;
+      }
+    }
+  };
+});
+
+import * as Passworder from 'lib/miden/passworder';
+import * as Repo from 'lib/miden/repo';
+import { encryptAndSaveMany, savePlain } from './safe-storage';
+import { PublicError } from './defaults';
+import { Vault } from './vault';
+
+const TEST_ROOT_EVM_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+const TEST_ACC_PUB = '0xaccpubkey0001';
+const TEST_PASSWORD = 'correct-horse-battery';
+
+const CALIBUR: Address = '0x6666666666666666666666666666666666666666';
+const EXECUTOR: Address = '0x4444444444444444444444444444444444444444';
+const FEE_RECIPIENT: Address = '0x5555555555555555555555555555555555555555';
+const USDC: Address = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
+const MESSENGER: Address = '0x2222222222222222222222222222222222222222';
+const FORWARDER: Address = '0x3333333333333333333333333333333333333333';
+
+const RELAY: RelayConfig = {
+  baseUrl: 'https://relay.example',
+  executor: EXECUTOR,
+  feeRecipient: FEE_RECIPIENT,
+  calibur: {
+    address: CALIBUR,
+    runtimeHash: `0x${'cc'.repeat(32)}`,
+    domainName: 'Calibur',
+    domainVersion: '1'
+  },
+  maxFee: { l1: 5_000_000, l2: 500_000 }
+};
+
+const CCTP: PerpsCctpFundingConfig = {
+  chainId: 42161,
+  usdc: USDC,
+  tokenMessengerWithFees: MESSENGER,
+  cctpForwarder: FORWARDER,
+  bridge2: '0x9999999999999999999999999999999999999999',
+  hyperEvmDomain: 19,
+  relay: RELAY
+};
+
+async function createSeededVault(): Promise<Vault> {
+  for (const key of Object.keys(memoryStore)) delete memoryStore[key];
+  const vaultKeyBytes = Passworder.generateVaultKey();
+  const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
+  const encryptedVaultKey = await Passworder.encryptVaultKeyWithPassword(vaultKeyBytes, TEST_PASSWORD);
+  await savePlain('vault_key_password', encryptedVaultKey);
+  const evmAddr = privateKeyToAccount(TEST_ROOT_EVM_KEY).address.toLowerCase();
+  const mnemonic = 'test test test test test test test test test test test junk';
+  await encryptAndSaveMany(
+    [
+      ['vault_check', mnemonic],
+      ['vault_mnemonic', mnemonic],
+      [
+        'vault_accounts',
+        [{ publicKey: TEST_ACC_PUB, evmAddress: evmAddr, hdIndex: 0, name: 'Main', type: 0, isPublic: false }]
+      ],
+      [`vault_accevmsecretkey_${evmAddr}`, TEST_ROOT_EVM_KEY]
+    ],
+    vaultKey
+  );
+  await savePlain('vault_curraccpubkey', TEST_ACC_PUB);
+  await savePlain('vault_ownmnemonic', false);
+  return new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+}
+
+describe('Vault Perps key management and structured signing', () => {
+  let spyVerifyProtector: jest.SpyInstance;
+
+  beforeEach(() => {
+    mockGetMidenClient.mockClear();
+    mockVerifyProtector.mockClear();
+    ((Repo as unknown as { __perpsRows: unknown[] }).__perpsRows).length = 0;
+    spyVerifyProtector = jest.spyOn(Vault, 'verifyProtector').mockImplementation(mockVerifyProtector);
+  });
+
+  afterEach(() => {
+    spyVerifyProtector.mockRestore();
+  });
+
+  it('lazily seeds burner 0, creates sequential burners without exposing private keys, and supports rename + restore', async () => {
+    const vault = await createSeededVault();
+    const initial = await vault.listPerpsBurners(TEST_ACC_PUB);
+    expect(initial).toHaveLength(1);
+    expect(initial[0]!.index).toBe(0);
+    expect(initial[0]!.address).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address);
+    expect(JSON.stringify(initial)).not.toContain(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).privateKey.slice(2));
+
+    const b1 = await vault.createPerpsBurner(TEST_ACC_PUB, 'Swing');
+    expect(b1.index).toBe(1);
+    expect(b1.alias).toBe('Swing');
+    expect(b1.address).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 1).address);
+
+    await vault.renamePerpsBurner(TEST_ACC_PUB, 1, 'Hedging');
+    await vault.restorePerpsBurners(TEST_ACC_PUB, [{ index: 0, activatedOnHyperCore: true }, { index: 3 }]);
+    const listed = await vault.listPerpsBurners(TEST_ACC_PUB);
+    expect(listed.map(b => [b.index, b.alias, b.activatedOnHyperCore])).toEqual([
+      [0, expect.any(String), true],
+      [1, 'Hedging', undefined],
+      [3, expect.any(String), undefined]
+    ]);
+    expect(mockGetMidenClient).not.toHaveBeenCalled();
+  });
+
+  it('generates and persists ephemeral agent keys inside Vault and signs L1 actions with monotonic nonces and Close-Only enforcement', async () => {
+    const vault = await createSeededVault();
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    expect(ensured.agentAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(ensured.alreadyApproved).toBe(false);
+    expect(JSON.stringify(ensured)).not.toContain(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).privateKey.slice(2));
+
+    // Verify approveAgent EIP-712 signature recovers to burner 0 address
+    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction);
+    const sigHex = `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
+    const approveSigner = await recoverTypedDataAddress({ ...typedData, signature: sigHex });
+    expect(approveSigner.toLowerCase()).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
+
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    // Sign L1 order -> Close-Only blocks open order, permits reduceOnly close, enforces strictly monotonic nonce
+    const openAction = {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } }],
+      grouping: 'na'
+    };
+    await expect(
+      vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openAction, { closeOnly: true })
+    ).rejects.toThrow(PublicError);
+
+    const closeAction = {
+      type: 'order',
+      orders: [{ a: 0, b: false, p: '100000', s: '0.01', r: true, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na'
+    };
+    const r1 = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true });
+    const r2 = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true });
+    expect(r2.nonce).toBeGreaterThan(r1.nonce);
+
+    const l1Typed = hashPerpsL1Action('mainnet', closeAction, r1.nonce).typedData;
+    const l1Recovered = await recoverTypedDataAddress({
+      domain: HYPERLIQUID_L1_DOMAIN,
+      types: HYPERLIQUID_L1_TYPES,
+      primaryType: 'Agent',
+      message: l1Typed.message,
+      signature: r1.rawHex
+    });
+    expect(l1Recovered.toLowerCase()).toBe(ensured.agentAddress.toLowerCase());
+    expect(mockGetMidenClient).not.toHaveBeenCalled();
+  });
+
+  it('requires Vault.verifyProtector on withdraw3 and spotSend and rejects caller-supplied approveAgent', async () => {
+    const vault = await createSeededVault();
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        { type: 'approveAgent', agentAddress: FORWARDER, agentName: 'x', nonce: 1 },
+        { closeOnly: false, maxBuilderFeeBps: 0 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    const signed = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'withdraw3',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0x66eee',
+        destination: FORWARDER,
+        amount: '25',
+        time: Date.now()
+      },
+      { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+    );
+    expect(signed.burnerAddress).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address);
+    expect(mockVerifyProtector).toHaveBeenCalledWith(TEST_PASSWORD, 'perps-withdraw');
+
+    await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'spotSend',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0x66eee',
+        destination: FORWARDER,
+        token: 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+        amount: '15',
+        time: Date.now()
+      },
+      { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+    );
+    expect(mockVerifyProtector).toHaveBeenCalledWith(TEST_PASSWORD, 'perps-spot-send');
+  });
+
+  it('signs validated Arbitrum Calibur CCTP batch under burner key', async () => {
+    const vault = await createSeededVault();
+    const burner = derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address;
+    const hook = encodeHookFrame('hypercore-deposit', encodeAbiParameters([{ type: 'address' }], [burner]));
+    const batchReq = {
+      op: 'batch' as const,
+      chainId: CCTP.chainId,
+      calls: [
+        {
+          to: USDC,
+          value: '0',
+          data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: 'approve', args: [MESSENGER, 10_000_000n] })
+        },
+        {
+          to: MESSENGER,
+          value: '0',
+          data: encodeFunctionData({
+            abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+            functionName: 'depositForBurnWithHookAndFees',
+            args: [
+              9_500_000n,
+              CCTP.hyperEvmDomain,
+              `0x000000000000000000000000${FORWARDER.slice(2)}`,
+              USDC,
+              `0x000000000000000000000000${FORWARDER.slice(2)}`,
+              hook,
+              { signedQuote: '0x1234', refundAddress: burner }
+            ]
+          })
+        }
+      ],
+      batchNonce: batchNonceOf(1n).toString(),
+      salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+      deadline: Math.floor(Date.now() / 1000) + 600
+    };
+    const res = await vault.signPerpsBurnerEvmOp(TEST_ACC_PUB, 0, batchReq, {
+      cctpConfig: CCTP,
+      relayConfig: RELAY,
+      closeOnly: false
+    });
+    expect(res.op).toBe('batch');
+    if (res.op === 'batch') expect(res.signature).toMatch(/^0x[0-9a-f]+$/);
+    await expect(
+      vault.signPerpsBurnerEvmOp(TEST_ACC_PUB, 0, batchReq, {
+        cctpConfig: CCTP,
+        relayConfig: RELAY,
+        closeOnly: true
+      })
+    ).rejects.toThrow(PublicError);
+  });
+
+  it('blocks removeSeedPhrase when an active non-restored perpsTransfer exists', async () => {
+    const vault = await createSeededVault();
+    const rows = (Repo as unknown as { __perpsRows: Array<Record<string, unknown>> }).__perpsRows;
+    rows.push({
+      id: 'active-perps',
+      status: 'submitted',
+      restoredFromBackup: false
+    });
+    await expect(vault.removeSeedPhrase()).rejects.toThrow(PublicError);
+    rows[0]!.restoredFromBackup = true;
+    // Now only a restored row exists — removeSeedPhrase should NOT reject for perpsTransfers busyness
+    // (it stops at our mock WASM client stub later rather than throwing seedRemovalBusy).
+    await expect(vault.removeSeedPhrase()).rejects.toThrow(/WASM|seedRemovalFailed/);
+    expect(mockGetMidenClient).toHaveBeenCalled();
+  });
+});
