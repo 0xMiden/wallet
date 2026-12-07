@@ -23,8 +23,10 @@ import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import {
   derivePerpsBurnerKey,
-  MAX_PERPS_BURNER_INDEX
+  MAX_PERPS_BURNER_INDEX,
+  type PerpsBurnerMetadata
 } from 'lib/miden/perps-key/derive';
+export type { PerpsBurnerMetadata };
 import {
   hashPerpsL1Action,
   signPerpsUserActionTypedData,
@@ -309,14 +311,6 @@ const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
 const perpsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PerpsBurners);
 const perpsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PerpsAgentSecretKey);
 const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm);
-
-export interface PerpsBurnerMetadata {
-  index: number;
-  address: Address;
-  alias: string;
-  createdAt: number;
-  activatedOnHyperCore?: boolean;
-}
 
 interface StoredPerpsAgentKey {
   privateKey: Hex;
@@ -3506,7 +3500,7 @@ export class Vault {
       withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
     }
   ): Promise<
-    | { op: 'authorization'; authorization: { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: number } }
+    | { op: 'authorization'; authorization: { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: 0 | 1 } }
     | { op: 'batch'; digest: Hex; signature: Hex }
   > {
     return withError('Failed to sign Perps EVM operation', async () => {
@@ -3531,7 +3525,7 @@ export class Vault {
       const signature = await privateKeyToAccount(burner.privateKey).sign({ hash: plan.digest });
       if (plan.op === 'authorization') {
         const parsed = parseSignature(signature);
-        const yParity = parsed.yParity ?? (parsed.v === 28n ? 1 : 0);
+        const yParity: 0 | 1 = parsed.yParity === 1 || parsed.v === 28n ? 1 : 0;
         return {
           op: 'authorization',
           authorization: { ...plan.authorization, r: parsed.r, s: parsed.s, yParity }

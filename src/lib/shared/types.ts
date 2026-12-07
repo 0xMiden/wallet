@@ -1,5 +1,10 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type {
+  HyperliquidUserActionPayload,
+  HyperliquidWireSignature
+} from 'lib/miden/perps-key/hyperliquid-digest';
 import type {
   PersistedSpendingLimit,
   SerializedSpendingLimitAssessment,
@@ -96,6 +101,24 @@ export enum WalletMessageType {
   SignEvmResponse = 'SIGN_EVM_RESPONSE',
   SignRelayRequest = 'SIGN_RELAY_REQUEST',
   SignRelayResponse = 'SIGN_RELAY_RESPONSE',
+  PerpsListBurnersRequest = 'PERPS_LIST_BURN_REQUEST',
+  PerpsListBurnersResponse = 'PERPS_LIST_BURN_RESPONSE',
+  PerpsCreateBurnerRequest = 'PERPS_CREATE_BURN_REQUEST',
+  PerpsCreateBurnerResponse = 'PERPS_CREATE_BURN_RESPONSE',
+  PerpsRenameBurnerRequest = 'PERPS_RENAME_BURN_REQUEST',
+  PerpsRenameBurnerResponse = 'PERPS_RENAME_BURN_RESPONSE',
+  PerpsRestoreBurnersRequest = 'PERPS_RESTORE_BURN_REQUEST',
+  PerpsRestoreBurnersResponse = 'PERPS_RESTORE_BURN_RESPONSE',
+  PerpsEnsureAgentRequest = 'PERPS_ENSURE_AGENT_REQUEST',
+  PerpsEnsureAgentResponse = 'PERPS_ENSURE_AGENT_RESPONSE',
+  PerpsMarkAgentApprovedRequest = 'PERPS_MARK_AGENT_APPROVED_REQUEST',
+  PerpsMarkAgentApprovedResponse = 'PERPS_MARK_AGENT_APPROVED_RESPONSE',
+  PerpsSignL1ActionRequest = 'PERPS_SIGN_L1_ACTION_REQUEST',
+  PerpsSignL1ActionResponse = 'PERPS_SIGN_L1_ACTION_RESPONSE',
+  PerpsSignUserActionRequest = 'PERPS_SIGN_USER_ACTION_REQUEST',
+  PerpsSignUserActionResponse = 'PERPS_SIGN_USER_ACTION_RESPONSE',
+  PerpsSignBurnerEvmOpRequest = 'PERPS_SIGN_BURNER_EVM_OP_REQUEST',
+  PerpsSignBurnerEvmOpResponse = 'PERPS_SIGN_BURNER_EVM_OP_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -1143,6 +1166,141 @@ export interface SignRelayResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface PerpsEnsureAgentResult {
+  agentAddress: `0x${string}`;
+  approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
+  signature: HyperliquidWireSignature;
+  nonce: number;
+  alreadyApproved: boolean;
+}
+
+export interface PerpsSignL1ActionResult {
+  signature: HyperliquidWireSignature;
+  nonce: number;
+  rawHex: `0x${string}`;
+  agentAddress: `0x${string}`;
+}
+
+export interface PerpsSignUserActionResult {
+  action: HyperliquidUserActionPayload;
+  signature: HyperliquidWireSignature;
+  nonce: number;
+  rawHex: `0x${string}`;
+  burnerAddress: `0x${string}`;
+}
+
+export interface PerpsDiscoveredBurnerInput {
+  index: number;
+  activatedOnHyperCore?: boolean;
+}
+
+export interface PerpsListBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsListBurnersRequest;
+  accountPublicKey: string;
+}
+
+export interface PerpsListBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsListBurnersResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsCreateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsCreateBurnerRequest;
+  accountPublicKey: string;
+  alias?: string;
+}
+
+export interface PerpsCreateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsCreateBurnerResponse;
+  burner: PerpsBurnerMetadata;
+}
+
+export interface PerpsRenameBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsRenameBurnerRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  alias: string;
+}
+
+export interface PerpsRenameBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsRenameBurnerResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsRestoreBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsRestoreBurnersRequest;
+  accountPublicKey: string;
+  discovered: PerpsDiscoveredBurnerInput[];
+}
+
+export interface PerpsRestoreBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsRestoreBurnersResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsEnsureAgentRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsEnsureAgentRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  forceRotate?: boolean;
+}
+
+export interface PerpsEnsureAgentResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsEnsureAgentResponse;
+  result: PerpsEnsureAgentResult;
+}
+
+export interface PerpsMarkAgentApprovedRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsMarkAgentApprovedRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  agentAddress: `0x${string}`;
+}
+
+export interface PerpsMarkAgentApprovedResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsMarkAgentApprovedResponse;
+}
+
+export interface PerpsSignL1ActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignL1ActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: Record<string, unknown>;
+  vaultAddress?: `0x${string}`;
+  expiresAfter?: number;
+}
+
+export interface PerpsSignL1ActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignL1ActionResponse;
+  result: PerpsSignL1ActionResult;
+}
+
+export interface PerpsSignUserActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignUserActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: HyperliquidUserActionPayload;
+  credential?: string;
+  authPurpose?: AuthPurpose;
+}
+
+export interface PerpsSignUserActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignUserActionResponse;
+  result: PerpsSignUserActionResult;
+}
+
+export interface PerpsSignBurnerEvmOpRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignBurnerEvmOpRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  request: RelaySignRequest;
+}
+
+export interface PerpsSignBurnerEvmOpResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignBurnerEvmOpResponse;
+  result: RelaySignResult;
+}
+
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
   type: WalletMessageType.PersistNewHotKeyRequest;
   newHotPubKey: string;
@@ -1569,6 +1727,15 @@ export type WalletRequest =
   | SignWordRequest
   | SignEvmRequest
   | SignRelayRequest
+  | PerpsListBurnersRequest
+  | PerpsCreateBurnerRequest
+  | PerpsRenameBurnerRequest
+  | PerpsRestoreBurnersRequest
+  | PerpsEnsureAgentRequest
+  | PerpsMarkAgentApprovedRequest
+  | PerpsSignL1ActionRequest
+  | PerpsSignUserActionRequest
+  | PerpsSignBurnerEvmOpRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -1653,6 +1820,15 @@ export type WalletResponse =
   | SignWordResponse
   | SignEvmResponse
   | SignRelayResponse
+  | PerpsListBurnersResponse
+  | PerpsCreateBurnerResponse
+  | PerpsRenameBurnerResponse
+  | PerpsRestoreBurnersResponse
+  | PerpsEnsureAgentResponse
+  | PerpsMarkAgentApprovedResponse
+  | PerpsSignL1ActionResponse
+  | PerpsSignUserActionResponse
+  | PerpsSignBurnerEvmOpResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

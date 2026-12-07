@@ -20,6 +20,14 @@ export interface DerivedPerpsBurnerKey {
   address: Address;
 }
 
+export interface PerpsBurnerMetadata {
+  index: number;
+  address: Address;
+  alias: string;
+  createdAt: number;
+  activatedOnHyperCore?: boolean;
+}
+
 function isValidSecp256k1Scalar(bytes: Uint8Array): boolean {
   if (bytes.length !== 32) return false;
   const k = BigInt(`0x${bytesToHex(bytes)}`);
