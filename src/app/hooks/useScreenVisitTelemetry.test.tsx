@@ -46,7 +46,7 @@ describe('useScreenVisitTelemetry', () => {
 
   it('uses the explicit source on a subsequent visit', () => {
     type Props = { path: string; trigger: HistoryAction | null; source?: NavigationSource };
-    const { rerender } = renderHook(
+    const { rerender } = renderHook<void, Props>(
       ({ path, trigger, source }: Props) => useScreenVisitTelemetry(true, path, trigger, source),
       { initialProps: { path: '/', trigger: null } }
     );
