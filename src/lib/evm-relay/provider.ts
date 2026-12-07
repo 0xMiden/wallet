@@ -69,8 +69,13 @@ export type RelayRequestFn = <T = unknown>(args: RelayRequestArguments) => Promi
  */
 export type RelaySendFee = (calls: BatchCall[]) => Promise<RelayReviewedFee>;
 
+/** Checks the calls of a send before a fee quote or signature is requested. */
+export type RelaySendCheck = (calls: BatchCall[]) => void | Promise<void>;
+
 /** The options that go to each send of the provider. */
 export interface RelaySendHooks extends RelaySubmitOptions {
+  /** A flow-specific check of the calls that are about to be signed. */
+  checkCalls?: RelaySendCheck;
   /**
    * `deduct` mode only: the reviewed fee of each send, in the place of one `fee` for every send. Do not give both.
    * Without it, each send uses `fee`.
@@ -133,7 +138,7 @@ function calldata(value: unknown): Hex {
  * given. See the module comment.
  */
 export function createRelayProvider(options: RelayProviderOptions): RelayProvider {
-  const { rpcUrl, feeFor } = options;
+  const { rpcUrl, feeFor, checkCalls } = options;
   if (feeFor !== undefined && options.fee !== undefined) {
     throw new TypeError('relay provider: give a fee or a fee function, not both');
   }
@@ -242,6 +247,7 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   async function sendCalls(calls: BatchCall[]): Promise<Hash> {
     const send = async (): Promise<Hash> => {
       try {
+        await checkCalls?.([...calls]);
         return (await submitter.submit(calls, await sendOptions(calls))).hash;
       } catch (error) {
         if (error instanceof TypeError) throw invalidParams(error.message);

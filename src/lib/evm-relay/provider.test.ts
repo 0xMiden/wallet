@@ -352,6 +352,59 @@ describe('sendCalls', () => {
     expect(submitted(h).calls).toEqual([APPROVE, CALL]);
   });
 
+  it.each<[string, (provider: RelayProvider) => Promise<unknown>, BatchCall[]]>([
+    ['a single send', provider => sendTransaction(provider, { to: TARGET }), [{ to: TARGET, value: 0n, data: '0x' }]],
+    [
+      'a batch',
+      provider =>
+        provider.request({
+          method: 'wallet_sendCalls',
+          params: [{ from: RELAY, calls: [{ to: TARGET, value: '0x0', data: '0xcafe0001' }] }]
+        }),
+      [CALL]
+    ]
+  ])('checks the calls of %s before the fee quote and the submit', async (_name, send, calls) => {
+    const events: string[] = [];
+    const checkCalls = jest.fn((_calls: BatchCall[]) => {
+      events.push('checkCalls');
+    });
+    const h: Harness = harness({
+      checkCalls,
+      feeFor: async () => {
+        events.push('feeFor');
+        return { token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      },
+      postRelay: async submission => {
+        events.push('submit');
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+      }
+    });
+    h.accounts = [DEDUCT];
+
+    await send(h.provider);
+
+    expect(checkCalls.mock.calls).toEqual([[calls]]);
+    expect(events).toEqual(['checkCalls', 'feeFor', 'submit']);
+  });
+
+  it('passes a checkCalls refusal on without quoting, signing or submitting', async () => {
+    const refusal = new RelayRefusedError('target-not-allowed');
+    const feeFor = jest.fn(async () => ({ token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }));
+    const h = harness({
+      checkCalls: () => {
+        throw refusal;
+      },
+      feeFor
+    });
+    h.accounts = [DEDUCT];
+
+    expect(await failure(h.provider.sendCalls([CALL]))).toBe(refusal);
+    expect(feeFor).not.toHaveBeenCalled();
+    expect(h.accountQueries).toBe(0);
+    expect(h.signRequests).toHaveLength(0);
+    expect(h.submissions).toHaveLength(0);
+  });
+
   it.each<[string, BatchCall[]]>([
     ['no calls', []],
     ['the zero target', [{ ...CALL, to: NATIVE }]],

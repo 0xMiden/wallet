@@ -252,14 +252,18 @@ A throw of `feeFor` ends that send before any read or signature, and the next qu
 `feeFor` together are a `TypeError`. A flow that can put all calls in one batch
 (`sendCalls([approve, bridgeCall])`) pays one fee and needs no `feeFor`.
 
+`checkCalls(calls)` is an optional flow-specific guard. It runs on the calls of each send before `feeFor` and before
+the submitter reads relay state or signs. A refusal is passed to the caller, and no quote or signature is requested.
+
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)
 
 A bridge flow that sends its own transactions through an EIP-1193 provider (the Agglayer helpers of
 `lib/bridge/providers`) or a viem `WalletClient` (the Epoch SDK) gets the relay provider in the place of the
 WalletConnect provider. The provider is a thin adapter over the submitter: it adds no relay rule of its own.
 
-- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, fee?, feeFor? })` gives
-  `{ chainId, address, request, sendCalls, submitter }`. It builds one submitter from the same options (tests also
+- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, checkCalls?, fee?, feeFor? })` gives
+  `{ chainId, address, request, sendCalls, submitter }`. `checkCalls` sees the calls about to be signed before a fee
+  quote or any relay read, and a throw stops that send. It builds one submitter from the same options (tests also
   inject the submitter's dependencies and `readRpc`). `beforeSign` and `onJob` go to EACH `submit`, so a flow that
   uses the provider also gets the review check and the durable job reference. A provider `fee` pays only the send
   that uses its quoted sequence; a later send with it is refused as `quote-expired` before signing. Use `feeFor` when
