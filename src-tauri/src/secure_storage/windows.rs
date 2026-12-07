@@ -60,7 +60,7 @@ pub fn encrypt_with_hardware_key(data: &str) -> Result<String, String> {
 }
 
 /// Decrypt data using the TPM key
-pub fn decrypt_with_hardware_key(encrypted: &str) -> Result<super::HardwareDecryptResult, String> {
+pub fn decrypt_with_hardware_key(encrypted: &str, _allow_rewrap: bool) -> Result<super::HardwareDecryptResult, String> {
     info!("Decrypting with TPM key (Windows)");
 
     // TODO: Implement ECIES decryption

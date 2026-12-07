@@ -227,11 +227,11 @@ pub fn encrypt_with_hardware_key(data: &str) -> Result<String, String> {
 /// Decrypts a handle or a legacy blob. Both show the system authentication prompt.
 ///
 /// For a legacy blob, the result can also hold `rewrapped`: the handle of a new item
-/// that holds the same plaintext.
-pub fn decrypt_with_hardware_key(encrypted: &str) -> Result<HardwareDecryptResult, String> {
+/// that holds the same plaintext. With `allow_rewrap` false, no new item is made.
+pub fn decrypt_with_hardware_key(encrypted: &str, allow_rewrap: bool) -> Result<HardwareDecryptResult, String> {
     match parse_wrapper(encrypted)? {
         Wrapper::Handle(id) => decrypt_handle(&id),
-        Wrapper::Legacy(blob) => decrypt_legacy_and_rewrap(&blob),
+        Wrapper::Legacy(blob) => decrypt_legacy_and_rewrap(&blob, allow_rewrap),
     }
 }
 
@@ -250,8 +250,14 @@ fn decrypt_handle(id: &str) -> Result<HardwareDecryptResult, String> {
     Ok(HardwareDecryptResult { decrypted, rewrapped: None })
 }
 
-fn decrypt_legacy_and_rewrap(blob: &[u8]) -> Result<HardwareDecryptResult, String> {
+fn decrypt_legacy_and_rewrap(blob: &[u8], allow_rewrap: bool) -> Result<HardwareDecryptResult, String> {
     info!("Decrypting legacy Secure Enclave wrapper (will prompt for authentication)");
+
+    if !allow_rewrap {
+        // JS used its migration attempts for this app version. The wrapper stays legacy.
+        let decrypted = decrypt_legacy(blob, None)?;
+        return Ok(HardwareDecryptResult { decrypted, rewrapped: None });
+    }
 
     // One context for the ECDH and the read-back. The read-back can then use the
     // authentication of the ECDH and show no second prompt.

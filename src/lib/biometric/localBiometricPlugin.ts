@@ -46,6 +46,8 @@ export interface LocalBiometricPlugin {
     encrypted: string;
     reason?: string;
     revealHotKeyPublicKey?: string;
+    /** False: do not replace an older wrapper in this call. The default is true. */
+    rewrap?: boolean;
   }): Promise<{ decrypted: string; rewrapped?: string; revealApproval?: string }>;
 
   /** Drops that approval. With none named, drops every approval and closes any open prompt (lock). */

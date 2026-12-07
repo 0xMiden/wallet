@@ -579,6 +579,17 @@ describe('hardware security service', () => {
       expect(local.decryptWithHardwareKey).toHaveBeenCalledWith({ encrypted: 'CIPHER' });
     });
 
+    it('tells the plugin not to replace the wrapper only when the caller passes rewrap false', async () => {
+      const local = makePlugin({ decryptWithHardwareKey: jest.fn().mockResolvedValue({ decrypted: 'PLAIN' }) });
+      const { mod } = load({ platform: IOS, local });
+
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { rewrap: true });
+      expect(local.decryptWithHardwareKey).toHaveBeenLastCalledWith({ encrypted: 'CIPHER' });
+
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { rewrap: false });
+      expect(local.decryptWithHardwareKey).toHaveBeenLastCalledWith({ encrypted: 'CIPHER', rewrap: false });
+    });
+
     it('hands a replacement wrapper to the caller before returning the plaintext', async () => {
       const local = makePlugin({
         decryptWithHardwareKey: jest.fn().mockResolvedValue({ decrypted: 'PLAIN', rewrapped: 'up1:ID:NEW' })

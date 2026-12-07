@@ -120,14 +120,19 @@ export async function encryptWithHardwareKey(data: string): Promise<string> {
  *
  * @param encrypted - A handle or a legacy base64 wrapper
  * @param onRewrapped - Stores the replacement wrapper; called only when there is one
+ * @param options - `rewrap: false` tells the native side not to make a replacement in this decrypt
  * @returns The decrypted data as a string
  */
 export async function decryptWithHardwareKey(
   encrypted: string,
-  onRewrapped?: (rewrapped: string) => Promise<void>
+  onRewrapped?: (rewrapped: string) => Promise<void>,
+  options?: { rewrap?: boolean }
 ): Promise<string> {
   const invoke = await getInvoke();
-  const result = await invoke<HardwareDecryptResult>('decrypt_with_hardware_key', { encrypted });
+  const result = await invoke<HardwareDecryptResult>('decrypt_with_hardware_key', {
+    encrypted,
+    ...(options?.rewrap === false && { rewrap: false })
+  });
   if (typeof result.rewrapped === 'string') {
     await onRewrapped?.(result.rewrapped);
   }

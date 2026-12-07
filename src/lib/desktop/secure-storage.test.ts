@@ -202,6 +202,20 @@ describe('secure-storage', () => {
       await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=')).resolves.toBe('secret-plaintext');
     });
 
+    it('tells the native side not to make a replacement only when the caller passes rewrap false', async () => {
+      const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext' });
+      const { mod } = loadModule({ desktop: true, invoke });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { rewrap: true });
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', { encrypted: 'bGVnYWN5LWJsb2I=' });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { rewrap: false });
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', {
+        encrypted: 'bGVnYWN5LWJsb2I=',
+        rewrap: false
+      });
+    });
+
     it('rejects when the native decrypt rejects, without calling onRewrapped', async () => {
       const invoke = jest.fn().mockRejectedValue(new Error('Vault key item read failed'));
       const { mod } = loadModule({ desktop: true, invoke });

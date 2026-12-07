@@ -2598,6 +2598,29 @@ describe('Vault.rewrapHotKeys', () => {
     expect(mockRewrapHotKey).not.toHaveBeenCalled();
     expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy');
   });
+
+  it('stops the passes of this app version after five passes in which a key failed', async () => {
+    const { vault, vaultKey } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    mockRewrapHotKey.mockRejectedValue(new Error('UNWRAP_FAILED'));
+
+    for (let pass = 0; pass < 7; pass++) {
+      await expect(vault.rewrapHotKeys()).resolves.toBeUndefined();
+    }
+
+    expect(mockRewrapHotKey).toHaveBeenCalledTimes(5);
+    expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy');
+  });
+
+  it('takes no attempt for a pass with no failure, so the native cleanup continues at later unlocks', async () => {
+    const { vault } = await seedHotKeys([['hot-a', 'v2:tag:handle']]);
+
+    for (let pass = 0; pass < 7; pass++) {
+      await vault.rewrapHotKeys();
+    }
+
+    expect(mockRewrapHotKey).toHaveBeenCalledTimes(7);
+    expect(memoryStore.wrap_migration_budget_v1).toBeUndefined();
+  });
 });
 
 describe('Vault.revealHotKey', () => {
@@ -4985,6 +5008,49 @@ describe('Vault hardware branches', () => {
     // Now try hardware unlock
     const vault = await Vault.tryHardwareUnlock();
     expect(vault).not.toBeNull();
+  });
+
+  it('lets the platform replace an older wrapper in five hardware decrypts of an app version, then no more', async () => {
+    (isDesktop as jest.Mock).mockReturnValue(true);
+    (isMobile as jest.Mock).mockReturnValue(false);
+    mockDesktopSecureStorage.isHardwareSecurityAvailable.mockResolvedValue(true);
+    mockDesktopSecureStorage.hasHardwareKey.mockResolvedValue(true);
+    const vaultKeyB64 = Buffer.from(Passworder.generateVaultKey()).toString('base64');
+    mockDesktopSecureStorage.encryptWithHardwareKey.mockResolvedValue('enc-data');
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockResolvedValue(vaultKeyB64);
+    await Vault.spawn(WalletType.OnChain, undefined as any);
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockClear();
+
+    for (let unlock = 0; unlock < 7; unlock++) {
+      expect(await Vault.tryHardwareUnlock()).not.toBeNull();
+    }
+
+    const allowed = mockDesktopSecureStorage.decryptWithHardwareKey.mock.calls.map(call => call[2].rewrap);
+    expect(allowed).toEqual([true, true, true, true, true, false, false]);
+  });
+
+  it('gives the migration attempt back when the hardware decrypt does not complete', async () => {
+    (isDesktop as jest.Mock).mockReturnValue(true);
+    (isMobile as jest.Mock).mockReturnValue(false);
+    mockDesktopSecureStorage.isHardwareSecurityAvailable.mockResolvedValue(true);
+    mockDesktopSecureStorage.hasHardwareKey.mockResolvedValue(true);
+    const vaultKeyB64 = Buffer.from(Passworder.generateVaultKey()).toString('base64');
+    mockDesktopSecureStorage.encryptWithHardwareKey.mockResolvedValue('enc-data');
+    await Vault.spawn(WalletType.OnChain, undefined as any);
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockClear();
+
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockRejectedValue(new Error('User cancelled'));
+    for (let cancel = 0; cancel < 7; cancel++) {
+      expect(await Vault.tryHardwareUnlock()).toBeNull();
+    }
+    expect(memoryStore.wrap_migration_budget_v1.vaultKey).toBe(0);
+
+    mockDesktopSecureStorage.decryptWithHardwareKey.mockResolvedValue(vaultKeyB64);
+    expect(await Vault.tryHardwareUnlock()).not.toBeNull();
+    expect(mockDesktopSecureStorage.decryptWithHardwareKey.mock.calls.every(call => call[2].rewrap === true)).toBe(
+      true
+    );
+    expect(memoryStore.wrap_migration_budget_v1.vaultKey).toBe(1);
   });
 
   it('revealMnemonic without password uses hardware key on desktop', async () => {

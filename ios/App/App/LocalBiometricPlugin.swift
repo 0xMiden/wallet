@@ -477,6 +477,7 @@ public class LocalBiometricPlugin: CAPPlugin, CAPBridgedPlugin {
             isLegacy = false
         }
 
+        let allowRewrap = call.getBool("rewrap") ?? true
         let revealPublicKey = call.getString("revealHotKeyPublicKey")
         let reason = revealPublicKey == nil
             ? promptReason(call.getString("reason"), fallback: kFallbackReason)
@@ -520,7 +521,8 @@ public class LocalBiometricPlugin: CAPPlugin, CAPBridgedPlugin {
             var response: [String: Any] = ["decrypted": decryptedString]
             // A replacement needs the authentication: without a device passcode (legacy only) no
             // presence-gated item can be made, so that wallet keeps its legacy wrapper.
-            if itemId == nil, success, let rewrapped = self.makeItemWrapper(decrypted, context: context) {
+            // JS passes `rewrap: false` when its migration attempts for this app version are used.
+            if itemId == nil, success, allowRewrap, let rewrapped = self.makeItemWrapper(decrypted, context: context) {
                 response["rewrapped"] = rewrapped
             }
             if success, let publicKey = revealPublicKey {

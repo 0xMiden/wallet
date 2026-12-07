@@ -106,17 +106,25 @@ fn encrypt_on_platform(data: &str) -> Result<String, String> {
 ///
 /// This will trigger biometric authentication (Touch ID, Windows Hello).
 /// Returns the plaintext and, for a legacy wrapper, a replacement wrapper.
+///
+/// `rewrap: false` tells the platform not to make a replacement wrapper in this call.
+/// JS passes it when its migration attempts for this app version are used.
 #[tauri::command]
-pub fn decrypt_with_hardware_key(webview: tauri::Webview, encrypted: String) -> Result<HardwareDecryptResult, String> {
+pub fn decrypt_with_hardware_key(
+    webview: tauri::Webview,
+    encrypted: String,
+    rewrap: Option<bool>,
+) -> Result<HardwareDecryptResult, String> {
     ensure_wallet_webview(&webview)?;
 
     info!("decrypt_with_hardware_key called");
+    let rewrap = rewrap.unwrap_or(true);
 
     #[cfg(target_os = "macos")]
-    return macos::decrypt_with_hardware_key(&encrypted);
+    return macos::decrypt_with_hardware_key(&encrypted, rewrap);
 
     #[cfg(target_os = "windows")]
-    return windows::decrypt_with_hardware_key(&encrypted);
+    return windows::decrypt_with_hardware_key(&encrypted, rewrap);
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     return Err("Hardware security not supported on this platform".to_string());
