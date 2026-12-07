@@ -65,9 +65,11 @@ export const useBridgeConfigSnapshot = (): BridgeConfigSnapshot => ({
   lastFetch: null
 });
 // Only the chart reads a series; every other key (the cached display quotes) has no stored value here.
-export const useRetryableSWR = (key: unknown) => ({
-  data: Array.isArray(key) && key[0] === 'kline' ? KLINES : undefined
-});
+export const useRetryableSWR = (key: unknown) => {
+  if (!Array.isArray(key) || key[0] !== 'display-klines') return { data: undefined };
+  const now = Date.now();
+  return { data: new Map([['ETH', { requestedAt: now, fetchedAt: now, series: { points: KLINES, stepMs: 60_000 } }]]) };
+};
 const KLINES = [
   { time: 1_700_000_000_000, value: 1220 },
   { time: 1_700_000_060_000, value: 1230 },

@@ -8,6 +8,7 @@ export default function HistoryItem() {
 // The saved-contact lookup reads the wallet's settings context.
 export const useFilteredContacts = () => ({ contacts: [], allContacts: [] });
 export const isReceiveEntry = () => true;
+export const nextNearIntentsEntryExpiryAt = () => undefined;
 export const isFaucetRequest = () => false;
 export const isBridgeInEntry = () => false;
 export const isEarnWithdrawEntry = () => false;
