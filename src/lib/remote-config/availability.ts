@@ -233,9 +233,9 @@ export function featureAvailability(
 
 export function detectPerpsPlatform(): PerpsPlatform {
   if (typeof window === 'undefined') return 'extension';
-  if (isIOS()) return 'ios';
-  if (isAndroid()) return 'android';
-  if (isDesktop()) return 'desktop';
+  if (typeof isIOS === 'function' && isIOS()) return 'ios';
+  if (typeof isAndroid === 'function' && isAndroid()) return 'android';
+  if (typeof isDesktop === 'function' && isDesktop()) return 'desktop';
   return 'extension';
 }
 
