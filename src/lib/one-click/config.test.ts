@@ -180,14 +180,24 @@ describe('getNearIntentsConfig', () => {
       config: cfg!,
       derived: null,
       lastFetch: null,
-      geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: true, perps: true } }
+      geo: {
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: true }
+      }
     };
     expect(getNearIntentsConfig(snap)).toBeNull();
     expect(getPerpsNearIntentsConfig(snap)?.spotUsdcTokenId).toBe('0x6d1e7cde53ba9467b783cb7c530ce054');
 
     const geoBlocked: BridgeConfigSnapshot = {
       ...snap,
-      geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: false, perps: false } }
+      geo: {
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: false, perps: false }
+      }
     };
     expect(getPerpsNearIntentsConfig(geoBlocked)).toBeNull();
     expect(getPerpsNearIntentsConfig(geoBlocked, { allowCloseOnly: true })?.chains[0]?.id).toBe('hypercore');

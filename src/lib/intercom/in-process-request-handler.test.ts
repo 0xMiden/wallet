@@ -300,10 +300,15 @@ describe('processInProcessRequest', () => {
       type: WalletMessageType.PerpsSignL1ActionResponse,
       result: expect.objectContaining({ nonce: 2 })
     });
-    expect(mockPerpsSignL1Action).toHaveBeenCalledWith('pk1', 0, { type: 'order', orders: [] }, {
-      vaultAddress: undefined,
-      expiresAfter: undefined
-    });
+    expect(mockPerpsSignL1Action).toHaveBeenCalledWith(
+      'pk1',
+      0,
+      { type: 'order', orders: [] },
+      {
+        vaultAddress: undefined,
+        expiresAfter: undefined
+      }
+    );
 
     const evmReq = {
       type: WalletMessageType.PerpsSignBurnerEvmOpRequest,

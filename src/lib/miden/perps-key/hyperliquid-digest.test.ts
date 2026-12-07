@@ -25,11 +25,7 @@ describe('hyperliquid-digest', () => {
       grouping: 'na'
     };
     const hBase = computeHyperliquidActionHash(action, 1700000000000);
-    const hVault = computeHyperliquidActionHash(
-      action,
-      1700000000000,
-      '0x1111111111111111111111111111111111111111'
-    );
+    const hVault = computeHyperliquidActionHash(action, 1700000000000, '0x1111111111111111111111111111111111111111');
     const hExpires = computeHyperliquidActionHash(action, 1700000000000, undefined, 1700000060000);
 
     expect(hBase).toMatch(/^0x[0-9a-f]{64}$/);

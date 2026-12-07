@@ -117,10 +117,7 @@ export function validatePerpsL1Action(action: unknown, opts: { closeOnly: boolea
       ) {
         return { ok: false, reason: 'Malformed batchModify payload' };
       }
-      if (
-        opts.closeOnly &&
-        !action.modifies.every(item => isRecord(item) && isReduceOnlyTrue(item.order))
-      ) {
+      if (opts.closeOnly && !action.modifies.every(item => isRecord(item) && isReduceOnlyTrue(item.order))) {
         return { ok: false, reason: 'Close-Only mode permits reduceOnly batchModify only' };
       }
       return { ok: true };
@@ -303,7 +300,10 @@ function decodeComposableHookFrames(hookData: Hex): DecodedHookFrame[] {
   const frames: DecodedHookFrame[] = [];
   let offset = 0;
   while (offset + 32 <= raw.length) {
-    const name = hexToString(`0x${raw.subarray(offset, offset + 24).toString('hex')}`, { size: 24 }).replace(/\0+$/, '');
+    const name = hexToString(`0x${raw.subarray(offset, offset + 24).toString('hex')}`, { size: 24 }).replace(
+      /\0+$/,
+      ''
+    );
     const version = raw.readUInt32BE(offset + 24);
     const payloadLen = raw.readUInt32BE(offset + 28);
     const payloadEnd = offset + 32 + payloadLen;
@@ -452,10 +452,7 @@ function validateFeeCall(call: BatchCall, ctx: PerpsBurnerEvmSignContext): void 
  * Validates and plans an Arbitrum Calibur EIP-7702 authorization or 2/3-call CCTP batch
  * signed by a burner EVM key inside Vault, preventing arbitrary call/blind-digest signing.
  */
-export function planPerpsBurnerEvmSignature(
-  request: unknown,
-  ctx: PerpsBurnerEvmSignContext
-): PerpsBurnerEvmSignPlan {
+export function planPerpsBurnerEvmSignature(request: unknown, ctx: PerpsBurnerEvmSignContext): PerpsBurnerEvmSignPlan {
   if (!isRecord(request)) throw new PerpsSignRuleError('request');
   const burnerAddress = parseAddress(ctx.burnerAddress, 'call-to');
   const chainId = request.chainId;

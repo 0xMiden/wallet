@@ -1744,7 +1744,10 @@ describe('perps config section', () => {
   });
 
   it('drops perps.funding.nearIntents on non-mainnet unless local E2E gate is enabled', () => {
-    const parsedTestnet = parseBridgeConfig(doc({ features: { earn: true, perps: true }, perps: validPerps }), 'testnet');
+    const parsedTestnet = parseBridgeConfig(
+      doc({ features: { earn: true, perps: true }, perps: validPerps }),
+      'testnet'
+    );
     expect(parsedTestnet?.perps?.funding?.nearIntents).toBeUndefined();
     expect(parsedTestnet?.perps?.funding?.cctp?.chainId).toBe(42161);
 

@@ -399,8 +399,8 @@ describe('Perps dual availability (trade vs Close-Only)', () => {
     const restricted = perpsReady(false, false, false);
     expect(perpsCloseOnlyAvailability(restricted, false)).toMatchObject({ reason: 'off' });
     expect(perpsCloseOnlyAvailability(restricted, true)).toEqual(AVAILABLE);
-    expect(perpsCloseOnlyAvailability({ ...perpsReady(undefined, false, false), geo: { state: 'failed' } }, true)).toEqual(
-      AVAILABLE
-    );
+    expect(
+      perpsCloseOnlyAvailability({ ...perpsReady(undefined, false, false), geo: { state: 'failed' } }, true)
+    ).toEqual(AVAILABLE);
   });
 });

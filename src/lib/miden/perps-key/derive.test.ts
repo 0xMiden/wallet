@@ -1,5 +1,5 @@
-import { hkdfSync } from 'node:crypto';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { hkdfSync } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, PERPS_BURNER_GAP_LIMIT, PERPS_BURNER_HKDF_SALT } from './derive';

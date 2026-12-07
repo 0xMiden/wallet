@@ -298,7 +298,8 @@ export function hashPerpsUserAction(
   network: HyperliquidNetwork,
   action: HyperliquidUserActionPayload
 ): UserTypedDataMap[HyperliquidUserActionPayload['type']] {
-  const hyperliquidChain: 'Mainnet' | 'Testnet' = action.hyperliquidChain ?? (network === 'mainnet' ? 'Mainnet' : 'Testnet');
+  const hyperliquidChain: 'Mainnet' | 'Testnet' =
+    action.hyperliquidChain ?? (network === 'mainnet' ? 'Mainnet' : 'Testnet');
   const domain = hyperliquidUserDomain(action.signatureChainId ?? '0x66eee');
 
   switch (action.type) {
@@ -408,13 +409,19 @@ export async function recoverPerpsUserActionAddress(
     case 'approveAgent':
       return recoverTypedDataAddress({ ...hashPerpsUserAction<'approveAgent'>(network, action).typedData, signature });
     case 'usdClassTransfer':
-      return recoverTypedDataAddress({ ...hashPerpsUserAction<'usdClassTransfer'>(network, action).typedData, signature });
+      return recoverTypedDataAddress({
+        ...hashPerpsUserAction<'usdClassTransfer'>(network, action).typedData,
+        signature
+      });
     case 'withdraw3':
       return recoverTypedDataAddress({ ...hashPerpsUserAction<'withdraw3'>(network, action).typedData, signature });
     case 'spotSend':
       return recoverTypedDataAddress({ ...hashPerpsUserAction<'spotSend'>(network, action).typedData, signature });
     case 'approveBuilderFee':
-      return recoverTypedDataAddress({ ...hashPerpsUserAction<'approveBuilderFee'>(network, action).typedData, signature });
+      return recoverTypedDataAddress({
+        ...hashPerpsUserAction<'approveBuilderFee'>(network, action).typedData,
+        signature
+      });
   }
 }
 

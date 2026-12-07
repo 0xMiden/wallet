@@ -2,14 +2,10 @@ import { encodeAbiParameters, encodeFunctionData, erc20Abi, zeroAddress, type Ad
 import { arbitrum, arc } from 'viem/chains';
 
 import { batchNonceOf } from 'lib/evm-relay/batch';
-import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
-import {
-  buildDepositForBurnWithHookAndFeesArgs,
-  buildExecutorBurnIntent,
-  encodeHookFrame
-} from 'lib/usdcx/executor';
-import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
+import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
+import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, encodeHookFrame } from 'lib/usdcx/executor';
+import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 
 import {
   PerpsSignRuleError,
@@ -97,12 +93,18 @@ describe('validatePerpsL1Action', () => {
     expect(
       validatePerpsL1Action({ type: 'updateLeverage', asset: 0, isCross: true, leverage: 10 }, { closeOnly: true }).ok
     ).toBe(false);
-    expect(validatePerpsL1Action({ type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 1_000_000 }, { closeOnly: true }).ok).toBe(
-      true
-    );
-    expect(validatePerpsL1Action({ type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: -1_000_000 }, { closeOnly: true }).ok).toBe(
-      false
-    );
+    expect(
+      validatePerpsL1Action(
+        { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 1_000_000 },
+        { closeOnly: true }
+      ).ok
+    ).toBe(true);
+    expect(
+      validatePerpsL1Action(
+        { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: -1_000_000 },
+        { closeOnly: true }
+      ).ok
+    ).toBe(false);
     expect(validatePerpsL1Action({ type: 'cancel', cancels: [{ a: 0, o: 42 }] }, { closeOnly: true }).ok).toBe(true);
     expect(validatePerpsL1Action({ type: 'vaultTransfer', amount: '10' }, { closeOnly: true }).ok).toBe(false);
   });
@@ -159,10 +161,7 @@ describe('validatePerpsUserAction', () => {
 });
 
 describe('planPerpsBurnerEvmSignature', () => {
-  const forwardHook = encodeHookFrame(
-    'hypercore-deposit',
-    encodeAbiParameters([{ type: 'address' }], [BURNER])
-  );
+  const forwardHook = encodeHookFrame('hypercore-deposit', encodeAbiParameters([{ type: 'address' }], [BURNER]));
   const approveData = encodeFunctionData({
     abi: ERC20_APPROVE_ABI,
     functionName: 'approve',
