@@ -2189,6 +2189,10 @@
     "message": "ステータス",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "あなたは受け取りました",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "秘密鍵",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardianを切り替えました",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardianは",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "$from$より",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian の変更を送信しました",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "スワップ注文が作成されました！",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "$offer$ を約 $request$ にスワップ",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "スワイプしてスワップ",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "スワップ注文を作成しました",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "約 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "約定中",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "支払い",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "受取（概算）",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "通常、約30秒で約定します。",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "収入が増えています！",
@@ -6092,8 +6154,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Midenに近日登場",
-    "englishSource": "Coming soon to Miden"
+    "message": "Breadに近日登場",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Midenで公開された新しいアプリがここに表示されます。",
@@ -6120,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "あなたの資金は、デフォルトで非公開です",
-    "englishSource": "Your money, private by default"
+    "message": "資金を有効活用しましょう",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden上に構築されたアプリを使って、取引、支払い、入金を行ってください。",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "すべてのMidenアプリは、デフォルトで非公開設定となっています。",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "注目記事",

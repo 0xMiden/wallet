@@ -8,7 +8,8 @@ import {
   PageOnScreenContext,
   PageRevealedByLayerContext
 } from 'app/layouts/page-active';
-import { pageSlideCovered, pageSlideDim, reducedMotionTransition, usePreset } from 'lib/animation';
+import { peekSwipeBackHandoff, SwipeBackHandoff } from 'app/layouts/swipe-back-handoff';
+import { easings, pageSlideCovered, pageSlideDim, reducedMotionTransition, usePreset } from 'lib/animation';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { HistoryAction } from 'lib/woozie/history';
@@ -124,6 +125,14 @@ const PageLayer: FC<PageLayerProps> = ({
   if (layerMotion === 'uncover') uncovering.current = true;
   if (layerMotion === 'cover') covered.current = true;
 
+  // A return an edge swipe committed to carries on from where the finger left both layers. Taken once
+  // per return, when it starts, so a re-render mid-return never restarts the motion.
+  const returnHandoff = useRef<SwipeBackHandoff | null | undefined>(undefined);
+  const returning = layerMotion === 'uncover' || (present && (layerMotion === 'reveal' || covered.current));
+  if (!returning) returnHandoff.current = undefined;
+  else if (returnHandoff.current === undefined) returnHandoff.current = peekSwipeBackHandoff();
+  const handoff = stackAnimated ? returnHandoff.current : null;
+
   // Fully on screen: off the moment a push starts covering this layer, and after a pop only once
   // its own way back has finished (a covered layer, or a fresh or held one mounted in `reveal`, slide
   // page or not), since the page above is still sliding off until then. Set during render, so the commit that changes
@@ -158,7 +167,8 @@ const PageLayer: FC<PageLayerProps> = ({
 
   if (gone || superseded) return null;
 
-  const transition = stackAnimated ? page.transition : reducedMotionTransition;
+  let transition = stackAnimated ? page.transition : reducedMotionTransition;
+  let dimFrom: number | null = null;
   let initial: false | TargetAndTransition = false;
   let animate = page.animate;
   let dim = 0;
@@ -176,6 +186,20 @@ const PageLayer: FC<PageLayerProps> = ({
       animate = page.exit;
       zIndex = 3;
       break;
+  }
+  if (handoff && layerMotion === 'uncover') {
+    animate = { transform: [`translateX(${handoff.leavingX}px)`, `translateX(${handoff.leavingEndX}px)`] };
+  } else if (handoff && present) {
+    animate = {
+      transform: [`translateX(${handoff.coveredX}px)`, 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    };
+    dimFrom = handoff.dim;
+  }
+  if (handoff) {
+    // The finger already did most of the travel and is still moving: finish on the sheet curve, which
+    // leaves fast and settles softly, rather than the push's symmetric curve from rest.
+    transition = { type: 'tween', duration: handoff.duration, ease: easings.sheet };
   }
 
   return (
@@ -214,7 +238,7 @@ const PageLayer: FC<PageLayerProps> = ({
         aria-hidden
         className="absolute inset-0 bg-pure-black pointer-events-none"
         initial={layerMotion === 'reveal' ? { opacity: pageSlideDim } : { opacity: 0 }}
-        animate={{ opacity: dim }}
+        animate={{ opacity: dimFrom === null ? dim : [dimFrom, dim] }}
         transition={transition}
       />
     </motion.div>

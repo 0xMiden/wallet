@@ -58,6 +58,7 @@ import { Sparkline } from './Sparkline';
 import { Spinner } from './Spinner';
 import { StatusBadge } from './StatusBadge';
 import { SubPageLayout } from './SubPageLayout';
+import { SwipeToConfirm } from './SwipeToConfirm';
 import { TabHeader, TabHeaderAction } from './TabHeader';
 import { TabRootHeader } from './TabRootHeader';
 import { TextAction } from './TextAction';
@@ -143,6 +144,7 @@ describe('components/ui barrel', () => {
     ChoiceCardGroup,
     TextAction,
     SubPageLayout,
+    SwipeToConfirm,
     ErrorLine,
     ErrorDetails,
     CodeInput,

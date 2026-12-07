@@ -36,7 +36,7 @@ import { hapticSelection } from 'lib/mobile/haptics';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
-import { navigate, useLocation } from 'lib/woozie';
+import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
 /**
  * Layout for tab-based pages (Home, History, Me, Browser).
@@ -97,6 +97,9 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
     </div>
   );
 };
+
+/** The Activity location that names the All filter (see `AllHistory`). */
+const ACTIVITY_ALL_SEARCH = '?filter=all';
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
@@ -227,7 +230,7 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
 const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const { t } = useTranslation();
   const { fullPage, sidePanel } = useAppEnv();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const hasUnreadActivity = useHasUnreadActivity();
   const hasUnreadBadges = useHasUnreadBadges();
   // Content of each tab that has been shown. The active tab's entry is
@@ -347,6 +350,16 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       hapticSelection();
       navDiscovery.select(id === 'home' ? 'overview' : id);
       navigate(to);
+      return;
+    }
+    // A re-tap on Activity while it is on screen returns its filter to All. The page reads its
+    // filter from the location, so naming All there resets it; replaced, so Back is unchanged.
+    if (id === 'activity' && to === pathname && search !== ACTIVITY_ALL_SEARCH) {
+      hapticSelection();
+      navigate(
+        ({ pathname: path, hash, state }) => ({ pathname: path, search: ACTIVITY_ALL_SEARCH, hash, state }),
+        HistoryAction.Replace
+      );
     }
   };
 
