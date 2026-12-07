@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CANDIDATE: f778ba1c11944252c40195dc8d302b6feae2bb43
+      CANDIDATE: 3cc69a1251265df7790c48080280b002a0a7fb1d
       TOKEN_DETAIL_CAPTURE: after
     steps:
       - name: Check out the QA fixtures
@@ -28,7 +28,7 @@ jobs:
       - name: Check out the candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f778ba1c11944252c40195dc8d302b6feae2bb43
+          ref: 3cc69a1251265df7790c48080280b002a0a7fb1d
           persist-credentials: false
 
       - name: Verify the candidate
