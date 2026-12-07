@@ -2509,5 +2509,7 @@
   "authReasonRemoveDevice": "Remover um dispositivo",
   "authReasonSwitchGuardian": "Troque seu Guardian",
   "authReasonSetUp": "Configurar a segurança da carteira",
-  "encryptedWalletFileDescriptionExportAuth": "Será solicitada sua autenticação quando o arquivo for criado."
+  "encryptedWalletFileDescriptionExportAuth": "Será solicitada sua autenticação quando o arquivo for criado.",
+  "depositFlowRelayReverted": "A transação de depósito falhou na cadeia, portanto nada foi transferido. Seus fundos ainda estão no seu endereço de depósito.",
+  "depositFlowRelayExpired": "O depósito não foi enviado dentro do prazo. Seus fundos ainda estão no seu endereço de depósito. Tente novamente."
 }
