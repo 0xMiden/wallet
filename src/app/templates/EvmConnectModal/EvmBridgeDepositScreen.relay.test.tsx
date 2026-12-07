@@ -390,6 +390,7 @@ jest.mock('lib/evm-relay/client', () => ({
 
 // The pending deposits of the account, in memory; the claim takes one out as the storage one does.
 let mockPending: PendingRelayDeposit[] = [];
+const mockStartTurns = new Map<string, Promise<void>>();
 let mockNextId = 0;
 jest.mock('lib/evm-relay/pending-deposit', () => ({
   parsePendingRelayDeposit: jest.requireActual<typeof import('lib/evm-relay/pending-deposit')>(
@@ -409,11 +410,27 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
 }));
 jest.mock('./relay-deposit-record', () => ({
   ...jest.requireActual('./relay-deposit-record'),
-  claimPendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
-    const claimed = mockPending.find(entry => entry.id === id) ?? null;
-    mockPending = mockPending.filter(entry => entry.id !== id);
-    return claimed;
-  })
+  // The start of a pending deposit over the stored list of this suite: the starts of one deposit run one after the
+  // other (the turn of the real one), and the record stays until the start made a row.
+  startPendingRelayDeposit: jest.fn(
+    (_account: string, id: string, start: (deposit: PendingRelayDeposit) => Promise<boolean>) => {
+      const turn = (mockStartTurns.get(id) ?? Promise.resolve()).then(async () => {
+        const deposit = mockPending.find(entry => entry.id === id);
+        if (deposit === undefined) return 'gone';
+        if (!(await start(deposit))) return 'not-started';
+        mockPending = mockPending.filter(entry => entry.id !== id);
+        return 'started';
+      });
+      mockStartTurns.set(
+        id,
+        turn.then(
+          () => undefined,
+          () => undefined
+        )
+      );
+      return turn;
+    }
+  )
 }));
 
 // The tracked row, as `useTransactionRow` and the open-job read see it.
@@ -786,6 +803,22 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     await settle();
     expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
     expect(mockRelaySendCalls).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pending deposit stored until its row exists', async () => {
+    mockPending = [storedEthDeposit()];
+    const storedAtRow: string[][] = [];
+    jest.mocked(initiateBridgedReceiveTransaction).mockImplementationOnce(async () => {
+      storedAtRow.push(mockPending.map(entry => entry.id));
+      return 'bridge-tx';
+    });
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+
+    // A page that ends while the row is written leaves the record for the next open.
+    expect(storedAtRow).toEqual([['stored-1']]);
+    expect(mockPending).toEqual([]);
+    expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
   });
 
   it('does not start again on a remount or on a second open page', async () => {

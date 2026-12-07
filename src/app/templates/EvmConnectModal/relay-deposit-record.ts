@@ -1,14 +1,15 @@
 /**
  * The form state that a pending relay deposit keeps (`PendingRelayDeposit.form`), so the deposit screen can open
- * again on that deposit, and the claim that lets one page only start the bridge of a pending deposit.
+ * again on that deposit, and the start turn that lets one page only start the bridge of a pending deposit.
  */
 import {
   type PendingRelayDeposit,
   parsePendingRelayDeposit,
   parsePendingRelayDeposits,
-  pendingRelayDepositsKey
+  pendingRelayDepositsKey,
+  removePendingRelayDeposit
 } from 'lib/evm-relay/pending-deposit';
-import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn } from 'lib/miden/front/storage';
 
 import type { DepositToken } from './deposit-token';
 
@@ -104,25 +105,38 @@ export function decodeRelayDepositForm(form: Record<string, string> | undefined)
 }
 
 /**
- * Takes the pending deposit `id` of an account out of storage and gives it back, or null when it is not there (another
- * page took it, or the user removed it). The read and the write are one storage turn under the Web Lock of the key,
- * which every extension surface shares, so two pages cannot both take one deposit. The caller that gets the record
- * starts the bridge, and saves the record again when the bridge did not start.
+ * What a start of a pending deposit did: it made the tracking row (`started`), it made none (`not-started`), or the
+ * deposit was not there (`gone`: another page started it, or the user removed it).
  */
-export async function claimPendingRelayDeposit(
+export type PendingDepositStart = 'started' | 'not-started' | 'gone';
+
+/**
+ * Runs `start` for the pending deposit `id` of an account as one named storage turn, under the Web Lock of that name,
+ * which every extension surface shares: two pages cannot both start one deposit. `start` creates the tracking row and
+ * says whether it did. The record stays stored while `start` runs and is removed only when the row exists, so a page
+ * that ends before the row exists leaves the record for the next open. A `start` that throws leaves the record too,
+ * and its error goes to the caller.
+ *
+ * The turn has a name of its own: `removePendingRelayDeposit` takes the turn of the list, and Web Locks do not nest.
+ * A removal that fails after the row exists is logged only: the row is the deposit now, and the record is at most a
+ * stale entry that the user can remove.
+ */
+export async function startPendingRelayDeposit(
   accountPublicKey: string,
-  id: string
-): Promise<PendingRelayDeposit | null> {
+  id: string,
+  start: (deposit: PendingRelayDeposit) => Promise<boolean>
+): Promise<PendingDepositStart> {
   const key = pendingRelayDepositsKey(accountPublicKey);
-  return inStorageTurn(key, async () => {
+  return inStorageTurn(`${key}:start:${id}`, async () => {
     const deposits = parsePendingRelayDeposits(await fetchFromStorage(key), accountPublicKey);
-    const claimed = deposits.find(deposit => deposit.id === id) ?? null;
-    if (claimed !== null) {
-      await putToStorage(
-        key,
-        deposits.filter(deposit => deposit.id !== id)
-      );
+    const pending = deposits.find(deposit => deposit.id === id);
+    if (pending === undefined) return 'gone';
+    if (!(await start(pending))) return 'not-started';
+    try {
+      await removePendingRelayDeposit(accountPublicKey, id);
+    } catch (err) {
+      console.error('[relay-deposit-record] the started deposit could not be removed from the pending list', err);
     }
-    return claimed;
+    return 'started';
   });
 }

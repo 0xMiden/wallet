@@ -188,12 +188,13 @@ import {
 } from './relay-arrival-fee';
 import { arrivalTermsHold, reviewedReceiveUnits, scaledReviewedReceive } from './relay-arrival-terms';
 import {
-  claimPendingRelayDeposit,
   decodeRelayDepositForm,
   encodeRelayDepositForm,
+  type PendingDepositStart,
   pendingRelayDepositOf,
   relayRouteOf,
-  type RelayRoute
+  type RelayRoute,
+  startPendingRelayDeposit
 } from './relay-deposit-record';
 import { agglayerBridgeArgs, agglayerBridgeCalls, relayEstimateCallsOf } from './relay-fee-estimate';
 import {
@@ -3948,38 +3949,39 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     setAmount(next);
   }, [leaveAddressStep, pendingDeposit, relayArrival]);
 
-  // The start of the bridge for a pending deposit. The record is claimed first, so only one page or mount runs it; no
-  // row: the record goes back, the failure shows, and the deposit can start again.
+  // The start of the bridge for a pending deposit, as one storage turn of that deposit (`startPendingRelayDeposit`), so
+  // only one page or mount runs it. The record stays stored until the row exists: a page that ends before that leaves
+  // the record. No row: the record is still there, the failure shows, and the deposit can start again.
   const startRelayDeposit = useCallback(
     async (deposit: PendingRelayDeposit) => {
-      let claimed: PendingRelayDeposit | null;
+      let startResult: PendingDepositStart;
+      let result: ConfirmResult | undefined;
       try {
-        claimed = await claimPendingRelayDeposit(deposit.accountPublicKey, deposit.id);
+        startResult = await startPendingRelayDeposit(deposit.accountPublicKey, deposit.id, async () => {
+          result = await handleConfirm();
+          return result.kind === 'started';
+        });
       } catch (err) {
-        console.error('[EvmBridgeDepositScreen] the pending deposit claim failed', err);
+        console.error('[EvmBridgeDepositScreen] the pending deposit start failed', err);
         startedIds.current.delete(deposit.id);
         setStartPhase('idle');
         setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
         return;
       }
       // Another page or mount started this deposit, or the user removed it: nothing starts here.
-      if (claimed === null) {
+      if (startResult === 'gone') {
         onExit();
         return;
       }
-      const result = await handleConfirm();
-      if (result.kind === 'started') {
+      if (startResult === 'started') {
         setRelayStep('processing');
         return;
       }
-      await savePendingRelayDeposit(claimed).catch(err =>
-        console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err)
-      );
       startedIds.current.delete(deposit.id);
       quoteRequestedFor.current = null;
       setStartPhase('idle');
       setRelayStartError(
-        result.kind === 'failed'
+        result?.kind === 'failed'
           ? result.error
           : { text: t('depositFlowStartFailedBody'), id: 'raw_bridge_deposit_submit_failed' }
       );
