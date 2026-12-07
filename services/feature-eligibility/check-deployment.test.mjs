@@ -20,7 +20,7 @@ const json = (body, status = 200) =>
       Vary: 'Origin'
     }
   });
-const result = network => ({ network, version: 20, allowed: { wallet: true, earn: false, swap: true } });
+const result = network => ({ network, version: 20, allowed: { wallet: true, earn: false, swap: true, perps: false } });
 const fixture =
   (overrides = {}) =>
   async (url, init) => {
@@ -82,7 +82,8 @@ test('accepts a restricted wallet decision as a valid service response', async (
     await checkDeployment({
       ...options,
       fetchImpl: fixture({
-        eligibility: network => json({ ...result(network), allowed: { wallet: false, earn: false, swap: false } })
+        eligibility: network =>
+          json({ ...result(network), allowed: { wallet: false, earn: false, swap: false, perps: false } })
       })
     }),
     { endpoint, networks: ['testnet', 'devnet'] }
@@ -152,19 +153,24 @@ for (const [label, eligibility] of [
   ['stale policy version', network => json({ ...result(network), version: 19 })],
   [
     'non-boolean wallet decision',
-    network => json({ ...result(network), allowed: { wallet: 'yes', earn: true, swap: true } })
+    network => json({ ...result(network), allowed: { wallet: 'yes', earn: true, swap: true, perps: false } })
   ],
-  ['missing wallet decision', network => json({ ...result(network), allowed: { earn: true, swap: true } })],
+  ['missing wallet decision', network => json({ ...result(network), allowed: { earn: true, swap: true, perps: false } })],
   [
     'non-boolean earn decision',
     network => json({ ...result(network), allowed: { ...result(network).allowed, earn: 'yes' } })
   ],
-  ['missing earn decision', network => json({ ...result(network), allowed: { wallet: true, swap: true } })],
+  ['missing earn decision', network => json({ ...result(network), allowed: { wallet: true, swap: true, perps: false } })],
   [
     'non-boolean swap decision',
     network => json({ ...result(network), allowed: { ...result(network).allowed, swap: 'yes' } })
   ],
-  ['missing swap decision', network => json({ ...result(network), allowed: { wallet: true, earn: false } })],
+  ['missing swap decision', network => json({ ...result(network), allowed: { wallet: true, earn: false, perps: false } })],
+  [
+    'non-boolean perps decision',
+    network => json({ ...result(network), allowed: { ...result(network).allowed, perps: 'yes' } })
+  ],
+  ['missing perps decision', network => json({ ...result(network), allowed: { wallet: true, earn: false, swap: true } })],
   ['raw location disclosure', network => json({ ...result(network), country: 'US' })],
   [
     'nested location disclosure',
