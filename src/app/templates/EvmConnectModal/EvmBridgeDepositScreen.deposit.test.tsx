@@ -15,9 +15,6 @@ import {
   TEST_EVM_USDC,
   TEST_MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
-import type { BatchCall } from 'lib/evm-relay/batch';
-import type { RelaySource } from 'lib/evm-relay/source';
-import type { RelaySubmitOptions } from 'lib/evm-relay/submit';
 import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'lib/miden/activity';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -445,17 +442,13 @@ jest.mock('lib/walletconnect/native', () => ({
   unwrapNativeResult: (value: unknown) => value
 }));
 
-// The relay serves the chains in this set. Its provider hands each batch to `mockRelaySendCalls` with the hooks that
-// the screen gave it, so a case can run `beforeSign` and `onJob` as the submitter does.
-const mockRelayChains = new Set<number>([11155111]);
-const mockRelaySendCalls = jest.fn<Promise<string>, [BatchCall[], RelaySubmitOptions]>();
-const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, hooks: RelaySubmitOptions = {}) => ({
-  sendCalls: (calls: BatchCall[]) => mockRelaySendCalls(calls, hooks)
-}));
+// This suite deposits from an external wallet: no account has a relay address, and no case builds a relay provider
+// (`EvmBridgeDepositScreen.relay.test.tsx` covers the relay source).
 jest.mock('lib/evm-relay/source', () => ({
-  relayServesChain: (chainId: number) => mockRelayChains.has(chainId),
-  buildRelayProvider: (source: RelaySource, chainId: number, hooks?: RelaySubmitOptions) =>
-    mockBuildRelayProvider(source, chainId, hooks),
+  relayServesChain: () => false,
+  buildRelayProvider: () => {
+    throw new Error('this suite has no relay source');
+  },
   findRelaySource: () => null,
   relaySourceOf: () => null
 }));
@@ -916,7 +909,7 @@ const failedAt = (
   step: string,
   error: string,
   errorId = 'raw_bridge_deposit_failed',
-  requestClient?: 'native_reown' | 'wagmi' | 'relay'
+  requestClient?: 'native_reown' | 'wagmi'
 ) => ({
   error,
   errorId,
@@ -1033,14 +1026,12 @@ const depositScreen = (
   evmAddress = EVM_ADDRESS,
   fundFlow?: FundFlowTelemetry,
   onClose: () => void = jest.fn(),
-  retainDepositAttempt?: () => () => void,
-  relaySource?: RelaySource
+  retainDepositAttempt?: () => () => void
 ) => {
   mockReviewedEvmAddress = evmAddress;
   return (
     <EvmBridgeDepositScreen
       evmAddress={evmAddress}
-      relaySource={relaySource}
       midenAccount={midenAccount as never}
       onConnectAnother={connectAnother}
       onClose={onClose}
