@@ -1468,7 +1468,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "Seit dem $date$. Verwendet den USD-Wert zum Zeitpunkt des Eingangs der Token, basierend auf den auf diesem Gerät erfassten Zahlungen.",
   "tokenDetailPnlUnknown": "Unbekannt",
-  "tokenDetailPnlIncompleteBody": "Ein Teil dieses Guthabens hat bei Eingang keinen erfassten USD-Preis. Er ist möglicherweise vor Beginn der Nachverfolgung eingegangen oder wurde außerhalb dieses Geräts empfangen. Gewinn und Verlust werden erst ausgewiesen, sobald dieser Teil ausgegeben wurde.",
+  "tokenDetailPnlIncompleteBody": "Dieser Kontostand kann von den auf diesem Gerät aufgezeichneten Aktivitäten abweichen, oder es kann ein USD-Preis bei Eingang fehlen.",
   "tokenDetailPnlNoPriceBody": "Für diesen Token gibt es derzeit keinen Kurs.",
   "tokenDetailPnlBasketBody": "Wird für Basket-Token nicht erfasst.",
   "basketComposition": "Zusammensetzung",

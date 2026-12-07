@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "There is no current price for this token.",

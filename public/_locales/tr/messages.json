@@ -6696,8 +6696,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Bu bakiyenin bir kısmının giriş anında kayıtlı bir USD fiyatı yoktur. Bu tutar, takip başlamadan önce gelmiş veya bu cihaz dışında alınmış olabilir. Kar ve zarar, bu kısım harcandığında görünür.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "Bu bakiye, bu cihazda kaydedilen faaliyetlerden farklı olabilir veya varış anındaki USD fiyatı eksik olabilir.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Bu token için şu anda bir fiyat bulunmamaktadır.",

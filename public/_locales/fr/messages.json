@@ -6700,8 +6700,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Une partie de ce solde n’a pas de cours en USD enregistré à son arrivée. Elle a peut-être été reçue avant le début du suivi ou en dehors de ce dispositif. Les gains et pertes apparaissent une fois que cette partie a été dépensée.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "Ce solde peut différer de l’activité enregistrée par cet appareil, ou le cours en USD à l’arrivée peut être manquant.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Il n’existe actuellement aucun cours pour ce jeton.",

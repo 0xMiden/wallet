@@ -1475,7 +1475,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "Od $date$. Wykorzystuje wartość w USD z momentu otrzymania tokenów, na podstawie płatności zarejestrowanych na tym urządzeniu.",
   "tokenDetailPnlUnknown": "Nieznane",
-  "tokenDetailPnlIncompleteBody": "Część tego salda nie ma zarejestrowanej ceny w USD w momencie przybycia. Mogła ona dotrzeć przed rozpoczęciem śledzenia lub zostać odebrana poza tym urządzeniem. Zyski i straty pojawiają się dopiero po wydaniu tej części środków.",
+  "tokenDetailPnlIncompleteBody": "Saldo to może różnić się od aktywności zarejestrowanej przez to urządzenie lub może brakować ceny w USD w momencie przybycia.",
   "tokenDetailPnlNoPriceBody": "Nie ma aktualnej ceny tego tokenu.",
   "tokenDetailPnlBasketBody": "Nie jest to śledzone w przypadku tokenów koszykowych.",
   "basketComposition": "Skład",

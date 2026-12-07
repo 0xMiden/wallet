@@ -6701,8 +6701,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Часть этого остатка не имеет зафиксированной цены в долларах США на момент поступления. Она могла поступить до начала отслеживания или быть получена вне данного устройства. Прибыль и убыток отображаются после того, как эта часть будет потрачена.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "Этот баланс может отличаться от зарегистрированной активности данного устройства, либо цена в долларах США на момент поступления может отсутствовать.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Текущая цена этого токена отсутствует.",

@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "這筆餘額中的一部分在入帳時並無記錄的美元價格。這可能是因為該筆款項在追蹤開始前已入帳，或是在本裝置以外處接收的。待該部分被花費後，損益才會顯示。",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "此餘額可能與本裝置記錄的活動有所不同，或可能缺少到帳時的美元價格。",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "此代幣目前尚無現貨價格。",

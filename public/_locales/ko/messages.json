@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "이 잔액의 일부는 입금 시점에 기록된 USD 가격이 없습니다. 추적 기능이 시작되기 전에 입금되었거나, 이 기기 외부에서 수령되었을 수 있습니다. 해당 부분이 사용된 후에야 손익이 표시됩니다.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "이 잔액은 해당 기기에 기록된 활동 내역과 다를 수 있으며, 도착 시점의 USD 가격이 누락될 수도 있습니다.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "이 토큰의 현재 시세는 없습니다.",

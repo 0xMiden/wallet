@@ -6697,8 +6697,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Część tego salda nie ma zarejestrowanej ceny w USD w momencie przybycia. Mogła ona dotrzeć przed rozpoczęciem śledzenia lub zostać odebrana poza tym urządzeniem. Zyski i straty pojawiają się dopiero po wydaniu tej części środków.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "Saldo to może różnić się od aktywności zarejestrowanej przez to urządzenie lub może brakować ceny w USD w momencie przybycia.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Nie ma aktualnej ceny tego tokenu.",

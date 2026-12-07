@@ -1476,7 +1476,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "$date$ tarihinden itibaren. Bu cihazda kaydedilen ödemelere dayalı olarak, tokenların geldiği tarihteki USD değerini kullanır.",
   "tokenDetailPnlUnknown": "Bilinmiyor",
-  "tokenDetailPnlIncompleteBody": "Bu bakiyenin bir kısmının giriş anında kayıtlı bir USD fiyatı yoktur. Bu tutar, takip başlamadan önce gelmiş veya bu cihaz dışında alınmış olabilir. Kar ve zarar, bu kısım harcandığında görünür.",
+  "tokenDetailPnlIncompleteBody": "Bu bakiye, bu cihazda kaydedilen faaliyetlerden farklı olabilir veya varış anındaki USD fiyatı eksik olabilir.",
   "tokenDetailPnlNoPriceBody": "Bu token için şu anda bir fiyat bulunmamaktadır.",
   "tokenDetailPnlBasketBody": "Sepet tokenleri için izlenmez.",
   "basketComposition": "Bileşim",

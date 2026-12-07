@@ -1477,7 +1477,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "$date$以降。このデバイスに記録された支払いに基づき、トークンが到着した時点の米ドル（USD）価値を使用します。",
   "tokenDetailPnlUnknown": "不明",
-  "tokenDetailPnlIncompleteBody": "この残高の一部には、到着時の米ドル価格が記録されていません。追跡が開始される前に到着したか、このデバイス以外で受け取られた可能性があります。その部分が使用されると、損益に反映されます。",
+  "tokenDetailPnlIncompleteBody": "この残高は、本端末に記録された取引履歴と異なる場合があり、また、到着時の米ドル価格が欠落している場合があります。",
   "tokenDetailPnlNoPriceBody": "このトークンには現在の価格はありません。",
   "tokenDetailPnlBasketBody": "バスケットトークンについては追跡対象外です。",
   "basketComposition": "構成",

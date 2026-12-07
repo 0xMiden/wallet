@@ -1472,7 +1472,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "Depuis le $date$. Utilise la valeur en USD à la date d’arrivée des jetons, sur la base des paiements enregistrés sur cet appareil.",
   "tokenDetailPnlUnknown": "Inconnu",
-  "tokenDetailPnlIncompleteBody": "Une partie de ce solde n’a pas de cours en USD enregistré à son arrivée. Elle a peut-être été reçue avant le début du suivi ou en dehors de ce dispositif. Les gains et pertes apparaissent une fois que cette partie a été dépensée.",
+  "tokenDetailPnlIncompleteBody": "Ce solde peut différer de l’activité enregistrée par cet appareil, ou le cours en USD à l’arrivée peut être manquant.",
   "tokenDetailPnlNoPriceBody": "Il n’existe actuellement aucun cours pour ce jeton.",
   "tokenDetailPnlBasketBody": "Non pris en compte pour les jetons de panier.",
   "basketComposition": "Composition",

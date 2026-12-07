@@ -1471,7 +1471,7 @@
   "tokenDetailPnlPercent": "$percent$",
   "tokenDetailPnlSince": "Desde $date$. Utiliza o valor em dólares americanos (USD) na data em que os tokens chegaram, com base nos pagamentos registrados neste dispositivo.",
   "tokenDetailPnlUnknown": "Desconhecido",
-  "tokenDetailPnlIncompleteBody": "Parte desse saldo não possui preço em dólares americanos registrado no momento da chegada. Ela pode ter chegado antes do início do rastreamento ou ter sido recebida fora deste dispositivo. Os lucros e perdas são exibidos assim que essa parte for gasta.",
+  "tokenDetailPnlIncompleteBody": "Esse saldo pode diferir da atividade registrada neste dispositivo, ou o preço em dólares americanos no momento da chegada pode estar ausente.",
   "tokenDetailPnlNoPriceBody": "Não há preço atual para este token.",
   "tokenDetailPnlBasketBody": "Não é rastreado para tokens de cesta.",
   "basketComposition": "Composição",

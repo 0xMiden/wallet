@@ -6704,8 +6704,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Ein Teil dieses Guthabens hat bei Eingang keinen erfassten USD-Preis. Er ist möglicherweise vor Beginn der Nachverfolgung eingegangen oder wurde außerhalb dieses Geräts empfangen. Gewinn und Verlust werden erst ausgewiesen, sobald dieser Teil ausgegeben wurde.",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "Dieser Kontostand kann von den auf diesem Gerät aufgezeichneten Aktivitäten abweichen, oder es kann ein USD-Preis bei Eingang fehlen.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Für diesen Token gibt es derzeit keinen Kurs.",

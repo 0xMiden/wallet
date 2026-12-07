@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "この残高の一部には、到着時の米ドル価格が記録されていません。追跡が開始される前に到着したか、このデバイス以外で受け取られた可能性があります。その部分が使用されると、損益に反映されます。",
-    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
+    "message": "この残高は、本端末に記録された取引履歴と異なる場合があり、また、到着時の米ドル価格が欠落している場合があります。",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "このトークンには現在の価格はありません。",
