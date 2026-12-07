@@ -2,10 +2,11 @@
  * @jest-environment jsdom
  */
 import { Keyboard } from '@capacitor/keyboard';
+import { renderHook, act } from '@testing-library/react';
 
 import { isIOS, isMobile } from 'lib/platform';
 
-import { initKeyboardInset } from './keyboard-inset';
+import { initKeyboardInset, useKeyboardOpen } from './keyboard-inset';
 
 jest.mock('@capacitor/keyboard', () => ({
   Keyboard: {
@@ -459,5 +460,27 @@ describe('keyboard-inset', () => {
     // The accessory-bar call is best-effort; a rejection must not abort init.
     await expect(initKeyboardInset()).resolves.toBeUndefined();
     expect(addListenerMock).toHaveBeenCalledWith('keyboardWillShow', expect.any(Function));
+  });
+
+  it('tracks data-keyboard-open on <html> and updates useKeyboardOpen() subscribers', async () => {
+    isMobileMock.mockReturnValue(true);
+    await initKeyboardInset();
+
+    const { result } = renderHook(() => useKeyboardOpen());
+    expect(result.current).toBe(false);
+
+    await act(async () => {
+      listeners['keyboardWillShow']!({ keyboardHeight: 300 });
+      await Promise.resolve();
+    });
+    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
+    expect(result.current).toBe(true);
+
+    await act(async () => {
+      listeners['keyboardWillHide']!();
+      await Promise.resolve();
+    });
+    expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
+    expect(result.current).toBe(false);
   });
 });

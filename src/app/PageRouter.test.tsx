@@ -52,6 +52,13 @@ var mockExtension = { value: false };
 const mockAccount = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
+const mockPerpsAvailability = {
+  canOpenPerps: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
 // Whether the user has already answered the telemetry consent prompt. Read by
 // the `/help-improve-wallet` route factory, which refuses to re-ask.
 const mockTelemetryChoice = { made: false };
@@ -296,6 +303,23 @@ jest.mock('screens/swap-flow/SwapManager', () => ({ SwapFlow: () => <div data-te
 jest.mock('lib/feature-flags', () => ({
   isSwapEnabled: () => mockSwapEnabled.value
 }));
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => mockPerpsAvailability
+}));
+jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
+jest.mock('screens/perps/PerpsMarketDetail', () => ({
+  PerpsMarketDetail: ({ coin }: { coin: string }) => <div data-testid="perps-market" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsOrderEntry', () => ({
+  PerpsOrderEntry: ({ coin }: { coin: string }) => <div data-testid="perps-trade" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsPositionDetail', () => ({
+  PerpsPositionDetail: ({ coin }: { coin: string }) => <div data-testid="perps-position" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-testid="perps-deposit" /> }));
+jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
+jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
+jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
 
 jest.mock('./pages/AllHistory', () => ({
   __esModule: true,
@@ -1215,4 +1239,69 @@ it('unfinished sidebar onboarding also returns to the full-page surface', () => 
   renderAt('/', { sidePanel: true, fullPage: false, locked: false, ready: false, hydrated: true });
   expect(screen.getByTestId('open-in-full-page')).toBeInTheDocument();
   expect(screen.queryByTestId('welcome')).not.toBeInTheDocument();
+});
+
+describe('app/PageRouter — Perps routes and compliance guards', () => {
+  afterEach(() => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.closeOnly = false;
+    mockPerpsAvailability.tradeAvailable = false;
+    mockPerpsAvailability.recoveryAvailable = false;
+    mockPerpsAvailability.configResolved = true;
+  });
+
+  it('redirects /perps to / when geolocked or disabled with $0 exposure', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.configResolved = true;
+
+    renderAt('/perps', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+    expect(screen.queryByTestId('perps-root')).not.toBeInTheDocument();
+  });
+
+  it('always allows /perps/recovery when perps endpoints exist even under geolock and $0 exposure', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.configResolved = true;
+
+    renderAt('/perps/recovery', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-recovery'));
+  });
+
+  it('enforces Close-Only Safe Mode by redirecting deposit/trade opens to /perps while allowing withdraw and positions', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.closeOnly = true;
+    mockPerpsAvailability.tradeAvailable = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/perps/deposit', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/perps');
+    unmount();
+
+    const { unmount: unmountTrade } = renderAt('/perps/trade/BTC', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/perps');
+    unmountTrade();
+
+    const { unmount: unmountWithdraw } = renderAt('/perps/withdraw', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-withdraw'));
+    unmountWithdraw();
+
+    renderAt('/perps/position/BTC', ready);
+    expect(screen.getByTestId('perps-position')).toHaveAttribute('data-coin', 'BTC');
+  });
+
+  it('renders /perps inside TabLayout and subroutes in FullScreenPage when trade is enabled', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/perps', ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('perps-root'));
+    unmount();
+
+    renderAt('/perps/market/ETH', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-market'));
+    expect(screen.getByTestId('perps-market')).toHaveAttribute('data-coin', 'ETH');
+  });
 });

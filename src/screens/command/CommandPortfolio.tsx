@@ -18,6 +18,7 @@ import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 
 import { buildActivityHistoryObservations } from './activity-history';
 import { CommandAiBar } from './CommandAiBar';
@@ -554,6 +555,9 @@ export function CommandPortfolio({
         )}
       </div>
       {prompts && <div className="lg:col-span-12">{prompts}</div>}
+      <div className="empty:hidden lg:col-span-12">
+        <PerpsHomeStrip />
+      </div>
       <div className={recentActions ? 'min-w-0 lg:col-span-7' : 'min-w-0 lg:col-span-12'}>
         <CommandAssets
           assets={portfolio.assets}

@@ -2530,6 +2530,7 @@
   "authReasonSetUp": "Set up wallet security",
   "authReasonPerpsWithdraw": "Confirm Perpetuals withdrawal",
   "authReasonPerpsSpotSend": "Confirm Perpetuals spot transfer",
+  "perps": "Perps",
   "perpsStatusLiquidated": "Liquidated",
   "perpsStatusRejected": "Rejected",
   "perpsStatusTriggered": "Triggered",

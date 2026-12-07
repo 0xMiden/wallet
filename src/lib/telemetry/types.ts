@@ -247,6 +247,7 @@ export const TELEMETRY_SCREENS = [
   'funding',
   'swap',
   'earn',
+  'perps',
   'explore',
   'activity',
   'me',
@@ -294,7 +295,7 @@ export interface ScreenVisitEvent {
 }
 
 export const TELEMETRY_DISCOVERY_FEATURES = {
-  bottom_nav: ['overview', 'explore', 'activity', 'me'],
+  bottom_nav: ['overview', 'perps', 'explore', 'activity', 'me'],
   home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
   receive_tile: ['funding']
 } as const;

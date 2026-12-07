@@ -31,7 +31,17 @@ const mockEnv = { fullPage: false, popup: false, sidePanel: false, confirmWindow
 const mockReturning = { value: false };
 const mockHasUnread = { value: false };
 const mockUnreadBadges = { value: false };
+const mockPerpsAvailability = {
+  canOpenPerps: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
 jest.mock('lib/badges/useWalletBadges', () => ({ useHasUnreadBadges: () => mockUnreadBadges.value }));
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => mockPerpsAvailability
+}));
 
 // `lib/woozie` pulls in the full location/history/analytics stack. Stub the two
 // symbols the layout uses: `navigate` (a spy) and `useLocation` (reads state).
@@ -103,6 +113,7 @@ jest.mock('app/icons/v2', () => ({
   ),
   IconName: {
     Home: 'Home',
+    Perps: 'Perps',
     Explore: 'Explore',
     Activity: 'Activity',
     User: 'User',
@@ -227,6 +238,10 @@ beforeEach(() => {
   mockReturning.value = false;
   mockHasUnread.value = false;
   mockUnreadBadges.value = false;
+  mockPerpsAvailability.canOpenPerps = false;
+  mockPerpsAvailability.closeOnly = false;
+  mockPerpsAvailability.tradeAvailable = false;
+  mockPerpsAvailability.recoveryAvailable = false;
 });
 
 describe('TabLayout — active tab derivation (activeTabFromPath)', () => {
@@ -1355,4 +1370,37 @@ it('marks Profile unread independently from Activity', () => {
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot', 'true');
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot-label', 'activityUnread');
   expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
+});
+
+describe('TabLayout — 5th Perps tab integration', () => {
+  it('places Perps between Home and Explore and compacts horizontal footer padding when available', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.tradeAvailable = true;
+    renderLayout();
+
+    const nav = screen.getByTestId('bottom-nav');
+    const ids = Array.from(nav.querySelectorAll('[data-testid^="nav-"]')).map(el => el.getAttribute('data-testid'));
+    expect(ids).toEqual(['nav-home', 'nav-perps', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
+    expect(nav.parentElement).toHaveClass('px-2.5');
+    expect(nav.parentElement).not.toHaveClass('px-4');
+  });
+
+  it('maps /perps routes to the perps tab and dispatches perps-tab-reset on re-tap', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockLocation.pathname = '/perps';
+    renderLayout();
+
+    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'perps');
+
+    const resetSpy = jest.fn();
+    window.addEventListener('perps-tab-reset', resetSpy);
+    try {
+      fireEvent.click(screen.getByTestId('nav-perps'));
+      expect(mockHaptic).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('perps-tab-reset', resetSpy);
+    }
+  });
 });

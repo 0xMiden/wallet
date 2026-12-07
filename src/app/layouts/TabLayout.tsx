@@ -34,6 +34,7 @@ import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
+import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
@@ -52,6 +53,7 @@ import { HistoryAction, navigate, useLocation } from 'lib/woozie';
  */
 const TAB_ROUTES: Record<string, string> = {
   home: '/',
+  perps: '/perps',
   explore: '/browser',
   activity: '/history',
   me: '/me'
@@ -103,6 +105,7 @@ const ACTIVITY_ALL_SEARCH = '?filter=all';
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
+  if (segment === 'perps') return 'perps';
   if (segment === 'browser') return 'explore';
   if (segment === 'history' || segment === 'activity-details') return 'activity';
   if (pathname === '/me') return 'me';
@@ -207,7 +210,8 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
       <div
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
-          'pointer-events-none flex-1 min-w-0 flex justify-center px-4',
+          'pointer-events-none flex-1 min-w-0 flex justify-center',
+          items.length >= 5 ? 'px-2.5' : 'px-4',
           !isIOS() && 'pb-2',
           mobile && 'items-end'
         )}
@@ -250,12 +254,23 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const appear = !reduce && !isReturningFromWebview() && !revealedByLayer;
   const initial = appear ? (fade.initial ?? false) : false;
 
+  const { canOpenPerps } = usePerpsAvailability();
+
   const tabs = [
     {
       id: 'home',
       label: t('home'),
       icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
+    ...(canOpenPerps
+      ? [
+          {
+            id: 'perps',
+            label: t('perps'),
+            icon: <Icon name={IconName.Perps} className="w-6 h-6" />
+          }
+        ]
+      : []),
     {
       id: 'explore',
       label: t('explore'),
@@ -314,7 +329,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
-  const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
+  const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen, canOpenPerps ? undefined : 'perps');
   const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
     'home_actions',
     onScreen && showActionBar,
@@ -350,6 +365,11 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       hapticSelection();
       navDiscovery.select(id === 'home' ? 'overview' : id);
       navigate(to, HistoryAction.Push, 'bottom_nav');
+      return;
+    }
+    if (id === 'perps' && to === pathname) {
+      hapticSelection();
+      window.dispatchEvent(new CustomEvent('perps-tab-reset'));
       return;
     }
     // A re-tap on Activity while it is on screen returns its filter to All. The page reads its

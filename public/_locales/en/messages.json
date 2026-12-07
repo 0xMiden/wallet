@@ -11789,6 +11789,10 @@
     "message": "Confirm Perpetuals spot transfer",
     "englishSource": "Confirm Perpetuals spot transfer"
   },
+  "perps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
   "perpsStatusLiquidated": {
     "message": "Liquidated",
     "englishSource": "Liquidated"

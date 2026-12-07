@@ -13,7 +13,15 @@ it.each([
   ['/generating-transaction/tx1', { kind: 'operation', id: 'tx1' }],
   ['/generating-transaction-full/tx2', { kind: 'operation', id: 'tx2' }],
   ['/earn/withdraw-status/tx3', { kind: 'operation', id: 'tx3' }],
-  ['/history-details/tx4', { kind: 'operation', id: 'tx4' }]
+  ['/history-details/tx4', { kind: 'operation', id: 'tx4' }],
+  ['/perps', { kind: 'flow', action: 'perps' }],
+  ['/perps/market/BTC', { kind: 'flow', action: 'perps' }],
+  ['/perps/trade/ETH', { kind: 'flow', action: 'perps' }],
+  ['/perps/position/SOL', { kind: 'flow', action: 'perps' }],
+  ['/perps/deposit', { kind: 'flow', action: 'perps' }],
+  ['/perps/withdraw', { kind: 'flow', action: 'perps' }],
+  ['/perps/history', { kind: 'flow', action: 'perps' }],
+  ['/perps/recovery', { kind: 'flow', action: 'perps' }]
 ])('resolves registered Command route %s', (path, expected) => {
   expect(resolveCommandRoute(path)).toEqual(expected);
 });
