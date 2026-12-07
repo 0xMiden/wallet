@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ci] Build signed iOS store artifacts with Xcode 27.1 and require the iOS 27 SDK or later (#2564).
 - [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
 - [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
 
