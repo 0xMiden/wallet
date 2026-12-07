@@ -6653,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "비용",
-    "englishSource": "Cost"
+    "message": "도착 시 가치",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "평균 비용",
-    "englishSource": "Average cost"
+    "message": "도착 시 평균 가치",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$당 $symbol$",
@@ -6682,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "$date$ 이후, 이 기기에 기록된 결제 내역 중",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "$date$부터. 이 기기에 기록된 결제 내역을 기준으로, 토큰이 도착했을 당시의 USD 가치를 사용합니다.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "이 잔액의 일부는 이 기기가 비용을 기록하기 시작하기 전에 입금되었거나, 여기에 기록되지 않았습니다. 해당 부분이 지출된 후에야 손익이 표시됩니다.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "이 잔액은 해당 기기에 기록된 활동 내역과 다를 수 있으며, 도착 시점의 USD 가격이 누락될 수도 있습니다.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "이 토큰의 현재 시세는 없습니다.",

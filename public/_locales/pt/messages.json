@@ -6659,12 +6659,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Custo",
-    "englishSource": "Cost"
+    "message": "Valor na chegada",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Custo médio",
-    "englishSource": "Average cost"
+    "message": "Valor médio na chegada",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ por $symbol$",
@@ -6688,8 +6688,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "Desde $date$, a partir dos pagamentos registrados neste dispositivo",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "Desde $date$. Utiliza o valor em dólares americanos (USD) na data em que os tokens chegaram, com base nos pagamentos registrados neste dispositivo.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6701,8 +6701,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Parte desse saldo chegou antes de este dispositivo começar a registrar os custos, ou não foi registrada aqui. O lucro e o prejuízo aparecem assim que essa parte for gasta.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Esse saldo pode diferir da atividade registrada neste dispositivo, ou o preço em dólares americanos no momento da chegada pode estar ausente.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Não há preço atual para este token.",
