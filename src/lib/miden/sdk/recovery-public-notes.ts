@@ -227,7 +227,7 @@ export async function readRecoverablePublicNotes(
       retries: 0
     });
   } catch (error) {
-    if (splittable && isBlockSpanTooWide(error)) return { noteFiles: [], failures: 0, saturated: true };
+    if (blockTo > blockFrom && isBlockSpanTooWide(error)) return { noteFiles: [], failures: 0, saturated: true };
     throw error;
   }
 

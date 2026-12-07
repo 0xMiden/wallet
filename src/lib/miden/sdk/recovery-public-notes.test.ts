@@ -330,11 +330,22 @@ describe('pending-note recovery public backfill reads', () => {
       });
     });
 
-    it('propagates a too-wide span that cannot be narrowed any further', async () => {
+    it('reports a rejected <= 1,000 multi-block span as saturation so the caller can bisect it', async () => {
       fakeRpc.syncNotes.mockRejectedValue(new Error('BlockPagination: requested block range is too large'));
       const { readRecoverablePublicNotes } = await loadReader();
 
-      await expect(readRecoverablePublicNotes('acct', 0, 999)).rejects.toThrow('BlockPagination');
+      await expect(readRecoverablePublicNotes('acct', 0, 999)).resolves.toEqual({
+        noteFiles: [],
+        failures: 0,
+        saturated: true
+      });
+    });
+
+    it('propagates a too-wide span on a single block that cannot be narrowed any further', async () => {
+      fakeRpc.syncNotes.mockRejectedValue(new Error('BlockPagination: requested block range is too large'));
+      const { readRecoverablePublicNotes } = await loadReader();
+
+      await expect(readRecoverablePublicNotes('acct', 0, 0)).rejects.toThrow('BlockPagination');
     });
 
     // Each message below ALSO looks like a span complaint ("block" plus "too
