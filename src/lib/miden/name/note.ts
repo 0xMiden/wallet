@@ -58,6 +58,8 @@ export interface RegisterNameRequest {
   reclaimHeight: number;
   /** Chain tip at the time of the build. */
   builtAtBlock: number;
+  /** Network, RPC and registry in use when the wallet built the request. */
+  registryScope: string;
 }
 
 /**
@@ -204,7 +206,7 @@ export async function buildRegisterNameRequest(args: RegisterNameRequestArgs): P
             .withOwnOutputNotes(new NoteArray([note]))
             .build()
             .serialize();
-          return { requestBytes, registrationNoteId, reclaimHeight, builtAtBlock };
+          return { requestBytes, registrationNoteId, reclaimHeight, builtAtBlock, registryScope: scope.registryScope };
         },
         { label: 'miden-name-register-build' }
       );

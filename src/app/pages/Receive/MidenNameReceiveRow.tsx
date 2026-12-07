@@ -1,4 +1,4 @@
-import React, { FC } from 'react';
+import React, { useSyncExternalStore, FC } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -15,6 +15,7 @@ import {
   uiStateOf,
   useMidenNameRegistrations
 } from 'lib/miden/name/registrations';
+import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { navigate } from 'lib/woozie';
 
 interface MidenNameReceiveRowProps {
@@ -27,7 +28,7 @@ interface MidenNameReceiveRowProps {
  * Nothing shows on a network with no Miden Name deployment.
  */
 export const MidenNameReceiveRow: FC<MidenNameReceiveRowProps> = ({ address }) => {
-  const supported = isMidenNameSupported();
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
   const { t } = useTranslation();
   const { rows, loaded } = useMidenNameRegistrations(supported ? address : undefined);
 

@@ -20,11 +20,7 @@ import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook'
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { resolveMidenName } from 'lib/miden/name/resolver';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
@@ -38,8 +34,6 @@ import { detectAddressChain, isValidRecipientAddress } from 'utils/miden';
 import { isContactAddressChain, useContactBridgeNetworks } from './contact-network';
 import { ADDRESS_BOOK_PATH } from './contact-paths';
 import { ContactNameInput } from './ContactNameInput';
-
-const getRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), getEffectiveRpcUrl()]);
 
 /**
  * New contact, from Settings → Address Book: the address (typed, pasted or scanned), its network,
@@ -74,8 +68,8 @@ export const NewContactPage: React.FC = () => {
 
   const trimmedAddress = address.trim();
   const isMidenName = looksLikeMidenName(trimmedAddress);
-  const scope = useSyncExternalStore(subscribeEffectiveEndpoints, getRegistryScope, getRegistryScope);
-  const nameSupported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const nameSupported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const lookup = nameLookup?.input === trimmedAddress && nameLookup.scope === scope ? nameLookup : undefined;
   const resolving = isMidenName && nameSupported && !lookup?.address && !lookup?.error;
   const resolvedAddress = isMidenName ? (nameSupported ? (lookup?.address ?? '') : '') : trimmedAddress;
@@ -180,7 +174,7 @@ export const NewContactPage: React.FC = () => {
   };
 
   const save = async () => {
-    if (!canSave || (isMidenName && scope !== getRegistryScope())) return;
+    if (!canSave || (isMidenName && scope !== getMidenNameScope())) return;
     setSaving(true);
     setSaveError(undefined);
     try {

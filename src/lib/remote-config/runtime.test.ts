@@ -1,4 +1,6 @@
 import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
+import { getMidenNameDeployment, subscribeMidenNameDeployments } from 'lib/miden/name/deployment';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { _resetGuardianRegistryForTest, getNetworkGuardians } from 'lib/miden-chain/guardian-registry';
 import { FOREGROUND_STALE_MS, MAX_BACKOFF_MS } from 'lib/versioned-document';
 
@@ -1395,6 +1397,161 @@ describe('the poll schedule', () => {
     await initBridgeConfig();
     await flush();
     expect(mockFeatureAvailability).toHaveBeenCalledWith('earnDeposit', getBridgeConfigSnapshot(), mockOverrides);
+  });
+});
+
+describe('the Miden Name deployment', () => {
+  const rotation = {
+    enabled: true,
+    registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    registryCreationBlock: 1
+  };
+
+  it('loads a cached deployment, keeps it after a failed fetch, and follows the next version', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    const listener = jest.fn();
+    const unsubscribe = subscribeMidenNameDeployments(listener);
+    try {
+      await initBridgeConfig();
+      expect(getMidenNameDeployment('testnet')).toEqual(first.midenName);
+      expect(getMidenNameDeployment('mainnet')).toBeUndefined();
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      failFetch();
+      await _refreshBridgeConfigForTest();
+      expect(getMidenNameDeployment('testnet')).toEqual(first.midenName);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      const second = { ...config(4), midenName: { ...first.midenName, enabled: false } };
+      mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+      mockStorage.set(DERIVED, derivedFor(second, NOW));
+      fireChange(CACHE);
+      await flush();
+      expect(getMidenNameDeployment('testnet')?.enabled).toBe(false);
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('publishes the newest name section while the bridge waits for derivation', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+    const snapshot = getBridgeConfigSnapshot();
+    const fetched = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await fetched.opened;
+      const entry = storeEntry(network, 3);
+      entry.config.midenName = first.midenName;
+      return entry;
+    });
+    const refreshing = _refreshBridgeConfigForTest();
+
+    const second = { ...config(4), midenName: rotation };
+    try {
+      mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+      fireChange(CACHE);
+      await flush();
+      expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+      expect(getBridgeConfigSnapshot()).toBe(snapshot);
+      expect(getBridgeConfigSnapshot().config).toEqual(first);
+    } finally {
+      fetched.release();
+      await refreshing;
+    }
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    const disabled = { ...rotation, enabled: false };
+    mockStorage.set(CACHE, { config: { ...config(5), midenName: disabled }, fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(disabled);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    mockStorage.set(CACHE, { config: config(6), fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toBeUndefined();
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    const older = { ...config(2), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: older, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(older, NOW));
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toBeUndefined();
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+  });
+
+  it('keeps the rotated name when its bridge derivation arrives and the cache is removed', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+
+    const second = { ...config(4), midenName: rotation };
+    mockStorage.set(CACHE, { config: second, fetchedAt: NOW });
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(first);
+
+    mockStorage.set(DERIVED, derivedFor(second, NOW));
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(second);
+
+    mockStorage.delete(CACHE);
+    fireChange(CACHE);
+    await flush();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+    expect(getBridgeConfigSnapshot().config).toEqual(second);
+  });
+
+  it('publishes the fetched name section immediately during refresh before derivation resolves and across a network switch', async () => {
+    const first = { ...config(3), midenName: TESTNET_MIDEN_NAME_DEPLOYMENT };
+    mockStorage.set(CACHE, { config: first, fetchedAt: NOW });
+    mockStorage.set(DERIVED, derivedFor(first, NOW));
+    await initBridgeConfig();
+    expect(getMidenNameDeployment('testnet')).toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
+
+    const derived = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      const entry = storeEntry(network, 4);
+      entry.config.midenName = rotation;
+      return entry;
+    });
+    mockDerive.mockImplementationOnce(async source => {
+      await derived.opened;
+      return derivedFor(source, Date.now());
+    });
+
+    const refreshing = _refreshBridgeConfigForTest();
+    try {
+      await flush();
+      expect(getMidenNameDeployment('testnet')).toEqual(rotation);
+
+      mockNetwork = 'devnet';
+    } finally {
+      derived.release();
+      await refreshing;
+    }
+
+    mockNetwork = 'testnet';
+    await initBridgeConfig();
+    expect(getMidenNameDeployment('testnet')).toEqual(rotation);
   });
 });
 

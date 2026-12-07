@@ -1,5 +1,7 @@
 import { keccak256, toBytes } from 'viem';
 
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+
 import {
   DEFAULT_RELAY_MAX_FEE,
   EARN_VAULT_PROTOCOLS,
@@ -65,6 +67,43 @@ const doc = (overrides: Record<string, ConfigValue> = {}) => ({
   earn: { vaults: [DUMMY_VAULT] },
   mainnetCountdown: { enabled: true, launchAt: '2026-10-26T00:00:00Z' },
   ...overrides
+});
+
+describe('Miden Name deployment', () => {
+  it('reads an enabled Mainnet deployment and a disabled Testnet deployment', () => {
+    const mainnet = {
+      ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+      registryAccountIdHex: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      paymentFaucetIdHex: '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      registryCreationBlock: 1
+    };
+    const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
+    const parsedMainnet = parseBridgeConfig(
+      { network: 'mainnet', version: 1, midenName: mainnet },
+      'mainnet'
+    )?.midenName;
+    expect(parsedMainnet).toEqual({
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    });
+    expect(parsedMainnet).not.toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
+    expect(parseBridgeConfig(doc({ midenName: testnet }), 'testnet')?.midenName).toEqual(testnet);
+    expect(parseBridgeConfig(doc(), 'testnet')?.midenName).toBeUndefined();
+  });
+
+  it.each([
+    { enabled: 'true' },
+    { registryAccountIdHex: 'invalid' },
+    { paymentFaucetIdHex: null },
+    { registryCreationBlock: -1 },
+    { registryCreationBlock: 0x1_0000_0000 }
+  ])('rejects an invalid deployment field (%p)', badField => {
+    expect(
+      parseBridgeConfig(doc({ midenName: { ...TESTNET_MIDEN_NAME_DEPLOYMENT, ...badField } }), 'testnet')
+    ).toBeNull();
+  });
 });
 
 type Section = 'evm' | 'agglayer' | 'epoch' | 'features' | 'mainnetCountdown';
