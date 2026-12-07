@@ -288,7 +288,11 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
         <span ref={payLogoRef} className="inline-flex">
           <TokenLogo faucetId={offerToken.faucetId} size="xl" className="size-12!" />
         </span>
-        <span ref={receiveLogoRef} className="-ml-3 inline-flex rounded-full ring-[3px] ring-page">
+        <span
+          ref={receiveLogoRef}
+          className="inline-flex rounded-full ring-[3px] ring-page"
+          style={{ marginLeft: '-0.75rem' }}
+        >
           <TokenLogo faucetId={requestToken.faucetId} size="xl" className="size-12!" />
         </span>
       </div>
