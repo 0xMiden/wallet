@@ -1,148 +1,50 @@
-name: Pages (docs + E2E gallery)
-
-# Publishes the GitHub Pages site via GitHub Actions (not the legacy
-# branch-build). It does TWO things in one deploy so the docs site is
-# preserved:
-#   /      → the existing Jekyll docs (built from ./docs, same as legacy Pages)
-#   /e2e/  → a browsable gallery of the E2E screenshot filmstrips, aggregated
-#            from the latest main-branch run of every E2E workflow.
-#
-# ONE-TIME ADMIN STEP TO ACTIVATE: Settings → Pages → Build and deployment →
-# Source → "GitHub Actions". Until that switch is flipped, Pages keeps serving
-# the legacy branch build and this workflow's deploy step is a no-op/failure.
-# (Flipping the source needs repo admin; `maintain` can't.)
-#
-# After activation, docs update whenever ./docs changes on main (this workflow
-# rebuilds them), instead of GitHub's automatic legacy Jekyll build.
+name: Pages artifact handoff QA
 
 on:
-  # Refresh the gallery whenever an E2E suite finishes on main.
-  workflow_run:
-    workflows:
-      - 'E2E Blockchain'
-      - 'E2E Android'
-      - 'E2E Bridge'
-      - 'E2E Bridge-IN'
-      - 'E2E dApp Browser'
-      - 'Infra Resilience E2E (Chrome)'
-      - 'Swap E2E (Chrome)'
-      - 'Earn E2E (Chrome)'
-      - 'Guardian Lifecycle E2E (Chrome)'
-      - 'Guardian Bridge-Out E2E (Chrome)'
-    types: [completed]
-  # Rebuild docs (and the gallery) when docs or the gallery tooling changes.
-  push:
-    branches: [main]
-    paths:
-      - 'docs/**'
-      - 'scripts/build-e2e-gallery.mjs'
-      - '.github/workflows/pages.yml'
-      - 'tools/bread-signal-explorer/static/**'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
   actions: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
-  build-and-deploy:
-    # For workflow_run triggers, only act on main-branch runs.
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+  qualify:
+    if: github.ref == 'refs/heads/qa/2574-pages-artifact-handoff'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 5
     env:
+      PRODUCT_SHA: f39e1ef98a35500869a0cb73650bd185805744dd
       PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
     steps:
-      - name: Checkout
+      - name: Checkout exact QA revision and its product parent
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Configure Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-
-      - name: Build docs (Jekyll, reproduces the legacy Pages build)
-        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1
         with:
-          source: ./docs
-          destination: ./_site
+          fetch-depth: 2
+          persist-credentials: false
 
-      # jekyll-build-pages runs in a container as root, so ./_site comes out
-      # root-owned and the later Node step (runner user) can't write ./_site/e2e.
-      - name: Make _site writable
-        run: sudo chown -R "$(id -u):$(id -g)" _site
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-
-      - name: Gather E2E screenshot artifacts (latest COMPLETED main run per workflow)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify product binding and create a synthetic site
         run: |
-          set -u
-          mkdir -p _e2e_stage
-          WORKFLOWS="e2e-blockchain.yml e2e-android.yml e2e-bridge.yml e2e-bridge-in.yml e2e-dapp-browser.yml e2e-resilience.yml pr-e2e-swap.yml pr-e2e-earn.yml pr-e2e-guardian-lifecycle.yml pr-e2e-bridge-guardian.yml"
-          for wf in $WORKFLOWS; do
-            # Pick the latest run that RAN TO COMPLETION — success OR failure — but
-            # not "cancelled" (a rapid series of main pushes makes concurrency cancel
-            # earlier in-progress runs, and a cancelled run has only partial artifacts
-            # that shrank the gallery) and not in-progress (no artifacts yet).
-            #
-            # Deliberately NOT "success only": these workflows bundle many jobs (e.g.
-            # e2e-blockchain runs Chrome + iOS mobile + guardian), and one flaky job
-            # turns the whole run's conclusion to "failure" — which would otherwise
-            # freeze the gallery on a stale run even though the jobs that mattered
-            # passed and uploaded complete artifacts (upload-artifact runs on
-            # `if: always()`). Each job's artifact is self-contained: a job that
-            # passed contributes a full filmstrip; a job that failed contributes
-            # however far it got (which is the useful, current state anyway).
-            rid=$(gh run list --workflow "$wf" --branch main --limit 20 --json databaseId,conclusion \
-              --jq 'map(select(.conclusion=="success" or .conclusion=="failure"))[0].databaseId // empty' 2>/dev/null || true)
-            if [ -z "$rid" ]; then echo "no completed main run for $wf"; continue; fi
-            echo "::group::$wf (run $rid)"
-            tmp="_e2e_stage/_tmp"
-            rm -rf "$tmp"; mkdir -p "$tmp"
-            # Download all artifacts of the run; keep only those that contain screens/.
-            gh run download "$rid" -D "$tmp" 2>/dev/null || echo "  (no artifacts / download failed)"
-            for art in "$tmp"/*/; do
-              [ -d "$art" ] || continue
-              if find "$art" -path '*/screens/*.png' -print -quit 2>/dev/null | grep -q .; then
-                name=$(basename "$art")
-                rm -rf "_e2e_stage/$name"
-                mv "$art" "_e2e_stage/$name"
-                echo "  kept: $name"
-              fi
-            done
-            rm -rf "$tmp"
-            echo "::endgroup::"
-          done
-          echo "staged jobs:"; ls -1 _e2e_stage 2>/dev/null || echo "  (none)"
-
-      - name: Publish Bread Signal Explorer at /signal
-        env:
-          SIGNAL_API: https://bread-signal.wiktor-s-e3d.workers.dev
-        run: |
-          mkdir -p _site/signal
-          cp -R tools/bread-signal-explorer/static/. _site/signal/
-          printf 'window.SIGNAL_API=%s;\n' "$(node -e 'process.stdout.write(JSON.stringify(process.env.SIGNAL_API))')" > _site/signal/config.js
-
-      - name: Build E2E gallery into /e2e
-        run: |
-          node scripts/build-e2e-gallery.mjs \
-            --input _e2e_stage \
-            --output ./_site/e2e \
-            --branch main \
-            --sha "${{ github.sha }}" \
-            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_SHA"
+          ruby -ryaml <<'RUBY'
+          path = '.github/workflows/pages.yml'
+          product = YAML.safe_load(IO.popen(['git', 'show', "#{ENV.fetch('PRODUCT_SHA')}:#{path}"], &:read))
+          qa = YAML.safe_load(File.read(path))
+          product_job = product.fetch('jobs').fetch('build-and-deploy')
+          qa_job = qa.fetch('jobs').fetch('qualify')
+          names = ['Upload Pages artifact', 'Wait for the uploaded Pages artifact']
+          names.each do |name|
+            expected = product_job.fetch('steps').find { |step| step['name'] == name }
+            actual = qa_job.fetch('steps').find { |step| step['name'] == name }
+            abort "Product step mismatch: #{name}" unless expected && expected == actual
+          end
+          expected_name = product_job.fetch('env').fetch('PAGES_ARTIFACT_NAME')
+          abort 'Product artifact name mismatch' unless expected_name == qa_job.fetch('env').fetch('PAGES_ARTIFACT_NAME')
+          RUBY
+          mkdir ./_site
+          printf '<!doctype html><title>Artifact visibility fixture</title>\n' > ./_site/index.html
+          printf 'Verified upload and wait steps against %s\n' "$PRODUCT_SHA"
 
       - name: Upload Pages artifact
         id: upload
@@ -175,8 +77,7 @@ jobs:
           echo "::error::Pages artifact $PAGES_ARTIFACT_ID ($PAGES_ARTIFACT_NAME) did not become uniquely visible"
           exit 1
 
-      - name: Deploy to GitHub Pages
-        id: deploy
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
-        with:
-          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}
+      - name: Report the verified artifact
+        env:
+          PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: printf 'Verified artifact %s (%s) in run %s attempt %s\n' "$PAGES_ARTIFACT_ID" "$PAGES_ARTIFACT_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
