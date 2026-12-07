@@ -8,29 +8,43 @@ import CryptoSwift
 import NativeProverPlugin
 
 // Per-account Guardian "hot" signing key (3-key migration, Phase 4).
-// Split out of LocalBiometricPlugin so this plugin owns one concern: the SE-
-// wrapped hot key used for transaction signing. The Keychain /
-// hardware-key paths stay in LocalBiometric.
+// Split out of LocalBiometricPlugin so this plugin owns one concern: the hot
+// key used for transaction signing. The vault-key paths stay in LocalBiometric.
 //
-// SECURITY MODEL — hardware-WRAPPED at rest, not hardware-held signing (same
-// contract as the Android plugin). The signing secret is generated in app memory,
-// ECIES-wrapped to a Secure Enclave P-256 key, and decrypted back into app
-// memory for every sign/reveal. The SE guarantee covers the P-256 wrapper key
-// only; the plaintext signing secret
-// transiently exists in the app process and is zeroed best-effort. Signing is
-// silent (guardian autosync signs every ~3s); revealHotKey demands fresh
-// device-owner authentication (Face ID / Touch ID / passcode) before the
-// secret is returned to JS.
+// SECURITY MODEL: the Keychain holds the secret at rest; signing does not occur
+// in hardware (same contract as the Android plugin). The signing secret is
+// generated in app memory and stored as a Keychain generic-password item. The
+// Keychain encrypts the item with a symmetric key hierarchy that is tied to
+// this device (the Secure Enclave holds the class keys). The plugin reads the
+// secret back into app memory for every sign or reveal and zeroes its copy
+// best-effort. Signing is silent (guardian autosync signs every ~3s, also while
+// the device is locked); revealHotKey demands fresh device-owner authentication
+// (Face ID / Touch ID / passcode) before the secret goes to JS.
 //
-// Storage layout:
-//   - Per-account SE-backed P-256 key tagged "com.miden.wallet.hot.<b64-suffix>"
-//   - Returned ciphertext is "<b64-suffix>:<b64-ECIES-payload>" so signWith /
-//     deleteWith can recover the tag from the blob alone. Falcon adds a scheme
-//     prefix and an independent tag namespace.
+// Storage layout (current):
+//   - Generic-password item, service "com.miden.wallet.hot.item.ecdsa" (Falcon:
+//     "com.miden.wallet.hot.item.falcon"), account "<b64-suffix>",
+//     kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, no access control,
+//     not synchronizable.
+//   - The returned ciphertext is a handle that holds no secret:
+//     "kc1:<b64-suffix>" (Falcon: "falcon:kc1:<b64-suffix>").
+//
+// Storage layout (legacy, read-only): earlier builds ECIES-wrapped the secret
+// to a per-account Secure Enclave P-256 key tagged
+// "com.miden.wallet.hot.<b64-suffix>" (Falcon: "com.miden.wallet.hot.falcon.")
+// and returned "<b64-suffix>:<b64-ECIES-payload>" (Falcon adds "falcon:").
+// Sign, reveal and delete still accept those blobs. rewrapHotKey copies a
+// legacy secret into an item under the same suffix, and removes the legacy
+// key only after JS presents the new handle in a later process.
 
 private let logger = OSLog(subsystem: "com.miden.wallet", category: "HotKey")
 
 private let kHotKeyTagPrefix = "com.miden.wallet.hot."
+private let kHotKeyItemServicePrefix = "com.miden.wallet.hot.item."
+// Version marker of a Keychain-item handle. A legacy blob starts with a
+// 24-character base64 tag suffix, which cannot be "kc1", so the two formats
+// cannot be confused.
+private let kItemBlobMarker = "kc1:"
 
 // Wire-format bounds, mirroring the Android plugin: 16-byte tag suffix
 // (24 b64 chars) + ':' + ECIES X963-SHA256-AESGCM payload (ephemeral pubkey
@@ -40,8 +54,13 @@ private let kHotKeyTagPrefix = "com.miden.wallet.hot."
 // arbitrary Keychain tags.
 private let kMaxCiphertextChars = 512
 private let kTagSuffixBytes = 16
+private let kTagSuffixChars = 24
 private let kMinPayloadBytes = 48
 private let kMaxPayloadBytes = 256
+
+// Serializes each write-and-verify of a hot-key item, so that two calls for
+// the same suffix cannot interleave their write and their read-back.
+private let hotKeyItemLock = NSLock()
 
 private enum HotKeyScheme: String {
     case ecdsa, falcon
@@ -49,6 +68,31 @@ private enum HotKeyScheme: String {
     var secretLength: Int { self == .falcon ? MidenFalconHotKey.secretLength : 32 }
     var wirePrefix: String { self == .falcon ? "falcon:" : "" }
     var tagPrefix: String { self == .falcon ? kHotKeyTagPrefix + "falcon." : kHotKeyTagPrefix }
+    var itemService: String { kHotKeyItemServicePrefix + rawValue }
+}
+
+/// A parsed hot-key ciphertext: a legacy Secure Enclave wrap or a handle to a Keychain item.
+private enum HotKeyBlob {
+    case legacy(scheme: HotKeyScheme, suffix: String, fullTagData: Data, payload: Data)
+    case item(scheme: HotKeyScheme, suffix: String)
+
+    var scheme: HotKeyScheme {
+        switch self {
+        case .legacy(let scheme, _, _, _), .item(let scheme, _):
+            return scheme
+        }
+    }
+}
+
+/// A reject message and its stable code (nil where the plugin rejected without a code).
+private struct HotKeyFailure: Error {
+    let message: String
+    let code: String?
+
+    init(_ message: String, _ code: String?) {
+        self.message = message
+        self.code = code
+    }
 }
 
 private func hotKeyHex(_ bytes: Data) -> String {
@@ -60,6 +104,26 @@ private func normalizedPublicKeyHex(_ hex: String) -> String {
     return lower.hasPrefix("0x") ? String(lower.dropFirst(2)) : lower
 }
 
+private func itemBlob(scheme: HotKeyScheme, suffix: String) -> String {
+    scheme.wirePrefix + kItemBlobMarker + suffix
+}
+
+private func itemIdentity(scheme: HotKeyScheme, suffix: String) -> [String: Any] {
+    [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: scheme.itemService,
+        kSecAttrAccount as String: suffix
+    ]
+}
+
+private func legacyKeyIdentity(scheme: HotKeyScheme, suffix: String) -> [String: Any]? {
+    guard let tagData = (scheme.tagPrefix + suffix).data(using: .utf8) else { return nil }
+    return [
+        kSecClass as String: kSecClassKey,
+        kSecAttrApplicationTag as String: tagData
+    ]
+}
+
 @objc(HotKeyPlugin)
 public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "HotKeyPlugin"
@@ -68,7 +132,8 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "generateHotKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signWithHotKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteHotKey", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "revealHotKey", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "revealHotKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "rewrapHotKey", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func generateHotKey(_ call: CAPPluginCall) {
@@ -118,7 +183,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        wrapHotKey(call, secretBytes: &secretBytes, publicKeyHex: publicKeyHex, scheme: .ecdsa)
+        storeNewHotKey(call, secretBytes: &secretBytes, publicKeyHex: publicKeyHex, scheme: .ecdsa)
     }
 
     private func generateFalconHotKey(_ call: CAPPluginCall) {
@@ -142,160 +207,71 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Invalid Falcon secret key", "INVALID_INPUT")
             return
         }
-        wrapHotKey(call, secretBytes: &secret, publicKeyHex: hotKeyHex(publicKey), scheme: .falcon)
+        storeNewHotKey(call, secretBytes: &secret, publicKeyHex: hotKeyHex(publicKey), scheme: .falcon)
     }
 
-    private func wrapHotKey(
+    private func storeNewHotKey(
         _ call: CAPPluginCall, secretBytes: inout Data, publicKeyHex: String, scheme: HotKeyScheme
     ) {
-        // 3. Random 16-byte tag suffix; full Keychain tag is prefix+suffix.
-        var tagSuffix = Data(count: 16)
+        // 3. Refuse where the legacy Secure Enclave wrap was refused, so the JS
+        //    facade falls back to its software key on the same devices as before.
+        if let reason = hotKeyStorageUnavailableReason() {
+            zeroBytes(&secretBytes)
+            call.reject("Secure hardware unavailable: \(reason)", "HARDWARE_UNAVAILABLE")
+            return
+        }
+
+        // 4. Random 16-byte suffix: the account of the Keychain item.
+        var tagSuffix = Data(count: kTagSuffixBytes)
         let tagStatus = tagSuffix.withUnsafeMutableBytes { raw -> Int32 in
             guard let base = raw.baseAddress else { return errSecParam }
-            return SecRandomCopyBytes(kSecRandomDefault, 16, base)
+            return SecRandomCopyBytes(kSecRandomDefault, kTagSuffixBytes, base)
         }
         guard tagStatus == errSecSuccess else {
             zeroBytes(&secretBytes)
             call.reject("Failed to generate hot-key tag: \(tagStatus)")
             return
         }
-        let tagSuffixB64 = tagSuffix.base64EncodedString()
-        let fullTag = scheme.tagPrefix + tagSuffixB64
-        guard let fullTagData = fullTag.data(using: .utf8) else {
-            zeroBytes(&secretBytes)
-            call.reject("Failed to encode hot-key tag")
-            return
-        }
+        let suffix = tagSuffix.base64EncodedString()
 
-        // 4. Create the SE-backed P-256 key.
-        //    `.privateKeyUsage` is only a *usage permission* — it does NOT prompt
-        //    for authentication when the key is used, so hot signing is silent.
-        //    THREAT MODEL: we intentionally do NOT add `.userPresence` (or
-        //    `.biometryCurrentSet`). Guardian sync signs with the hot key on the
-        //    ~3s AutoSync tick, so any per-use presence gate turns into a
-        //    continuous Face ID / Touch ID prompt loop. If a per-use gate is ever
-        //    reintroduced, background/sync signing must first be routed off the
+        // 5. Store the secret in a generic-password item and read it back.
+        //    THREAT MODEL: the item has NO access control and NO presence
+        //    check on read. Guardian sync signs with the hot key on the ~3s
+        //    AutoSync tick, so any per-use presence gate turns into a
+        //    continuous Face ID / Touch ID prompt loop. If a per-use gate is
+        //    ever added, background/sync signing must first be routed off the
         //    hot key (or the gate scoped to user-initiated operations only).
-        //    The SE WRAPPER key never leaves the Secure Enclave; the wrapped
-        //    k256 secret is decrypted into app memory on every operation (see
-        //    SECURITY MODEL in the header). Reveal alone is presence-gated.
+        //    Reveal alone is presence-gated (see revealHotKey).
         //
         //    Accessibility is `AfterFirstUnlockThisDeviceOnly`, NOT
         //    `WhenUnlockedThisDeviceOnly`: the same AutoSync tick also signs
-        //    while the device is locked / screen off, and a WhenUnlocked key
-        //    fails those unwraps with errSecInteractionNotAllowed (-25308).
-        //    AfterFirstUnlock keeps the key usable any time after the first
-        //    post-boot unlock while staying non-migratable (ThisDeviceOnly).
-        //    Keys minted before this change are stuck WhenUnlocked forever —
-        //    SE access control is immutable — until rotated (replace-hot-key).
-        var accessError: Unmanaged<CFError>?
-        guard let accessControl = SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault,
-            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            .privateKeyUsage,
-            &accessError
-        ) else {
-            zeroBytes(&secretBytes)
-            let msg = accessError?.takeRetainedValue().localizedDescription ?? "unknown"
-            call.reject("Failed to create access control: \(msg)")
-            return
-        }
-
-        var seKeyAttributes: [String: Any] = [
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits as String: 256,
-            kSecPrivateKeyAttrs as String: [
-                kSecAttrIsPermanent as String: true,
-                kSecAttrApplicationTag as String: fullTagData,
-                kSecAttrAccessControl as String: accessControl
-            ]
-        ]
-        // On simulator the host SE is unavailable; without the token attribute
-        // the key falls back to software-backed but the same APIs work, which
-        // lets us iterate against the iPhone simulator. Real devices require
-        // SE — same trade-off as generateHardwareKey.
-        #if !targetEnvironment(simulator)
-        seKeyAttributes[kSecAttrTokenID as String] = kSecAttrTokenIDSecureEnclave
-        #endif
-
-        var keyError: Unmanaged<CFError>?
-        guard let sePrivateKey = SecKeyCreateRandomKey(seKeyAttributes as CFDictionary, &keyError) else {
-            zeroBytes(&secretBytes)
-            let msg = keyError?.takeRetainedValue().localizedDescription ?? "unknown"
-            // Secure Enclave genuinely unusable on this device — code it so the JS
-            // facade can surface the report prompt (parity with Android's
-            // ERR_HARDWARE_UNAVAILABLE).
-            call.reject("Secure hardware unavailable: \(msg)", "HARDWARE_UNAVAILABLE")
-            return
-        }
-        guard let sePublicKey = SecKeyCopyPublicKey(sePrivateKey) else {
-            zeroBytes(&secretBytes)
-            // Best-effort cleanup of the orphan SE key we just created.
-            SecItemDelete([
-                kSecClass as String: kSecClassKey,
-                kSecAttrApplicationTag as String: fullTagData
-            ] as CFDictionary)
-            call.reject("Failed to obtain hot-key SE public key")
-            return
-        }
-
-        // 5. ECIES-encrypt the signing secret to the SE public key. Apple's
-        //    eciesEncryptionStandardX963SHA256AESGCM produces a self-describing
-        //    blob (ephem pubkey || iv || ct || tag), opaque to us.
-        var encError: Unmanaged<CFError>?
-        guard let wrapped = SecKeyCreateEncryptedData(
-            sePublicKey,
-            .eciesEncryptionStandardX963SHA256AESGCM,
-            secretBytes as CFData,
-            &encError
-        ) as Data? else {
-            zeroBytes(&secretBytes)
-            SecItemDelete([
-                kSecClass as String: kSecClassKey,
-                kSecAttrApplicationTag as String: fullTagData
-            ] as CFDictionary)
-            let msg = encError?.takeRetainedValue().localizedDescription ?? "unknown"
-            call.reject("Failed to wrap hot-key secret: \(msg)")
-            return
-        }
-
-        // 6. Round-trip self-test (parity with Android's wrapSecretProven):
-        //    prove this device's SE can silently unwrap the exact blob we are
-        //    about to return, so an unsignable blob can never be handed to JS.
-        var probeError: Unmanaged<CFError>?
-        var probe = SecKeyCreateDecryptedData(
-            sePrivateKey,
-            .eciesEncryptionStandardX963SHA256AESGCM,
-            wrapped as CFData,
-            &probeError
-        ) as Data?
-        let probeOk = probe == secretBytes
-        if probe != nil { zeroBytes(&probe!) }
+        //    while the device is locked / screen off, and a WhenUnlocked item
+        //    fails those reads with errSecInteractionNotAllowed (-25308).
+        //    AfterFirstUnlock keeps the item readable any time after the first
+        //    post-boot unlock, and ThisDeviceOnly keeps it out of backups and
+        //    off other devices.
+        //
+        //    The write is proven by the read-back, so a blob that cannot sign is
+        //    never handed to JS. Any write failure keeps the earlier contract:
+        //    HARDWARE_UNAVAILABLE, which makes the JS facade fall back.
+        let failure = storeItemSecret(secretBytes, scheme: scheme, suffix: suffix, acceptExistingItem: false)
         zeroBytes(&secretBytes)
-        guard probeOk else {
-            SecItemDelete([
-                kSecClass as String: kSecClassKey,
-                kSecAttrApplicationTag as String: fullTagData
-            ] as CFDictionary)
-            let msg = probeError?.takeRetainedValue().localizedDescription ?? "round-trip mismatch"
-            call.reject("Secure hardware unavailable: \(msg)", "HARDWARE_UNAVAILABLE")
+        if let failure {
+            call.reject(failure.message, "HARDWARE_UNAVAILABLE")
             return
         }
 
-        // 7. Pack into "<base64-tag>:<b64-payload>" so signWithHotKey can
-        //    recover the SE key tag from the ciphertext alone.
-        let packed = "\(scheme.wirePrefix)\(tagSuffixB64):\(wrapped.base64EncodedString())"
         os_log("[HotKey] generateHotKey success", log: logger, type: .debug)
         call.resolve([
-            "ciphertext": packed,
+            "ciphertext": itemBlob(scheme: scheme, suffix: suffix),
             "publicKeyHex": publicKeyHex
         ])
     }
 
-    /// Unwrap the hot-key secret inside the SE (silent — the SE key carries
-    /// only `.privateKeyUsage`, no per-use presence gate; guardian sync signs
-    /// every ~3s) and sign the Miden word with the stored scheme. ECDSA hashes the
-    /// word with Keccak first. The returned signature is untagged, 0x-prefixed hex.
+    /// Read the hot-key secret (silent: no per-use presence gate, because
+    /// guardian sync signs every ~3s) and sign the Miden word with the stored
+    /// scheme. ECDSA hashes the word with Keccak first. The returned signature
+    /// is untagged, 0x-prefixed hex.
     @objc func signWithHotKey(_ call: CAPPluginCall) {
         os_log("[HotKey] signWithHotKey called", log: logger, type: .debug)
 
@@ -305,11 +281,12 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        // 1. Split tag from payload (strict, bounded — see parseCiphertext).
-        guard let (scheme, fullTagData, payload) = parseCiphertext(ciphertext) else {
+        // 1. Parse the blob (strict, bounded — see parseCiphertext).
+        guard let blob = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
+        let scheme = blob.scheme
 
         // 2. Decode the digest (caller passes it 0x-prefixed, matching
         //    Word.toHex()). Must be 32 bytes — Miden Words are 4 felts × 8.
@@ -329,72 +306,14 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        // 3. Look up the SE private key by tag.
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: fullTagData,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef as String: true
-        ]
-        var keyRef: CFTypeRef?
-        let lookupStatus = SecItemCopyMatching(query as CFDictionary, &keyRef)
-        guard lookupStatus == errSecSuccess, let foundKey = keyRef else {
-            os_log("[HotKey] signWithHotKey: SE key not found %{public}d", log: logger, type: .error, lookupStatus)
-            if lookupStatus == errSecUserCanceled {
-                call.reject("Authentication cancelled", "USER_CANCELLED")
-            } else if lookupStatus == errSecAuthFailed {
-                call.reject("Authentication failed", "AUTH_FAILED")
-            } else {
-                call.reject("Hot-key SE key not found: \(lookupStatus)", "KEY_NOT_FOUND")
-            }
+        // 3. Get the secret from the Keychain item or the legacy wrap.
+        var unwrapped: Data
+        switch loadSecret(blob, operation: "signWithHotKey") {
+        case .failure(let failure):
+            call.reject(failure.message, failure.code)
             return
-        }
-        // Conditional cast: a corrupted/foreign Keychain item at this tag would
-        // crash the app process on a force-cast.
-        // `as? SecKey` is a no-op for CoreFoundation types — it always succeeds,
-        // so the conditional cast never actually guarded against a foreign item
-        // (and Xcode 26+ rejects it as an error). Validate the CF type id, then
-        // force-cast, which is the correct way to defensively downcast to SecKey.
-        guard CFGetTypeID(foundKey) == SecKeyGetTypeID() else {
-            call.reject("Hot-key Keychain item is not a SecKey")
-            return
-        }
-        let sePrivateKey = foundKey as! SecKey
-
-        // 4. SecKeyCreateDecryptedData unwraps the payload silently — the SE key
-        //    carries only `.privateKeyUsage`, no per-use presence gate (guardian
-        //    sync signs every ~3s; see the access-control comment in activate).
-        var decError: Unmanaged<CFError>?
-        guard var unwrapped = SecKeyCreateDecryptedData(
-            sePrivateKey,
-            .eciesEncryptionStandardX963SHA256AESGCM,
-            payload as CFData,
-            &decError
-        ) as Data? else {
-            let nsError = decError?.takeRetainedValue() as? NSError
-            let msg = nsError?.localizedDescription ?? "unknown"
-            os_log("[HotKey] signWithHotKey decrypt failed: %{public}@", log: logger, type: .error, msg)
-            if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.userCancel.rawValue {
-                call.reject("Authentication cancelled", "USER_CANCELLED")
-            } else if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.authenticationFailed.rawValue {
-                call.reject("Authentication failed", "AUTH_FAILED")
-            } else if nsError?.code == Int(errSecInteractionNotAllowed) {
-                // -25308: the key's accessibility condition isn't met (device
-                // locked / before first unlock) — a transient state, NOT broken
-                // hardware. Legacy WhenUnlocked keys hit this on the locked-phone
-                // AutoSync tick; the caller should just retry on the next tick.
-                call.reject("Hot key not accessible while device is locked", "DEVICE_LOCKED")
-            } else {
-                // Not a user-driven cancel/auth failure: the SE couldn't unwrap.
-                // Code it so the JS facade surfaces the report prompt.
-                call.reject("Secure hardware unavailable: \(msg)", "HARDWARE_UNAVAILABLE")
-            }
-            return
-        }
-        guard unwrapped.count == scheme.secretLength else {
-            zeroBytes(&unwrapped)
-            call.reject("Unwrapped hot-key has wrong length")
-            return
+        case .success(let secret):
+            unwrapped = secret
         }
 
         if scheme == .falcon {
@@ -408,7 +327,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        // 5. Keccak-256 the word, then ECDSA-sign (recoverable) with secp256k1.
+        // 4. Keccak-256 the word, then ECDSA-sign (recoverable) with secp256k1.
         //    Use P256K.Recovery (not Signing) so we can pull the recovery id.
         //    `compactRepresentation` returns (signature: Data, recoveryId: Int32):
         //    64-byte r||s plus the 0/1 recovery byte. We emit r||s||v (65 bytes)
@@ -439,12 +358,11 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["signatureHex": signatureHex])
     }
 
-    /// Unwrap the hot-key secret inside the SE and return the raw 32-byte
-    /// secp256k1 secret as hex. Used by Settings → Reveal Hot Key. Same
-    /// SE/ECIES unwrap path as `signWithHotKey`, minus the signing step — but
-    /// unlike sign (which must stay silent for autosync), reveal demands fresh
-    /// device-owner authentication (Face ID / Touch ID / passcode) BEFORE the
-    /// unwrap, so script running in the WebView can't silently exfiltrate the
+    /// Read the hot-key secret and return it as hex. Used by Settings → Reveal
+    /// Hot Key. Same read path as `signWithHotKey`, minus the signing step —
+    /// but unlike sign (which must stay silent for autosync), reveal demands
+    /// fresh device-owner authentication (Face ID / Touch ID / passcode) BEFORE
+    /// the read, so script running in the WebView can't silently exfiltrate the
     /// key (parity with Android's confirmPresenceThenReveal). If no
     /// authentication method is available at all, the reveal is rejected
     /// (AUTH_UNAVAILABLE) rather than skipping the gate — an INTENTIONAL
@@ -453,8 +371,9 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
     /// script can call this plugin method directly, bypassing any JS password
     /// UI. A user with no passcode/biometric enrolled must set one up to
     /// reveal; signing is unaffected, and the JS facade treats
-    /// AUTH_UNAVAILABLE as a benign (non-reportable) outcome. The unwrapped
-    /// secret is zeroed before returning.
+    /// AUTH_UNAVAILABLE as a benign (non-reportable) outcome. The gate is the
+    /// same for a Keychain-item handle and a legacy blob. The secret is zeroed
+    /// before returning.
     @objc func revealHotKey(_ call: CAPPluginCall) {
         os_log("[HotKey] revealHotKey called", log: logger, type: .debug)
 
@@ -463,7 +382,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        guard let (scheme, fullTagData, payload) = parseCiphertext(ciphertext) else {
+        guard let blob = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
@@ -476,7 +395,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Authentication expired. Try again.", "APPROVAL_EXPIRED")
                 return
             }
-            performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: publicKey)
+            performReveal(call, blob: blob, approvedPublicKeyHex: publicKey)
             return
         }
 
@@ -511,72 +430,20 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 return
             }
-            self.performReveal(call, scheme: scheme, fullTagData: fullTagData, payload: payload, approvedPublicKeyHex: nil)
+            self.performReveal(call, blob: blob, approvedPublicKeyHex: nil)
         }
     }
 
-    /// Post-auth reveal body: SE key lookup, silent ECIES unwrap, resolve.
-    private func performReveal(
-        _ call: CAPPluginCall, scheme: HotKeyScheme, fullTagData: Data, payload: Data, approvedPublicKeyHex: String?
-    ) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: fullTagData,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef as String: true
-        ]
-        var keyRef: CFTypeRef?
-        let lookupStatus = SecItemCopyMatching(query as CFDictionary, &keyRef)
-        guard lookupStatus == errSecSuccess, let foundKey = keyRef else {
-            os_log("[HotKey] revealHotKey: SE key not found %{public}d", log: logger, type: .error, lookupStatus)
-            if lookupStatus == errSecUserCanceled {
-                call.reject("Authentication cancelled", "USER_CANCELLED")
-            } else if lookupStatus == errSecAuthFailed {
-                call.reject("Authentication failed", "AUTH_FAILED")
-            } else {
-                call.reject("Hot-key SE key not found: \(lookupStatus)", "KEY_NOT_FOUND")
-            }
+    /// Post-auth reveal body: read the secret, check the approval, resolve.
+    private func performReveal(_ call: CAPPluginCall, blob: HotKeyBlob, approvedPublicKeyHex: String?) {
+        let scheme = blob.scheme
+        var unwrapped: Data
+        switch loadSecret(blob, operation: "revealHotKey") {
+        case .failure(let failure):
+            call.reject(failure.message, failure.code)
             return
-        }
-        // Conditional cast: avoid crashing on a corrupted/foreign Keychain item.
-        // `as? SecKey` is a no-op for CoreFoundation types — it always succeeds,
-        // so the conditional cast never actually guarded against a foreign item
-        // (and Xcode 26+ rejects it as an error). Validate the CF type id, then
-        // force-cast, which is the correct way to defensively downcast to SecKey.
-        guard CFGetTypeID(foundKey) == SecKeyGetTypeID() else {
-            call.reject("Hot-key Keychain item is not a SecKey")
-            return
-        }
-        let sePrivateKey = foundKey as! SecKey
-
-        var decError: Unmanaged<CFError>?
-        guard var unwrapped = SecKeyCreateDecryptedData(
-            sePrivateKey,
-            .eciesEncryptionStandardX963SHA256AESGCM,
-            payload as CFData,
-            &decError
-        ) as Data? else {
-            let nsError = decError?.takeRetainedValue() as? NSError
-            let msg = nsError?.localizedDescription ?? "unknown"
-            os_log("[HotKey] revealHotKey decrypt failed: %{public}@", log: logger, type: .error, msg)
-            if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.userCancel.rawValue {
-                call.reject("Authentication cancelled", "USER_CANCELLED")
-            } else if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.authenticationFailed.rawValue {
-                call.reject("Authentication failed", "AUTH_FAILED")
-            } else if nsError?.code == Int(errSecInteractionNotAllowed) {
-                // -25308: accessibility condition not met (device locked) —
-                // transient, not broken hardware. See signWithHotKey.
-                call.reject("Hot key not accessible while device is locked", "DEVICE_LOCKED")
-            } else {
-                // Not a user-driven cancel/auth failure: the SE couldn't unwrap.
-                call.reject("Secure hardware unavailable: \(msg)", "HARDWARE_UNAVAILABLE")
-            }
-            return
-        }
-        guard unwrapped.count == scheme.secretLength else {
-            zeroBytes(&unwrapped)
-            call.reject("Unwrapped hot-key has wrong length")
-            return
+        case .success(let secret):
+            unwrapped = secret
         }
         if let approved = approvedPublicKeyHex {
             let publicKey = scheme == .falcon
@@ -596,11 +463,69 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["secretKeyHex": secretKeyHex])
     }
 
-    /// Delete the per-account SE hot key. Idempotent for a MISSING key
+    /// Move a legacy hot key into a Keychain item. JS calls this once per hot
+    /// key at each wallet unlock and stores the blob it gets back.
+    ///
+    /// - Legacy blob: read the secret through the legacy Secure Enclave key,
+    ///   write it to the item whose account is the legacy suffix (a repeated
+    ///   call finds that one item and leaves no orphan), read it back, and
+    ///   resolve the new handle. This call never deletes or changes the legacy
+    ///   key, so the legacy blob stays usable until JS stores the new one. On a
+    ///   failure, an item that this call could not prove is removed.
+    /// - Keychain-item handle: JS stored it, so the legacy key with the same
+    ///   suffix is no longer needed. Remove it (best-effort, see
+    ///   removeMigratedLegacyKey) and resolve the input unchanged.
+    @objc func rewrapHotKey(_ call: CAPPluginCall) {
+        os_log("[HotKey] rewrapHotKey called", log: logger, type: .debug)
+
+        guard let ciphertext = call.getString("ciphertext") else {
+            call.reject("Missing 'ciphertext' parameter")
+            return
+        }
+        guard let blob = parseCiphertext(ciphertext) else {
+            call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
+            return
+        }
+
+        switch blob {
+        case .item(let scheme, let suffix):
+            removeMigratedLegacyKey(scheme: scheme, suffix: suffix)
+            call.resolve(["ciphertext": ciphertext])
+        case .legacy(let scheme, let suffix, let fullTagData, let payload):
+            // The new handle must pass the strict parse, else JS would store a
+            // blob that sign refuses. A legacy suffix that is not canonical
+            // base64 stays on its legacy blob.
+            let handle = itemBlob(scheme: scheme, suffix: suffix)
+            guard parseCiphertext(handle) != nil else {
+                call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
+                return
+            }
+            var secret: Data
+            switch unwrapLegacySecret(
+                scheme: scheme, fullTagData: fullTagData, payload: payload, operation: "rewrapHotKey"
+            ) {
+            case .failure(let failure):
+                call.reject(failure.message, failure.code)
+                return
+            case .success(let unwrapped):
+                secret = unwrapped
+            }
+            let failure = storeItemSecret(secret, scheme: scheme, suffix: suffix, acceptExistingItem: true)
+            zeroBytes(&secret)
+            if let failure {
+                call.reject(failure.message, failure.code)
+                return
+            }
+            os_log("[HotKey] rewrapHotKey success", log: logger, type: .debug)
+            call.resolve(["ciphertext": handle])
+        }
+    }
+
+    /// Delete the per-account hot key. Idempotent for a MISSING key
     /// (resolves successfully so callers can call this during account deletion
     /// without branching on existence) — but a Keychain failure while deleting
     /// an existing key is a real error and rejects, so account deletion can't
-    /// silently leave wrapper keys behind (parity with Android).
+    /// silently leave key material behind (parity with Android).
     @objc func deleteHotKey(_ call: CAPPluginCall) {
         os_log("[HotKey] deleteHotKey called", log: logger, type: .debug)
 
@@ -611,33 +536,325 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
 
         // Same strict parse as sign/reveal — a malformed blob must not be
         // silently "deleted" as a success.
-        guard let (_, fullTagData, _) = parseCiphertext(ciphertext) else {
+        guard let blob = parseCiphertext(ciphertext) else {
             call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
             return
         }
 
-        let status = SecItemDelete([
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: fullTagData
-        ] as CFDictionary)
-        os_log("[HotKey] deleteHotKey status: %{public}d", log: logger, type: .debug, status)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            call.reject("Failed to delete hot key: \(status)")
-            return
+        // Both blob formats of one key share the suffix, so each delete removes
+        // the legacy key and the item. A rewrap that JS did not store yet leaves
+        // an item next to the legacy blob, and the secret must not outlive the
+        // account.
+        var queries: [[String: Any]] = []
+        switch blob {
+        case .legacy(let scheme, let suffix, let fullTagData, _):
+            queries.append([
+                kSecClass as String: kSecClassKey,
+                kSecAttrApplicationTag as String: fullTagData
+            ])
+            queries.append(itemIdentity(scheme: scheme, suffix: suffix))
+        case .item(let scheme, let suffix):
+            queries.append(itemIdentity(scheme: scheme, suffix: suffix))
+            if let legacyKey = legacyKeyIdentity(scheme: scheme, suffix: suffix) {
+                queries.append(legacyKey)
+            }
+        }
+
+        for query in queries {
+            let status = SecItemDelete(query as CFDictionary)
+            os_log("[HotKey] deleteHotKey status: %{public}d", log: logger, type: .debug, status)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                call.reject("Failed to delete hot key: \(status)")
+                return
+            }
         }
         call.resolve()
     }
 
-    /// Strict wire-format parse: "<24-char b64 of 16-byte tag>:<b64 ECIES
-    /// payload within bounds>", bounded before any decode. Returns nil on
-    /// anything else — callers reject with BAD_CIPHERTEXT.
-    private func parseCiphertext(_ ciphertext: String) -> (HotKeyScheme, Data, Data)? {
+    // MARK: - Secret storage
+
+    /// Nil when this device can hold a hot key. Otherwise the reason, and
+    /// generate rejects with HARDWARE_UNAVAILABLE where the legacy Secure
+    /// Enclave wrap was refused, so the JS facade falls back to its software
+    /// key on the same devices as before.
+    private func hotKeyStorageUnavailableReason() -> String? {
+        #if targetEnvironment(simulator)
+        // The legacy simulator build made a permanent software P-256 key with
+        // these attributes (no Secure Enclave token). Make that key and remove
+        // it at once, so the simulator falls back exactly when it did before.
+        // This probe is compiled for the simulator only.
+        let probeTag = kHotKeyTagPrefix + "simulator-probe"
+        guard let probeTagData = probeTag.data(using: .utf8) else { return "probe tag" }
+        var accessError: Unmanaged<CFError>?
+        guard let accessControl = SecAccessControlCreateWithFlags(
+            kCFAllocatorDefault,
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            .privateKeyUsage,
+            &accessError
+        ) else {
+            return accessError?.takeRetainedValue().localizedDescription ?? "unknown"
+        }
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: probeTagData,
+                kSecAttrAccessControl as String: accessControl
+            ]
+        ]
+        var keyError: Unmanaged<CFError>?
+        let probeKey = SecKeyCreateRandomKey(attributes as CFDictionary, &keyError)
+        SecItemDelete([
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: probeTagData
+        ] as CFDictionary)
+        guard probeKey != nil else {
+            return keyError?.takeRetainedValue().localizedDescription ?? "unknown"
+        }
+        return nil
+        #else
+        // A device without a Secure Enclave could not make the legacy wrapper
+        // key. The Keychain class keys also depend on the Secure Enclave.
+        return midenSecureEnclaveAvailable() ? nil : "Secure Enclave not available"
+        #endif
+    }
+
+    private func loadSecret(_ blob: HotKeyBlob, operation: String) -> Result<Data, HotKeyFailure> {
+        switch blob {
+        case .legacy(let scheme, _, let fullTagData, let payload):
+            return unwrapLegacySecret(scheme: scheme, fullTagData: fullTagData, payload: payload, operation: operation)
+        case .item(let scheme, let suffix):
+            return readItemSecret(scheme: scheme, suffix: suffix, operation: operation)
+        }
+    }
+
+    /// Read the secret of a Keychain-item handle. The item has no access
+    /// control, so the read is silent.
+    private func readItemSecret(scheme: HotKeyScheme, suffix: String, operation: String) -> Result<Data, HotKeyFailure> {
+        let (status, data) = copyItemData(itemIdentity(scheme: scheme, suffix: suffix))
+        guard status == errSecSuccess, var secret = data else {
+            os_log("[HotKey] %{public}@: item read failed %{public}d", log: logger, type: .error, operation, status)
+            switch status {
+            case errSecItemNotFound:
+                return .failure(HotKeyFailure("Hot-key item not found: \(status)", "KEY_NOT_FOUND"))
+            case errSecInteractionNotAllowed:
+                // -25308: before the first unlock after boot. Transient, NOT
+                // broken hardware; the caller retries on the next tick.
+                return .failure(HotKeyFailure("Hot key not accessible while device is locked", "DEVICE_LOCKED"))
+            case errSecUserCanceled:
+                return .failure(HotKeyFailure("Authentication cancelled", "USER_CANCELLED"))
+            case errSecAuthFailed:
+                return .failure(HotKeyFailure("Authentication failed", "AUTH_FAILED"))
+            default:
+                return .failure(HotKeyFailure("Secure hardware unavailable: Keychain status \(status)", "HARDWARE_UNAVAILABLE"))
+            }
+        }
+        guard secret.count == scheme.secretLength else {
+            zeroBytes(&secret)
+            return .failure(HotKeyFailure("Unwrapped hot-key has wrong length", nil))
+        }
+        return .success(secret)
+    }
+
+    /// Read the secret of a legacy blob: look up the Secure Enclave key by tag
+    /// and ECIES-decrypt the payload. Silent — the legacy key carries only
+    /// `.privateKeyUsage`, no per-use presence gate.
+    private func unwrapLegacySecret(
+        scheme: HotKeyScheme, fullTagData: Data, payload: Data, operation: String
+    ) -> Result<Data, HotKeyFailure> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: fullTagData,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef as String: true
+        ]
+        var keyRef: CFTypeRef?
+        let lookupStatus = SecItemCopyMatching(query as CFDictionary, &keyRef)
+        guard lookupStatus == errSecSuccess, let foundKey = keyRef else {
+            os_log("[HotKey] %{public}@: SE key not found %{public}d", log: logger, type: .error, operation, lookupStatus)
+            if lookupStatus == errSecUserCanceled {
+                return .failure(HotKeyFailure("Authentication cancelled", "USER_CANCELLED"))
+            } else if lookupStatus == errSecAuthFailed {
+                return .failure(HotKeyFailure("Authentication failed", "AUTH_FAILED"))
+            }
+            return .failure(HotKeyFailure("Hot-key SE key not found: \(lookupStatus)", "KEY_NOT_FOUND"))
+        }
+        // `as? SecKey` is a no-op for CoreFoundation types — it always succeeds,
+        // so a conditional cast never guards against a foreign item (and
+        // Xcode 26+ rejects it as an error). Validate the CF type id, then
+        // force-cast, which is the correct way to defensively downcast to SecKey.
+        guard CFGetTypeID(foundKey) == SecKeyGetTypeID() else {
+            return .failure(HotKeyFailure("Hot-key Keychain item is not a SecKey", nil))
+        }
+        let sePrivateKey = foundKey as! SecKey
+
+        var decError: Unmanaged<CFError>?
+        guard var unwrapped = SecKeyCreateDecryptedData(
+            sePrivateKey,
+            .eciesEncryptionStandardX963SHA256AESGCM,
+            payload as CFData,
+            &decError
+        ) as Data? else {
+            let nsError = decError?.takeRetainedValue() as? NSError
+            let msg = nsError?.localizedDescription ?? "unknown"
+            os_log("[HotKey] %{public}@ decrypt failed: %{public}@", log: logger, type: .error, operation, msg)
+            if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.userCancel.rawValue {
+                return .failure(HotKeyFailure("Authentication cancelled", "USER_CANCELLED"))
+            } else if nsError?.domain == LAError.errorDomain && nsError?.code == LAError.authenticationFailed.rawValue {
+                return .failure(HotKeyFailure("Authentication failed", "AUTH_FAILED"))
+            } else if nsError?.code == Int(errSecInteractionNotAllowed) {
+                // -25308: the key's accessibility condition isn't met (device
+                // locked / before first unlock) — a transient state, NOT broken
+                // hardware. Legacy WhenUnlocked keys hit this on the locked-phone
+                // AutoSync tick; the caller should just retry on the next tick.
+                return .failure(HotKeyFailure("Hot key not accessible while device is locked", "DEVICE_LOCKED"))
+            }
+            // Not a user-driven cancel/auth failure: the SE couldn't unwrap.
+            // Code it so the JS facade surfaces the report prompt.
+            return .failure(HotKeyFailure("Secure hardware unavailable: \(msg)", "HARDWARE_UNAVAILABLE"))
+        }
+        guard unwrapped.count == scheme.secretLength else {
+            zeroBytes(&unwrapped)
+            return .failure(HotKeyFailure("Unwrapped hot-key has wrong length", nil))
+        }
+        return .success(unwrapped)
+    }
+
+    /// Write `secret` to the item of `suffix` and read it back. Returns nil
+    /// only when the item holds exactly `secret`.
+    ///
+    /// With `acceptExistingItem` (rewrap), an item that already exists is one
+    /// that an earlier rewrap of the same legacy key made. If it holds
+    /// `secret`, it is kept as it is: JS can hold a handle to it. If it holds
+    /// other bytes, no call proved it, so it is overwritten, and removed if the
+    /// overwrite fails. If it cannot be read now, it is kept and the call fails.
+    /// An item that this call adds and cannot prove is removed.
+    private func storeItemSecret(
+        _ secret: Data, scheme: HotKeyScheme, suffix: String, acceptExistingItem: Bool
+    ) -> HotKeyFailure? {
+        hotKeyItemLock.lock()
+        defer { hotKeyItemLock.unlock() }
+
+        let identity = itemIdentity(scheme: scheme, suffix: suffix)
+        var attributes = identity
+        attributes[kSecValueData as String] = secret
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        attributes[kSecAttrSynchronizable as String] = false
+        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
+
+        if addStatus == errSecDuplicateItem && acceptExistingItem {
+            let (readStatus, existing) = copyItemData(identity)
+            guard readStatus == errSecSuccess, var existingSecret = existing else {
+                return itemStatusFailure(readStatus)
+            }
+            let matches = existingSecret == secret
+            zeroBytes(&existingSecret)
+            if matches { return nil }
+
+            let update: [String: Any] = [
+                kSecValueData as String: secret,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            ]
+            let updateStatus = SecItemUpdate(identity as CFDictionary, update as CFDictionary)
+            guard updateStatus == errSecSuccess else {
+                SecItemDelete(identity as CFDictionary)
+                return itemStatusFailure(updateStatus)
+            }
+            if itemHolds(identity, secret) { return nil }
+            SecItemDelete(identity as CFDictionary)
+            return HotKeyFailure("Secure hardware unavailable: round-trip mismatch", "HARDWARE_UNAVAILABLE")
+        }
+
+        guard addStatus == errSecSuccess else {
+            os_log("[HotKey] item write failed %{public}d", log: logger, type: .error, addStatus)
+            return itemStatusFailure(addStatus)
+        }
+        if itemHolds(identity, secret) { return nil }
+        SecItemDelete(identity as CFDictionary)
+        return HotKeyFailure("Secure hardware unavailable: round-trip mismatch", "HARDWARE_UNAVAILABLE")
+    }
+
+    private func itemStatusFailure(_ status: OSStatus) -> HotKeyFailure {
+        if status == errSecInteractionNotAllowed {
+            return HotKeyFailure("Hot key not accessible while device is locked", "DEVICE_LOCKED")
+        }
+        return HotKeyFailure("Secure hardware unavailable: Keychain status \(status)", "HARDWARE_UNAVAILABLE")
+    }
+
+    /// True when the item reads back as exactly `secret`. The read-back copy is zeroed.
+    private func itemHolds(_ identity: [String: Any], _ secret: Data) -> Bool {
+        let (status, data) = copyItemData(identity)
+        guard status == errSecSuccess, var readBack = data else { return false }
+        let matches = readBack == secret
+        zeroBytes(&readBack)
+        return matches
+    }
+
+    private func copyItemData(_ identity: [String: Any]) -> (OSStatus, Data?) {
+        var query = identity
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return (status, result as? Data)
+    }
+
+    /// Remove the legacy Secure Enclave key of a migrated hot key. JS presents
+    /// the handle, so JS stored it. App storage is UserDefaults, which can
+    /// still lose a write that it reported in this process. Thus the key is
+    /// removed only when the item was made before this process started: the
+    /// handle was then read back from storage after a restart. Best-effort; a
+    /// failure leaves the key for a later call.
+    private func removeMigratedLegacyKey(scheme: HotKeyScheme, suffix: String) {
+        guard let processStart = midenProcessStartDate,
+              let created = itemCreationDate(itemIdentity(scheme: scheme, suffix: suffix)),
+              created < processStart,
+              let legacyKey = legacyKeyIdentity(scheme: scheme, suffix: suffix) else {
+            return
+        }
+        let status = SecItemDelete(legacyKey as CFDictionary)
+        os_log("[HotKey] legacy key cleanup status: %{public}d", log: logger, type: .debug, status)
+    }
+
+    private func itemCreationDate(_ identity: [String: Any]) -> Date? {
+        var query = identity
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnAttributes as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let attributes = result as? [String: Any] else {
+            return nil
+        }
+        return attributes[kSecAttrCreationDate as String] as? Date
+    }
+
+    /// Strict wire-format parse, bounded before any decode. Accepted:
+    ///   - handle: "kc1:<24-char b64 of 16-byte suffix>" (Falcon: "falcon:" first)
+    ///   - legacy: "<24-char b64 of 16-byte tag>:<b64 ECIES payload within bounds>"
+    ///     (Falcon: "falcon:" first)
+    /// Returns nil on anything else — callers reject with BAD_CIPHERTEXT.
+    private func parseCiphertext(_ ciphertext: String) -> HotKeyBlob? {
         let scheme: HotKeyScheme = ciphertext.hasPrefix(HotKeyScheme.falcon.wirePrefix) ? .falcon : .ecdsa
         let maxPayload = scheme == .falcon ? scheme.secretLength + kMaxPayloadBytes : kMaxPayloadBytes
         let maxCiphertext = scheme == .falcon ? 2200 : kMaxCiphertextChars
         guard ciphertext.utf8.count <= maxCiphertext else { return nil }
-        let parts = ciphertext.dropFirst(scheme.wirePrefix.count)
-            .split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        let body = ciphertext.dropFirst(scheme.wirePrefix.count)
+
+        if body.hasPrefix(kItemBlobMarker) {
+            let suffix = String(body.dropFirst(kItemBlobMarker.count))
+            // The suffix must be the canonical base64 of 16 bytes, so one key
+            // has exactly one handle.
+            guard suffix.utf8.count == kTagSuffixChars,
+                  let decoded = Data(base64Encoded: suffix),
+                  decoded.count == kTagSuffixBytes,
+                  decoded.base64EncodedString() == suffix else {
+                return nil
+            }
+            return .item(scheme: scheme, suffix: suffix)
+        }
+
+        let parts = body.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2,
               let suffix = Data(base64Encoded: String(parts[0])),
               suffix.count == kTagSuffixBytes,
@@ -648,7 +865,7 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
         else {
             return nil
         }
-        return (scheme, fullTagData, payload)
+        return .legacy(scheme: scheme, suffix: String(parts[0]), fullTagData: fullTagData, payload: payload)
     }
 
     private func zeroBytes(_ data: inout Data) {
