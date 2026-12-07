@@ -213,6 +213,16 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
 });
 
+test('PRs touching store publishing scripts run the store regression suite', () => {
+  const source = readFileSync(new URL('../../.github/workflows/feature-eligibility.yml', import.meta.url), 'utf8');
+  const paths = source.match(/\n  pull_request:\n    paths:\n((?:      - [^\n]+\n)+)/)?.[1] ?? '';
+  assert.match(
+    paths,
+    /^      - 'scripts\/store-publishing\/\*\*'$/m,
+    'Store publishing PRs must run the SDK-floor regression checks'
+  );
+});
+
 test('current artifact producer explicitly refuses mainnet until source eligibility support is verified', async () => {
   const { validateBuildRequest } = await implementation();
   for (const platform of ['chrome', 'ios', 'android', 'all']) {
