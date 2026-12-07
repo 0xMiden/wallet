@@ -10921,9 +10921,25 @@
     "message": "Przekaźnik nie wysłał wpłaty. Twoje środki nadal znajdują się na Twoim adresie wpłaty. Spróbuj ponownie później.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Spróbuj ponownie",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Opłata za przekazanie nie jest obecnie dostępna dla tego tokenu. Spróbuj ponownie później.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "Twój adres depozytowy zawiera kwotę mniejszą niż ta wpłata, więc nic nie zostało wysłane. Być może środki zostały wykorzystane przy wcześniejszej wpłacie. Przed wysłaniem kolejnych środków sprawdź sekcję „Aktywność”.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Wpłaty na adres nie są obecnie dostępne w tej sieci. Spróbuj ponownie później.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Wpłaty na adres są obecnie niedostępne. Usługa wpłat nie jest zgodna z konfiguracją tego portfela.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Opłata za przekaz jest obecnie wyższa niż opłata podana w podsumowaniu, więc nic nie zostało wysłane. Twoje środki nadal znajdują się na Twoim adresie depozytowym. Spróbuj ponownie później.",

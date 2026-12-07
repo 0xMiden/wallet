@@ -10925,9 +10925,25 @@
     "message": "O relé não enviou o depósito. Seus fundos ainda estão no seu endereço de depósito. Tente novamente mais tarde.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Tente novamente",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "A taxa de retransmissão não está disponível para este token no momento. Tente novamente mais tarde.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "Seu endereço de depósito contém menos do que o valor deste depósito, portanto, nada foi enviado. Um depósito anterior possivelmente utilizou os fundos. Verifique a seção “Atividade” antes de enviar mais.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Depósitos em um endereço não estão disponíveis nesta rede no momento. Tente novamente mais tarde.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Depósitos em um endereço não estão disponíveis no momento. O serviço de depósito não é compatível com a configuração desta carteira.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "A taxa de retransmissão agora é maior do que a taxa indicada na sua revisão, portanto, nada foi enviado. Seus fundos ainda estão no seu endereço de depósito. Tente novamente mais tarde.",
