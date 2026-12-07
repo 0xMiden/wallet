@@ -13,6 +13,7 @@ import {
   type BridgeConfigSnapshot,
   DEGRADED_POLL_MS,
   DEGRADED_VISIBLE_POLL_MS,
+  ensurePerpsBackendEligibility,
   followEffectiveNetwork,
   getBridgeConfigSnapshot,
   HEALTHY_POLL_MS,
@@ -215,7 +216,7 @@ beforeEach(() => {
   mockLookup.mockReset().mockImplementation(async (network, version) => ({
     network,
     version,
-    allowed: { wallet: true, earn: false, swap: true }
+    allowed: { wallet: true, earn: false, swap: true, perps: false }
   }));
   mockAvailability = {};
   visibility = 'visible';
@@ -1228,7 +1229,7 @@ describe('the poll schedule', () => {
     mockLookup.mockImplementation(async (network, version) => ({
       network,
       version,
-      allowed: { wallet: true, earn: true, swap: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
     }));
     mockAvailability = { earnDeposit: unavailable('service-down') };
     seed(1);
@@ -1662,7 +1663,7 @@ describe('startup eligibility', () => {
     const pending = gate();
     mockLookup.mockImplementationOnce(async (network, version) => {
       await pending.opened;
-      return { network, version, allowed: { wallet: true, earn: false, swap: true } };
+      return { network, version, allowed: { wallet: true, earn: false, swap: true, perps: false } };
     });
     const first = initFeatureEligibility();
     const second = initFeatureEligibility();
@@ -1681,15 +1682,15 @@ describe('startup eligibility', () => {
       state: 'ready',
       network: 'testnet',
       version: 13,
-      allowed: { wallet: true, earn: false, swap: true }
+      allowed: { wallet: true, earn: false, swap: true, perps: false }
     });
     expect(getBridgeConfigSnapshot().geo).toBe(result);
   });
 
   it.each([
-    { wallet: true, earn: false, swap: true },
-    { wallet: false, earn: true, swap: false }
-  ])('retains the independent startup feature decisions $wallet/$earn/$swap', async allowed => {
+    { wallet: true, earn: false, swap: true, perps: false },
+    { wallet: false, earn: true, swap: false, perps: false }
+  ])('retains the independent startup feature decisions $wallet/$earn/$swap/$perps', async allowed => {
     seed(13);
     mockLookup.mockResolvedValueOnce({ network: 'testnet', version: 13, allowed });
     const result = await initFeatureEligibility();
@@ -1704,7 +1705,7 @@ describe('startup eligibility', () => {
     mockLookup.mockResolvedValueOnce(null).mockImplementationOnce(async (network, version) => ({
       network,
       version,
-      allowed: { wallet: true, earn: true, swap: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
     }));
 
     const result = await initFeatureEligibility();
@@ -1713,7 +1714,7 @@ describe('startup eligibility', () => {
       state: 'ready',
       network: 'testnet',
       version: 14,
-      allowed: { wallet: true, earn: true, swap: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
     });
     expect(mockLookup).toHaveBeenNthCalledWith(
       1,
@@ -1885,5 +1886,42 @@ describe('startup eligibility', () => {
       }
     });
     expect(mockLookup).not.toHaveBeenCalled();
+  });
+});
+
+describe('ensurePerpsBackendEligibility', () => {
+  it('retries once on version_mismatch when config refreshes to a newer version and caches allowed decisions for 5 minutes', async () => {
+    seed(13);
+    serve(14);
+    mockLookup
+      .mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.('version_mismatch');
+        return null;
+      })
+      .mockImplementationOnce(async (network, version) => ({
+        network,
+        version,
+        allowed: { wallet: true, earn: false, swap: true, perps: true }
+      }));
+
+    await expect(ensurePerpsBackendEligibility()).resolves.toEqual({
+      allowed: true,
+      decision: { network: 'testnet', version: 14, allowed: { wallet: true, earn: false, swap: true, perps: true } }
+    });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+    // Cached within 5 minutes
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed when perps is denied or lookup unavailable', async () => {
+    seed(13);
+    serve(13);
+    mockLookup.mockResolvedValueOnce({
+      network: 'testnet',
+      version: 13,
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false });
   });
 });

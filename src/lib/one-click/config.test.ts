@@ -103,13 +103,23 @@ describe('getNearIntentsConfig', () => {
     expect(
       getNearIntentsConfig({
         ...open,
-        geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: false } }
+        geo: {
+          state: 'ready',
+          network: 'mainnet',
+          version: 1,
+          allowed: { wallet: true, earn: true, swap: false, perps: false }
+        }
       })
     ).toBeNull();
     expect(
       getNearIntentsConfig({
         ...open,
-        geo: { state: 'ready', network: 'mainnet', version: 1, allowed: { wallet: true, earn: true, swap: true } }
+        geo: {
+          state: 'ready',
+          network: 'mainnet',
+          version: 1,
+          allowed: { wallet: true, earn: true, swap: true, perps: false }
+        }
       })
     ).toStrictEqual(section);
   });

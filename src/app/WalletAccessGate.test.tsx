@@ -44,7 +44,7 @@ const allowed: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: true, earn: false, swap: true }
+  allowed: { wallet: true, earn: false, swap: true, perps: false }
 };
 
 function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMount: () => void }) {
@@ -72,7 +72,7 @@ const restricted: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: false, earn: false, swap: false }
+  allowed: { wallet: false, earn: false, swap: false, perps: false }
 };
 
 const overrideLoadFailed = {
