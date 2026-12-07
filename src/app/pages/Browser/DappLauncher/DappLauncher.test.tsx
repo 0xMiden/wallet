@@ -423,7 +423,10 @@ describe('DappLauncher', () => {
       fireEvent.click(screen.getByTestId('explore-chip-finance'));
     });
 
-    await waitFor(() => expect(screen.getByTestId('explore-finance-hero')).toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.getByTestId('explore-finance-hero')).toBeInTheDocument();
+      expect(screen.getAllByTestId('explore-section-featured')).toHaveLength(1);
+    });
     expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '1');
     expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
   });
@@ -461,7 +464,10 @@ describe('DappLauncher', () => {
       });
     }
 
-    await waitFor(() => expect(screen.getAllByTestId('explore-finance-hero')).toHaveLength(1));
+    await waitFor(() => {
+      expect(screen.getAllByTestId('explore-finance-hero')).toHaveLength(1);
+      expect(screen.getAllByTestId('explore-section-featured')).toHaveLength(1);
+    });
     expect(screen.getByTestId('explore-section-featured')).toHaveAttribute('data-reveal-index', '1');
     expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '2');
   });
@@ -478,7 +484,7 @@ describe('DappLauncher', () => {
       });
     }
 
-    await waitFor(() => expect(screen.getByTestId('explore-section-helper-tools')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByTestId('explore-section-helper-tools')).toHaveLength(1));
     expect(screen.getByTestId('explore-section-helper-tools')).toHaveAttribute('data-reveal-index', '0');
   });
 
