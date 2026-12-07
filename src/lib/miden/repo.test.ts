@@ -2559,4 +2559,27 @@ describe('recipient history evidence', () => {
     await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
     await expect(hasSentToRecipient(sender, forged)).resolves.toBe(false);
   });
+
+  it('drops the prior checkpoint key when history is replaced', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await checkpoints.put({ id: 'history', complete: false, lastId: 'previous-history-row' });
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [
+          {
+            id: 'restored-row',
+            accountId: 'synthetic-account',
+            type: 'send',
+            displayIcon: 'SEND',
+            initiatedAt: 1,
+            completedAt: 2,
+            status: ITransactionStatus.Completed
+          }
+        ]
+      })
+    );
+
+    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+  });
 });
