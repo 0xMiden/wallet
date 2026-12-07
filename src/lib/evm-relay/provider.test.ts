@@ -612,6 +612,37 @@ describe('EIP-5792', () => {
       expect(h.signRequests).toHaveLength(signed);
     });
 
+    it('is refused when it was queued behind a batch whose end is then not known', async () => {
+      let lose: () => void = () => undefined;
+      const lost = new Promise<never>((_resolve, reject) => {
+        lose = () => reject(new Error('the answer was lost'));
+      });
+      const posted: RelaySubmission[] = [];
+      const h = harness({
+        postRelay: async submission => {
+          posted.push(submission);
+          return lost;
+        }
+      });
+      h.jobs = [new Error('the read failed')];
+
+      // The second and the third request arrive while the first batch is in flight: its end is not known yet.
+      const first = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const second = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const third = failure(sendBatch(h.provider, [CALL]));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(posted).toHaveLength(1);
+      const signed = h.signRequests.length;
+      lose();
+
+      const batchError = await first;
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      expect(await second).toBe(batchError);
+      expect(await third).toBe(batchError);
+      expect(posted).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
     it('is relayed again after a batch that the relay refused with no job', async () => {
       const h = harness();
       h.posts = [new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.'), 'succeeded'];

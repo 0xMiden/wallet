@@ -263,13 +263,25 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * parameter error. Every relay error goes to the caller as it is (viem keeps it as the `cause` of its own error).
    */
   async function sendCalls(calls: BatchCall[]): Promise<Hash> {
+    return queuedSend(calls, undefined);
+  }
+
+  /**
+   * One send in the queue of the provider. A send of `wallet_sendCalls` gives its `attempt`: the open-batch check
+   * (`assertNoOpenBatch`) then runs when the send starts, after every earlier send of the queue ended, and the error
+   * of the send is on the attempt before the next send starts. So a batch that was queued behind a batch with the
+   * same calls sees how that one ended.
+   */
+  async function queuedSend(calls: BatchCall[], attempt: { error?: Error } | undefined): Promise<Hash> {
     const send = async (): Promise<Hash> => {
       try {
+        if (attempt !== undefined) assertNoOpenBatch(calls);
         await checkCalls?.([...calls]);
         return (await submitter.submit(calls, await sendOptions(calls))).hash;
       } catch (error) {
-        if (error instanceof TypeError) throw invalidParams(error.message);
-        throw error;
+        const thrown = error instanceof TypeError ? invalidParams(error.message) : error;
+        if (attempt !== undefined && thrown instanceof Error) attempt.error = thrown;
+        throw thrown;
       }
     };
     const result = sendQueue.then(send, send);
@@ -304,23 +316,17 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * EIP-5792 `wallet_sendCalls`: relays the calls as ONE batch, and resolves when the batch is mined, as
    * `eth_sendTransaction` does. The id of the batch is its mined transaction hash. The calls are remembered before
    * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`), nor in a
-   * batch while the end of this one is not known (`assertNoOpenBatch`).
+   * batch while the end of this one is not known (`assertNoOpenBatch`, which runs in the send queue: a batch that
+   * was asked while this one was in flight is checked after this one ended).
    */
   async function sendBatch(params: unknown): Promise<{ id: Hash }> {
     const calls = batchCallsOf(params);
-    assertNoOpenBatch(calls);
     const attempt: { error?: Error } = {};
     remember(
       batchedCalls,
       calls.map(call => ({ key: callText(call), attempt }))
     );
-    let hash: Hash;
-    try {
-      hash = await sendCalls(calls);
-    } catch (error) {
-      if (error instanceof Error) attempt.error = error;
-      throw error;
-    }
+    const hash = await queuedSend(calls, attempt);
     remember(batchIds, [hash.toLowerCase()]);
     return { id: hash };
   }
