@@ -7087,13 +7087,46 @@ describe('offscreen/main - OFFSCREEN_RELOAD_ENDPOINTS (endpoint overrides)', () 
 
         expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
         expect(imported).toHaveBeenCalledWith(
-          expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+          expect.objectContaining({
+            ok: false,
+            errorName: interruption === 'reload' ? 'RecoveryContextReplacedError' : 'WasmClientPoisonedError'
+          })
         );
       } finally {
         miden.getCurrentWasmLockHold = currentHold;
       }
     }
   );
+
+  it('reports WasmClientPoisonedError when a successor lock takes over before start acknowledgement rejects', async () => {
+    await loadModule();
+    let rejectAck!: (error: Error) => void;
+    mockStartReply(
+      () =>
+        new Promise((_, reject) => {
+          rejectAck = reject;
+        })
+    );
+    const imported = askForRecoveryImport();
+    await flush();
+
+    expect(rejectAck).toBeDefined();
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    const miden = jest.requireMock('lib/miden/sdk/miden-client');
+    const currentHold = miden.getCurrentWasmLockHold;
+    try {
+      miden.getCurrentWasmLockHold = () => ({ mock: 'successor' });
+      rejectAck(new Error('port closed'));
+      await flush();
+
+      expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+      expect(imported).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: false, errorName: 'WasmClientPoisonedError' })
+      );
+    } finally {
+      miden.getCurrentWasmLockHold = currentHold;
+    }
+  });
 
   it('allows an ordinary read when its start-signal promise rejects', async () => {
     await loadModule();

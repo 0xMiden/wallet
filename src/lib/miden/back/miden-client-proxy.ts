@@ -1938,8 +1938,12 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold => {
         const client = await getMidenClient();
+        assertWasmHoldCurrent(hold, 'importing recovery note files', 'after the client build');
         return withWalletRecoveryLifetime(async () => {
-          assertRecoveryContext(boundContext, await readExistingGuardianHistoryGeneration());
+          assertWasmHoldCurrent(hold, 'importing recovery note files', 'after acquiring the recovery lifetime turn');
+          const generation = await readExistingGuardianHistoryGeneration();
+          assertWasmHoldCurrent(hold, 'importing recovery note files', 'after reading the recovery generation');
+          assertRecoveryContext(boundContext, generation);
           return client.importRecoveryNoteFiles(noteFiles, hold);
         }, hold.aborted);
       });

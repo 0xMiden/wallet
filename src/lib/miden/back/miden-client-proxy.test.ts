@@ -97,7 +97,13 @@ jest.mock('lib/miden/sdk/miden-client', () => {
     getMidenClient: (...a: any[]) => g.__px.getMidenClient(...a),
     getCurrentWasmLockHold: () => g.__px.inlineHold,
     assertWasmHoldCurrent: (hold: unknown) => {
-      if (hold !== g.__px.inlineHold) throw new Error('hold replaced');
+      if (hold !== g.__px.inlineHold) {
+        if (g.__px.poisonOnHoldMismatch) {
+          const { WasmClientPoisonedError } = jest.requireActual('lib/miden/sdk/wasm-client-poison');
+          throw new WasmClientPoisonedError('watchdog', new Error('hold replaced'));
+        }
+        throw new Error('hold replaced');
+      }
     },
     // The flag-off consume takes the CALLER lock itself (byte-identical to the
     // old switch-under-lock); route through the control so tests can assert it.
@@ -781,6 +787,76 @@ describe('MidenClientProxy — flag routing', () => {
     });
     expect(nextTurnRan).toBe(true);
   });
+
+  it.each(['getMidenClient', 'recoveryTurn', 'generationRead'] as const)(
+    'throws WasmClientPoisonedError instead of RecoveryContextReplacedError when inline importRecoveryNoteFiles loses hold during %s',
+    async stage => {
+      const { midenClientProxy } = await loadProxy(false);
+      const { readGuardianHistoryGeneration, withWalletRecoveryLifetime } =
+        await import('lib/miden/guardian/history-storage');
+      const { getEndpointState } = await import('lib/miden-chain/effective-endpoints');
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      const bound = {
+        generation: await readGuardianHistoryGeneration(),
+        endpoints: getEndpointState()
+      };
+      G.__px.poisonOnHoldMismatch = true;
+
+      let releaseTurn: (() => void) | undefined;
+      if (stage === 'getMidenClient') {
+        void withWalletRecoveryLifetime(
+          () =>
+            new Promise<void>(resolve => {
+              releaseTurn = resolve;
+            })
+        );
+        G.__px.getMidenClient.mockImplementationOnce(async () => {
+          G.__px.inlineHold = { mock: 'successor-hold' };
+          return {
+            importRecoveryNoteFiles: (...args: unknown[]) => G.__px.inlineImportRecoveryNoteFiles(...args)
+          } as never;
+        });
+      } else if (stage === 'recoveryTurn') {
+        void withWalletRecoveryLifetime(
+          () =>
+            new Promise<void>(resolve => {
+              releaseTurn = resolve;
+            })
+        );
+      } else {
+        G.__px.readExistingGuardianHistoryGeneration = async () => {
+          G.__px.inlineHold = { mock: 'successor-hold' };
+          return 'replacement-generation';
+        };
+      }
+
+      const pending = midenClientProxy.importRecoveryNoteFiles([new Uint8Array([4])], bound);
+      let settledBeforeCheck = false;
+      const outcome = pending.then(
+        () => {
+          settledBeforeCheck = true;
+          return undefined;
+        },
+        err => {
+          settledBeforeCheck = true;
+          return err;
+        }
+      );
+      try {
+        if (stage === 'recoveryTurn') {
+          await flush();
+          G.__px.inlineHold = { mock: 'successor-hold' };
+          releaseTurn?.();
+        }
+        await flush();
+        expect(settledBeforeCheck).toBe(true);
+        expect(await outcome).toBeInstanceOf(WasmClientPoisonedError);
+        expect(G.__px.inlineImportRecoveryNoteFiles).not.toHaveBeenCalled();
+      } finally {
+        releaseTurn?.();
+      }
+    }
+  );
 
   it('does not send the import when the endpoint moves inside the offscreen dispatch', async () => {
     const { midenClientProxy } = await loadProxy(true);

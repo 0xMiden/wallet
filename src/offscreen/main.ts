@@ -1760,12 +1760,20 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // the SW to confirm its storage context after the queue wait.
       const started: OffscreenOpStarted = { target: SW_TARGET, type: OFFSCREEN_OP_STARTED, op_id: msg.op_id };
       if (recoveryImport) {
+        const assertStartHold = (step: string) => {
+          if (getCurrentWasmLockHold() !== hold) {
+            console.warn(`${TAG} abandoning call '${msg.method}' whose lock hold is gone (${step})`);
+            throw new WasmClientPoisonedError('watchdog', new Error(`offscreen call abandoned for ${msg.op_id}`));
+          }
+        };
         let reply: unknown;
         try {
           reply = await chrome.runtime.sendMessage(started);
         } catch {
+          assertStartHold('after start acknowledgement failed');
           throw recoveryContextReplacedError();
         }
+        assertStartHold('after the start acknowledgement');
         if (
           typeof reply !== 'object' ||
           reply === null ||
@@ -1773,7 +1781,6 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           Reflect.ownKeys(reply)[0] !== 'ok' ||
           !('ok' in reply) ||
           reply.ok !== true ||
-          getCurrentWasmLockHold() !== hold ||
           adoptedEndpoints === undefined ||
           recoveryEndpoints === undefined ||
           !sameEndpointState(adoptedEndpoints, recoveryEndpoints) ||
