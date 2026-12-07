@@ -323,6 +323,22 @@ const ACTION_CARD = [
   ['swap', 'purple']
 ] as const;
 const FLOWS = ['send', 'receive', 'earn', 'swap'] as const;
+const PERPS_THEME_COLORS = {
+  ':root': {
+    perps: '#477c82',
+    tint: '#e9eff0',
+    ink: '#3a696e',
+    on: '#ffffff',
+    tx: '#477c82'
+  },
+  '.dark': {
+    perps: '#94c4ca',
+    tint: '#282e2e',
+    ink: '#94c4ca',
+    on: '#191919',
+    tx: '#6d989d'
+  }
+} as const;
 
 describe('action colours', () => {
   const root = themeVars(':root');
@@ -442,7 +458,8 @@ const FLOW_FILLS = [
   ['send', 'accent-send'],
   ['receive', 'accent-receive'],
   ['earn', 'accent-earn'],
-  ['swap', 'accent-swap']
+  ['swap', 'accent-swap'],
+  ['perps', 'accent-perps']
 ] as const;
 
 describe.each([':root', '.dark'] as const)('flow on-colours in %s', selector => {
@@ -502,7 +519,10 @@ const BADGE_FILL_ALIASES = [
   'var(--accent-earn)',
   'var(--tx-faucet)',
   '#ba839f',
-  '#777487'
+  '#777487',
+  'var(--action-perps)',
+  'var(--tx-perps)',
+  'var(--accent-perps)'
 ] as const;
 
 it.each(BADGE_FILL_ALIASES)('%s is an explicit ARROW_INK entry', fill => {
@@ -646,5 +666,65 @@ describe('testnet recolors the Tailwind primary ramp', () => {
   it('hands inline-style consumers the live accent variable outside a devnet build', () => {
     expect(PRIMARY_HEX).toBe('var(--accent-primary)');
     expect(ACCENT_HEX).toBe('var(--accent-primary)');
+  });
+});
+
+describe('perps flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('draws the perps tab glyph in currentColor without hardcoded hexes', () => {
+    const svg = fs.readFileSync(path.join(__dirname, '../../app/icons/v2/perps.svg'), 'utf8');
+    expect(svg).toContain('currentColor');
+    expect(svg.replace(/xmlns="[^"]*"/, '')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('wires action-perps, accent-perps, and tx-perps CSS vars and Tailwind tokens', () => {
+    for (const token of [
+      'action-perps',
+      'action-perps-tint',
+      'action-perps-ink',
+      'accent-perps',
+      'accent-perps-tint',
+      'accent-perps-ink',
+      'accent-perps-on',
+      'tx-perps'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-perps']).toBe('var(--action-perps)');
+    expect(root['accent-perps-tint']).toBe('var(--action-perps-tint)');
+    expect(root['accent-perps-ink']).toBe('var(--action-perps-ink)');
+    expect(root['tx-perps']).toBe('var(--action-perps)');
+
+    expect(dark['accent-perps']).toBeUndefined();
+    expect(dark['accent-perps-tint']).toBeUndefined();
+    expect(dark['accent-perps-ink']).toBeUndefined();
+    expect(dark['action-perps-ink']).toBe('var(--action-perps)');
+    expect(dark['tx-perps']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Perps palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PERPS_THEME_COLORS[selector];
+
+    expect(value('action-perps').toLowerCase()).toBe(expected.perps);
+    expect(value('action-perps-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-perps-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-perps').toLowerCase()).toBe(expected.tx);
+
+    const [r, g, b] = rgba(value('action-perps'));
+    expect(value('action-perps-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast('#FFFFFF', value('tx-perps'))).toBeGreaterThanOrEqual(3);
   });
 });

@@ -24,6 +24,8 @@ export interface SwipeToConfirmProps {
   /** The confirmed action is running: the knob holds at the end with a spinner. */
   loading?: boolean;
   accent?: FlowAccent;
+  /** Fires light/medium haptic feedback on drag and confirmation when true (default). */
+  haptic?: boolean;
   'data-testid'?: string;
 }
 
@@ -41,6 +43,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
   disabled = false,
   loading = false,
   accent = 'brand',
+  haptic = true,
   'data-testid': dataTestId
 }) => {
   const trackRef = useRef<HTMLButtonElement>(null);
@@ -93,7 +96,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
   const confirm = () => {
     if (confirmed || disabled || loading) return;
     setConfirmed(true);
-    void hapticMedium();
+    if (haptic) void hapticMedium();
     onConfirm();
   };
 
@@ -175,7 +178,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
             lastT: event.timeStamp,
             velocity: 0
           };
-          void hapticLight();
+          if (haptic) void hapticLight();
         }}
         onPointerMove={event => {
           const d = drag.current;

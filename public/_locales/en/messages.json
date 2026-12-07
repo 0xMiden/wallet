@@ -11789,6 +11789,18 @@
     "message": "Confirm Perpetuals spot transfer",
     "englishSource": "Confirm Perpetuals spot transfer"
   },
+  "perpsStatusLiquidated": {
+    "message": "Liquidated",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Rejected",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Triggered",
+    "englishSource": "Triggered"
+  },
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "You will be asked to authenticate when the file is created.",
     "englishSource": "You will be asked to authenticate when the file is created."

@@ -2530,6 +2530,9 @@
   "authReasonSetUp": "Set up wallet security",
   "authReasonPerpsWithdraw": "Confirm Perpetuals withdrawal",
   "authReasonPerpsSpotSend": "Confirm Perpetuals spot transfer",
+  "perpsStatusLiquidated": "Liquidated",
+  "perpsStatusRejected": "Rejected",
+  "perpsStatusTriggered": "Triggered",
   "encryptedWalletFileDescriptionExportAuth": "You will be asked to authenticate when the file is created.",
   "depositFlowRelayReverted": "The deposit transaction failed on chain, so nothing was bridged. Your funds are still at your deposit address.",
   "depositFlowRelayExpired": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
