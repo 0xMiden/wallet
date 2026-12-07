@@ -284,7 +284,10 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   async function sendBatch(params: unknown): Promise<{ id: Hash }> {
     const calls = batchCallsOf(params);
     const attempt: { error?: Error } = {};
-    remember(batchedCalls, calls.map(call => ({ key: callText(call), attempt })));
+    remember(
+      batchedCalls,
+      calls.map(call => ({ key: callText(call), attempt }))
+    );
     let hash: Hash;
     try {
       hash = await sendCalls(calls);
