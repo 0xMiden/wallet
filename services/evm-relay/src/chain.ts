@@ -33,6 +33,13 @@ export interface AccountState {
   balances: bigint[];
   /** `getSeq(RELAY_NONCE_KEY)` of the address. */
   sequence: bigint;
+  /** The funds of the relayer, when the read names the relayer (`sponsor` mode). Else null. */
+  relayer: RelayerFunds | null;
+}
+
+/** The native balance of the relayer, with the fees that the node suggests now. */
+export interface RelayerFunds extends FeeQuote {
+  balance: bigint;
 }
 
 /** An EIP-7702 authorization of the address, as the Sender signs it into a type 4 transaction. */
@@ -137,8 +144,11 @@ export function maxFeeOf({ baseFee, priorityFee }: FeeQuote): bigint {
 
 /** The chain access of the routes. The tests give a fake. */
 export interface ChainReader {
-  /** Read the address and the balance of each token. The zero address is the native coin. */
-  readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState>;
+  /**
+   * Read the address and the balance of each token. The zero address is the native coin. With `relayer`, the same
+   * batch also reads the funds of the relayer (`AccountState.relayer`).
+   */
+  readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[], relayer?: Hex): Promise<AccountState>;
   /** With a fee token, the state also has the decimals of that token. */
   readRelay(chain: ChainConfig, call: RelayCall): Promise<RelayState>;
   readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState>;
@@ -359,7 +369,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     return decimals;
   }
 
-  async function readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState> {
+  async function readAccount(
+    chain: ChainConfig,
+    address: Hex,
+    tokens: readonly Hex[],
+    relayer?: Hex
+  ): Promise<AccountState> {
     const url = rpcUrlOf(env, chain.chainId);
     if (url === null) throw notConfigured();
     const signal = AbortSignal.timeout(RPC_TIMEOUT_MS);
@@ -368,24 +383,40 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const cached = cache.get(cacheKey);
     const known = cached !== undefined && cached.expiresAt > now() ? cached.code : null;
 
-    // Batch 1: the account code, the nonce, the balances and, when the cache has none, the Calibur code.
-    const first = await rpcBatch(
+    // Batch 1: the account code, the nonce, the balances and, when the cache has none, the Calibur code. With a
+    // relayer, the batch ends with its native balance and the fees of the node.
+    const codeCalls = known === null ? [getCode(pin.address)] : [];
+    const fundsCalls: RpcCall[] =
+      relayer === undefined
+        ? []
+        : [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, FEE_HISTORY, PRIORITY_FEE];
+    const first = await sendBatch(
       fetcher,
       url,
       [
         getCode(address),
         { method: 'eth_getTransactionCount', params: [address, 'pending'] },
         ...tokens.map(token => balanceCall(token, address)),
-        ...(known === null ? [getCode(pin.address)] : [])
+        ...codeCalls,
+        ...fundsCalls
       ],
       signal
     );
     let implementation = known;
     if (implementation === null) {
-      implementation = verifiedImplementation(resultAt(first, 2 + tokens.length), chain);
+      implementation = verifiedImplementation(hexOf(first[2 + tokens.length]), chain);
       cache.set(cacheKey, { code: implementation, expiresAt: now() + IMPLEMENTATION_TTL_MS });
     }
-    const delegated = isCaliburDelegation(resultAt(first, 0), pin);
+    const delegated = isCaliburDelegation(hexOf(first[0]), pin);
+    const fundsAt = 2 + tokens.length + codeCalls.length;
+    const funds: RelayerFunds | null =
+      relayer === undefined
+        ? null
+        : {
+            balance: decoded(() => hexToBigInt(hexOf(first[fundsAt]))),
+            baseFee: nextBaseFee(first[fundsAt + 1]),
+            priorityFee: decoded(() => hexToBigInt(hexOf(first[fundsAt + 2])))
+          };
 
     // Batch 2: the sequence and the domain. Storage of an earlier delegation stays on the address, so an address
     // that does not delegate now reads them with the Calibur code put on it by a state override.
@@ -401,10 +432,11 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     );
     return {
       delegated,
-      authorizationNonce: decodeNonce(resultAt(first, 1)),
+      authorizationNonce: decodeNonce(hexOf(first[1])),
       salt: verifiedSalt(resultAt(second, 1), chain, address),
-      balances: tokens.map((token, index) => decodeBalance(token, resultAt(first, 2 + index))),
-      sequence: decodeSequence(resultAt(second, 0))
+      balances: tokens.map((token, index) => decodeBalance(token, hexOf(first[2 + index]))),
+      sequence: decodeSequence(resultAt(second, 0)),
+      relayer: funds
     };
   }
 
@@ -513,7 +545,9 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       const rpcErrors = outcomes.flatMap((outcome, index) =>
         'error' in outcome ? [`batch result ${index}: RPC error ${outcome.error.code}`] : []
       );
-      throw new RpcUnavailableError(rpcErrors.length > 0 ? rpcErrors.join(', ') : 'RPC quote batch has an invalid result');
+      throw new RpcUnavailableError(
+        rpcErrors.length > 0 ? rpcErrors.join(', ') : 'RPC quote batch has an invalid result'
+      );
     }
   }
 

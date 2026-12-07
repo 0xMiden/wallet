@@ -111,6 +111,12 @@ export interface AccountResponse {
   allowedTargets: Hex[] | null;
   /** One balance for each token of the `tokens` query, in query order. */
   balances: AccountBalance[];
+  /**
+   * `sponsor` mode: false when the relayer balance is below the sponsor reserve (`SPONSOR_RESERVE_GAS` at the relay's
+   * `maxFeePerGas`), so the wallet must not start a new deposit. Null in `deduct` mode: there the estimate and the
+   * quote answer `relayer_unfunded`.
+   */
+  relayerFunded: boolean | null;
 }
 
 /** The signed fee quote from `POST /v1/quote`. */
