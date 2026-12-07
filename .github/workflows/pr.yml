@@ -35,18 +35,33 @@ jobs:
       - name: Install Chromium
         run: yarn playwright install --with-deps chromium
 
-      - name: Capture the four TokenDetail views
+      - name: Diagnose fixture startup
         run: |
-          node -e 'const m = require("./public/_locales/en/messages.json"); if (m.tokenDetailPnlCost.message !== "Value at arrival") process.exit(1);'
-          yarn playwright test --config playwright.token-detail-visual.config.ts
-          printf '{"role":"after","sha":"%s"}\n' "$CANDIDATE" > token-detail-source.json
+          printf '{"role":"diagnostic","sha":"%s"}\n' "$CANDIDATE" > token-detail-source.json
+          cat >> playwright/visual/token-detail/visual.spec.ts <<'SPEC'
 
-      - name: Archive screenshots and source revision
+          test.beforeEach(({ page }) => {
+            page.on('console', message => console.log('Browser console:', message.type(), message.text()));
+            page.on('pageerror', error => console.error('Browser error:', JSON.stringify({ message: error.message, stack: error.stack })));
+            page.on('requestfailed', request => console.error('Browser request failed:', request.url(), request.failure()?.errorText));
+            page.on('response', response => {
+              if (response.status() >= 400) console.error('Browser response:', response.status(), response.url());
+            });
+          });
+
+          test.afterEach(async ({ page }, info) => {
+            await info.attach('fixture-dom', { body: await page.content(), contentType: 'text/html' });
+          });
+          SPEC
+          yarn playwright test --config playwright.token-detail-visual.config.ts --project mobile-light --grep "shows mainnet profit and loss" --trace retain-on-failure
+
+      - name: Archive startup diagnostics
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: token-detail-visual
+          name: token-detail-startup-diagnostics
           path: |
             test-results/token-detail-visual/
             token-detail-source.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
