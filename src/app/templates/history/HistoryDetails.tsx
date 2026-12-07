@@ -644,7 +644,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // exit left on extension and desktop.
   const handleBack = useBackWithFallback('/');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
-  useEdgeSwipeBack(handleBack, !command);
+  useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();
@@ -1204,7 +1204,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
   return (
     <PageLayout embedded={command} hideToolbar>
-      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={handleBack} />}
+      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={() => handleBack()} />}
       {/* Every line of the detail page is Nunito: the body styles that read `--font-sans` (row labels,
           section labels, the ID chips) resolve to the heading face here, and the text that sets no
           face of its own inherits it. */}
