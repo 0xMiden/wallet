@@ -11,6 +11,7 @@ const mockTransactionsClear = jest.fn();
 const mockSpendingLimitsClear = jest.fn();
 const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
+const mockPerpsTransfersClear = jest.fn();
 jest.mock('lib/miden/repo', () => ({
   db: {
     delete: () => mockDbDelete(),
@@ -27,6 +28,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   positionEvents: {
     clear: () => mockPositionEventsClear()
+  },
+  perpsTransfers: {
+    clear: () => mockPerpsTransfersClear()
   }
 }));
 
@@ -140,6 +144,7 @@ beforeEach(() => {
     mockSpendingLimitsClear,
     mockPortfolioObservationsClear,
     mockPositionEventsClear,
+    mockPerpsTransfersClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -205,15 +210,18 @@ describe('clearStorage', () => {
     await expect(clearStorage()).rejects.toThrow('transaction table blocked');
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
   });
 
   it('drops observations on both soft and key-value-only wallet wipes', async () => {
     await clearStorage(false);
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     await clearStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(2);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(2);
+    expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -222,6 +230,7 @@ describe('clearStorage', () => {
     // mnemonic reproduces the same account ids, so a configuration left behind here would keep
     // enforcing a cap over a spend total that was just zeroed.
     expect(mockSpendingLimitsClear).toHaveBeenCalled();
+    expect(mockPerpsTransfersClear).toHaveBeenCalled();
     // db.delete() would force every other open handle closed and leave the
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -232,6 +241,7 @@ describe('clearStorage', () => {
     await clearStorage(false);
     expect(mockTransactionsClear).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
+    expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockDbDelete).not.toHaveBeenCalled();
   });
 
@@ -521,6 +531,7 @@ describe('resetStorageDestructive', () => {
     expect(mockSpendingLimitsClear).toHaveBeenCalledTimes(1);
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -635,6 +646,7 @@ describe('clearClientStorage', () => {
     await clearClientStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
@@ -714,6 +726,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
 
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',
       'miden_wallet_endpoint_overrides',
@@ -756,6 +769,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(sessionStorage.getItem('draft')).toBeNull();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockReread).toHaveBeenCalledTimes(1);
     expect(cleared).toHaveBeenCalledTimes(1);
   });

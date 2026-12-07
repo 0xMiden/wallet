@@ -17,14 +17,15 @@ import {
 } from 'lib/telemetry/crash-diagnostics';
 
 import { advanceCursorToTarget, historyRowFromCursor, RANGE_ANY, RANGE_BOUND } from './db/index-query';
-import { ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
+import { IPerpsTransfer, ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 
 export enum Table {
   Transactions = 'transactions',
   SpendingLimits = 'spendingLimits',
   PortfolioObservations = 'portfolioObservations',
-  PositionEvents = 'positionEvents'
+  PositionEvents = 'positionEvents',
+  PerpsTransfers = 'perpsTransfers'
 }
 
 /**
@@ -76,6 +77,7 @@ export const PORTFOLIO_OBSERVATIONS_V3_3_STORE =
 /** Appended in completion order (`seq`); one row per transaction and faucet (`key`). */
 export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+faucetId+seq]';
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
+export const PERPS_TRANSFERS_V3_7_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -454,6 +456,15 @@ function defineSchema(target: Dexie): void {
     [Table.PositionEvents]: POSITION_EVENTS_V3_6_STORE
   });
 
+  // v3.7 - add crash-safe perpsTransfers table for NEAR Intents 1Click and Circle USDCx/CCTP funding legs.
+  target.version(3.7).stores({
+    [Table.Transactions]: TRANSACTIONS_V3_4_STORE,
+    [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE,
+    [Table.PositionEvents]: POSITION_EVENTS_V3_6_STORE,
+    [Table.PerpsTransfers]: PERPS_TRANSFERS_V3_7_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -709,6 +720,7 @@ function isPlaceableInitiatedAt(value: unknown): value is number {
 export const spendingLimits = db.table<PersistedSpendingLimit, string>(Table.SpendingLimits);
 export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
+export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -971,7 +983,7 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
 
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
-  await db.transaction('r', transactions, async () => {
+  await db.transaction('r', [transactions, perpsTransfers], async () => {
     const rawTransactions = await transactions.toArray();
     // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
@@ -990,6 +1002,10 @@ export async function exportDb(): Promise<string> {
       })
     );
     dump[Table.Transactions] = serializableTransactions;
+    const rawPerpsTransfers = await perpsTransfers.toArray();
+    if (rawPerpsTransfers.length > 0) {
+      dump[Table.PerpsTransfers] = rawPerpsTransfers.map(row => mapValues(row, toSerializable));
+    }
   });
   return JSON.stringify(dump);
 }
@@ -1020,45 +1036,59 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
+const IN_FLIGHT_PERPS_STATUSES = new Set(['pending', 'submitted', 'settling']);
+
+function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTransfer {
+  const mapped = mapValues(row, fromSerializable) as unknown as IPerpsTransfer;
+  const status = IN_FLIGHT_PERPS_STATUSES.has(mapped.status) ? 'restored' : mapped.status;
+  return { ...mapped, status, restoredFromBackup: true };
+}
+
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
+  const rawTx = data[Table.Transactions];
+  const rawPerps = data[Table.PerpsTransfers];
 
-  if (data[Table.Transactions]) {
-    const transactionsToImport = data[Table.Transactions].map((tx: object) => {
-      // Ignore dApp origins supplied by a backup, which cannot establish local attribution or access.
-      const {
-        amount,
-        dappOrigins: _dappOrigins,
-        initiatingDappOrigin: _initiatingDappOrigin,
-        recoveredBadgeNetwork: _recoveredBadgeNetwork,
-        badgeEvidenceRevision: _badgeEvidenceRevision,
-        extraInputs,
-        ...rest
-      } = mapValues(tx, fromSerializable);
-      const imported = {
-        ...rest,
-        ...(extraInputs !== undefined && { extraInputs: importedExtraInputs(extraInputs, rest.recovered === true) }),
-        ...(isBigIntSource(amount) && { amount: BigInt(amount) })
-      };
-      return neutralizeUnfinishedTransaction(imported);
-    });
+  const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
+    ? rawTx.map((tx: object) => {
+        // Ignore dApp origins supplied by a backup, which cannot establish local attribution or access.
+        const {
+          amount,
+          dappOrigins: _dappOrigins,
+          initiatingDappOrigin: _initiatingDappOrigin,
+          recoveredBadgeNetwork: _recoveredBadgeNetwork,
+          badgeEvidenceRevision: _badgeEvidenceRevision,
+          extraInputs,
+          ...rest
+        } = mapValues(tx, fromSerializable);
+        const imported = {
+          ...rest,
+          ...(extraInputs !== undefined && { extraInputs: importedExtraInputs(extraInputs, rest.recovered === true) }),
+          ...(isBigIntSource(amount) && { amount: BigInt(amount) })
+        } as unknown as ITransaction;
+        return neutralizeUnfinishedTransaction(imported);
+      })
+    : null;
 
-    // Replace in ONE transaction rather than `db.delete()` + `bulkAdd`. Deleting
-    // first commits the destruction before a single row is written, so anything
-    // `bulkAdd` rejects on — a dump with duplicate ids, a storage quota, a key
-    // the schema will not accept — leaves the user with no history and nothing
-    // to restore from. Inside a transaction Dexie rolls the `clear` back with
-    // the failed add, so a bad dump costs the user nothing.
-    //
-    // `clear()` only needs to cover `transactions`: `transactionRequests` was dropped in v1.1,
-    // and `spendingLimits` (added in v1.7) is untouched by import - a wallet-file backup restores
-    // transaction history, not local device settings. The rows are written into the current
-    // schema either way.
+  const perpsToImport = Array.isArray(rawPerps)
+    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedPerpsTransfer(row))
+    : null;
+
+  if (transactionsToImport) {
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
-    await db.transaction('rw', transactions, async () => {
-      await transactions.clear();
-      await transactions.bulkAdd(transactionsToImport);
+  }
+
+  if (transactionsToImport || perpsToImport) {
+    await db.transaction('rw', [transactions, perpsTransfers], async () => {
+      if (transactionsToImport) {
+        await transactions.clear();
+        await transactions.bulkAdd(transactionsToImport);
+      }
+      if (perpsToImport) {
+        await perpsTransfers.clear();
+        if (perpsToImport.length > 0) await perpsTransfers.bulkAdd(perpsToImport);
+      }
     });
   }
 }

@@ -11781,6 +11781,14 @@
     "message": "Set up wallet security",
     "englishSource": "Set up wallet security"
   },
+  "authReasonPerpsWithdraw": {
+    "message": "Confirm Perpetuals withdrawal",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Confirm Perpetuals spot transfer",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
   "encryptedWalletFileDescriptionExportAuth": {
     "message": "You will be asked to authenticate when the file is created.",
     "englishSource": "You will be asked to authenticate when the file is created."
