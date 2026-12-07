@@ -265,7 +265,7 @@ Aptabase is configured to delete data after 90 days, and Sentry deletes it after
 For transparency about how the App functions on your device (this is not data we receive or have access to):
 
 - Any Recovery Phrase and signing keys stored by the App are kept locally and encrypted at rest using your device's secure enclave (Android Keystore / iOS Secure Enclave) when biometric protection is enabled. The App does not send them to Miden or your Guardian Operator. You can copy a Recovery Phrase, download it and remove it from the device; what you do with that copy is up to you.
-- The App also derives an Ethereum address and key for you from your Recovery Phrase, used for Earn and for fiat on-ramp and off-ramp. That key is stored encrypted on your device, signs on your device, and never leaves it; restoring from your Recovery Phrase restores it.
+- The App also derives an Ethereum address and key for you from your Recovery Phrase, used for Earn and for fiat on-ramp and off-ramp. That key is stored encrypted on your device, signs on your device, and never leaves it; restoring from your Recovery Phrase restores it. For Perpetual Futures (Perps), the App deterministically derives isolated EVM trading addresses (burners) from your account key inside the encrypted vault along with ephemeral trading agent keys; user-assigned trading-address aliases are stored strictly locally in encrypted wallet storage and are never transmitted off-device.
 - Your account state (your accounts' data, balances and history) is held on your device. If you use a Guardian, an encrypted copy is also held by your Guardian Operator; see "Your Guardian Operator" below. Apart from that copy, your account state leaves your device only if you export it: **Settings → Security → Encrypted Wallet File** saves a password-encrypted snapshot of the account state the file can restore. The file includes your Recovery Phrase if one is stored in the wallet and the signing secrets needed to restore eligible imported public accounts; it does not include a Guardian account's Everyday Key. The App saves the file through the destination you select and does not send it to Miden or your Guardian Operator. Anyone with the file and its password can read its account state and any phrase or imported-account secret it contains.
 
 ## Biometric authentication (Face ID, Touch ID, Fingerprint)
@@ -318,6 +318,10 @@ Earn is provided by Epoch (SYNC TECH LLC, St. Vincent and the Grenadines). When 
 
 <!-- TODO: link Epoch's privacy notice. -->
 
+### Perpetual Futures (Perps)
+
+Perpetual futures orders and market streams connect directly to Hyperliquid L1 (`api.hyperliquid.xyz` over HTTPS and WebSocket). Only signed order actions and derived trading addresses (plus optional funding transfers via NEAR Intents 1Click or Arbitrum CCTP via Circle / Calibur relay) are sent; Miden account identities and local burner aliases never go to Hyperliquid. Local risk/fill notifications are generated on-device without centralized push servers and omit sensitive balance, position size and PnL figures from lock-screen previews.
+
 ### Geographic restrictions
 
 The App asks for no location permission and reads no location sensor. The App and the Miden network are, however, not available from comprehensively sanctioned jurisdictions, and some features are not offered in every place. At startup, in the background, the App asks a service running on Cloudflare whether wallet access, Earn and Swap are allowed for its connection. It keeps those decisions in memory for the page session and does not repeat the check while the wallet is open. Where a global or enabled feature restriction needs a place check, the service sends the connection's IP address to MaxMind and reads the country and region. The App receives no location and stores no IP address. The service retains only the short-lived records described above. The same address is also used for the ordinary operation of the connection, and the network's sequencer endpoint checks the country of a request.
@@ -347,6 +351,7 @@ The App requests the following Android permissions:
 - **INTERNET** - to reach the Miden RPC and transport endpoints and the services named under Network traffic
 - **VIBRATE** - for haptic feedback on UI interactions
 - **USE_BIOMETRIC** (Android 6+) - to unlock the wallet via fingerprint / face authentication
+- **POST_NOTIFICATIONS** (Android 13+) - optional local risk and fill notifications (redacted on lock screens)
 
 ## Children
 

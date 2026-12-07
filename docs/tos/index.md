@@ -194,7 +194,7 @@ Please read these Terms carefully. They describe what Bread Wallet does, what we
 
 - **Key loss.** Loss of your keys is permanent (section 3).
 
-- **Price and liquidity risk.** Digital assets are volatile and may be illiquid.
+- **Price, liquidity and leverage risk (Perps).** Digital assets are volatile and may be illiquid. Perpetual futures orders submitted through the Perps tab settle on Hyperliquid L1, a third-party venue outside Miden's control. Leveraged positions carry risk of total margin liquidation during rapid price moves. Activating a newly derived Hyperliquid trading address incurs HyperCore's $1.00 USDC initialization fee, and native Arbitrum withdrawals incur Hyperliquid's $1.00 USDC withdrawal fee ($2.00 minimum). Funding transactions between Miden USDCx and HyperCore use third-party intent solvers (NEAR Intents) or cross-chain CCTP rails subject to those protocols' terms and settlement delays.
 
 - **Tax.** You are responsible for any taxes on your transactions.
 
@@ -204,7 +204,7 @@ Please read these Terms carefully. They describe what Bread Wallet does, what we
 
 **11.1 Blocked jurisdictions.** The network's sequencer is geoblocked for the comprehensively sanctioned jurisdictions listed in the Sanctions Compliance Statement. Bread Wallet additionally applies the broader application access policy in that Statement: all wallet access, including withdrawals, is blocked for connections from Cuba, Iran, North Korea, Russia, Belarus, Crimea, Sevastopol and the whole Donetsk, Luhansk, Kherson and Zaporizhzhia oblasts of Ukraine. The App checks eligibility once at startup and keeps the decision for the page session. Without a successful startup eligibility decision, the wallet opens with Earn and Swap unavailable.
 
-**11.2 Feature-level restrictions.** Individual features may be unavailable in further jurisdictions. Current restrictions: new Earn deposits are not available in the United Kingdom or the State of New York and are blocked for connections from those places, while withdrawals remain available where wallet access is permitted (5.9); Transak on-ramp and off-ramp are available only in the countries Transak supports (7.8). We may change these at any time.
+**11.2 Feature-level restrictions.** Individual features may be unavailable in further jurisdictions. Current restrictions: new Earn deposits are not available in the United Kingdom or the State of New York and are blocked for connections from those places, while withdrawals remain available where wallet access is permitted (5.9); Perpetuals trading is restricted in jurisdictions listed in our published configuration, and if you hold existing positions, orders or margin when access is restricted, Close-Only and Withdraw-Only Safe Mode lets you reduce and withdraw funds without initiating new exposure; Transak on-ramp and off-ramp are available only in the countries Transak supports (7.8). We may change these at any time.
 
 **11.3 No circumvention.** You may not use VPNs, proxies or other means to circumvent geographic or compliance restrictions. Attempting to do so is a material breach of these Terms.
 
