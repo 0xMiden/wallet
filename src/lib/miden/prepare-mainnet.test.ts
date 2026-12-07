@@ -1,4 +1,3 @@
-import { currentGuardianRecoveryEndpointEpoch } from 'lib/miden/sync-backoff';
 import type { EndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { WalletMessageType } from 'lib/shared/types';
@@ -94,7 +93,6 @@ describe('prepare-mainnet', () => {
 
   it('resets MidenClient and follows effective network on non-extension platforms', async () => {
     mockIsExtension = false;
-    const beforeEpoch = currentGuardianRecoveryEndpointEpoch();
 
     await prepareMainnet();
 
@@ -103,7 +101,6 @@ describe('prepare-mainnet', () => {
     );
     expect(mockRequest).not.toHaveBeenCalled();
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
-    expect(currentGuardianRecoveryEndpointEpoch()).toBe(beforeEpoch + 1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockResetMidenClient.mock.invocationCallOrder[0]!).toBeLessThan(
       mockFollowEffectiveNetwork.mock.invocationCallOrder[0]!
@@ -173,7 +170,6 @@ describe('prepare-mainnet', () => {
     mockIsExtension = false;
     await prepareMainnet();
     jest.clearAllMocks();
-    const beforeEpoch = currentGuardianRecoveryEndpointEpoch();
 
     await revertMainnetOverride(null);
 
@@ -181,7 +177,6 @@ describe('prepare-mainnet', () => {
     expect(mockApplyEndpointOverride).not.toHaveBeenCalled();
     expect(mockRequest).not.toHaveBeenCalled();
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
-    expect(currentGuardianRecoveryEndpointEpoch()).toBe(beforeEpoch + 1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockClearEndpointOverride.mock.invocationCallOrder[0]!).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]!

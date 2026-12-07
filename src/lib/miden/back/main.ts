@@ -22,7 +22,6 @@ import {
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom } from 'lib/miden/back/defaults';
-import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
   acknowledgeRecoveryImportStart,
   handleOffscreenSignRequest,
@@ -709,7 +708,6 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await resetMidenClient();
       primeNativeAssetId();
       await reloadOffscreenEndpointOverrides();
-      releaseGuardianRecoveriesOnEndpointChange();
       return { type: WalletMessageType.ReloadEndpointOverridesResponse };
     case WalletMessageType.ImportNoteBytesRequest: {
       const noteBytes = new Uint8Array(Buffer.from(req.noteBytes, 'base64'));

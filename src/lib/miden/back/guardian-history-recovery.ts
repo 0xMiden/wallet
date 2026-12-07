@@ -39,7 +39,6 @@ import { db, transactions } from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { isPipelineKillLink } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
-import { currentGuardianRecoveryEndpointEpoch } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
 
@@ -199,7 +198,6 @@ const invalidDataHistorySources = new Set<string>();
 const abortedDecodeHistorySources = new Set<string>();
 const deferredFailureHistorySources = new Set<string>();
 let unsupportedHistorySession = 0;
-let lastHistoryEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
 // Read through a function so a closure made inside the pass's loops carries no reference to the variable itself.
 const currentHistorySession = () => unsupportedHistorySession;
 
@@ -209,13 +207,6 @@ export function forgetUnsupportedHistorySources(): void {
   invalidDataHistorySources.clear();
   abortedDecodeHistorySources.clear();
   deferredFailureHistorySources.clear();
-}
-
-function syncHistoryEndpointEpoch(): void {
-  const current = currentGuardianRecoveryEndpointEpoch();
-  if (current === lastHistoryEndpointEpoch) return;
-  lastHistoryEndpointEpoch = current;
-  forgetUnsupportedHistorySources();
 }
 
 export interface GuardianHistoryRecoveryContext {
@@ -304,13 +295,7 @@ export async function hasFailedGuardianHistory(account: WalletAccount): Promise<
 }
 
 export async function recoverGuardianHistory(account: WalletAccount, context: GuardianHistoryRecoveryContext) {
-  const startEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
-  syncHistoryEndpointEpoch();
-  const hasFailed = await hasFailedGuardianHistory(account);
-  if (currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch) {
-    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
-  }
-  if (hasFailed) {
+  if (await hasFailedGuardianHistory(account)) {
     return { deferred: false, sourceFailures: 1, restored: 0, failed: true, deferredSources: 0 };
   }
   const network = getEffectiveNetworkName();
@@ -340,8 +325,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   const interruptedBy = (yields: () => Promise<string | null>) => async () => {
     if (await yields()) return true;
     if (network !== getEffectiveNetworkName()) return true;
-    if ((await readGuardianHistoryGeneration()) !== context.generation) return true;
-    return currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch || network !== getEffectiveNetworkName();
+    return (await readGuardianHistoryGeneration()) !== context.generation;
   };
   const interrupted = interruptedBy(context.shouldYield);
   // `shouldYield` reads every queued and generating transaction, a scan that grows with the restored history, so
@@ -352,11 +336,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   };
   const checkCheap = async () => {
     if (await interruptedCheaply()) throw new HistoryInterrupted();
-  };
-  const saveOrInterrupt = async (next: GuardianHistoryCheckpoint): Promise<void> => {
-    await checkCheap();
-    if (!(await saveGuardianHistoryCheckpoint(context.generation, next))) throw new HistoryInterrupted();
-    await checkCheap();
   };
   let sourceFailures = 0;
   let deferredSources = 0;
@@ -390,9 +369,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
     }
   };
   // Only a clean notes pass reaches this phase, so a retry may resume here.
-  if (currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch) {
-    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
-  }
   if (operators[0] !== undefined) await reportHistory(operators[0]);
   const refresh = setInterval(() => {
     ticks = ticks.then(tick);
@@ -452,7 +428,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
         if (checkpoint.cursor && checkpoint.cursor.length > MAX_HISTORY_CURSOR_LENGTH)
           throw new GuardianHistoryDataError('Saved Guardian history cursor exceeds the length limit');
         await check();
-        dataSession = currentHistorySession();
         const { guardian, guardianAccountId } = await context.createClient(account, operator);
         while (!checkpoint.completed) {
           await reportHistory(operator);
@@ -482,7 +457,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             const unsupportedPasses = (checkpoint.unsupportedPasses ?? 0) + 1;
             const exhausted = unsupportedPasses >= MAX_UNSUPPORTED_HISTORY_PASSES;
             checkpoint = { ...checkpoint, failure: 'unsupported', unsupportedPasses, completed: exhausted && !own };
-            await saveOrInterrupt(checkpoint);
+            if (!(await saveGuardianHistoryCheckpoint(context.generation, checkpoint))) throw new HistoryInterrupted();
             if (exhausted && own) {
               sourceFailures++;
               terminal.push(checkpoint);
@@ -710,18 +685,19 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             deferredFailurePasses: undefined,
             abortedDecodePasses: undefined
           };
-          await saveOrInterrupt(checkpoint);
+          if (!(await saveGuardianHistoryCheckpoint(context.generation, checkpoint))) throw new HistoryInterrupted();
         }
       } catch (thrown) {
         const error = thrown instanceof HistoryRequestFailed ? thrown.cause : thrown;
         if (error instanceof HistoryInterrupted || isPipelineKillLink(error)) throw error;
         if (error instanceof GuardianHistoryFeeUnavailableError) {
           if (await interrupted()) throw new HistoryInterrupted();
-          await saveOrInterrupt({
+          const stopped = await saveGuardianHistoryCheckpoint(context.generation, {
             ...checkpoint,
             failure: 'fee-metadata',
             feeScope: decodeScope ?? cacheScope()
           });
+          if (!stopped) throw new HistoryInterrupted();
           return { deferred: false, sourceFailures: sourceFailures + 1, restored, failed: true, deferredSources };
         }
         const failure = error instanceof Error ? classifyHistoryFailure(error) : 'invalid-data';
@@ -745,7 +721,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             (deferredFailurePasses ?? 0) >= MAX_UNSUPPORTED_HISTORY_PASSES ||
             (abortedDecodePasses ?? 0) >= MAX_ABORTED_DECODE_PASSES;
           const deferred = { ...checkpoint, failure, deferredFailurePasses, abortedDecodePasses, completed };
-          await saveOrInterrupt(deferred);
+          if (!(await saveGuardianHistoryCheckpoint(context.generation, deferred))) throw new HistoryInterrupted();
           if (!completed) {
             deferredSources++;
             if (session === unsupportedHistorySession) deferredFailureHistorySources.add(id);
@@ -753,12 +729,12 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           console.warn(`[GuardianHistory] Source deferred (${failure}): ${operator}`, error);
           continue;
         }
+        sourceFailures++;
         // Data that fails a check fails the same way on every retry, so it is terminal once it repeats up to the
         // cap. The count is spent at most once per session, so a deferral restart does not ask the source again.
         const invalidDataPasses = failure === 'invalid-data' ? (checkpoint.invalidDataPasses ?? 0) + 1 : undefined;
         const saved = { ...checkpoint, failure, invalidDataPasses: invalidDataPasses ?? checkpoint.invalidDataPasses };
-        await saveOrInterrupt(saved);
-        sourceFailures++;
+        if (!(await saveGuardianHistoryCheckpoint(context.generation, saved))) throw new HistoryInterrupted();
         if (failure === 'invalid-data' && dataSession === unsupportedHistorySession) invalidDataHistorySources.add(id);
         if (error instanceof HistoryDecodeAborted && error.session === unsupportedHistorySession)
           abortedDecodeHistorySources.add(id);
@@ -769,7 +745,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
     }
     if (terminal.length > 0 && sourceFailures === terminal.length && deferredSources === 0) {
       for (const capped of terminal) {
-        await saveOrInterrupt({ ...capped, terminal: true });
+        if (!(await saveGuardianHistoryCheckpoint(context.generation, { ...capped, terminal: true })))
+          throw new HistoryInterrupted();
       }
       return { deferred: false, sourceFailures, restored, failed: true, deferredSources };
     }

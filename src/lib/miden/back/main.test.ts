@@ -17,7 +17,6 @@ _g.__mainTest = {
   storeWatch: jest.fn(),
   doSync: jest.fn(),
   resetSyncBackoffForEndpointChange: jest.fn(),
-  releaseGuardianRecoveriesOnEndpointChange: jest.fn(),
   startTransactionProcessing: jest.fn(),
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
@@ -52,11 +51,6 @@ jest.mock('lib/miden/back/store', () => ({
 jest.mock('./sync-manager', () => ({
   doSync: (force?: boolean) => (globalThis as any).__mainTest.doSync(force),
   resetSyncBackoffForEndpointChange: () => (globalThis as any).__mainTest.resetSyncBackoffForEndpointChange()
-}));
-
-jest.mock('lib/miden/back/guardian-recovery', () => ({
-  releaseGuardianRecoveriesOnEndpointChange: () =>
-    (globalThis as any).__mainTest.releaseGuardianRecoveriesOnEndpointChange()
 }));
 
 jest.mock('./transaction-processor', () => ({
@@ -879,15 +873,6 @@ describe('processRequest', () => {
     // offscreen realm is the freshly-saved override.
     expect(mockLoadEndpointOverrides.mock.invocationCallOrder[0]).toBeLessThan(
       proxyMock.reloadOffscreenEndpointOverrides.mock.invocationCallOrder[0]
-    );
-  });
-
-  it('ReloadEndpointOverridesRequest releases failed and evicted guardian recovery reservations after reloading offscreen overrides', async () => {
-    await dispatch({ type: WalletMessageType.ReloadEndpointOverridesRequest });
-
-    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange).toHaveBeenCalledTimes(1);
-    expect(proxyMock.reloadOffscreenEndpointOverrides.mock.invocationCallOrder[0]).toBeLessThan(
-      _g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]
     );
   });
 
