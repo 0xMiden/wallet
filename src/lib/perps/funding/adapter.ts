@@ -1,0 +1,92 @@
+import type { Address } from 'viem';
+
+import type { IPerpsTransfer, PerpsTransferDirection, PerpsTransferRail, PerpsTransferStatus } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+
+export interface PerpsFundingQuote {
+  rail: PerpsTransferRail;
+  direction: PerpsTransferDirection;
+  inputAmountUsd: string;
+  feeUsd: string;
+  activationFeeUsd: string;
+  estimatedNetUsd: string;
+  estimatedSeconds: number;
+}
+
+export interface PerpsFundingDepositInput {
+  snapshot: BridgeConfigSnapshot;
+  accountPublicKey: string;
+  burnerIndex: number;
+  burnerAddress: Address;
+  burnerActivated: boolean;
+  amountUsd: string;
+  slippageBps: number;
+  credential?: string;
+}
+
+export interface PerpsFundingWithdrawInput {
+  snapshot: BridgeConfigSnapshot;
+  accountPublicKey: string;
+  burnerIndex: number;
+  burnerAddress: Address;
+  amountUsd: string;
+  slippageBps: number;
+  credential?: string;
+}
+
+export interface PerpsFundingExecutionResult {
+  transfer: IPerpsTransfer;
+}
+
+export interface PerpsFundingPollResult {
+  status: PerpsTransferStatus;
+  txHash?: string;
+  errorMessage?: string;
+}
+
+export interface PerpsTransferStore {
+  add: (row: IPerpsTransfer) => Promise<void>;
+  update: (id: string, patch: Partial<IPerpsTransfer>) => Promise<void>;
+}
+
+export function buildDexiePerpsTransferStore(): PerpsTransferStore {
+  return {
+    async add(row) {
+      await Repo.perpsTransfers.put(row);
+    },
+    async update(id, patch) {
+      await Repo.perpsTransfers.update(id, patch);
+    }
+  };
+}
+
+export interface PerpsFundingAdapter {
+  readonly rail: PerpsTransferRail;
+  isAvailable: (snapshot: BridgeConfigSnapshot, direction: PerpsTransferDirection) => boolean;
+  quoteDeposit: (input: PerpsFundingDepositInput) => Promise<PerpsFundingQuote>;
+  executeDeposit: (input: PerpsFundingDepositInput) => Promise<PerpsFundingExecutionResult>;
+  quoteWithdraw: (input: PerpsFundingWithdrawInput) => Promise<PerpsFundingQuote>;
+  executeWithdraw: (input: PerpsFundingWithdrawInput) => Promise<PerpsFundingExecutionResult>;
+  pollTransferStatus: (
+    row: IPerpsTransfer,
+    snapshot: BridgeConfigSnapshot
+  ) => Promise<PerpsFundingPollResult>;
+}
+
+export function selectPerpsFundingAdapter(
+  adapters: readonly PerpsFundingAdapter[],
+  snapshot: BridgeConfigSnapshot,
+  direction: PerpsTransferDirection
+): PerpsFundingAdapter | null {
+  const isTestnet = snapshot.config?.perps?.isTestnet === true || snapshot.network !== 'mainnet';
+  const preference: PerpsTransferRail[] = isTestnet
+    ? ['usdcx-cctp', 'near-intents']
+    : ['near-intents', 'usdcx-cctp'];
+
+  for (const rail of preference) {
+    const match = adapters.find(a => a.rail === rail && a.isAvailable(snapshot, direction));
+    if (match) return match;
+  }
+  return null;
+}
