@@ -115,6 +115,7 @@ const mockNavigate = jest.fn();
 // useBackWithFallback reads live history at call time, so the position is a knob, not a constant.
 // Defaults to a page reached by navigation; the cold-open case sets it to 0 explicitly.
 let mockHistoryPosition = 1;
+let mockIOS = false;
 const mockCancelTransactionById = jest.fn();
 const mockRequeueFailedTransaction = jest.fn();
 const mockRequestSWTransactionProcessing = jest.fn();
@@ -221,9 +222,14 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getSdkSyncedNativeAssetIdSync: () => mockChainNativeFaucet
 }));
 
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIOS
+}));
+
 jest.mock('lib/woozie', () => ({
   Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
-  goBack: () => mockGoBack(),
+  goBack: (...args: unknown[]) => mockGoBack(...args),
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // useBackWithFallback reads live history at call time, and useOncePerLocation calls listen() in a
   // mount effect, so without these the whole suite throws on render, not just the back-button cases.
@@ -549,6 +555,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockEarnCollateral = null;
   mockHistoryPosition = 1;
+  mockIOS = false;
   // Keep IndexedDB/Dexie's scheduling primitives real so the global database
   // cleanup hook can complete; only timer-based order polling needs faking.
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
@@ -2550,6 +2557,7 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
       fireEvent.click(screen.getByTestId('back-button'));
       expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).toHaveBeenCalledWith();
     });
 
     // `/history-details/:transactionId` is its own route, so a reload or a deep link opens it with
@@ -2562,6 +2570,48 @@ describe('HistoryDetails', () => {
       fireEvent.click(screen.getByTestId('back-button'));
       expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate');
       expect(mockGoBack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('iOS edge-swipe back', () => {
+    async function swipeBack(historyPosition: number) {
+      mockIOS = true;
+      mockHistoryPosition = historyPosition;
+      setMockRow({ ...baseSendTx });
+      render(
+        <div data-page-layer>
+          <HistoryDetails transactionId="tx-1" />
+        </div>
+      );
+      await flush();
+
+      const backButton = screen.getByTestId('back-button');
+      const start = { identifier: 1, clientX: 5, clientY: 100 };
+      const end = { ...start, clientX: 100 };
+      fireEvent.touchStart(backButton, { touches: [start] });
+      fireEvent.touchMove(backButton, { touches: [end] });
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.touchEnd(backButton, { changedTouches: [end] });
+      return backButton;
+    }
+
+    it('labels the committed history pop as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(1);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+    });
+
+    it('labels the cold fallback replace as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(0);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
     });
   });
 
