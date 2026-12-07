@@ -1,0 +1,111 @@
+import React from 'react';
+
+import { render, screen, waitFor } from '@testing-library/react';
+
+import type { CandleBar } from 'lib/perps/types';
+
+import { CandlestickChart } from './CandlestickChart';
+
+const mockSetData = jest.fn();
+const mockCreatePriceLine = jest.fn();
+const mockRemove = jest.fn();
+const mockApplyOptions = jest.fn();
+const mockFitContent = jest.fn();
+const mockAddSeries = jest.fn(() => ({
+  setData: mockSetData,
+  createPriceLine: mockCreatePriceLine,
+  removePriceLine: jest.fn()
+}));
+const mockCreateChart = jest.fn(() => ({
+  addSeries: mockAddSeries,
+  applyOptions: mockApplyOptions,
+  timeScale: () => ({ fitContent: mockFitContent }),
+  remove: mockRemove
+}));
+
+jest.mock(
+  'lightweight-charts',
+  () => ({
+    CandlestickSeries: 'CandlestickSeriesMarker',
+    createChart: mockCreateChart
+  }),
+  { virtual: true }
+);
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+});
+
+const SAMPLE_CANDLES: CandleBar[] = [
+  {
+    t: 1_700_000_000_000,
+    T: 1_700_000_060_000,
+    s: 'BTC',
+    i: '15m',
+    o: '95000',
+    h: '95500',
+    l: '94800',
+    c: '95200',
+    v: '120',
+    n: 50
+  },
+  {
+    t: 1_700_000_060_000,
+    T: 1_700_000_120_000,
+    s: 'BTC',
+    i: '15m',
+    o: '95200',
+    h: '95800',
+    l: '95100',
+    c: '95700',
+    v: '180',
+    n: 75
+  }
+];
+
+describe('CandlestickChart', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('renders emptyLabel when candles list is empty without loading lightweight-charts', () => {
+    render(<CandlestickChart candles={[]} emptyLabel="No chart data" loadingLabel="Loading chart" />);
+
+    expect(screen.getByText('No chart data')).toBeInTheDocument();
+    expect(mockCreateChart).not.toHaveBeenCalled();
+  });
+
+  it('dynamically imports lightweight-charts, populates sorted candles, adds price lines, and cleans up on unmount', async () => {
+    const { unmount } = render(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        entryPx={95100}
+        liquidationPx={88000}
+        entryLabel="Entry"
+        liquidationLabel="Liq"
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+
+    await waitFor(() => expect(mockCreateChart).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockSetData).toHaveBeenCalled());
+
+    expect(mockAddSeries).toHaveBeenCalledWith('CandlestickSeriesMarker', expect.any(Object));
+    expect(mockSetData).toHaveBeenCalledWith([
+      { time: 1_700_000_000, open: 95000, high: 95500, low: 94800, close: 95200 },
+      { time: 1_700_000_060, open: 95200, high: 95800, low: 95100, close: 95700 }
+    ]);
+    expect(mockCreatePriceLine).toHaveBeenCalledTimes(2);
+    expect(mockFitContent).toHaveBeenCalled();
+
+    unmount();
+    expect(mockRemove).toHaveBeenCalledTimes(1);
+  });
+});
