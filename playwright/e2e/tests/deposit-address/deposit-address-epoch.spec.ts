@@ -18,7 +18,7 @@ import {
   relayAddressOf,
   reviewAndShowAddress
 } from '../../helpers/deposit-address-ui';
-import { relayedBatchFacts } from '../../helpers/mainnet-deposit-address-plan';
+import { depositAddressMoneyProblems, relayedBatchFacts } from '../../helpers/mainnet-deposit-address-plan';
 import { relayReceiveRows, shownDepositAddress } from '../../helpers/mainnet-deposit-address-ui';
 import { EPOCH_USDC_KEY, sepoliaEpochRoute, SUITE_KEY_VARIABLE } from '../../helpers/testnet-deposit-address-config';
 
@@ -162,10 +162,12 @@ test('Epoch USDC through the deposit address: a relayed EIP-7702 deposit to The 
   reportFact('Relay fee', `${formatUnits(facts.fee, decimals)} test USDC`);
   reportFact('Deposited amount', `${formatUnits(facts.bridged, decimals)} test USDC`);
   reportFact('Left at the deposit address', `${formatUnits(residue, decimals)} test USDC`);
-  expect(facts.fee, 'a deduct-mode batch paid no fee').toBeGreaterThan(0n);
-  expect(facts.bridged, 'the batch deposited nothing').toBeGreaterThan(0n);
-  expect(facts.bridged + facts.fee, 'the deposit and the fee are not the typed amount').toBe(typed);
-  expect(residue, 'a part of the typed amount stays at the deposit address').toBe(0n);
+  // The same check as the AggLayer spec: a fee was paid, nothing stays at the address, and the deposit is the typed
+  // amount less the fee. A fee below the typed amount then means that the batch deposited an amount.
+  expect(
+    depositAddressMoneyProblems({ mode: 'deduct', typed, fee: facts.fee, bridged: facts.bridged, residue })
+  ).toEqual([]);
+  expect(facts.fee, 'the relay fee took all of the typed amount').toBeLessThan(typed);
 
   // The deposit is one transfer of the token out of the deposit address that is not the fee. Its target is The
   // Compact, which holds the deposit for the allocator.

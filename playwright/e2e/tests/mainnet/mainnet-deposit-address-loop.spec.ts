@@ -402,7 +402,11 @@ test('bridges one inbound leg of each relay route through the deposit address', 
           };
           await openDepositAddressForm(walletA);
           await reviewDepositAddressLeg(page, leg, leg.amountText);
-          expect(await shownDepositAddress(page)).toBe(relayAddress);
+          // A guard of the recovery, not a check of the run: the recovery stops before it signs for another address.
+          const shown = await shownDepositAddress(page);
+          if (shown !== relayAddress) {
+            throw new Error(`The wallet shows the deposit address ${shown}, not the relay address ${relayAddress}`);
+          }
           await finishOnWallet(hash, access, balance, entry);
           break;
         }

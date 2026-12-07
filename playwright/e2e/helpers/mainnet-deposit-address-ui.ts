@@ -98,11 +98,14 @@ export async function reviewDepositAddressLeg(page: Page, leg: DepositAddressLeg
   await page.getByTestId(`deposit-token-${leg.chainId}:${leg.tokenKey}`).click();
   await expect(page.getByTestId('deposit-token-sheet')).toBeHidden({ timeout: STEP_MS });
   const change = page.getByTestId('deposit-route-change');
+  // A token with one route shows no route control. With more than one, pick the route of the leg. These are steps of
+  // the form, not checks: each wait throws when its sheet does not open or close.
   if (await change.isVisible()) {
+    const sheet = page.getByTestId('deposit-route-sheet');
     await change.click();
-    await expect(page.getByTestId('deposit-route-sheet')).toBeVisible({ timeout: STEP_MS });
+    await sheet.waitFor({ state: 'visible', timeout: STEP_MS });
     await page.getByTestId(`deposit-route-${leg.route}`).click();
-    await expect(page.getByTestId('deposit-route-sheet')).toBeHidden({ timeout: STEP_MS });
+    await sheet.waitFor({ state: 'hidden', timeout: STEP_MS });
   }
   await page.getByTestId('deposit-amount-input').fill(amountText);
   const review = page.getByTestId('deposit-amount-review');
@@ -198,12 +201,14 @@ export async function addressStepState(page: Page): Promise<AddressStepState> {
  * starts the bridge by itself), or `timeoutMs` passes.
  */
 export async function waitForDepositStart(page: Page, timeoutMs: number): Promise<AddressStepState> {
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    const state = await addressStepState(page);
-    if (state !== 'waiting' || Date.now() >= until) return state;
-    await page.waitForTimeout(5_000);
-  }
+  // One locator for every screen after the waiting step: the wait ends when the first of them shows.
+  const anyScreen = STEP_SCREENS.map(([testId]) => page.getByTestId(testId)).reduce((any, screen) => any.or(screen));
+  // A timeout is not an error here: the caller reads `waiting` and decides.
+  await anyScreen
+    .first()
+    .waitFor({ state: 'visible', timeout: timeoutMs })
+    .catch(() => undefined);
+  return addressStepState(page);
 }
 
 export interface BridgedReceiveRow {
