@@ -83,7 +83,24 @@ export interface RelayArrivalFeeInput {
 export interface RelayArrivalPricing {
   depositId: string;
   fees: RelayArrivalFees | null;
+  /** When the pricing answered, in Unix milliseconds of this device (`arrivalPricingStale` reads the age). */
+  pricedAt: number;
 }
+
+/**
+ * The age from which the exact fees of a pricing are priced again before the start. The relay signs a fee quote for
+ * 120 s (`QUOTE_VALID_SECONDS` of the relay service), so at this age half of that life is left for the start: the
+ * claim, the row, the Epoch intent and the send. Later, the send would ask for a new quote and refuse a fee one unit
+ * higher, after the pending record is gone. The age is measured on this device, from the answer of the pricing, and
+ * not by the `validUntil` of the quote: a device clock that runs ahead must not make every quote read as out of date.
+ */
+export const ARRIVAL_PRICING_MAX_AGE_MS = 60_000;
+/** The most times that one pending deposit is priced again for its age: a start that is always slow goes on. */
+export const ARRIVAL_PRICING_MAX_REPRICES = 2;
+/** The time before the pricing is tried again after a read or a transport that failed. */
+export const ARRIVAL_PRICING_RETRY_MS = 1_000;
+/** The tries of one pricing. After the last one the address step shows the failure. */
+export const ARRIVAL_PRICING_MAX_ATTEMPTS = 3;
 
 /** The Compact address of the lock settings is not the Compact address that the wallet knows for the chain. */
 export class CompactAddressMismatchError extends Error {
@@ -91,6 +108,35 @@ export class CompactAddressMismatchError extends Error {
     super(message, options);
     this.name = 'CompactAddressMismatchError';
   }
+}
+
+/**
+ * True for a pricing error that another try cannot change: the fee does not fit in the reserve of the review or the
+ * relay refuses it (`RelayFeeRefusedError`), or the allocator names another Compact address
+ * (`CompactAddressMismatchError`). Every other error (a read, the transport) is tried again.
+ */
+export function isFinalPricingError(err: unknown): boolean {
+  return err instanceof RelayFeeRefusedError || err instanceof CompactAddressMismatchError;
+}
+
+/**
+ * True when the relay deducts its fee and the record has no reserve: it was reviewed while the relay sponsored the
+ * gas. Every fee of its send would be refused against a reserve of 0, after the row exists. The start refuses before
+ * the claim, and the user reviews the deposit again.
+ */
+export function reserveMissingForDeduct(
+  gasMode: RelayGasMode,
+  deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'>
+): boolean {
+  return gasMode === 'deduct' && recordedFeeReserveOf(deposit) <= 0n;
+}
+
+/**
+ * True when the exact fees of `pricing` are `ARRIVAL_PRICING_MAX_AGE_MS` old or more at `nowMs`. A pricing with no
+ * fees keeps the reserve of the review and has no signed fee to go out of date.
+ */
+export function arrivalPricingStale(pricing: RelayArrivalPricing | null, nowMs: number): boolean {
+  return pricing !== null && pricing.fees !== null && nowMs - pricing.pricedAt >= ARRIVAL_PRICING_MAX_AGE_MS;
 }
 
 /** The values of one pricing that every step reads. */

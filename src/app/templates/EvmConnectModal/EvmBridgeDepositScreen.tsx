@@ -180,9 +180,15 @@ import {
 } from './relay-amounts';
 import {
   approvalThresholdOf,
+  ARRIVAL_PRICING_MAX_ATTEMPTS,
+  ARRIVAL_PRICING_MAX_REPRICES,
+  ARRIVAL_PRICING_RETRY_MS,
   arrivalPricingDue,
+  arrivalPricingStale,
+  isFinalPricingError,
   pricedFeesOf,
   priceRelayArrival,
+  reserveMissingForDeduct,
   type RelayArrivalEffects,
   type RelayArrivalPricing
 } from './relay-arrival-fee';
@@ -3691,6 +3697,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   const sendAtRequest = useRef<EpochSendQuote | null>(null);
   // The pending deposit whose start asked for that quote.
   const quoteRequestedFor = useRef<string | null>(null);
+  // How many times each pending deposit was priced again because its exact fees were too old for the start.
+  const repricings = useRef(new Map<string, number>());
 
   // `?pending=<id>`: open on the address step of that deposit with its form state. An unknown id opens the amount step.
   const selectTokenRef = useRef(selectToken);
@@ -3992,26 +4000,38 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
   // The pricing reads and quotes only: nothing is sent and no fee is paid before the deposit starts. A failure shows
   // on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
+  // A read or a transport that fails is tried again (`ARRIVAL_PRICING_MAX_ATTEMPTS` tries); a refusal is final.
   const priceArrival = useCallback(
     async (deposit: PendingRelayDeposit, source: RelaySource) => {
-      try {
-        const fees = await priceRelayArrival({
-          deposit,
-          route: relayRoute,
-          source,
-          chainId: sourceChainId,
-          token: { address: sourceTokenAddress, decimals: feeTokenDecimals },
-          midenAccountId: midenAccount.publicKey,
-          agglayer: agglayerRecovery,
-          epochLock: epochLock.config,
-          knownCompact: COMPACT_ADDRESS[sourceChainId],
-          texts: relayFeeTexts,
-          effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
-        });
-        setArrivalPricing({ depositId: deposit.id, fees });
-      } catch (err) {
-        console.error('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be fixed', err);
-        setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_failed' });
+      for (let attempt = 1; attempt <= ARRIVAL_PRICING_MAX_ATTEMPTS; attempt += 1) {
+        try {
+          const fees = await priceRelayArrival({
+            deposit,
+            route: relayRoute,
+            source,
+            chainId: sourceChainId,
+            token: { address: sourceTokenAddress, decimals: feeTokenDecimals },
+            midenAccountId: midenAccount.publicKey,
+            agglayer: agglayerRecovery,
+            epochLock: epochLock.config,
+            knownCompact: COMPACT_ADDRESS[sourceChainId],
+            texts: relayFeeTexts,
+            effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
+          });
+          // Null: the deposit keeps the reserve of the review. It is an answer too, so the pricing is not asked again.
+          setArrivalPricing({ depositId: deposit.id, fees, pricedAt: Date.now() });
+          break;
+        } catch (err) {
+          // A refusal is final. A read or a transport that failed is tried again; the last try shows its failure.
+          if (isFinalPricingError(err) || attempt === ARRIVAL_PRICING_MAX_ATTEMPTS) {
+            console.error('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be fixed', err);
+            setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_failed' });
+            break;
+          }
+          console.warn('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be read, trying again', err);
+          await new Promise(resolve => setTimeout(resolve, ARRIVAL_PRICING_RETRY_MS));
+          if (!mountedRef.current) return;
+        }
       }
       quoteRequestedFor.current = null;
       setStartPhase('idle');
@@ -4042,18 +4062,41 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
     if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
     if (relayArrival.state !== 'arrived') return;
-    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
-    if (relayRoute !== 'usdcx' && arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
-      if (startPhase !== 'idle' || capHold) return;
-      setStartPhase('pricing');
-      priceArrival(pendingDeposit, relaySource);
-      return;
-    }
     const termsChanged = () => {
       quoteRequestedFor.current = null;
       setStartPhase('idle');
       setRelayStartError({ text: t('depositFlowTermsChanged'), id: 'raw_bridge_deposit_failed' });
     };
+    // The record was reviewed with no relay fee and the relay now deducts one: every fee of the send would be refused
+    // after the row exists. Nothing is claimed; the user reviews the deposit again.
+    if (reserveMissingForDeduct(gasMode, pendingDeposit)) {
+      termsChanged();
+      return;
+    }
+    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
+    // Exact fees that are too old for the start are priced again (their signed quote would be past its time at the
+    // send), at most `ARRIVAL_PRICING_MAX_REPRICES` times for one deposit.
+    const repriced = repricings.current.get(pendingDeposit.id) ?? 0;
+    const pricingStale =
+      pricedFeesOf(pendingDeposit, arrivalPricing) !== null &&
+      arrivalPricingStale(arrivalPricing, Date.now()) &&
+      repriced < ARRIVAL_PRICING_MAX_REPRICES;
+    if (relayRoute !== 'usdcx' && (pricingStale || arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing))) {
+      // The Epoch quote was asked for the old fees: it is asked again after the new pricing.
+      if (startPhase === 'quoting') {
+        quoteRequestedFor.current = null;
+        setStartPhase('idle');
+        return;
+      }
+      if (startPhase !== 'idle' || capHold) return;
+      // The pricing of an Epoch deposit reads the lock settings of the allocator: it waits while their first read is
+      // in flight. A read that failed gives none, and the deposit then keeps the reserve of the review.
+      if (relayRoute === 'epoch' && epochLock.pendingRoutes.includes('epoch')) return;
+      if (pricingStale) repricings.current.set(pendingDeposit.id, repriced + 1);
+      setStartPhase('pricing');
+      priceArrival(pendingDeposit, relaySource);
+      return;
+    }
     if (relayRoute === 'epoch') {
       switch (startPhase) {
         case 'idle':
@@ -4114,6 +4157,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     debouncedAmount,
     epochError,
     epochSend,
+    epochLock.pendingRoutes,
     epochStatus,
     fastReady,
     gasMode,

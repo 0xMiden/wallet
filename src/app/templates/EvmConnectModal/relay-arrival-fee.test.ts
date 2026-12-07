@@ -12,10 +12,14 @@ import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
 
 import {
   approvalThresholdOf,
+  ARRIVAL_PRICING_MAX_AGE_MS,
   arrivalPricingDue,
+  arrivalPricingStale,
   CompactAddressMismatchError,
+  isFinalPricingError,
   priceRelayArrival,
   pricedFeesOf,
+  reserveMissingForDeduct,
   type RelayArrivalEffects,
   type RelayArrivalFeeInput,
   type RelayArrivalPricing
@@ -416,16 +420,16 @@ const FEES: RelayArrivalFees = {
 
 describe('arrivalPricingDue', () => {
   const deposit = { id: 'deposit-1', feeReserveBaseUnits: '100' };
-  const priced: RelayArrivalPricing = { depositId: 'deposit-1', fees: null };
+  const priced: RelayArrivalPricing = { depositId: 'deposit-1', fees: null, pricedAt: 0 };
 
   it('is due in deduct mode with a reserve and no pricing of the deposit', () => {
     expect(arrivalPricingDue('deduct', deposit, null)).toBe(true);
-    expect(arrivalPricingDue('deduct', deposit, { depositId: 'deposit-2', fees: FEES })).toBe(true);
+    expect(arrivalPricingDue('deduct', deposit, { depositId: 'deposit-2', fees: FEES, pricedAt: 0 })).toBe(true);
   });
 
   it('is not due once the deposit has its pricing, with fees or with null', () => {
     expect(arrivalPricingDue('deduct', deposit, priced)).toBe(false);
-    expect(arrivalPricingDue('deduct', deposit, { depositId: 'deposit-1', fees: FEES })).toBe(false);
+    expect(arrivalPricingDue('deduct', deposit, { depositId: 'deposit-1', fees: FEES, pricedAt: 0 })).toBe(false);
   });
 
   it('is not due in sponsor mode or without a reserve', () => {
@@ -435,16 +439,67 @@ describe('arrivalPricingDue', () => {
   });
 });
 
+// The checks of the start of a pending deposit, before it is claimed: a send that is sure to be refused for its fee
+// terms would fail the row after the pending record is gone.
+describe('reserveMissingForDeduct', () => {
+  it('is true for a record with no reserve when the relay deducts its fee', () => {
+    expect(reserveMissingForDeduct('deduct', {})).toBe(true);
+    expect(reserveMissingForDeduct('deduct', { feeReserveBaseUnits: '0' })).toBe(true);
+  });
+
+  it('is false with a reserve, and in sponsor mode', () => {
+    expect(reserveMissingForDeduct('deduct', { feeReserveBaseUnits: '100' })).toBe(false);
+    expect(reserveMissingForDeduct('sponsor', {})).toBe(false);
+    expect(reserveMissingForDeduct('sponsor', { feeReserveBaseUnits: '100' })).toBe(false);
+  });
+});
+
+describe('arrivalPricingStale', () => {
+  const PRICED_AT = 1_800_000_000_000;
+  const priced: RelayArrivalPricing = { depositId: 'deposit-1', fees: FEES, pricedAt: PRICED_AT };
+
+  it('keeps the exact fees for half the life of their quote', () => {
+    // The relay signs a quote for 120 s (`QUOTE_VALID_SECONDS` of the service).
+    expect(ARRIVAL_PRICING_MAX_AGE_MS).toBe(60_000);
+    expect(arrivalPricingStale(priced, PRICED_AT)).toBe(false);
+    expect(arrivalPricingStale(priced, PRICED_AT + ARRIVAL_PRICING_MAX_AGE_MS - 1)).toBe(false);
+  });
+
+  it('is stale from that age on: the send could ask for a new quote and be refused', () => {
+    expect(arrivalPricingStale(priced, PRICED_AT + ARRIVAL_PRICING_MAX_AGE_MS)).toBe(true);
+    expect(arrivalPricingStale(priced, PRICED_AT + 10 * ARRIVAL_PRICING_MAX_AGE_MS)).toBe(true);
+  });
+
+  it('is never stale with no pricing, or with a pricing that keeps the reserve (no signed fee to go out of date)', () => {
+    const later = PRICED_AT + 10 * ARRIVAL_PRICING_MAX_AGE_MS;
+    expect(arrivalPricingStale(null, later)).toBe(false);
+    expect(arrivalPricingStale({ ...priced, fees: null }, later)).toBe(false);
+  });
+});
+
+describe('isFinalPricingError', () => {
+  it('is true for a refusal that another try cannot change', () => {
+    expect(isFinalPricingError(new RelayFeeRefusedError('above-reserve', 'the fee is above the reserve'))).toBe(true);
+    expect(isFinalPricingError(new CompactAddressMismatchError('another Compact address'))).toBe(true);
+  });
+
+  it('is false for a read or a transport that failed', () => {
+    expect(isFinalPricingError(new Error('the RPC did not answer'))).toBe(false);
+    expect(isFinalPricingError(new RelayApiError('simulation_failed', 409, 'the batch reverts'))).toBe(false);
+    expect(isFinalPricingError('text')).toBe(false);
+  });
+});
+
 describe('pricedFeesOf', () => {
   it('gives the fees of the pricing of the same deposit', () => {
-    expect(pricedFeesOf({ id: 'deposit-1' }, { depositId: 'deposit-1', fees: FEES })).toBe(FEES);
-    expect(pricedFeesOf({ id: 'deposit-1' }, { depositId: 'deposit-1', fees: null })).toBeNull();
+    expect(pricedFeesOf({ id: 'deposit-1' }, { depositId: 'deposit-1', fees: FEES, pricedAt: 0 })).toBe(FEES);
+    expect(pricedFeesOf({ id: 'deposit-1' }, { depositId: 'deposit-1', fees: null, pricedAt: 0 })).toBeNull();
   });
 
   it('gives null with no deposit, no pricing, or the pricing of another deposit', () => {
-    expect(pricedFeesOf(null, { depositId: 'deposit-1', fees: FEES })).toBeNull();
+    expect(pricedFeesOf(null, { depositId: 'deposit-1', fees: FEES, pricedAt: 0 })).toBeNull();
     expect(pricedFeesOf({ id: 'deposit-1' }, null)).toBeNull();
-    expect(pricedFeesOf({ id: 'deposit-2' }, { depositId: 'deposit-1', fees: FEES })).toBeNull();
+    expect(pricedFeesOf({ id: 'deposit-2' }, { depositId: 'deposit-1', fees: FEES, pricedAt: 0 })).toBeNull();
   });
 });
 
