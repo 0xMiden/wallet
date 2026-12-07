@@ -36,7 +36,6 @@ import { mergeAndPersistSeenNoteIds } from './note-checker-storage';
 import { isRotationPendingAccount } from './rotation-pending';
 import { isUnlocked, store } from './store';
 import { Vault } from './vault';
-import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { getCurrentWasmLockHold, getMidenClient, withWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isHeldBackPeerSwapPayback, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
@@ -278,7 +277,7 @@ async function runSync(force: boolean): Promise<void> {
           }
           await withTimeout(midenClientProxy.syncState(), SYNC_TIMEOUT_MS);
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : undefined
+        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : { label: 'sw-sync' }
       );
       consecutiveSyncFailures = 0;
       syncSucceededAt = Date.now();
@@ -575,33 +574,21 @@ async function runSync(force: boolean): Promise<void> {
             // is consumable by anyone, and is not a payment to this account (#2118).
             .filter((note): note is SerializedConsumableNote => note !== null && isOwnClaimableNote(note));
 
-          // Read vault assets
           const finishSnapshot = beginBalanceSnapshot();
-          const account = await midenClientProxy.getAccount(accountPubKey);
-          // Before touching the returned Account: `vault().fungibleAssets()` is a WASM
-          // call on an object borrowed from the client's RefCell, so reading it after an
-          // eviction is the double borrow, not merely a stale read.
-          stillOurs('after the account read');
-          const assets: SerializedVaultAsset[] = [];
-          if (account) {
-            const fungibleAssets = account.vault().fungibleAssets();
-            for (const asset of fungibleAssets) {
-              assets.push({
-                faucetId: getBech32AddressFromAccountId(asset.faucetId()),
-                amountBaseUnits: asset.amount().toString()
-              });
-            }
-          }
+          const vault = await midenClientProxy.getBalanceVaultSnapshot(accountPubKey, step =>
+            stillOurs('inside the balance vault read', step)
+          );
+          stillOurs('after the balance vault read');
 
           return {
             parsedNotes: notes,
-            vaultAssets: assets,
+            vaultAssets: vault?.vaultAssets ?? [],
             noteBlocks,
-            balanceSnapshot: finishSnapshot(account),
+            balanceSnapshot: finishSnapshot(vault?.accountNonce),
             zeroFillReclaims
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : undefined
+        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : { label: 'sw-notes-read' }
       ).catch((err: unknown) => {
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
