@@ -8,6 +8,7 @@ import { usePreset } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
+import { DetailCardSurfaceContext } from './detail-card-surface';
 import { Pill } from './Pill';
 import { outlineSurfaceClassName } from './surfaces';
 
@@ -96,7 +97,10 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
         )}
       </span>
       <div className={cn('flex min-w-0 flex-1 flex-col gap-1', stacked ? 'items-start' : 'items-end text-right')}>
-        <div className={cn('flex max-w-full items-center gap-2 text-value text-ink', stacked && 'break-all')}>
+        <div
+          data-slot="value"
+          className={cn('flex max-w-full items-center gap-2 text-value text-ink', stacked && 'break-all')}
+        >
           {children}
           {action && (
             <Pill
@@ -279,20 +283,30 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
  */
 export const DetailCard: React.FC<{
   children: React.ReactNode;
-  surface?: 'fill' | 'outline';
+  /** `plain`: no card at all, rows edge to edge on the page with a hairline between and under them. */
+  surface?: 'fill' | 'outline' | 'plain';
   face?: DetailCardFace;
   className?: string;
 }> = ({ children, surface = 'fill', face = 'sans', className }) => (
-  <DetailCardFaceContext.Provider value={face}>
-    <div
-      className={cn(
-        'divide-y divide-hairline rounded-2xl',
-        surface === 'outline' ? outlineSurfaceClassName : 'bg-fill',
-        face === 'heading' && 'face-heading',
-        className
-      )}
-    >
-      {children}
-    </div>
-  </DetailCardFaceContext.Provider>
+  <DetailCardSurfaceContext.Provider value={surface}>
+    <DetailCardFaceContext.Provider value={face}>
+      <div
+        className={cn(
+          'divide-y divide-hairline',
+          surface === 'plain'
+            ? cn(
+                '[&>*]:px-0 [&>*]:py-4',
+                // Extra-bold labels; values in full black (white in dark), as on the receipt the page follows.
+                '[&_[data-slot=label]]:font-extrabold [&_[data-slot=value]]:text-pure-black',
+                'dark:[&_[data-slot=value]]:text-pure-white'
+              )
+            : cn('rounded-2xl', surface === 'outline' ? outlineSurfaceClassName : 'bg-fill'),
+          face === 'heading' && 'face-heading',
+          className
+        )}
+      >
+        {children}
+      </div>
+    </DetailCardFaceContext.Provider>
+  </DetailCardSurfaceContext.Provider>
 );

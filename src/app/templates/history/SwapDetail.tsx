@@ -2,10 +2,12 @@ import React, { FC, memo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
+import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
@@ -287,6 +289,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   onRetryPayback
 }) => {
   const { t } = useTranslation();
+  const nativeFaucetId = useMidenFaucetId();
   const command = useFlowPresentation() === 'command';
   // An unknown fill (no lineage and no settlement consume in the requested
   // token) is not a zero fill, and neither is an unknown requested total.
@@ -458,7 +461,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
         {(entry.status === ITransactionStatus.Failed || entry.status === ITransactionStatus.Unconfirmed) &&
           entry.errorMessage && (
             <section className="mt-6">
-              <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+              <div className="h-1 w-full rounded-full bg-fill" />
               <TransactionFailureCard
                 errorMessage={entry.errorMessage}
                 rawErrorMessage={entry.rawErrorMessage}
@@ -470,7 +473,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
           )}
 
         <section className="mt-6 pb-2">
-          <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+          <div className="h-1 w-full rounded-full bg-fill" />
           <DetailSection title={t('transferDetails')}>
             <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
             {entry.externalTxId && (
@@ -481,7 +484,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             {/* The generic detail card renders this for every other type; swap took a
                 specialised branch and so was the one history view that dropped it.
                 `entry.fee` is already resolved by the caller. */}
-            {entry.fee && <DetailRow label={t('networkFee')}>{entry.fee}</DetailRow>}
+            {entry.fee && (
+              <DetailRow label={t('networkFee')}>
+                <TokenValue faucetId={nativeFaucetId ?? undefined}>{entry.fee}</TokenValue>
+              </DetailRow>
+            )}
             <DetailRow label={t('from')}>{fromAccount}</DetailRow>
             {/*
               A swap touches two faucets, so neither can be labelled "Faucet ID" on

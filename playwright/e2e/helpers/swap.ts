@@ -269,7 +269,8 @@ export async function createSwapOrder(
   await expect(receive.getByText(opts.receiveAmount, { exact: true })).toHaveCount(1);
 
   await workbench.getByTestId('command-footer').getByTestId('swap-review-submit').click();
-  await expect(workbench.getByText(`≈ ${opts.receiveAmount} ${opts.requestSymbol}`, { exact: true })).toHaveCount(1);
+  const headline = `Swap ${opts.payAmount} ${opts.offerSymbol} for about ${opts.receiveAmount} ${opts.requestSymbol}`;
+  await expect(workbench.getByText(headline, { exact: true })).toHaveCount(1);
   await workbench.getByTestId('command-footer').getByTestId('swap-submit').click();
   await page.waitForURL(/generating-transaction/, { timeout: 60_000 });
 
