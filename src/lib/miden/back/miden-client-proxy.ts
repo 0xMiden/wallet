@@ -1933,12 +1933,11 @@ export const midenClientProxy = {
   /** Import the serialized `NoteFile`s a public-backfill read kept, under the client lock. */
   async importRecoveryNoteFiles(
     noteFiles: Uint8Array[],
-    boundContext?: RecoveryBoundContext
+    boundContext: RecoveryBoundContext
   ): Promise<{ imported: number; failures: number }> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold => {
         const client = await getMidenClient();
-        if (!boundContext) return client.importRecoveryNoteFiles(noteFiles, hold);
         return withWalletRecoveryLifetime(async () => {
           assertRecoveryContext(boundContext, await readExistingGuardianHistoryGeneration());
           return client.importRecoveryNoteFiles(noteFiles, hold);
@@ -1947,7 +1946,7 @@ export const midenClientProxy = {
     }
     const resultB64 = await this.call('importRecoveryNoteFiles', [noteFiles.map(bytesToB64)], {
       deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS,
-      ...(boundContext ? { boundContext } : {})
+      boundContext
     });
     return parseRecoveryCounts('importRecoveryNoteFiles', resultB64);
   },
