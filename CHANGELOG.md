@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] Read vault balances without loading account storage during background sync (#2555).
 - [FIX][ci] Build signed iOS store artifacts with Xcode 27.1 and require the iOS 27 SDK or later (#2564).
 - [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
 - [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
@@ -22,7 +23,6 @@
 - [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
 - [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
 - [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
-- [FIX][all] Read vault balances without loading account storage during background sync (#2555).
 
 ## 1.19.0 (TBD)
 
