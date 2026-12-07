@@ -6662,12 +6662,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Kosten",
-    "englishSource": "Cost"
+    "message": "Wert bei Eingang",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Durchschnittskosten",
-    "englishSource": "Average cost"
+    "message": "Durchschnittswert bei Eingang",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ pro $symbol$",
@@ -6691,8 +6691,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "Seit dem $date$, basierend auf den auf diesem Gerät erfassten Zahlungen",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "Seit dem $date$. Verwendet den USD-Wert zum Zeitpunkt des Eingangs der Token, basierend auf den auf diesem Gerät erfassten Zahlungen.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6704,8 +6704,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Ein Teil dieses Guthabens ging ein, bevor dieses Gerät mit der Erfassung der Kosten begann, oder wurde hier nicht erfasst. Gewinn und Verlust werden erst ausgewiesen, sobald dieser Teil ausgegeben wurde.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Ein Teil dieses Guthabens hat bei Eingang keinen erfassten USD-Preis. Er ist möglicherweise vor Beginn der Nachverfolgung eingegangen oder wurde außerhalb dieses Geräts empfangen. Gewinn und Verlust werden erst ausgewiesen, sobald dieser Teil ausgegeben wurde.",
+    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Für diesen Token gibt es derzeit keinen Kurs.",

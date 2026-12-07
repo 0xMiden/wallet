@@ -6658,12 +6658,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Coût",
-    "englishSource": "Cost"
+    "message": "Valeur à l’arrivée",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Coût moyen",
-    "englishSource": "Average cost"
+    "message": "Valeur moyenne à l’arrivée",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ par $symbol$",
@@ -6687,8 +6687,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "Depuis le $date$, d’après les paiements enregistrés sur cet appareil",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "Depuis le $date$. Utilise la valeur en USD à la date d’arrivée des jetons, sur la base des paiements enregistrés sur cet appareil.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6700,8 +6700,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Une partie de ce solde est arrivée avant que cet appareil ne commence à enregistrer les coûts, ou n’a pas été enregistrée ici. Les profits et pertes apparaissent une fois que cette partie a été dépensée.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Une partie de ce solde n’a pas de cours en USD enregistré à son arrivée. Elle a peut-être été reçue avant le début du suivi ou en dehors de ce dispositif. Les gains et pertes apparaissent une fois que cette partie a été dépensée.",
+    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Il n’existe actuellement aucun cours pour ce jeton.",

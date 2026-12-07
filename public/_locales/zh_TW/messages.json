@@ -6653,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "成本",
-    "englishSource": "Cost"
+    "message": "到帳價值",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "平均成本",
-    "englishSource": "Average cost"
+    "message": "到貨時的平均價值",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "每 $amount$ 的 $symbol$",
@@ -6682,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "自 $date$ 起，根據本裝置記錄的付款資料",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "自 $date$ 起。根據本裝置記錄的付款資料，採用代幣到帳時的美元價值。",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6695,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "這筆餘額的一部分是在本裝置開始記錄成本之前已到帳，或未在此處記錄。待該部分款項被支出後，損益才會顯示。",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "這筆餘額中的一部分在入帳時並無記錄的美元價格。這可能是因為該筆款項在追蹤開始前已入帳，或是在本裝置以外處接收的。待該部分被花費後，損益才會顯示。",
+    "englishSource": "Part of this balance has no recorded USD price at arrival. It may have arrived before tracking began or been received outside this device. Profit and loss shows once that part has been spent."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "此代幣目前尚無現貨價格。",
