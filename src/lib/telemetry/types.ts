@@ -53,6 +53,8 @@ export type TelemetryOperation =
   | 'tx_guardian'
   | 'tx_dapp'
   | 'tx_other'
+  // Hyperliquid Perpetuals order submission (resting, market/trigger fill, or errored).
+  | 'perps_order'
   // Not a transaction: one prove attempt, whose outcome says whether the
   // delegated prover is healthy and whether the user paid for a fallback.
   | 'prove'

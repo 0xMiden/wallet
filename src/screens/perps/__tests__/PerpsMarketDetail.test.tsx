@@ -1,0 +1,235 @@
+import React from 'react';
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { usePerpsStore } from 'lib/perps/store';
+import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
+import { navigate } from 'lib/woozie';
+
+import { PerpsMarketDetail } from '../PerpsMarketDetail';
+
+jest.mock(
+  'lightweight-charts',
+  () => ({
+    CandlestickSeries: 'CandlestickSeries',
+    ColorType: { Solid: 'solid' },
+    createChart: jest.fn(() => ({
+      addSeries: jest.fn(() => ({
+        setData: jest.fn(),
+        createPriceLine: jest.fn(() => ({})),
+        removePriceLine: jest.fn()
+      })),
+      applyOptions: jest.fn(),
+      timeScale: () => ({ fitContent: jest.fn() }),
+      resize: jest.fn(),
+      remove: jest.fn()
+    }))
+  }),
+  { virtual: true }
+);
+
+jest.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="recharts-container">{children}</div>
+  ),
+  AreaChart: ({ children }: { children: React.ReactNode }) => <svg data-testid="recharts-area-chart">{children}</svg>,
+  Area: () => null,
+  Tooltip: () => null,
+  XAxis: () => null,
+  YAxis: () => null
+}));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+  })
+}));
+jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({
+  hapticLight: jest.fn(),
+  hapticSelection: jest.fn(),
+  hapticMedium: jest.fn()
+}));
+
+const mockFetchCandleSnapshot = jest.fn();
+const mockFetchL2Book = jest.fn();
+let mockRuntime = {
+  closeOnly: false,
+  snapshot: { network: 'mainnet', status: 'ready' as const, config: null, derived: null, lastFetch: null },
+  perpsConfig: {
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    maxLeverage: 40,
+    termsVersion: 'v1'
+  },
+  accountPublicKey: 'mid1acct',
+  infoClient: {
+    fetchCandleSnapshot: mockFetchCandleSnapshot,
+    fetchL2Book: mockFetchL2Book
+  },
+  exchangeClient: {},
+  refreshSnapshot: jest.fn().mockResolvedValue(undefined)
+};
+
+jest.mock('../usePerpsRuntime', () => ({
+  usePerpsRuntime: () => mockRuntime
+}));
+
+const BTC_MARKET: PerpsMarket = {
+  assetIndex: 0,
+  coin: 'BTC',
+  szDecimals: 4,
+  maxLeverage: 40,
+  onlyIsolated: false,
+  markPx: '95000',
+  oraclePx: '94980',
+  midPx: '95000',
+  prevDayPx: '92000',
+  change24hPct: 3.26,
+  dayNtlVlm: '1000000000',
+  openInterest: '500000000',
+  fundingRate: '0.000125',
+  nextFundingTime: 1_700_003_600_000
+};
+
+const CANDLES: CandleBar[] = [
+  {
+    t: 1_700_000_000_000,
+    T: 1_700_003_600_000,
+    s: 'BTC',
+    i: '1h',
+    o: '94000',
+    h: '95200',
+    l: '93800',
+    c: '95000',
+    v: '1200',
+    n: 50
+  },
+  {
+    t: 1_700_003_600_000,
+    T: 1_700_007_200_000,
+    s: 'BTC',
+    i: '1h',
+    o: '95000',
+    h: '95500',
+    l: '94900',
+    c: '95100',
+    v: '900',
+    n: 40
+  }
+];
+
+const L2_BOOK: L2BookSnapshot = {
+  coin: 'BTC',
+  time: 1_700_003_600_000,
+  levels: [[{ px: '94990', sz: '1.5', n: 3 }], [{ px: '95010', sz: '2.0', n: 4 }]]
+};
+
+function setWideViewport(wide: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: jest.fn().mockImplementation((query: string) => ({
+      matches: query.includes('560') ? wide : false,
+      media: query,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn()
+    }))
+  });
+}
+
+describe('PerpsMarketDetail', () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setWideViewport(false);
+    mockRuntime.closeOnly = false;
+    mockFetchCandleSnapshot.mockResolvedValue(CANDLES);
+    mockFetchL2Book.mockResolvedValue(L2_BOOK);
+    usePerpsStore.setState({
+      proMode: false,
+      markets: [BTC_MARKET],
+      mids: { BTC: '95123' },
+      burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+      activeBurnerIndex: 0,
+      burnerSnapshots: {}
+    });
+  });
+
+  it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => {
+      expect(mockFetchCandleSnapshot).toHaveBeenCalledWith(
+        'BTC',
+        '1h',
+        expect.any(Number),
+        expect.any(Number),
+        expect.any(Object)
+      );
+    });
+
+    expect(screen.getByTestId('perps-simple-chart')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-book')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('perpsInterval15m'));
+    });
+
+    await waitFor(() => {
+      expect(mockFetchCandleSnapshot).toHaveBeenCalledWith(
+        'BTC',
+        '15m',
+        expect.any(Number),
+        expect.any(Number),
+        expect.any(Object)
+      );
+    });
+  });
+
+  it('renders Pro Mode tabbed view below 560px and navigates with pre-filled limit price on order book tap', async () => {
+    usePerpsStore.setState({ proMode: true });
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => {
+      expect(mockFetchL2Book).toHaveBeenCalledWith('BTC', undefined, expect.any(Object));
+    });
+
+    expect(screen.queryByTestId('perps-pro-split')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-pro-tabs')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('perpsOrderBookTab'));
+    });
+
+    const bidButton = await screen.findByText('94990');
+    fireEvent.click(bidButton);
+    expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long&orderType=limit&price=94990');
+  });
+
+  it('renders 62/38 split layout in Pro Mode at >= 560px', async () => {
+    setWideViewport(true);
+    usePerpsStore.setState({ proMode: true });
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-pro-split')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('perps-order-book')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-candlestick-chart')).toBeInTheDocument();
+  });
+
+  it('disables Long/Short actions when Close-Only Safe Mode is active', async () => {
+    mockRuntime.closeOnly = true;
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    expect(await screen.findByTestId('perps-close-only-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-open-long-cta')).toBeDisabled();
+    expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
+  });
+});

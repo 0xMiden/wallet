@@ -12068,5 +12068,369 @@
   "depositFlowRelayExpired": {
     "message": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again.",
     "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "Could not fetch a funding quote. Try again.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "Funding transfer could not be submitted.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "Could not submit order. Check margin and try again.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Check your order parameters before submitting.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "Could not update position. Try again.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Address scan failed. Try again.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Withdrawal failed. Try again.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Take Profit must be a positive price.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Take Profit must be above entry price for a Long.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Take Profit must be below entry price for a Short.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Stop Loss must be a positive price.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Stop Loss must be below entry price for a Long.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Stop Loss must be above entry price for a Short.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD"
+  },
+  "perpsMarkPrice": {
+    "message": "Mark",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "24h Change",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Funding / hr",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Open Interest",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "Chart",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Order Book",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Price",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Size",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Spread",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "No order book depth available.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "No price history available.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Loading chart…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Entry",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Liq",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Long $coin$",
+    "englishSource": "Long $coin$"
+  },
+  "perpsOpenShortCta": {
+    "message": "Short $coin$",
+    "englishSource": "Short $coin$"
+  },
+  "perpsIntervalLabel": {
+    "message": "Chart interval",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "Trade $coin$",
+    "englishSource": "Trade $coin$"
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Market",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Limit",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Stop Mkt",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Stop Lmt",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Cross",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "Isolated",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "This market supports Isolated margin only.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Leverage",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Limit price",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Trigger price",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Size ($coin$)",
+    "englishSource": "Size ($coin$)"
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Time in force",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Reduce-Only",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Take Profit (optional)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Stop Loss (optional)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Available: $amount$",
+    "englishSource": "Available: $amount$"
+  },
+  "perpsMinNotionalError": {
+    "message": "Minimum order notional is $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC."
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Not enough margin",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "This order requires $required$ USDC in margin.",
+    "englishSource": "This order requires $required$ USDC in margin."
+  },
+  "perpsQuickFundCta": {
+    "message": "Fund from Miden",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "Includes -$1.00 activation fee",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "Net position after fill",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "Opens $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$"
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "Increases $side$ to $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$"
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Reduces position to $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$"
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Closes position completely",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "Flips to $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$"
+  },
+  "perpsEstEntry": {
+    "message": "Est. Entry",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Est. Liq",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Req. Margin",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Est. Fee",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Swipe to Long",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Swipe to Short",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Submitting order…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active.",
+    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Order submitted",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "Fund Trading Address",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "No funding route is currently configured.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Amount (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Bridge fee",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "HyperCore activation fee",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Estimated trading margin",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Estimated arrival",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$s",
+    "englishSource": "~$seconds$s"
+  },
+  "perpsFundingConfirmCta": {
+    "message": "Deposit $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC"
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Open full Deposit screen",
+    "englishSource": "Open full Deposit screen"
   }
 }

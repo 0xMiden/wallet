@@ -628,6 +628,7 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_guardian: 'tx_guardian',
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
+  perps_order: 'perps_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',

@@ -9,11 +9,13 @@ import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { buildPerpsWsManager } from 'lib/perps/ws-manager';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 
 export interface PerpsRuntimeState {
   closeOnly: boolean;
+  snapshot: BridgeConfigSnapshot;
   perpsConfig: PerpsConfig | null;
   accountPublicKey: string;
   infoClient: PerpsInfoClient | null;
@@ -175,6 +177,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
   return {
     closeOnly,
+    snapshot,
     perpsConfig,
     accountPublicKey,
     infoClient,
