@@ -153,9 +153,11 @@ jest.mock('lib/miden/front/guardian-sync', () => ({
 }));
 // The durable-write half of the same retirement; spied so the save's order can be read off the calls.
 const mockRetireGuardianWrites = jest.fn();
+const mockRetireGuardianRecoveries = jest.fn();
 jest.mock('lib/miden/sync-backoff', () => ({
   ...jest.requireActual<typeof import('lib/miden/sync-backoff')>('lib/miden/sync-backoff'),
-  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites()
+  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites(),
+  retireGuardianRecoveriesForEndpointChange: () => mockRetireGuardianRecoveries()
 }));
 
 // The save rebuilds this realm's client on mobile and desktop; spied, since the rebuild is the client module's.
@@ -528,6 +530,18 @@ describe('DeveloperSettings', () => {
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
     expect(reloadEndpointOverridesInSW).not.toHaveBeenCalled();
+    expect(mockRetireGuardianRecoveries).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retire non-extension recovery epoch in the popup realm when running as an extension', async () => {
+    mockIsExtension.value = true;
+    mockWalletState.status = WalletStatus.Idle;
+    render(<DeveloperSettings />);
+    fireEvent.click(screen.getByTestId('dev-endpoints-save'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
+    expect(reloadEndpointOverridesInSW).toHaveBeenCalledTimes(1);
+    expect(mockRetireGuardianRecoveries).not.toHaveBeenCalled();
   });
 
   it('leaves the endpoints read-only once a wallet exists (reachable via /developer-settings without onlyReady), so nothing reaches the service worker', () => {

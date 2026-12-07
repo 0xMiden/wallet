@@ -17,6 +17,10 @@ import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 import { withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { isPipelineKillLink } from 'lib/miden/sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import {
+  currentGuardianRecoveryEndpointEpoch,
+  retireGuardianRecoveriesForEndpointChange
+} from 'lib/miden/sync-backoff';
 import { getAllUncompletedTransactions, isRotationAwaitingFunding } from 'lib/miden/transaction/get';
 import {
   getEffectiveRpcUrl,
@@ -791,6 +795,7 @@ export async function recoverPendingNotes(
 interface KeptReservation {
   generation: string | undefined;
   failed: boolean;
+  evicted?: boolean;
 }
 
 /**
@@ -828,6 +833,24 @@ const reservations = new Map<string, KeptReservation | null>();
 /** Bumped by every lock, so a run that ends after one knows its entry is already due for release. */
 let lockEpoch = 0;
 
+/** Last observed cross-realm endpoint-change epoch from `sync-backoff`. */
+let lastSyncedEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
+
+/**
+ * Purges failed and lock-evicted reservations and resets per-session history
+ * source exclusions whenever an endpoint override change moved the shared
+ * endpoint epoch (via SW reload or in-process settings save).
+ */
+function syncEndpointEpoch(): void {
+  const current = currentGuardianRecoveryEndpointEpoch();
+  if (current === lastSyncedEndpointEpoch) return;
+  lastSyncedEndpointEpoch = current;
+  for (const [publicKey, held] of reservations) {
+    if (held?.failed || held?.evicted) reservations.delete(publicKey);
+  }
+  forgetUnsupportedHistorySources();
+}
+
 /**
  * The backend's lock hook. Frees every account a failed source held, so the
  * provider offers it again after the next unlock, as the partial-history card
@@ -845,6 +868,15 @@ export function releaseGuardianRecoveriesOnLock(): void {
     if (held?.failed) reservations.delete(publicKey);
   }
   forgetUnsupportedHistorySources();
+}
+
+/**
+ * The backend's endpoint-change hook. Advances the recovery endpoint epoch so
+ * any in-flight failed or evicted run discards its reservation on exit and the
+ * next start clears prior failed/evicted reservations and history exclusions.
+ */
+export function releaseGuardianRecoveriesOnEndpointChange(): void {
+  retireGuardianRecoveriesForEndpointChange();
 }
 
 /**
@@ -877,6 +909,7 @@ let recoveryQueue: Promise<void> = Promise.resolve();
 export async function maybeStartGuardianRecovery(account: WalletAccount): Promise<boolean> {
   if (!account.guardianNoteRecoveryPending) return false;
   if (account.requiresHotKeyRotation && !(await notesPassDueBeforeRotation(account))) return false;
+  syncEndpointEpoch();
   const held = reservations.get(account.publicKey);
   if (held === null) return false;
   if (held !== undefined) {
@@ -997,6 +1030,7 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
 
   console.log(`[GuardianRecovery] Starting detached pending-note recovery for ${account.publicKey}`);
   const epoch = lockEpoch;
+  const startEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
   // Set on each exit that keeps the reservation with the flag set for a failed or deferred source.
   let failed = false;
   let generation: string | undefined;
@@ -1006,7 +1040,8 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
     generation = await readGuardianHistoryGeneration();
     const result = await recoverPendingNotes(account, generation);
     if (result.deferred && result.evicted) {
-      keepReservation(account.publicKey, { generation, failed: false });
+      if (currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch) reservations.delete(account.publicKey);
+      else keepReservation(account.publicKey, { generation, failed: false, evicted: true });
       console.warn(
         `[GuardianRecovery] Recovery for ${account.publicKey} deferred by a lock eviction; will resume on the next start`
       );
@@ -1069,7 +1104,8 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
       generation
     });
     if (history.deferred && history.evicted) {
-      keepReservation(account.publicKey, { generation, failed: false });
+      if (currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch) reservations.delete(account.publicKey);
+      else keepReservation(account.publicKey, { generation, failed: false, evicted: true });
       console.warn(
         `[GuardianRecovery] Recovery for ${account.publicKey} deferred by a lock eviction; will resume on the next start`
       );
@@ -1136,10 +1172,13 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
           // A re-read that fails counts as unchanged: the finally must not throw.
         }
       }
-      // A lock that landed during the run, or during that read, would already have released a failed reservation,
-      // so this run releases itself. Nothing is awaited between these tests and the keep.
-      if (lockEpoch !== epoch || replaced) reservations.delete(account.publicKey);
-      else keepReservation(account.publicKey, { generation, failed: true });
+      // A lock or endpoint change that landed during the run, or during that read, would already have released
+      // a failed reservation, so this run releases itself. Nothing is awaited between these tests and the keep.
+      if (lockEpoch !== epoch || currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch || replaced) {
+        reservations.delete(account.publicKey);
+      } else {
+        keepReservation(account.publicKey, { generation, failed: true });
+      }
     }
   }
 }

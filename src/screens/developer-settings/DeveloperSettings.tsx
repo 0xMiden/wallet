@@ -20,7 +20,10 @@ import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import { requestExtensionReset } from 'lib/miden/platform-reset';
 import { resetStorageDestructive } from 'lib/miden/reset';
 import { resetMidenClient } from 'lib/miden/sdk/miden-client';
-import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
+import {
+  retireGuardianRecoveriesForEndpointChange,
+  retireGuardianWritesForEndpointChange
+} from 'lib/miden/sync-backoff';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import {
   applyEndpointOverride,
@@ -221,6 +224,7 @@ const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({ readOnly = false 
       // not awaited: the reset queues on the WASM lock ahead of every read after this save, so each builds
       // against the new node, while awaiting it would keep the save waiting behind whatever hold is running.
       if (!isExtension()) {
+        retireGuardianRecoveriesForEndpointChange();
         void resetMidenClient().catch(err => console.warn('client reset after endpoint change failed', err));
       }
       // Every cached balance was read from the old node and names no network, so a reader would show it
