@@ -39,6 +39,7 @@ function wallet(payLoading = false) {
   const submitted: Array<{ pay: string; receive: string }> = [];
   let pay = '';
   let receive = '';
+  let offeredSymbol = '';
   let requestedSymbol = '';
   let selectingReceive = false;
   let reviewOpen = false;
@@ -76,7 +77,8 @@ function wallet(payLoading = false) {
       return this;
     },
     getByText(text: string, options: { exact: boolean }) {
-      return { count: async () => Number(options.exact && reviewOpen && text === `≈ ${receive} ${requestedSymbol}`) };
+      const headline = `Swap ${pay} ${offeredSymbol} for about ${receive} ${requestedSymbol}`;
+      return { count: async () => Number(options.exact && reviewOpen && text === headline) };
     },
     first() {
       return this;
@@ -115,7 +117,9 @@ function wallet(payLoading = false) {
       if (id.startsWith('swap-token-'))
         return {
           click: async () => {
-            if (selectingReceive) requestedSymbol = id.slice('swap-token-'.length);
+            const symbol = id.slice('swap-token-'.length);
+            if (selectingReceive) requestedSymbol = symbol;
+            else offeredSymbol = symbol;
           }
         };
       return selector;

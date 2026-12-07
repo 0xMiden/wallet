@@ -114,8 +114,8 @@ beforeEach(() => {
       // The slot's own dip scales the bubble about the slot's centre.
       const slot = this.parentElement?.style;
       const scale = Number(/scale\(([^)]+)\)/.exec(slot?.transform ?? '')?.[1] ?? 1);
-      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 28 + bubbleShift;
-      return rect(centre - 28 * scale, 24 - 20 * scale, 56 * scale, 40 * scale);
+      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 32 + bubbleShift;
+      return rect(centre - 32 * scale, 24 - 24 * scale, 64 * scale, 48 * scale);
     }
     return rect(0, 0, 0, 0);
   });
@@ -205,7 +205,7 @@ describe('BottomNav — exports & structure', () => {
 });
 
 describe('BottomNav — sizing shared with the action bar', () => {
-  it('draws a 64 x 48 tab (a 56 x 40 highlight plus 4px) with a 24px icon', () => {
+  it('draws a 64 x 48 tab with a 24px icon', () => {
     renderNav();
 
     for (const label of ['Home', 'Activity', 'Settings']) {
@@ -214,7 +214,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     }
   });
 
-  it('draws one raised bubble in the tab row, at the active tab inset by 4px, under the icons', () => {
+  it('draws one raised bubble in the tab row, filling the active tab, under the icons', () => {
     const { container } = renderNav({ activeId: 'activity' });
 
     const bubble = bubbleOf(container)!;
@@ -227,7 +227,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     expect(slot).toHaveClass('absolute', 'pointer-events-none');
     expect(slot.parentElement).toHaveClass('relative');
     expect(getTab('Activity')).toHaveClass('relative');
-    expect(slot.style).toMatchObject({ left: `${TAB_STEP + 4}px`, top: '4px', width: '56px', height: '40px' });
+    expect(slot.style).toMatchObject({ left: `${TAB_STEP}px`, top: '0px', width: '64px', height: '48px' });
   });
 
   it('sinks the bubble while the active tab is held, and only the active tab', () => {
@@ -287,7 +287,7 @@ describe('BottomNav — motion', () => {
     const slides = playedOn(bubble);
     expect(slides).toHaveLength(1);
     // Placed at the new tab, then drawn back over the old one: home's left minus settings' left.
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
     expect(slides[0]!.keyframes[0]).toMatchObject({ transform: `translate(${-2 * TAB_STEP}px, 0px)`, offset: 0 });
     expect(slides[0]!.keyframes.at(-1)).toMatchObject({ transform: 'none', offset: 1 });
     expect(slides[0]!.options).toEqual({
@@ -311,7 +311,7 @@ describe('BottomNav — motion', () => {
     expect(playedOn(bubble)).toEqual([slide]);
     expect(slide!.cancel).not.toHaveBeenCalled();
     expect(playedOn(bubble.parentElement)).toHaveLength(0);
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('catches a running slide where it is drawn and goes on from there', () => {
@@ -471,7 +471,7 @@ describe('BottomNav — motion', () => {
     fireEvent.pointerUp(getTab('Settings'));
 
     expect(played).toHaveLength(0);
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('cancels its running animations on unmount', () => {
@@ -641,7 +641,7 @@ describe('BottomNav — selection behaviour', () => {
 
     fireEvent.click(getTab('Settings'));
 
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe('4px');
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe('0px');
     expect(playedOn(bubbleOf(container))).toHaveLength(0);
   });
 

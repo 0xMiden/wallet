@@ -36,6 +36,8 @@ export interface ReviewLayoutProps {
   /** The row content — a `DetailCard` of `DetailRow`s. */
   children: React.ReactNode;
   primary: ReviewAction;
+  /** Drawn in the primary button's place outside the Command workbench (the swap's swipe to confirm). */
+  primaryControl?: React.ReactNode;
   secondary?: ReviewAction;
   /** Optional message shown just above the CTAs — e.g. a failed bridge submit. */
   error?: React.ReactNode;
@@ -59,6 +61,7 @@ export const ReviewLayout: React.FC<ReviewLayoutProps> = ({
   dividers = true,
   children,
   primary,
+  primaryControl,
   secondary,
   error,
   errorId,
@@ -100,7 +103,7 @@ export const ReviewLayout: React.FC<ReviewLayoutProps> = ({
         <div className="shrink-0 pt-6 flex flex-col gap-y-2">
           {error && <p className="text-center text-sm text-red-500">{error}</p>}
           {beforeActions}
-          {!command && <div className="tx-stage-cta">{primaryButton}</div>}
+          {!command && <div className="tx-stage-cta">{primaryControl ?? primaryButton}</div>}
           {commandFooter}
           {!command && secondary && (
             <Button
