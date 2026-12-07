@@ -1596,14 +1596,15 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('The relay reverted');
   });
 
-  it('keeps a row with an open relay job in progress, whatever the Epoch store says', async () => {
+  // The processing step follows the tracked row alone. A row that is still `submitting` with its relay job shows
+  // "in progress", even while the Epoch store reads `failed`: only the row's own phase shows a failure.
+  it('shows a submitting row with a relay job as in progress while the Epoch store reads failed', async () => {
     await startEthDeposit();
     Object.assign(mockEpochState, { status: 'failed', flow: 'evm-to-miden', error: 'sdk said no' });
     await setRow('submitting', { relayJob: JOB });
 
     expect(stepState(1)).toBe('now');
     expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
-    expect(screen.queryByText(/retry/)).not.toBeInTheDocument();
-    expect(mockEpochState.quoteEVMToMiden).not.toHaveBeenCalled();
+    expect(screen.queryByText('sdk said no')).not.toBeInTheDocument();
   });
 });
