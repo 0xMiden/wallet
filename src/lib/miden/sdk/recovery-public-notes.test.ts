@@ -438,7 +438,7 @@ describe('pending-note recovery public backfill reads', () => {
 
       const { startBlock } = await resolveRecoveryScanRange(5_000_000);
       // Bailed out early, so the start block is older (smaller) than the true
-      // creation block — a wider scan, never a narrower one.
+      // creation block - a wider scan, never a narrower one.
       expect(startBlock).toBeLessThan(4_999_400);
       expect(fakeRpc.getBlockHeaderByNumber.mock.calls.length).toBeLessThan(10);
     });

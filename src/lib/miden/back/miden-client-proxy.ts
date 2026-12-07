@@ -182,7 +182,7 @@ const SYNC_DEADLINE_MS = 45_000;
 /**
  * Per-op deadline (ms) for one pending-note recovery chunk (transport drain,
  * proposal-note import, or the import of one public-backfill range's notes; the
- * backfill's node reads take no op at all). Recovery is deliberately chunked into ops of this size — a single
+ * backfill's node reads take no op at all). Recovery is deliberately chunked into ops of this size - a single
  * long-held op starves queued reads past their dispatch-armed deadlines and
  * gets the realm killed.
  */

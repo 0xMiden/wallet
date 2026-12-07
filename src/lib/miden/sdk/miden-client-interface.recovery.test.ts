@@ -1,7 +1,7 @@
 /**
  * The Guardian pending-note recovery SDK surface that runs on the client: the
  * imports, under the client lock. Their failure accounting decides whether the
- * ONE-SHOT `guardianNoteRecoveryPending` flag clears — an undercount clears it
+ * ONE-SHOT `guardianNoteRecoveryPending` flag clears - an undercount clears it
  * over notes that were never imported, losing them permanently. The public
  * backfill's node reads run without the lock and are tested in
  * `recovery-public-notes.test.ts`.

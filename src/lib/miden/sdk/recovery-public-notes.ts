@@ -48,8 +48,8 @@ const NULLIFIER_PREFIX_SHIFT = 48n;
  * One public-backfill read. The two "come back for more" signals are mutually
  * exclusive:
  *
- * `saturated` — the BLOCK RANGE was too big for one read; retry it as halves.
- * `nextNoteOffset` — the range was fine but held more tag matches than one read
+ * `saturated` - the BLOCK RANGE was too big for one read; retry it as halves.
+ * `nextNoteOffset` - the range was fine but held more tag matches than one read
  * takes; re-offer the SAME range starting at this match index. Absent means
  * finished.
  */
@@ -134,8 +134,8 @@ export async function resolveRecoveryScanRange(
   let hi = latestBlock;
   // A bound on the whole search as well as the bisection: ~log2(tip) reads at
   // 8 s each would keep the recovery here for minutes on a slow node. Stopping
-  // early only widens the scan — `lo` is always a block older than the account,
-  // which is exactly what the backfill needs — so a slow node costs extra
+  // early only widens the scan - `lo` is always a block older than the account,
+  // which is exactly what the backfill needs - so a slow node costs extra
   // scanned blocks rather than a stalled recovery.
   const searchDeadline = Date.now() + 20_000;
   while (lo + 1 < hi) {
@@ -266,7 +266,7 @@ export async function readRecoverablePublicNotes(
     // traps. Only the array's length survives the call.
     //
     // Resolved BY ID, not by count. A response of the right length can still
-    // be the wrong notes — duplicates of one id, or ids never asked for —
+    // be the wrong notes - duplicates of one id, or ids never asked for -
     // and counting length alone would read that as a clean chunk, letting
     // the orchestrator clear the one-shot flag over notes never imported.
     const requestedIds = new Set(noteIds.map(String));
