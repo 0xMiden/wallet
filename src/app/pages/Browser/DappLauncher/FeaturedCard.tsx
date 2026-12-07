@@ -39,7 +39,7 @@ export type FeaturedCardLook = 'spotlight' | 'store';
 const CategoryPill: FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
   <span
     className={cn(
-      'flex h-6.5 w-fit items-center rounded-full bg-page/90 px-2.75 text-caption-heading font-extrabold text-ink shadow-raised backdrop-blur-md',
+      'flex h-6.5 w-fit items-center rounded-full bg-page/90 px-2.75 text-caption-heading font-extrabold text-ink shadow-raised [backdrop-filter:blur(12px)] [-webkit-backdrop-filter:blur(12px)]',
       className
     )}
   >
@@ -155,7 +155,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           {headline ?? item.tagline}
         </span>
       </span>
-      <span className="relative mt-auto flex w-full items-center gap-2.5 bg-pure-black/55 px-3.5 py-3 backdrop-blur-lg">
+      <span className="relative mt-auto flex w-full items-center gap-2.5 bg-pure-black/55 px-3.5 py-3 [backdrop-filter:blur(16px)] [-webkit-backdrop-filter:blur(16px)]">
         <AppIcon url={item.url} name={item.name} icon={item.icon} surface="fill" />
         <AppName className="min-w-0 flex-1 truncate text-row-title font-extrabold">{item.name}</AppName>
         {/* The card is the tap target, so this reads as its action rather than a second button. */}
