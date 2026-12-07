@@ -30,6 +30,9 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -262,6 +265,23 @@ jest.mock('screens/generating-transaction/GeneratingTransaction', () => ({
     <div data-testid="generating-transaction" data-tx-id={txId} data-keep-open={String(!!keepOpen)} />
   )
 }));
+let mockNextNameMount = 0;
+jest.mock('screens/miden-name/MidenNameClaim', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  const MockMidenNameClaim = () => {
+    const [mount] = ReactActual.useState(() => ++mockNextNameMount);
+    return <div data-testid="miden-name-claim" data-mount={mount} />;
+  };
+  return { __esModule: true, default: MockMidenNameClaim };
+});
+jest.mock('screens/miden-name/MidenNameStatus', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  const MockMidenNameStatus = ({ txId }: { txId: string }) => {
+    const [mount] = ReactActual.useState(() => ++mockNextNameMount);
+    return <div data-testid="miden-name-status" data-mount={mount} data-tx-id={txId} />;
+  };
+  return { __esModule: true, default: MockMidenNameStatus };
+});
 jest.mock('screens/send-flow/ReviewTransaction', () => ({
   ReviewTransaction: () => <div data-testid="review-transaction" />
 }));
@@ -1011,6 +1031,47 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     const redirect = screen.getByTestId('redirect');
     expect(redirect).toBeInTheDocument();
     expect(redirect).toHaveAttribute('data-to', '/');
+  });
+});
+
+describe('Miden Name routing', () => {
+  afterEach(() => act(() => setMidenNameDeployment('testnet', undefined)));
+
+  it('remounts the claim on deployment rotation and keeps the transaction status mounted', () => {
+    const claim = renderAt('/miden-name', ready);
+    expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+    expect(screen.queryByTestId('miden-name-claim')).not.toBeInTheDocument();
+    const snapshot = getBridgeConfigSnapshot();
+
+    act(() => setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT));
+    const claimMount = screen.getByTestId('miden-name-claim').getAttribute('data-mount');
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    const rotation = {
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    };
+    act(() => setMidenNameDeployment('testnet', rotation));
+    expect(screen.getByTestId('miden-name-claim').getAttribute('data-mount')).not.toBe(claimMount);
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    claim.unmount();
+    renderAt('/miden-name/status/tx-9', ready);
+    const status = screen.getByTestId('miden-name-status');
+    expect(status).toHaveAttribute('data-tx-id', 'tx-9');
+    const statusMount = status.getAttribute('data-mount');
+    const next = { ...rotation, registryAccountIdHex: '0xcccccccccccccccccccccccccccccc' };
+    act(() => setMidenNameDeployment('testnet', next));
+    expect(screen.getByTestId('miden-name-status').getAttribute('data-mount')).toBe(statusMount);
+    expect(screen.getByTestId('miden-name-status')).toHaveAttribute('data-tx-id', 'tx-9');
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    act(() => setMidenNameDeployment('testnet', { ...next, enabled: false }));
+    expect(screen.queryByTestId('miden-name-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
   });
 });
 

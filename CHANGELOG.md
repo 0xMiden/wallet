@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.
 - [FIX][all] Read vault balances without loading account storage during background sync (#2555).
 - [FIX][ci] Let successful iOS store archives continue to export when Xcode logs Swift warnings (#2564).
 - [CHANGE][all] Explore: the featured card fills with the app's brand color under its category pill and headline, with its name and Open on a dark bar; the Finance chip opens on a tilted band of drifting app and action tiles over a left-aligned headline, then its featured apps as store cards (brand art with the category pill, the app's logo, name and headline on white), and lists its apps as stacked brand-color banners with each full tagline, sections split by a light divider; switching to or from Finance crossfades the page; section titles are set in Nunito Black.
