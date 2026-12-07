@@ -102,6 +102,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
         width: container.clientWidth || 320,
         height,
         layout: {
+          attributionLogo: false,
           background: { color: 'transparent' },
           textColor
         },

@@ -88,6 +88,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     <Button
       size="sm"
       variant={ButtonVariant.Ghost}
+      className="w-auto! shrink-0 whitespace-nowrap px-2.5!"
       title={t('perpsSharePnlCta')}
       data-testid="perps-position-share-btn"
       onClick={() => setShareOpen(true)}
@@ -149,34 +150,37 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-2">
         <Button
           accent="perps"
           title={t('perpsClosePositionCta')}
           data-testid="perps-position-close-btn"
           onClick={() => setCloseOpen(true)}
         />
-        <Button
-          variant={ButtonVariant.Secondary}
-          title={t('perpsReversePositionCta')}
-          disabled={closeOnly || feedStale}
-          data-testid="perps-position-reverse-btn"
-          onClick={() => setReverseOpen(true)}
-        />
-        <Button
-          variant={ButtonVariant.Secondary}
-          title={t('perpsEditTpSlCta')}
-          data-testid="perps-position-tpsl-btn"
-          onClick={() => setTpSlOpen(true)}
-        />
-        {position.leverage.type === 'isolated' && (
+        <div className="grid grid-cols-2 gap-2">
           <Button
             variant={ButtonVariant.Secondary}
-            title={t('perpsAddRemoveMarginCta')}
-            data-testid="perps-position-margin-btn"
-            onClick={() => setMarginOpen(true)}
+            title={t('perpsReversePositionCta')}
+            disabled={closeOnly || feedStale}
+            data-testid="perps-position-reverse-btn"
+            onClick={() => setReverseOpen(true)}
           />
-        )}
+          <Button
+            variant={ButtonVariant.Secondary}
+            title={t('perpsEditTpSlCta')}
+            data-testid="perps-position-tpsl-btn"
+            onClick={() => setTpSlOpen(true)}
+          />
+          {position.leverage.type === 'isolated' && (
+            <Button
+              variant={ButtonVariant.Secondary}
+              title={t('perpsAddRemoveMarginCta')}
+              data-testid="perps-position-margin-btn"
+              className="col-span-2"
+              onClick={() => setMarginOpen(true)}
+            />
+          )}
+        </div>
       </div>
 
       <ClosePositionDrawer

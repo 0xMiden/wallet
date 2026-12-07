@@ -67,4 +67,27 @@ describe('OrderBook', () => {
     expect(hapticSelection).toHaveBeenCalledTimes(1);
     expect(onSelectPrice).toHaveBeenCalledWith('95120');
   });
+
+  it('rounds float-noise level sizes cleanly without 3.59999 artifacts', () => {
+    const noisyBook: L2BookSnapshot = {
+      coin: 'BTC',
+      time: 1_700_000_000_000,
+      levels: [[{ px: '94950', sz: '1.7999999999999998', n: 1 }], [{ px: '95050', sz: '3.5999999999999996', n: 2 }]]
+    };
+
+    render(
+      <OrderBook
+        book={noisyBook}
+        szDecimals={5}
+        priceLabel="Price"
+        sizeLabel="Size"
+        spreadLabel="Spread"
+        emptyLabel="Empty"
+      />
+    );
+
+    expect(screen.getByText('3.6')).toBeInTheDocument();
+    expect(screen.getByText('1.8')).toBeInTheDocument();
+    expect(screen.queryByText('3.59999')).not.toBeInTheDocument();
+  });
 });

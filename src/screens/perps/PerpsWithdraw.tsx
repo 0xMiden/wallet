@@ -162,7 +162,7 @@ export const PerpsWithdraw: FC = () => {
         />
       }
     >
-      <Notice tone="neutral" icon={<Icon name={IconName.Information} size="xs" />}>
+      <Notice tone="neutral" icon={<Icon name={IconName.Information} size="xs" fill="currentColor" />}>
         {t('perpsWithdrawFeeNotice')}
       </Notice>
 

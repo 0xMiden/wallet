@@ -31,7 +31,7 @@ function transferStatusBadge(status: PerpsTransferStatus): Status {
 }
 
 function formatPriceAt(price: string): string {
-  return `$${price}`;
+  return formatUsdDisplay(price);
 }
 
 export const PerpsHistory: FC = () => {

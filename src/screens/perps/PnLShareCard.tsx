@@ -3,6 +3,7 @@ import React, { FC, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant, Toggle } from 'components/ui';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 import { formatLeverageBadge, formatSignedPct, formatSignedUsd } from './formatters';
@@ -88,7 +89,11 @@ export const PnLShareCard: FC<PnLShareCardProps> = ({
 
     ctx.fillStyle = '#9db5b8';
     ctx.font = '18px sans-serif';
-    ctx.fillText(`${t('perpsEntryPriceLabel')}: $${entryPx}   ·   ${t('perpsMarkPrice')}: $${markPx}`, 40, 306);
+    ctx.fillText(
+      `${t('perpsEntryPriceLabel')}: ${formatUsdDisplay(entryPx)}   ·   ${t('perpsMarkPrice')}: ${formatUsdDisplay(markPx)}`,
+      40,
+      306
+    );
   }, [coin, dollarLine, entryPx, leverage, markPx, open, roePct, roiLine, showDollar, sideText, t]);
 
   const handleDownload = () => {

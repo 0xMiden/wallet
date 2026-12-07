@@ -15,8 +15,11 @@ export interface MetricCardProps {
  * A compact `fill` summary card showing a muted label above a prominent tabular value.
  */
 export const MetricCard: FC<MetricCardProps> = ({ label, value, valueClassName, className }) => (
-  <Card padding="none" className={cn('flex flex-col items-center justify-center px-3 py-3', className)}>
-    <div className="text-center text-label text-muted">{label}</div>
-    <div className={cn('mt-1 text-center text-value text-ink tabular-nums', valueClassName)}>{value}</div>
+  <Card
+    padding="none"
+    className={cn('flex min-w-0 flex-col items-center justify-center overflow-hidden px-3 py-3', className)}
+  >
+    <div className="text-center text-label leading-tight text-muted">{label}</div>
+    <div className={cn('mt-1 text-center text-value leading-tight text-ink tabular-nums', valueClassName)}>{value}</div>
   </Card>
 );

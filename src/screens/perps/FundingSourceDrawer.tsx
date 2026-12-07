@@ -151,7 +151,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
         </DrawerHeader>
         <div className="flex flex-col gap-3 px-4 pb-6">
           <div className="flex items-center justify-between">
-            <Pill size="sm" tone="neutral" icon={<Icon name={IconName.ShieldCheck} size="xs" />}>
+            <Pill size="sm" tone="neutral" icon={<Icon name={IconName.ShieldCheck} size="xs" fill="currentColor" />}>
               {railLabel}
             </Pill>
           </div>

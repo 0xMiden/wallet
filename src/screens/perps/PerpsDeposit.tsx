@@ -134,7 +134,7 @@ export const PerpsDeposit: FC = () => {
         />
       }
     >
-      <Pill size="sm" tone="neutral" icon={<Icon name={IconName.ShieldCheck} size="xs" />}>
+      <Pill size="sm" tone="neutral" icon={<Icon name={IconName.ShieldCheck} size="xs" fill="currentColor" />}>
         {railLabel}
       </Pill>
 

@@ -570,9 +570,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         items={orderTypeItems}
         value={orderType}
         onChange={setOrderType}
-        layout="fill"
+        layout="scroll"
         size="sm"
         accent="perps"
+        className="shrink-0"
         aria-label={t('perpsOrderTypeMarket')}
       />
 

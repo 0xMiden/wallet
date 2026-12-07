@@ -17,6 +17,7 @@ import {
   TabHeaderAction,
   TabRootHeader
 } from 'components/ui';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { beginFlow, type FlowHandle } from 'lib/telemetry';
@@ -174,7 +175,8 @@ export const PerpsRoot: FC = () => {
             <Pill
               size="xs"
               tone={snapshot?.activated ? 'positive' : 'warning'}
-              icon={<Icon name={IconName.Key} size="xs" />}
+              icon={<Icon name={IconName.Key} size="xs" fill="currentColor" />}
+              trailingIcon={<Icon name={IconName.ChevronDownLucide} size="xs" />}
               data-testid="perps-burner-switcher-trigger"
               aria-label={t('perpsSwitchAddressLabel')}
               onClick={() => setSwitcherOpen(true)}
@@ -184,12 +186,12 @@ export const PerpsRoot: FC = () => {
           </div>
 
           <div data-testid="perps-equity-value" className="text-display text-ink tabular-nums">
-            {`$${equityNum.toFixed(2)}`}
+            {formatUsdDisplay(equityNum)}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <MetricCard label={t('perpsMarginUsed')} value={`$${marginUsedNum.toFixed(2)}`} />
-            <MetricCard label={t('perpsWithdrawable')} value={`$${withdrawableNum.toFixed(2)}`} />
+            <MetricCard label={t('perpsMarginUsed')} value={formatUsdDisplay(marginUsedNum)} />
+            <MetricCard label={t('perpsWithdrawable')} value={formatUsdDisplay(withdrawableNum)} />
           </div>
 
           <div className="grid grid-cols-3 gap-2 pt-1">
@@ -223,7 +225,7 @@ export const PerpsRoot: FC = () => {
             <Pill
               size="md"
               tone="neutral"
-              icon={<Icon name={IconName.List} size="xs" />}
+              icon={<Icon name={IconName.List} size="xs" fill="currentColor" />}
               data-testid="perps-open-orders-trigger"
               onClick={() => setOrdersOpen(true)}
             >
@@ -339,7 +341,7 @@ export const PerpsRoot: FC = () => {
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-end tabular-nums">
-                      <span className="text-value text-ink">{`$${livePrice}`}</span>
+                      <span className="text-value text-ink">{formatUsdDisplay(livePrice)}</span>
                       <span
                         className={cn(
                           'text-badge font-semibold',

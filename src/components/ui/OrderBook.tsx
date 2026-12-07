@@ -3,7 +3,7 @@ import React, { FC } from 'react';
 import BigNumber from 'bignumber.js';
 
 import { hapticSelection } from 'lib/mobile/haptics';
-import { quantizePerpsSize } from 'lib/perps/precision';
+import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { L2BookLevel, L2BookSnapshot } from 'lib/perps/types';
 import { cn } from 'lib/ui/util';
 
@@ -22,7 +22,10 @@ export interface OrderBookProps {
 
 function formatLevelSize(sz: string, szDecimals: number): string {
   try {
-    return quantizePerpsSize(sz, szDecimals);
+    const bn = new BigNumber(sz);
+    if (!bn.isFinite() || bn.lt(0)) return sz;
+    const maxDisplayDecimals = bn.gte(0.0001) ? Math.min(szDecimals, 4) : szDecimals;
+    return formatPerpsDecimal(bn.decimalPlaces(maxDisplayDecimals, BigNumber.ROUND_HALF_UP));
   } catch {
     return sz;
   }

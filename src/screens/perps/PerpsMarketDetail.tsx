@@ -24,7 +24,7 @@ import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types'
 import { cn } from 'lib/ui/util';
 import { goBack, navigate } from 'lib/woozie';
 
-import { formatSignedPct } from './formatters';
+import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct } from './formatters';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 type ProTab = 'chart' | 'book';
@@ -35,10 +35,6 @@ const INTERVAL_LOOKBACK_MS: Record<'15m' | '1h' | '4h' | '1d', number> = {
   '4h': 7 * 24 * 60 * 60 * 1000,
   '1d': 30 * 24 * 60 * 60 * 1000
 };
-
-function formatPriceDollar(value: string): string {
-  return `$${value}`;
-}
 
 function formatFundingRatePct(rate: string): string {
   const num = Number(rate);
@@ -160,13 +156,13 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   );
 
   const openInterestUsd = useMemo(() => {
-    if (!market) return formatUsdDisplay('0');
-    return formatUsdDisplay(Number(market.openInterest) * Number(livePrice));
+    if (!market) return formatCompactUsd('0');
+    return formatCompactUsd(Number(market.openInterest) * Number(livePrice));
   }, [livePrice, market]);
 
   const change24hPct = market?.change24hPct ?? 0;
   const change24hText = formatSignedPct(change24hPct);
-  const priceDisplay = formatPriceDollar(livePrice);
+  const priceDisplay = formatUsdDisplay(livePrice);
   const fundingText = formatFundingRatePct(market?.fundingRate ?? '0');
 
   const handleSelectBookPrice = (px: string) => {
@@ -230,15 +226,33 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={simpleSeries}>
+                <defs>
+                  <linearGradient id="perpsSimpleChartGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--action-perps)" stopOpacity={0.28} />
+                    <stop offset="100%" stopColor="var(--action-perps)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
                 <XAxis dataKey="time" hide />
                 <YAxis domain={['auto', 'auto']} hide />
-                <Tooltip />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--ds-page)',
+                    border: '1px solid var(--ds-hairline)',
+                    borderRadius: '12px',
+                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.18)',
+                    padding: '8px 10px'
+                  }}
+                  labelStyle={{ color: 'var(--ds-muted)', fontSize: '11px', marginBottom: '2px' }}
+                  itemStyle={{ color: 'var(--ds-ink)', fontSize: '13px', fontWeight: 600 }}
+                  labelFormatter={label => formatCandleTooltipTime(label as number | string)}
+                  formatter={value => [formatUsdDisplay(value as number | string), t('perpsMarkPrice')]}
+                />
                 <Area
                   type="monotone"
                   dataKey="close"
                   stroke="var(--action-perps)"
-                  fill="var(--action-perps)"
-                  fillOpacity={0.18}
+                  fill="url(#perpsSimpleChartGrad)"
+                  fillOpacity={1}
                   strokeWidth={2}
                 />
               </AreaChart>
@@ -304,10 +318,25 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           </Pill>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <MetricCard label={t('perpsMarkPrice')} value={formatUsdDisplay(market?.markPx ?? livePrice)} />
-          <MetricCard label={t('perpsFundingRate')} value={fundingText} />
-          <MetricCard label={t('perpsOpenInterest')} value={openInterestUsd} />
+        <div className="grid grid-cols-3 gap-1.5">
+          <MetricCard
+            className="px-1.5 py-2"
+            valueClassName="text-body-sm font-semibold"
+            label={t('perpsMarkPrice')}
+            value={formatUsdDisplay(market?.markPx ?? livePrice)}
+          />
+          <MetricCard
+            className="px-1.5 py-2"
+            valueClassName="text-body-sm font-semibold"
+            label={t('perpsFundingRate')}
+            value={fundingText}
+          />
+          <MetricCard
+            className="px-1.5 py-2"
+            valueClassName="text-body-sm font-semibold"
+            label={t('perpsOpenInterest')}
+            value={openInterestUsd}
+          />
         </div>
       </Card>
 
