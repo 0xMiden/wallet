@@ -566,7 +566,7 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 
 - **Visible time is not attention.** It counts milliseconds the document was visible on a route, nothing about reading.
 - **An abrupt popup close can lose the last visit.** A visit is reported when it ends, with no `started` half, so a window killed mid-visit may send nothing or a short `complete: false` event. Treat missing visits as missing data, never as abandonment.
-- **`bottom_nav` and `home_actions` identify route changes from those controls.** Other forward moves use `push`. `back` records a history traversal without identifying the control or gesture.
+- **`bottom_nav` and `home_actions` identify route changes from those controls.** Other forward moves use `push`. `edge_swipe` identifies a confirmed iOS edge swipe from transaction details when the route transition can be attributed. Ordinary history traversals use `back`.
 - **Visits under 600 ms are dropped**, matching the carousel dwell, so a very fast deliberate visit is also invisible.
 - **`order` is per window.** It orders one run in one window and says nothing across a popup, a side panel and a worker.
 - **The first reported visit is not always the first screen.** If the landing screen was passed through in under 600 ms, the first event carries the source of a later visit.
