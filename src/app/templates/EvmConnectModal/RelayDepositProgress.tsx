@@ -92,7 +92,7 @@ function fundedDifference(
   sent: DepositAmountValue | undefined,
   credited: DepositAmountValue | undefined
 ): DepositAmountValue | undefined {
-  if (typeof sent?.amount !== 'bigint' || typeof credited?.amount !== 'bigint') return undefined;
+  if (sent?.decimals === undefined || credited?.decimals === undefined) return undefined;
 
   try {
     const decimals = Math.max(sent.decimals, credited.decimals);
