@@ -2189,6 +2189,10 @@
     "message": "Durum",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Aldınız",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Özel Anahtar",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian değiştirildi",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian,",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "$from$'dan",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian değişikliği gönderildi",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "Takas Emri Oluşturuldu!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "$offer$ yaklaşık $request$ ile takas et",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Takas için kaydırın",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Takas emri oluşturuldu",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "yaklaşık $amount$ karşılığında",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Gerçekleşiyor",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Ödenen",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Alınacak (tahmini)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Genellikle yaklaşık 30 saniyede gerçekleşir.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "Para kazanıyorsunuz!",
@@ -6093,8 +6155,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Yakında Miden’de",
-    "englishSource": "Coming soon to Miden"
+    "message": "Yakında Bread’de",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Yeni uygulamalar Miden’de yayınlandıkça burada görünür.",
@@ -6121,12 +6183,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Paranız, varsayılan olarak gizlidir",
-    "englishSource": "Your money, private by default"
+    "message": "Paranızı değerlendirin",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden üzerine kurulu uygulamalarla işlem yapın, ödeme yapın ve ödeme alın.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Tüm Miden uygulamaları varsayılan olarak gizlidir.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Öne Çıkanlar",
@@ -6592,12 +6654,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Maliyet",
-    "englishSource": "Cost"
+    "message": "Varış anındaki değer",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Ortalama maliyet",
-    "englishSource": "Average cost"
+    "message": "Varıştaki ortalama değer",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ / $symbol$",
@@ -6621,8 +6683,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "$date$ tarihinden itibaren, bu cihazda kaydedilen ödemelerden",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "$date$ tarihinden itibaren. Bu cihazda kaydedilen ödemelere dayalı olarak, tokenların geldiği tarihteki USD değerini kullanır.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6634,8 +6696,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Bu bakiyenin bir kısmı, bu cihaz maliyetleri kaydetmeye başlamadan önce gelmiş veya burada kaydedilmemiştir. Kâr ve zarar, bu kısım harcandıktan sonra görünür.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Bu bakiye, bu cihazda kaydedilen faaliyetlerden farklı olabilir veya varış anındaki USD fiyatı eksik olabilir.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Bu token için şu anda bir fiyat bulunmamaktadır.",

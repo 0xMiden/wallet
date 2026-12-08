@@ -70,6 +70,31 @@ describe('screen visit on the wire', () => {
     expect(sent).toEqual([]);
   });
 
+  it('sends the coarse edge-swipe source in the existing visit envelope only with consent', async () => {
+    const swipeVisit: ScreenVisitEvent = { ...visit, screen: 'overview', surface: 'app', source: 'edge_swipe' };
+    const appContext: TelemetryContext = { ...context, platform: 'ios' };
+    jest.mocked(isTelemetryEnabledAsync).mockResolvedValue(false);
+    await sendEvent(swipeVisit, appContext);
+    expect(sent).toEqual([]);
+
+    jest.mocked(isTelemetryEnabledAsync).mockResolvedValue(true);
+    await sendEvent(swipeVisit, appContext);
+    expect(sent.map(payload => buildEnvelope(payload))).toEqual([
+      expect.objectContaining({
+        eventName: 'overview_visit',
+        props: {
+          network: 'mainnet',
+          screen: 'overview',
+          navSource: 'edge_swipe',
+          surface: 'app',
+          order: 3,
+          durationMs: 4322,
+          complete: true
+        }
+      })
+    ]);
+  });
+
   it('never carries an address, amount, identifier or text, even when an untyped sender adds them', async () => {
     const hostile = {
       ...visit,

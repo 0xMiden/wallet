@@ -3,11 +3,14 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
 import { MIDEN_NAME_SLOTS, type MidenNameConfig } from './config';
+import { setMidenNameDeployment } from './deployment';
 import { type Felts4, encodeDomainFelts } from './encoding';
 import { MidenNameAbortedError, MidenNameUnsupportedNetworkError } from './errors';
 import { type RegistryMapRequest, type RegistryStorageRead, readRegistryStorage } from './reads';
 import { clearMidenNameResolverCache, fetchDomainRecord, fetchDomainRecordAccount, resolveMidenName } from './resolver';
+import { getMidenNameScope } from './scope';
 import { statusKeyFeltsForLabel } from './sdk-words';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import { AccountId, KNOWN_ACCOUNTS } from './test-support/fake-sdk';
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => jest.requireActual('lib/miden/name/test-support/fake-sdk'));
@@ -81,7 +84,25 @@ beforeEach(() => {
   helpers.walletAccountIdToSdk.mockImplementation(() => new AccountId('0xalice', ALICE.prefix, ALICE.suffix));
 });
 
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+});
+
 describe('resolveMidenName', () => {
+  it('reads the new registry on the same network and RPC after a deployment change', async () => {
+    registerAlice({ viaDomainWord: true });
+    await expect(resolveMidenName('alice')).resolves.toBe('mtst11234');
+
+    const registryAccountIdHex = '0x23a06079cc4393101e5b486cb78313';
+    KNOWN_ACCOUNTS.set(registryAccountIdHex, { prefix: 0x10n, suffix: 0x20n });
+    setMidenNameDeployment('testnet', { ...TESTNET_MIDEN_NAME_DEPLOYMENT, registryAccountIdHex });
+    state.clear();
+
+    await expect(resolveMidenName('alice')).resolves.toBeNull();
+    expect(mockRead).toHaveBeenCalledTimes(2);
+    expect(mockRead.mock.calls[1]?.[0].registryAccountIdHex).toBe(registryAccountIdHex);
+  });
+
   it('resolves on the forward record alone, with ONE read of domain_to_account', async () => {
     registerAlice();
     await expect(resolveMidenName('alice')).resolves.toBe('mtst11234');
@@ -93,7 +114,11 @@ describe('resolveMidenName', () => {
       }
     ]);
     expect(mockRead.mock.calls[0]?.[3]).toEqual({
-      scope: { network: MIDEN_NETWORK_NAME.TESTNET, rpcUrl: 'https://rpc-a.example' }
+      scope: {
+        network: MIDEN_NETWORK_NAME.TESTNET,
+        rpcUrl: 'https://rpc-a.example',
+        registryScope: getMidenNameScope()
+      }
     });
   });
 
@@ -195,7 +220,11 @@ describe('fetchDomainRecord', () => {
       }
     ]);
     expect(mockRead.mock.calls[0]?.[3]).toEqual({
-      scope: { network: MIDEN_NETWORK_NAME.TESTNET, rpcUrl: 'https://rpc-a.example' }
+      scope: {
+        network: MIDEN_NETWORK_NAME.TESTNET,
+        rpcUrl: 'https://rpc-a.example',
+        registryScope: getMidenNameScope()
+      }
     });
   });
 
@@ -400,7 +429,8 @@ describe('fetchDomainRecordAccount', () => {
     await expect(resolveMidenName('alice', { signal: signalController.signal })).resolves.toBe('mtst11234');
     expect(mockRead.mock.calls[6]?.[3]?.scope).toEqual({
       network: MIDEN_NETWORK_NAME.TESTNET,
-      rpcUrl: 'https://rpc-a.example'
+      rpcUrl: 'https://rpc-a.example',
+      registryScope: getMidenNameScope()
     });
     expect(mockRead.mock.calls[6]?.[3]?.signal).toBe(signalController.signal);
 

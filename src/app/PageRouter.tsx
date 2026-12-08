@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { OpenInFullPage, useAppEnv } from 'app/env';
@@ -25,8 +25,10 @@ import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
@@ -94,6 +96,25 @@ function decodeParam(value: string | null | undefined): string | undefined {
     return undefined;
   }
 }
+
+const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
+  const snapshot = useBridgeConfigSnapshot({ load: false });
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
+  if (supported) {
+    return txId ? (
+      <FullScreenPage key={`miden-name-status-${txId}`}>
+        <MidenNameStatus txId={txId} />
+      </FullScreenPage>
+    ) : (
+      <FullScreenPage entrance="slide" key={scope}>
+        <MidenNameClaim />
+      </FullScreenPage>
+    );
+  }
+  if (snapshot.status === 'loading' && !snapshot.config) return <RootSuspenseFallback />;
+  return <Woozie.Redirect to="/" />;
+};
 
 const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // Onboarding → side panel handoff (Chrome). Placed before the `*`
@@ -575,36 +596,14 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
   // Miden Name: the status page first, so that `/miden-name` does not take its path.
   // The claim form navigates here with Replace, so Back from the status page skips the form.
-  [
-    '/miden-name/status/:txId',
-    onlyReady(({ txId }) =>
-      isMidenNameSupported() ? (
-        <FullScreenPage key={`miden-name-status-${txId}`}>
-          <MidenNameStatus txId={txId!} />
-        </FullScreenPage>
-      ) : (
-        <Woozie.Redirect to="/" />
-      )
-    )
-  ],
-  [
-    '/miden-name',
-    onlyReady(() =>
-      isMidenNameSupported() ? (
-        <FullScreenPage entrance="slide">
-          <MidenNameClaim />
-        </FullScreenPage>
-      ) : (
-        <Woozie.Redirect to="/" />
-      )
-    )
-  ],
+  ['/miden-name/status/:txId', onlyReady(({ txId }) => <MidenNameRoute txId={txId ?? undefined} />)],
+  ['/miden-name', onlyReady(() => <MidenNameRoute />)],
   ['*', () => <Woozie.Redirect to="/" />]
 ]);
 
 const PageRouter: FC = () => {
   const location = Woozie.useLocation();
-  const { trigger, pathname } = location;
+  const { trigger, pathname, navigationSource } = location;
 
   // Scroll to top after new location pushed.
   useLayoutEffect(() => {
@@ -687,7 +686,7 @@ const PageRouter: FC = () => {
   const appView = resolveRootView(ctx) === 'app';
   const showCountdown = appView && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);
   // Which screen the usable wallet shows, and for how long it is visible.
-  useScreenVisitTelemetry(appView, pathname, trigger);
+  useScreenVisitTelemetry(appView, pathname, trigger, navigationSource);
   // The full cover is `BackgroundLockCover` in App. Dropping the pages here unmounts them, which parks the foreground
   // dApp and hides its native window, which a DOM cover cannot do.
   const layered =

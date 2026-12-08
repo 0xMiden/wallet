@@ -4,6 +4,8 @@ import { PrivateDataPermission, AllowedPrivateData } from '@miden-sdk/miden-wall
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import fs from 'fs';
 import path from 'path';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 
 import { expectDomainNeverClipped } from 'components/ui/dapp-origin-test-utils';
 import { confirmSensitiveAction } from 'lib/biometric';
@@ -17,7 +19,10 @@ import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { DELEGATE_PROOF_STORAGE_KEY } from 'lib/settings/constants';
+import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { WalletType } from 'screens/onboarding/types';
 import { truncateAddress } from 'utils/string';
 
 import { DappConfirmationModal } from './DappConfirmationModal';
@@ -56,12 +61,17 @@ jest.mock('lib/animation', () => ({
   installSheetKeyframes: () => {},
   sheetMotionVars: {},
   useSprings: () => ({ overlay: {}, modal: {}, reduceMotion: false }),
-  usePreset: () => ({})
+  usePreset: () => ({}),
+  resolveTransition: () => ({}),
+  springs: { snappy: {} },
+  tabBarMotion: { highlight: {} },
+  useTabBarMotion: () => ({ press: {} })
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
-  hapticMedium: jest.fn()
+  hapticMedium: jest.fn(),
+  hapticSelection: jest.fn()
 }));
 
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
@@ -82,7 +92,7 @@ jest.mock('framer-motion', () => {
     ({ children, ...rest }: { children?: React.ReactNode }, ref: React.Ref<HTMLDivElement>) =>
       React.createElement('div', { ref, ...rest }, children)
   );
-  return { motion: new Proxy({}, { get: () => passthrough }) };
+  return { motion: new Proxy({}, { get: () => passthrough }), useReducedMotion: () => false };
 });
 
 jest.mock('app/icons/v2', () => ({
@@ -1179,5 +1189,119 @@ describe('DappConfirmationModal horizontal overflow protection (#2045)', () => {
   it('leaves wrapping on ErrorLine instead of overriding ErrorLine layout className', () => {
     const source = fs.readFileSync(path.resolve(__dirname, 'DappConfirmationModal.tsx'), 'utf8');
     expect(source).not.toMatch(/<ErrorLine\b[^>]*className=["'][^"']*wrap-(anywhere|break-word)/);
+  });
+});
+
+// With the request's account as the store's current account, the sheet draws the extension window's view instead of the
+// older body the cases above cover.
+describe('DappConfirmationModal - standing access on the shared connect view', () => {
+  const account: WalletAccount = {
+    publicKey: FULL_ACCOUNT_ID,
+    name: 'Savings',
+    isPublic: false,
+    type: WalletType.OffChain,
+    hdIndex: 0,
+    authScheme: 'falcon'
+  };
+  let previousAccount = useWalletStore.getState().currentAccount;
+
+  beforeEach(() => {
+    previousAccount = useWalletStore.getState().currentAccount;
+    act(() => useWalletStore.setState({ currentAccount: account }));
+  });
+
+  afterEach(() => {
+    act(() => useWalletStore.setState({ currentAccount: previousAccount }));
+  });
+
+  const approve = () => fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+
+  it('states that private reads will ask, and grants UponRequest, until the box is ticked', () => {
+    const onResolve = jest.fn();
+    render(<DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+
+    expect(screen.getByTestId('connect-account')).toBeInTheDocument();
+    expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+    expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+    expect(screen.queryByTestId('connect-fact-private-auto')).toBeNull();
+    approve();
+
+    expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+  });
+
+  it('states standing access, and grants Auto, once the box is ticked', () => {
+    const onResolve = jest.fn();
+    render(<DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+
+    fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+
+    expect(screen.getByTestId('connect-fact-private-auto')).toBeInTheDocument();
+    expect(screen.queryByTestId('connect-fact-private-ask')).toBeNull();
+    approve();
+
+    expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.Auto);
+  });
+
+  it('does not carry the tick over to the next request shown', () => {
+    const onResolve = jest.fn();
+    const { rerender } = render(
+      <DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />
+    );
+    fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+    expect(screen.getByTestId('connect-private-data-consent')).toBeChecked();
+
+    const next = { ...autoRequest(), id: 'req-2', origin: 'https://other.example' };
+    rerender(<DappConfirmationModal request={next} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+
+    expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+    expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+    approve();
+
+    expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+    expect(onResolve.mock.calls[0]![1]).toBe('req-2');
+  });
+
+  it('renders no consent row when standing access is not requested', () => {
+    render(<DappConfirmationModal request={buildRequest()} accountId={FULL_ACCOUNT_ID} onResolve={jest.fn()} />);
+
+    expect(screen.getByTestId('connect-account')).toBeInTheDocument();
+    expect(screen.queryByTestId('connect-private-data-consent')).toBeNull();
+  });
+
+  it('clears the standing-access tick on the swap render itself, before passive effects run', () => {
+    const onResolve = jest.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          <DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />
+        );
+      });
+      fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+      expect(screen.getByTestId('connect-private-data-consent')).toBeChecked();
+
+      // flushSync commits the replacement render without flushing passive useEffect yet, matching a real
+      // painted frame before effects run.
+      const next = { ...autoRequest(), id: 'req-2', origin: 'https://other.example' };
+      flushSync(() => {
+        root.render(<DappConfirmationModal request={next} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
+      });
+
+      expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+      expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+      expect(screen.queryByTestId('connect-fact-private-auto')).toBeNull();
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+
+      expect(onResolve).toHaveBeenCalledTimes(1);
+      expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+      expect(onResolve.mock.calls[0]![1]).toBe('req-2');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });

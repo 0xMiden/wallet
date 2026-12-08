@@ -40,6 +40,7 @@ import {
 } from './config';
 import { type Felts4, encodeDomainFelts, priceKeyFelts } from './encoding';
 import { MidenNameAbortedError, MidenNameRegistryMismatchError, MidenNameUnsupportedNetworkError } from './errors';
+import { getMidenNameScope } from './scope';
 import { feltsFromWord, idPartsFromHex, nfasCarryLabel, statusKeyFeltsForLabel, wordFromFelts } from './sdk-words';
 
 const ZERO_FELTS: Felts4 = [0n, 0n, 0n, 0n];
@@ -94,16 +95,17 @@ export interface RegistryStorageRead {
 export interface EffectiveScope {
   network: MIDEN_NETWORK_NAME;
   rpcUrl: string;
+  registryScope: string;
 }
 
 /** Snapshot the effective network and RPC URL at operation entry. */
 export function captureEffectiveScope(network: MIDEN_NETWORK_NAME = getEffectiveNetworkName()): EffectiveScope {
-  return { network, rpcUrl: getEffectiveRpcUrl() };
+  return { network, rpcUrl: getEffectiveRpcUrl(), registryScope: getMidenNameScope() };
 }
 
 /** Reject stale results or retries after the abort signal or active network/RPC changed. */
 export function assertScopeCurrent(scope: EffectiveScope, signal?: AbortSignal): void {
-  if (signal?.aborted || getEffectiveNetworkName() !== scope.network || getEffectiveRpcUrl() !== scope.rpcUrl) {
+  if (signal?.aborted || getEffectiveNetworkName() !== scope.network || getMidenNameScope() !== scope.registryScope) {
     throw new MidenNameAbortedError();
   }
 }
@@ -295,7 +297,7 @@ export async function fetchMidenNameQuote(label: string, { fresh = false } = {})
   const config = requireConfig();
   const domainWord = encodeDomainFelts(label);
   const scope = captureEffectiveScope(config.network);
-  const cacheKey = `${scope.network}|${scope.rpcUrl}|${label}`;
+  const cacheKey = `${scope.registryScope}|${label}`;
   const cached = quoteCache.get(cacheKey);
   if (!fresh && cached && Date.now() - cached.at < QUOTE_CACHE_TTL_MS) {
     return cached.quote;
