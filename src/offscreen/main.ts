@@ -775,6 +775,13 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(dtos));
   },
 
+  getBalanceVaultSnapshot: async (context, client, accountId: string) => {
+    const snapshot = await client.getBalanceVaultSnapshot(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getBalanceVaultSnapshot', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(snapshot));
+  },
+
   // Fee-aware depth-0 PSWAP reclaim request. The full output-note record exists
   // only in the creator's canonical realm; return the serialized request, never
   // a live note or request object. The third argument lets the build read the

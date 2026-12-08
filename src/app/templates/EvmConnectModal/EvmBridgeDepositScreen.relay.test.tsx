@@ -18,6 +18,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
 import { readEvmErc20Allowance, waitForEvmReceipt } from 'lib/walletconnect/receipt';
 import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
@@ -447,13 +448,17 @@ jest.mock('./relay-deposit-record', () => ({
 
 // The tracked row, as `useTransactionRow` and the open-job read see it.
 let mockRow: ITransaction | undefined;
-const setRow = (phase: IBridgedReceivePhase, extra: Partial<IBridgedReceiveExtraInputs> = {}) =>
+const setRow = (
+  phase: IBridgedReceivePhase,
+  extra: Partial<IBridgedReceiveExtraInputs> = {},
+  credited?: Pick<ITransaction, 'amount' | 'faucetId'>
+) =>
   act(async () => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
     if (!args) throw new Error('no row was created');
     const row = legacyBridgeReceiveFixture(args, 'bridge-tx');
     Object.assign(row.extraInputs, { phase, ...extra });
-    mockRow = row;
+    mockRow = { ...row, ...credited };
     mockBump();
   });
 jest.mock('screens/generating-transaction/useTransactionRow', () => ({
@@ -605,9 +610,9 @@ beforeEach(() => {
   const get = Repo.transactions.get.bind(Repo.transactions);
   const lookup = jest.spyOn(Repo.transactions, 'get').mockImplementation(key => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
-    if (typeof key === 'string' && key === 'bridge-tx' && args)
-      return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
-    return get(key);
+    if (typeof key !== 'string') return get(key);
+    if (key === 'bridge-tx' && args) return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
+    return Dexie.Promise.resolve(mockRow?.id === key ? mockRow : undefined);
   });
   restoreLookup = () => lookup.mockRestore();
 });
@@ -828,10 +833,65 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     await renderRelay('stored-1');
     await setRelayBalance(ETH_DEPOSIT);
 
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingRelayDepositId: 'stored-1' })
+    );
     // A page that ends while the row is written leaves the record for the next open.
     expect(storedAtRow).toEqual([['stored-1']]);
     expect(mockPending).toEqual([]);
     expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+  });
+
+  it('opens the tracked deposit when its pending record is still present', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+
+    await renderRelay(pending.id);
+
+    expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+  });
+
+  it('clears a stale pending record when its tracked deposit settles after opening', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+    await renderRelay(pending.id);
+    expect(mockPending).toEqual([pending]);
+
+    act(() => {
+      mockRow = mockRow && { ...mockRow, extraInputs: { ...mockRow.extraInputs, phase: 'received' } };
+      mockBump();
+    });
+    await settle();
+
+    expect(mockPending).toEqual([]);
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
   });
 
   it('does not start again on a remount or on a second open page', async () => {
@@ -1734,10 +1794,19 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
 
   it('shows the success screen and starts again', async () => {
     await startEthDeposit();
-    await setRow('received');
+    const { assetsMetadata } = useWalletStore.getState();
+    const faucetId = 'credited-eth';
+    useWalletStore.setState({
+      assetsMetadata: { ...assetsMetadata, [faucetId]: { name: 'Ether', symbol: 'ETH', decimals: 6 } }
+    });
+    try {
+      await setRow('received', {}, { faucetId, amount: 1_500_000n });
+      expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 ETH');
+    } finally {
+      useWalletStore.setState({ assetsMetadata });
+    }
 
     expect(screen.getByTestId('deposit-success')).toHaveTextContent('depositFlowArrivedTitle');
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 ETH');
     fireEvent.click(screen.getByTestId('deposit-success-again'));
     await settle();
     expect(screen.getByTestId('deposit-amount-input')).toHaveValue('');

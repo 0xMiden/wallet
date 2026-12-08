@@ -565,20 +565,20 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 
 - **Visible time is not attention.** It counts milliseconds the document was visible on a route, nothing about reading.
 - **An abrupt popup close can lose the last visit.** A visit is reported when it ends, with no `started` half, so a window killed mid-visit may send nothing or a short `complete: false` event. Treat missing visits as missing data, never as abandonment.
-- **`push` is every forward move.** A tab tap, a Home action and an in-page link are not told apart, and swipes are not named. Only `initial`, `push`, `back`, `replace` and `resume` exist.
+- **`bottom_nav` and `home_actions` identify route changes from those controls.** Other forward moves use `push`. `edge_swipe` identifies a confirmed iOS edge swipe from transaction details when the route transition can be attributed. Ordinary history traversals use `back`.
 - **Visits under 600 ms are dropped**, matching the carousel dwell, so a very fast deliberate visit is also invisible.
 - **`order` is per window.** It orders one run in one window and says nothing across a popup, a side panel and a worker.
-- **The first reported visit is not always the first screen.** If the landing screen was passed through in under 600 ms, the first event carries `push`.
-- **Not covered yet:** the aggregate transfer report (chain pair, route, amount band) and finer nav source or approval surfaces. Tracked as follow-ups of #1969.
+- **The first reported visit is not always the first screen.** If the landing screen was passed through in under 600 ms, the first event carries the source of a later visit.
+- **Not covered yet:** the aggregate transfer report (chain pair, route, amount band), other navigation controls, or approval surfaces. Tracked as follow-ups of #1969.
 
 ### Example report (synthetic)
 
 | Order | Screen | Source | Visible | Reading |
 |---|---|---|---|---|
 | 1 | overview | initial | 6.2 s | First destination after the wallet became usable |
-| 2 | send | push | 14.8 s | Reached by a forward move |
+| 2 | send | home_actions | 14.8 s | Reached through a Home action |
 | 3 | overview | back | 2.1 s | Revisit counted as a new visit |
-| 4 | activity | push | 9.0 s | Left the send task for Activity |
+| 4 | activity | bottom_nav | 9.0 s | Opened Activity from the bottom navigation |
 
 The report orders and times screens only. It says nothing about whether a send was completed.
 

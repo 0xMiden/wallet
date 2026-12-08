@@ -1,8 +1,10 @@
 import React from 'react';
 
+import { App } from '@capacitor/app';
 import { render, renderHook, screen, fireEvent, act, within } from '@testing-library/react';
 import { create } from 'zustand';
 
+import { MobileBackBridge } from 'app/MobileBackBridge';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { MIDEN_CHAIN_ID_RENUMBERED_AT } from 'lib/agglayer/constant';
@@ -32,7 +34,9 @@ import {
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
+import { isMobile } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 import { findUsdcxDestinationTransaction } from 'lib/usdcx/destination-transaction';
@@ -43,7 +47,6 @@ import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 // Imported after the mocks so the module graph is wired to the stubs.
 import { getHistoryDetailsSectionPolicy, HistoryDetails } from './HistoryDetails';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
-import { TRANSACTION_COLORS } from './transactionUtils';
 import { useTransactionActions } from './useTransactionActions';
 
 // The bridged price entries the testnet config names (the manual mock beside the module).
@@ -116,6 +119,8 @@ const mockNavigate = jest.fn();
 // useBackWithFallback reads live history at call time, so the position is a knob, not a constant.
 // Defaults to a page reached by navigation; the cold-open case sets it to 0 explicitly.
 let mockHistoryPosition = 1;
+let mockIOS = false;
+let mockWalletLocked = false;
 const mockCancelTransactionById = jest.fn();
 const mockRequeueFailedTransaction = jest.fn();
 const mockRequestSWTransactionProcessing = jest.fn();
@@ -197,8 +202,15 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: jest.fn((amount: bigint | number | string) => String(amount))
 }));
 
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
+}));
+
 jest.mock('lib/store', () => ({
-  useWalletStore: <T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector)
+  selectIsLocked: () => mockWalletLocked,
+  useWalletStore: Object.assign(<T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector), {
+    getState: () => mockWalletStore.getState()
+  })
 }));
 
 jest.mock('app/hooks/useMidenFaucetId', () => ({
@@ -222,9 +234,15 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getSdkSyncedNativeAssetIdSync: () => mockChainNativeFaucet
 }));
 
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIOS,
+  isMobile: jest.fn(() => false)
+}));
+
 jest.mock('lib/woozie', () => ({
   Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
-  goBack: () => mockGoBack(),
+  goBack: (...args: unknown[]) => mockGoBack(...args),
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // useBackWithFallback reads live history at call time, and useOncePerLocation calls listen() in a
   // mount effect, so without these the whole suite throws on render, not just the back-button cases.
@@ -232,6 +250,7 @@ jest.mock('lib/woozie', () => ({
     historyPosition: mockHistoryPosition,
     href: 'http://localhost/#/history-details/tx-1'
   }),
+  useLocation: () => ({ pathname: '/history-details/tx-1', historyPosition: mockHistoryPosition }),
   listen: () => () => undefined,
   // The real values, unlike the two sibling suites that mock 'push'/'replace': asserting a literal
   // production never emits would pin the mock rather than the behaviour.
@@ -550,6 +569,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockEarnCollateral = null;
   mockHistoryPosition = 1;
+  mockIOS = false;
+  jest.mocked(isMobile).mockReturnValue(false);
+  mockWalletLocked = false;
   // Keep IndexedDB/Dexie's scheduling primitives real so the global database
   // cleanup hook can complete; only timer-based order polling needs faking.
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
@@ -1831,10 +1853,8 @@ describe('HistoryDetails', () => {
       extraInputs: { previousGuardianEndpoint: 'https://old', newGuardianEndpoint: 'https://new' }
     });
     await renderAndLoad();
-    const summary = screen.getByTestId('guardian-change-summary');
-    expect(summary).toHaveAttribute('data-kind', 'switch');
-    expect(within(summary).getByText('old')).toBeInTheDocument();
-    expect(within(summary).getByText('new')).toBeInTheDocument();
+    expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('new');
+    expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('old');
   });
 
   // Recovered rows carry `recovered`, `restoredFromBackup` and `recovery` together, and a display
@@ -2310,15 +2330,12 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
-      const summary = screen.getByTestId('guardian-change-summary');
-      expect(summary).toHaveAttribute('data-kind', 'switch');
-      // A logo tile per side, each resolved from its own endpoint.
-      expect(screen.getAllByTestId('guardian-logo-tile')).toHaveLength(2);
-      expect(within(summary).getByText('LambdaClass')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getByText('from')).toBeInTheDocument();
-      expect(within(summary).getByText('to')).toBeInTheDocument();
+      // One heading reads "Guardian switched to" and the new operator; the old one is the caption under it.
+      const hero = screen.getByRole('heading', { level: 2 });
+      expect(hero).toHaveTextContent('guardianSwitchedTo');
+      expect(hero).toHaveTextContent('OpenZeppelin');
+      expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('LambdaClass');
+      expect(screen.queryByTestId('guardian-logo-tile')).toBeNull();
 
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByTestId('tx-icon')).toBeNull();
@@ -2341,11 +2358,9 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      const summary = screen.getByTestId('guardian-change-summary');
-      // The unknown side keeps the generic avatar rather than borrowing a brand.
-      expect(within(summary).getByText('unknown')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getAllByTestId('guardian-avatar')).toHaveLength(1);
+      // With no recorded source the hero names the new operator and leaves out the "from" caption.
+      expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('OpenZeppelin');
+      expect(screen.queryByTestId('guardian-switch-from')).toBeNull();
       expect(rowByLabel('txIdLabel')?.textContent).toContain('tx-1');
     });
 
@@ -2380,7 +2395,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedTo');
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByText('guardianSwitchSubmittedChip')).toBeNull();
     });
@@ -2558,6 +2573,7 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
       fireEvent.click(screen.getByTestId('back-button'));
       expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).toHaveBeenCalledWith();
     });
 
     // `/history-details/:transactionId` is its own route, so a reload or a deep link opens it with
@@ -2570,6 +2586,119 @@ describe('HistoryDetails', () => {
       fireEvent.click(screen.getByTestId('back-button'));
       expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate');
       expect(mockGoBack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('iOS edge-swipe back', () => {
+    async function swipeBack(historyPosition: number) {
+      mockIOS = true;
+      mockHistoryPosition = historyPosition;
+      setMockRow({ ...baseSendTx });
+      render(
+        <div data-page-layer>
+          <HistoryDetails transactionId="tx-1" />
+        </div>
+      );
+      await flush();
+
+      const backButton = screen.getByTestId('back-button');
+      const start = { identifier: 1, clientX: 5, clientY: 100 };
+      const end = { ...start, clientX: 100 };
+      fireEvent.touchStart(backButton, { touches: [start] });
+      fireEvent.touchMove(backButton, { touches: [end] });
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.touchEnd(backButton, { changedTouches: [end] });
+      return backButton;
+    }
+
+    it('labels the committed history pop as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(1);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+    });
+
+    it('labels the cold fallback replace as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(0);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+    });
+  });
+
+  describe('native iOS edge-swipe back', () => {
+    let onNativeBack: (payload: { canGoBack: boolean }) => void;
+
+    beforeAll(async () => {
+      jest.mocked(isMobile).mockReturnValue(true);
+      await initMobileBackHandler();
+      const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
+      if (!backListener) throw new Error('Expected the Capacitor backButton listener');
+      onNativeBack = backListener;
+    });
+
+    beforeEach(() => {
+      jest.mocked(isMobile).mockReturnValue(true);
+      mockIOS = true;
+      setMockRow({ ...baseSendTx });
+    });
+
+    async function renderNativeBackRoute() {
+      render(
+        <>
+          <MobileBackBridge />
+          <HistoryDetails transactionId="tx-1" />
+        </>
+      );
+      await flush();
+    }
+
+    it.each([
+      { historyPosition: 1, backCalls: [['edge_swipe']], navigateCalls: [] },
+      { historyPosition: 0, backCalls: [], navigateCalls: [['/', 'replacestate', 'edge_swipe']] }
+    ])(
+      'attributes a native swipe exactly once at history position $historyPosition',
+      async ({ historyPosition, backCalls, navigateCalls }) => {
+        mockHistoryPosition = historyPosition;
+        await renderNativeBackRoute();
+        const payload = { canGoBack: historyPosition > 0, source: 'edge_swipe' };
+
+        act(() => onNativeBack(payload));
+
+        expect(mockGoBack.mock.calls).toEqual(backCalls);
+        expect(mockNavigate.mock.calls).toEqual(navigateCalls);
+
+        fireEvent.click(screen.getByTestId('back-button'));
+        expect(mockGoBack.mock.calls.length + mockNavigate.mock.calls.length).toBe(1);
+      }
+    );
+
+    it('keeps overlay and lock priority, and leaves ordinary back untagged', async () => {
+      await renderNativeBackRoute();
+      const payload = { canGoBack: true, source: 'edge_swipe' };
+      const overlay = jest.fn(() => true);
+      const unregister = registerMobileBackHandler(overlay, { overlay: true });
+      try {
+        act(() => onNativeBack(payload));
+        expect(overlay).toHaveBeenCalledTimes(1);
+        expect(mockGoBack).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+
+      mockWalletLocked = true;
+      act(() => onNativeBack(payload));
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      mockWalletLocked = false;
+      act(() => onNativeBack({ canGoBack: true }));
+      expect(mockGoBack.mock.calls).toEqual([[]]);
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
   });
 
@@ -2684,10 +2813,10 @@ describe('HistoryDetails', () => {
       // Notes section: created count = outputNoteIds length.
       expect(rowByLabel('created')?.textContent).toBe('1');
 
-      // Transfer details and Notes are separated using the transaction icon accent.
+      // Transfer details and Notes are separated by the neutral fill rule, whatever the type.
       const dividers = screen.getAllByTestId('history-section-divider');
       expect(dividers).toHaveLength(2);
-      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: TRANSACTION_COLORS.send }));
+      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: 'var(--ds-fill)' }));
 
       // Not a swap → no order-tracking card.
       expect(screen.queryByTestId('swap-order-card')).not.toBeInTheDocument();
@@ -3004,6 +3133,37 @@ describe('HistoryDetails', () => {
         const rows = Array.from(sectionByTitle('faucetIds')!.querySelectorAll('[data-testid="detail-row"]'));
         expect(rows.map(row => row.getAttribute('data-label'))).toEqual(['0.00002 ALPHA', 'Unknown']);
       });
+    });
+  });
+
+  // "You received" says the funds arrived, so only a completed receive leads with it; a claim still
+  // queued, running, failed or not confirmed keeps the generic hero and its status pill.
+  describe('receive hero', () => {
+    const receiveTx = (overrides: Tx = {}): Tx => ({
+      ...baseSendTx,
+      type: 'consume',
+      displayMessage: 'Received',
+      displayIcon: 'RECEIVE',
+      ...overrides
+    });
+
+    it('leads a completed receive with "You received"', async () => {
+      setMockRow(receiveTx({ status: 2 }));
+      await renderAndLoad();
+
+      expect(screen.getByText('youReceived')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['queued', 0],
+      ['generating', 1],
+      ['failed', 3],
+      ['unconfirmed', 4]
+    ])('does not say "You received" on a %s receive', async (_label, status) => {
+      setMockRow(receiveTx({ status }));
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
     });
   });
 

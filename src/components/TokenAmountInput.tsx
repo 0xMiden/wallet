@@ -25,6 +25,11 @@ export interface TokenAmountInputProps extends Omit<AmountInputProps, 'onValueCh
   externalAsset?: boolean;
   /** Explicit token-native selection such as MAX, including a same-value selection. */
   tokenIntentKey?: string | number | boolean;
+  /**
+   * Sets the USD line under the amount in the helper's heading type, and shows a zero value in an empty
+   * field in place of the "USD estimate" caption. The swap fields use it.
+   */
+  prominentEstimate?: boolean;
 }
 
 /** Keeps the active denomination intent through asset and quote changes. */
@@ -41,6 +46,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
   quote: suppliedQuote,
   externalAsset = false,
   tokenIntentKey,
+  prominentEstimate = false,
   unfocusedDisplayValue,
   helper,
   disabled,
@@ -133,7 +139,9 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
         : priceState === 'error'
           ? 'amountUsdError'
           : 'amountUsdUnavailable';
-  const estimate = usdEstimateText(value, quote);
+  // An empty prominent field reads as a zero value, so the line keeps its place and its type.
+  const estimate =
+    usdEstimateText(value, quote) ?? (prominentEstimate && !value ? usdEstimateText('0', quote) : undefined);
   const secondary = usdMode
     ? ready
       ? `${tokenSource === 'usd' && usdText ? '≈ ' : ''}${exactToken.current || '0'} ${symbol}`
@@ -209,7 +217,14 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
         ) : undefined
       }
       secondary={
-        <span className="text-caption text-muted break-all" aria-live="polite">
+        <span
+          className={
+            prominentEstimate
+              ? 'font-heading text-base font-bold text-gray break-all'
+              : 'text-caption text-muted break-all'
+          }
+          aria-live="polite"
+        >
           {secondary}
         </span>
       }

@@ -13,7 +13,9 @@ import { ClaimFeeNote, claimFeeDecisions, isWorthClaiming, totalClaimableAmount 
 import { getOrCreateMultisigService, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { resolveGuardianEndpoint } from 'lib/miden/guardian/account';
 import { GuardianRotationInProgressError } from 'lib/miden/guardian/rotation-in-progress';
+import { MidenNameRegistryMismatchError } from 'lib/miden/name/errors';
 import { registerNameRowAccounts, type RegisterNameRequest } from 'lib/miden/name/note';
+import { getMidenNameScope } from 'lib/miden/name/scope';
 import { importedNoteIds } from 'lib/miden/note-quarantine';
 import * as Repo from 'lib/miden/repo';
 import { assertSwapQueueAvailable } from 'lib/miden/swap/admission';
@@ -1400,6 +1402,9 @@ export interface InitiateRegisterNameArgs {
  * through the spending-limit chokepoint like every other outgoing transaction.
  */
 export const initiateRegisterNameTransaction = async (args: InitiateRegisterNameArgs): Promise<string> => {
+  if (args.request.registryScope !== getMidenNameScope()) {
+    throw new MidenNameRegistryMismatchError('the deployment changed after the request was built');
+  }
   const accounts = registerNameRowAccounts();
   const dbTransaction = new RegisterNameTransaction({
     accountId: args.accountId,
@@ -1580,6 +1585,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   sourceSymbol: string;
   outputAmount?: string;
   outputSymbol?: string;
+  pendingRelayDepositId?: string;
   operation?: BridgeOperationInput;
 }): Promise<string> => {
   const walletScope = args.operation ? captureBridgeWalletScope() : undefined;
@@ -1594,6 +1600,8 @@ export const initiateBridgedReceiveTransaction = async (args: {
     args.outputAmount,
     args.outputSymbol
   );
+  // A pending deposit and its tracking row share a durable identity across the storage handoff.
+  if (args.pendingRelayDepositId !== undefined) dbTransaction.id = args.pendingRelayDepositId;
   dbTransaction.extraInputs.sourceChainId = args.sourceChainId;
   if (args.provider === 'agglayer') {
     if (!args.agglayerRoute) throw new Error('AggLayer recovery values are required');
