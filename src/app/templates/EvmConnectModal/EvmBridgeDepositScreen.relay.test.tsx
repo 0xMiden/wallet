@@ -828,6 +828,9 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     await renderRelay('stored-1');
     await setRelayBalance(ETH_DEPOSIT);
 
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingRelayDepositId: 'stored-1' })
+    );
     // A page that ends while the row is written leaves the record for the next open.
     expect(storedAtRow).toEqual([['stored-1']]);
     expect(mockPending).toEqual([]);
