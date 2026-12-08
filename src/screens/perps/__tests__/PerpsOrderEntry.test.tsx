@@ -180,6 +180,7 @@ describe('PerpsOrderEntry', () => {
 
     expect(screen.getByTestId('perps-risk-ribbon')).toHaveAttribute('data-compact', 'false');
 
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
     fireEvent.click(screen.getByText('perpsShort'));
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
 
@@ -389,5 +390,185 @@ describe('PerpsOrderEntry', () => {
     fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.000105' } });
     expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+  });
+
+  it('defaults and locks margin mode to existing open isolated position and skips updateLeverage on reduceOnly and matching leverage', async () => {
+    const isolatedSnap = {
+      ...usePerpsStore.getState().burnerSnapshots[0]!,
+      clearinghouse: {
+        ...usePerpsStore.getState().burnerSnapshots[0]!.clearinghouse!,
+        assetPositions: [
+          {
+            type: 'oneWay' as const,
+            position: {
+              coin: 'BTC',
+              szi: '0.01',
+              leverage: { type: 'isolated' as const, value: 15 },
+              entryPx: '98000',
+              positionValue: '1000',
+              unrealizedPnl: '20',
+              returnOnEquity: '0.2',
+              liquidationPx: '92000',
+              marginUsed: '66.67',
+              maxLeverage: 50
+            }
+          }
+        ]
+      }
+    };
+    usePerpsStore.setState({
+      proMode: true,
+      markets: [
+        BTC_MARKET,
+        { ...BTC_MARKET, assetIndex: 1, coin: 'ETH', markPx: '3500', oraclePx: '3500', midPx: '3500' }
+      ],
+      mids: { BTC: '100000', ETH: '3500' },
+      burnerSnapshots: { 0: isolatedSnap }
+    });
+
+    const { rerender } = render(<PerpsOrderEntry coin="BTC" />);
+
+    const crossRadio = screen.getByRole('radio', { name: 'perpsMarginCross' });
+    const isolatedRadio = screen.getByRole('radio', { name: 'perpsMarginIsolated' });
+    expect(isolatedRadio).toHaveAttribute('aria-checked', 'true');
+    expect(crossRadio).toBeDisabled();
+    expect(isolatedRadio).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '15');
+
+    // Locked while position is open: clicking Cross cannot change margin mode.
+    fireEvent.click(crossRadio);
+    expect(isolatedRadio).toHaveAttribute('aria-checked', 'true');
+
+    // Limit reduceOnly close never invokes updateLeverage before placeOrder.
+    fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '105000' } });
+    fireEvent.click(screen.getByText('perpsShort'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [expect.objectContaining({ coin: 'BTC', reduceOnly: true })]
+        })
+      );
+    });
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+
+    // Non-reduceOnly order matching existing isolated 15x skips redundant updateLeverage.
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.click(screen.getByText('perpsLong'));
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '99000' } });
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    });
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+
+    // Increasing leverage on an open isolated position sends isCross: false (never cross).
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockUpdateLeverage).toHaveBeenCalledWith(
+        'mid1acct',
+        0,
+        '0x1111111111111111111111111111111111111111',
+        0,
+        false,
+        20
+      );
+    });
+
+    // Navigating to ETH (no open position) unlocks margin mode and resets untouched defaults to cross 10x.
+    mockUpdateLeverage.mockClear();
+    mockPlaceOrder.mockClear();
+    rerender(<PerpsOrderEntry coin="ETH" />);
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).not.toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '10');
+
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '3500' } });
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'perpsMarginIsolated' }));
+    expect(screen.getByRole('radio', { name: 'perpsMarginIsolated' })).toHaveAttribute('aria-checked', 'true');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockUpdateLeverage).toHaveBeenCalledWith(
+        'mid1acct',
+        0,
+        '0x1111111111111111111111111111111111111111',
+        1,
+        false,
+        10
+      );
+    });
+  });
+
+  it('syncs margin mode and leverage when existingPosition arrives asynchronously unless leverage was user-edited', async () => {
+    render(<PerpsOrderEntry coin="BTC" />);
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '10');
+
+    act(() => {
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            clearinghouse: {
+              ...usePerpsStore.getState().burnerSnapshots[0]!.clearinghouse!,
+              assetPositions: [
+                {
+                  type: 'oneWay',
+                  position: {
+                    coin: 'BTC',
+                    szi: '-0.02',
+                    leverage: { type: 'isolated', value: 15 },
+                    entryPx: '100000',
+                    positionValue: '2000',
+                    unrealizedPnl: '0',
+                    returnOnEquity: '0',
+                    liquidationPx: '106000',
+                    marginUsed: '133.33',
+                    maxLeverage: 50
+                  }
+                }
+              ]
+            }
+          }
+        }
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'perpsMarginIsolated' })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '15');
+    });
+
+    // User-edited leverage is preserved across subsequent snapshot polls.
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
+    act(() => {
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            updatedAt: 99
+          }
+        }
+      });
+    });
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '20');
   });
 });

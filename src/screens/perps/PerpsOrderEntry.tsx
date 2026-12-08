@@ -133,9 +133,13 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     () => burnerSnapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position ?? null,
     [burnerSnapshot, coin]
   );
+  const hasOpenPosition = existingPosition !== null && Number(existingPosition.szi) !== 0;
+  const positionLeverage = hasOpenPosition ? existingPosition.leverage : undefined;
+  const lockedMarginMode = market?.onlyIsolated ? 'isolated' : positionLeverage?.type;
 
   const maxLeverage = Math.max(1, Math.min(market?.maxLeverage ?? 40, perpsConfig?.maxLeverage ?? 40));
   const initialDraft = perpsDraft && perpsDraft.coin === coin ? perpsDraft : undefined;
+  const scopeKey = `${coin}:${activeBurner?.index ?? ''}`;
 
   const [side, setSide] = useState<'long' | 'short'>(() => queryInit.side ?? initialDraft?.side ?? 'long');
   const [orderType, setOrderType] = useState<PerpsOrderType>(
@@ -145,11 +149,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     initialDraft?.tif === 'Ioc' || initialDraft?.tif === 'Alo' ? initialDraft.tif : 'Gtc'
   );
   const [reduceOnly, setReduceOnly] = useState<boolean>(() => initialDraft?.reduceOnly ?? false);
-  const [marginMode, setMarginMode] = useState<'cross' | 'isolated'>(() =>
-    market?.onlyIsolated ? 'isolated' : (initialDraft?.marginMode ?? 'cross')
-  );
-  const [leverage, setLeverage] = useState<number>(() =>
-    Math.min(maxLeverage, Math.max(1, initialDraft?.leverage ?? Math.min(10, maxLeverage)))
+  const [marginOverride, setMarginOverride] = useState<{ scopeKey: string; mode: 'cross' | 'isolated' } | null>(null);
+  const [leverageOverride, setLeverageOverride] = useState<{ scopeKey: string; value: number } | null>(null);
+  const marginMode: 'cross' | 'isolated' =
+    lockedMarginMode ??
+    (marginOverride?.scopeKey === scopeKey ? marginOverride.mode : (initialDraft?.marginMode ?? 'cross'));
+  const leverage = Math.min(
+    maxLeverage,
+    Math.max(
+      1,
+      leverageOverride?.scopeKey === scopeKey
+        ? leverageOverride.value
+        : (initialDraft?.leverage ?? positionLeverage?.value ?? Math.min(10, maxLeverage))
+    )
   );
   const [sizeStr, setSizeStr] = useState(() => initialDraft?.size ?? '');
   const [limitPriceStr, setLimitPriceStr] = useState(() => queryInit.price ?? initialDraft?.limitPrice ?? '');
@@ -164,18 +176,6 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   useEffect(() => {
     setPartialSubmitted(false);
   }, [coin, accountPublicKey, activeBurner?.index]);
-
-  useEffect(() => {
-    if (market?.onlyIsolated && marginMode !== 'isolated') {
-      setMarginMode('isolated');
-    }
-  }, [marginMode, market?.onlyIsolated]);
-
-  useEffect(() => {
-    if (leverage > maxLeverage) {
-      setLeverage(maxLeverage);
-    }
-  }, [leverage, maxLeverage]);
 
   useEffect(() => {
     if (queryInit.price) {
@@ -332,10 +332,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const marginModeItems = useMemo(
     () => [
-      { id: 'cross' as const, label: t('perpsMarginCross') },
-      { id: 'isolated' as const, label: t('perpsMarginIsolated') }
+      { id: 'cross' as const, label: t('perpsMarginCross'), disabled: hasOpenPosition },
+      { id: 'isolated' as const, label: t('perpsMarginIsolated'), disabled: hasOpenPosition }
     ],
-    [t]
+    [hasOpenPosition, t]
   );
 
   const tifItems = useMemo(
@@ -365,14 +365,18 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
-      await exchangeClient.updateLeverage(
-        accountPublicKey,
-        activeBurner.index,
-        activeBurner.address,
-        market.assetIndex,
-        marginMode === 'cross',
-        leverage
-      );
+      const matchesExistingLeverage =
+        positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
+      if (!reduceOnly && !matchesExistingLeverage) {
+        await exchangeClient.updateLeverage(
+          accountPublicKey,
+          activeBurner.index,
+          activeBurner.address,
+          market.assetIndex,
+          marginMode === 'cross',
+          leverage
+        );
+      }
 
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
       let primaryOrderType: HyperliquidWireOrderType;
@@ -619,7 +623,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         <SegmentedControl
           items={marginModeItems}
           value={marginMode}
-          onChange={setMarginMode}
+          onChange={mode => setMarginOverride({ scopeKey, mode })}
           layout="fill"
           size="sm"
           accent="perps"
@@ -638,7 +642,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           value={leverage}
           presets={leveragePresets}
           formatPreset={formatLeverageBadge}
-          onChange={setLeverage}
+          onChange={value => setLeverageOverride({ scopeKey, value })}
           accent="perps"
           aria-label={t('perpsLeverageLabel')}
           data-testid="perps-leverage-slider"

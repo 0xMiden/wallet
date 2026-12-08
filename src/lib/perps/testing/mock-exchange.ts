@@ -596,12 +596,14 @@ export class MockHyperliquidExchange {
         const coin = this.assetIndexToCoin(Number(action.asset));
         const mode = action.isCross ? 'cross' : 'isolated';
         const lev = Number(action.leverage);
-        acc.leverages.set(coin, { type: mode, value: lev });
         const existingPos = acc.positions.get(coin);
-        if (existingPos) {
+        if (existingPos && !existingPos.szi.isZero()) {
+          if (existingPos.marginMode !== mode) {
+            return { status: 'err', response: 'Cannot switch margin mode while a position is open' };
+          }
           existingPos.leverage = lev;
-          existingPos.marginMode = mode;
         }
+        acc.leverages.set(coin, { type: mode, value: lev });
         return { status: 'ok', response: { type: 'default' } };
       }
 
