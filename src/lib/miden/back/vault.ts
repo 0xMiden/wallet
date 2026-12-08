@@ -3526,25 +3526,31 @@ export class Vault {
     action: unknown,
     opts: { closeOnly: boolean; vaultAddress?: Address; expiresAfter?: number }
   ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
-    return withError('Failed to sign Perps L1 action', async () => {
-      const check = validatePerpsL1Action(action, { closeOnly: opts.closeOnly });
-      if (!check.ok) throw new PublicError(check.reason);
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
+      withError('Failed to sign Perps L1 action', async () => {
+        const check = validatePerpsL1Action(action, { closeOnly: opts.closeOnly });
+        if (!check.ok) throw new PublicError(check.reason);
 
-      const storageKey = perpsAgentSecretKeyStrgKey(perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network));
-      if (!(await isStored(storageKey))) {
-        throw new PublicError('AGENT_NOT_INITIALIZED');
-      }
-      const agent = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
-      const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
-      const { typedData } = hashPerpsL1Action(network, action, nonce, opts.vaultAddress, opts.expiresAfter);
-      const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
-      return {
-        signature: signatureToHyperliquidWire(rawHex),
-        nonce,
-        rawHex,
-        agentAddress: agent.address
-      };
-    });
+        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) {
+          throw new PublicError('AGENT_NOT_INITIALIZED');
+        }
+        const agent = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
+        if (!agent.approved) {
+          throw new PublicError('AGENT_NOT_APPROVED');
+        }
+        const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
+        const { typedData } = hashPerpsL1Action(network, action, nonce, opts.vaultAddress, opts.expiresAfter);
+        const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
+        return {
+          signature: signatureToHyperliquidWire(rawHex),
+          nonce,
+          rawHex,
+          agentAddress: agent.address
+        };
+      })
+    );
   }
 
   async signPerpsUserAction(

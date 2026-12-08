@@ -23,6 +23,7 @@ import { encryptAndSaveMany, isStored, removeMany, savePlain } from './safe-stor
 import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
+let storageSetHook: ((items: Record<string, unknown>) => Promise<void> | void) | null = null;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: jest.fn(() => ({
     get: async (keys: string[]) => {
@@ -31,6 +32,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
       return out;
     },
     set: async (items: Record<string, unknown>) => {
+      if (storageSetHook) await storageSetHook(items);
       Object.assign(memoryStore, items);
     },
     remove: async (keys: string[]) => {
@@ -124,6 +126,7 @@ const CCTP: PerpsCctpFundingConfig = {
 };
 
 async function createSeededVault(): Promise<Vault> {
+  storageSetHook = null;
   for (const key of Object.keys(memoryStore)) delete memoryStore[key];
   const vaultKeyBytes = Passworder.generateVaultKey();
   const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
@@ -594,5 +597,75 @@ describe('Vault Perps key management and structured signing', () => {
     // Subsequent call when already backfilled leaves consumePerpsAccountsUpdate() null.
     await vault.listPerpsBurners(accLegacyHd);
     expect(consume?.call(vault)).toBeNull();
+  });
+
+  it('rejects L1 signing for unapproved agents and serializes signPerpsL1Action behind perpsAgentQueues rotations', async () => {
+    const vault = await createSeededVault();
+    const closeAction = {
+      type: 'order',
+      orders: [{ a: 0, b: false, p: '100000', s: '0.01', r: true, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na'
+    };
+
+    const ensured1 = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    // Unapproved agent key must be refused before markPerpsAgentApproved completes.
+    await expect(vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true })).rejects.toThrow(
+      'AGENT_NOT_APPROVED'
+    );
+
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured1.agentAddress);
+
+    // Pause ensurePerpsAgent({ forceRotate: true }) right before persisting the new unapproved agent key.
+    let markRotateEntered!: () => void;
+    const rotateEntered = new Promise<void>(resolve => {
+      markRotateEntered = resolve;
+    });
+    let releaseRotate!: () => void;
+    const rotateGate = new Promise<void>(resolve => {
+      releaseRotate = resolve;
+    });
+    try {
+      storageSetHook = async () => {
+        storageSetHook = null;
+        markRotateEntered();
+        await rotateGate;
+      };
+
+      const rotatePromise = vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true });
+      await rotateEntered;
+
+      let l1Settled = false;
+      const l1Result = vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true }).then(
+        val => {
+          l1Settled = true;
+          return { ok: true as const, val };
+        },
+        err => {
+          l1Settled = true;
+          return { ok: false as const, err };
+        }
+      );
+
+      // Wait long enough for un-queued WebCrypto read+decrypt+sign to finish if not serialized behind perpsAgentQueues.
+      await new Promise(resolve => setTimeout(resolve, 25));
+      // Must remain blocked behind perpsAgentQueues until the forceRotate finishes rather than signing with ensured1.
+      expect(l1Settled).toBe(false);
+
+      releaseRotate();
+      const rotated = await rotatePromise;
+      expect(rotated.agentAddress).not.toBe(ensured1.agentAddress);
+
+      const postRotate = await l1Result;
+      expect(postRotate).toEqual({
+        ok: false,
+        err: expect.objectContaining({ message: expect.stringContaining('AGENT_NOT_APPROVED') })
+      });
+
+      await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', rotated.agentAddress);
+      const signed = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true });
+      expect(signed.agentAddress).toBe(rotated.agentAddress);
+    } finally {
+      storageSetHook = null;
+    }
   });
 });
