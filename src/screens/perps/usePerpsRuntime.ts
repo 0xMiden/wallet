@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  createContext,
+  createElement,
+  type FC,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef
+} from 'react';
 
 import { useAccount } from 'lib/miden/front';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
@@ -80,11 +90,21 @@ export interface PerpsRuntimeState {
   refreshSnapshot: (burnerIndex?: number) => Promise<void>;
 }
 
-/**
- * Coordinates the Perps info/exchange clients, live WebSocket mids subscription,
- * and periodic burner account snapshots for the active Miden account.
- */
-export function usePerpsRuntime(): PerpsRuntimeState {
+export interface UsePerpsRuntimeOptions {
+  active?: boolean;
+  skipTransferReconcile?: boolean;
+}
+
+export interface PerpsRuntimeProviderProps extends UsePerpsRuntimeOptions {
+  children?: ReactNode;
+}
+
+const PerpsRuntimeContext = createContext<PerpsRuntimeState | null>(null);
+
+function usePerpsRuntimeInternal({
+  active = true,
+  skipTransferReconcile = false
+}: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const account = useAccount();
   const accountPublicKey = account.publicKey;
   const accountPublicKeyRef = useRef(accountPublicKey);
@@ -94,6 +114,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const perpsConfig = selectPerpsConfig(snapshot);
+  const hasPerpsConfig = Boolean(perpsConfig);
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
@@ -101,7 +122,10 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   const apiUrl = perpsConfig?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
   const wsUrl = perpsConfig?.wsBaseUrl ?? PERPS_DEFAULT_MAINNET_WS_URL;
 
-  const infoClient = useMemo(() => (perpsConfig ? buildPerpsInfoClient({ apiUrl }) : null), [apiUrl, perpsConfig]);
+  const infoClient = useMemo(
+    () => (active && hasPerpsConfig ? buildPerpsInfoClient({ apiUrl }) : null),
+    [active, apiUrl, hasPerpsConfig]
+  );
 
   const exchangeClient = useMemo(
     () =>
@@ -116,8 +140,11 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   );
 
   const fundingAdapters = useMemo(
-    () => (infoClient && exchangeClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
-    [exchangeClient, infoClient]
+    () =>
+      !skipTransferReconcile && infoClient && exchangeClient
+        ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient })
+        : [],
+    [exchangeClient, infoClient, skipTransferReconcile]
   );
 
   useEffect(() => {
@@ -154,6 +181,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   );
 
   useEffect(() => {
+    if (!active) return undefined;
     let cancelled = false;
     const store = usePerpsStore.getState();
     void store.hydratePrefs();
@@ -175,7 +203,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey]);
+  }, [accountPublicKey, active]);
 
   useEffect(() => {
     if (!infoClient || !accountPublicKey) return undefined;
@@ -248,15 +276,17 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
     const runReconcile = () => {
       if (cancelled) return;
-      void runSharedPerpsTransferReconcile({
-        accountId: accountPublicKey,
-        network,
-        closeOnly: effectiveCloseOnly,
-        adapters: fundingAdapters,
-        infoClient,
-        exchangeClient,
-        snapshot: snapshotRef.current
-      }).catch(() => undefined);
+      if (!skipTransferReconcile) {
+        void runSharedPerpsTransferReconcile({
+          accountId: accountPublicKey,
+          network,
+          closeOnly: effectiveCloseOnly,
+          adapters: fundingAdapters,
+          infoClient,
+          exchangeClient,
+          snapshot: snapshotRef.current
+        }).catch(() => undefined);
+      }
 
       const currentBurners = usePerpsStore.getState().burners;
       for (const burner of currentBurners) {
@@ -279,7 +309,8 @@ export function usePerpsRuntime(): PerpsRuntimeState {
     exchangeClient,
     fundingAdapters,
     infoClient,
-    perpsConfig?.isTestnet
+    perpsConfig?.isTestnet,
+    skipTransferReconcile
   ]);
 
   useEffect(() => {
@@ -287,6 +318,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       disposeAlertSession();
       return undefined;
     }
+    if (!active) return undefined;
     const session = getOrCreateAlertSession(accountPublicKey);
     let cancelled = false;
 
@@ -367,15 +399,41 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, infoClient]);
+  }, [accountPublicKey, active, infoClient]);
 
-  return {
-    closeOnly,
-    snapshot,
-    perpsConfig,
-    accountPublicKey,
-    infoClient,
-    exchangeClient,
-    refreshSnapshot
-  };
+  return useMemo(
+    () => ({
+      closeOnly,
+      snapshot,
+      perpsConfig,
+      accountPublicKey,
+      infoClient,
+      exchangeClient,
+      refreshSnapshot
+    }),
+    [accountPublicKey, closeOnly, exchangeClient, infoClient, perpsConfig, refreshSnapshot, snapshot]
+  );
+}
+
+/**
+ * Provides a shared Perps runtime across `/perps/*` routes so route transitions
+ * keep one live WebSocket and avoid re-bursting Vault/REST/reconcile calls.
+ */
+export const PerpsRuntimeProvider: FC<PerpsRuntimeProviderProps> = ({
+  active = true,
+  skipTransferReconcile = false,
+  children
+}) => {
+  const runtime = usePerpsRuntimeInternal({ active, skipTransferReconcile });
+  return createElement(PerpsRuntimeContext.Provider, { value: runtime }, children);
+};
+
+/**
+ * Coordinates the Perps info/exchange clients, live WebSocket mids subscription,
+ * and periodic burner account snapshots for the active Miden account.
+ */
+export function usePerpsRuntime(): PerpsRuntimeState {
+  const shared = useContext(PerpsRuntimeContext);
+  const local = usePerpsRuntimeInternal({ active: shared === null });
+  return shared ?? local;
 }

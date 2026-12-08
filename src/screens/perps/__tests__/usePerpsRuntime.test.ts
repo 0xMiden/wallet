@@ -1,9 +1,13 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import React from 'react';
+
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 
-import { usePerpsRuntime } from '../usePerpsRuntime';
+import * as RuntimeModule from '../usePerpsRuntime';
+
+const { PerpsRuntimeProvider, usePerpsRuntime } = RuntimeModule;
 
 const mockPerpsListBurners = jest.fn();
 const mockFetchMetaAndAssetCtxs = jest.fn();
@@ -22,6 +26,10 @@ let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: str
   null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
+const mockBuildPerpsWsManager = jest.fn(() => ({
+  subscribe: () => jest.fn(),
+  reset: mockWsReset
+}));
 let mockAccountPublicKey = 'mid1acct';
 
 jest.mock('lib/miden/front', () => ({
@@ -104,10 +112,7 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 
 jest.mock('lib/perps/ws-manager', () => ({
-  buildPerpsWsManager: () => ({
-    subscribe: () => jest.fn(),
-    reset: mockWsReset
-  })
+  buildPerpsWsManager: () => mockBuildPerpsWsManager()
 }));
 
 describe('usePerpsRuntime', () => {
@@ -805,6 +810,131 @@ describe('usePerpsRuntime', () => {
     await waitFor(() => {
       expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(expect.objectContaining({ closeOnly: true }));
     });
+    unmount();
+  });
+
+  it('reuses a single PerpsRuntimeProvider WS/REST session across child swaps, suppresses duplicate transfer reconcile, and stabilizes unchanged-endpoint snapshots', async () => {
+    expect(PerpsRuntimeProvider).toBeDefined();
+
+    const seenRuntimes: Array<ReturnType<typeof usePerpsRuntime>> = [];
+    const Consumer: React.FC<{ routeId: string }> = () => {
+      seenRuntimes.push(usePerpsRuntime());
+      return null;
+    };
+
+    // Pre-populate burnerSnapshots (as usePerpsExposureBootstrap does at Home) and verify inactive provider stays completely idle.
+    act(() => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '100',
+        withdrawableUsd: '100',
+        spotUsdcUsd: '0',
+        clearinghouse: {
+          marginSummary: { accountValue: '100', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMaintenanceMarginUsed: '0',
+          withdrawable: '100',
+          assetPositions: [],
+          time: 1
+        },
+        openOrders: [],
+        updatedAt: Date.now()
+      });
+    });
+
+    const { rerender, unmount } = render(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: false, skipTransferReconcile: true },
+        React.createElement('div', null)
+      )
+    );
+    await Promise.resolve();
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockBuildPerpsWsManager).not.toHaveBeenCalled();
+    expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
+    expect(mockBuildDefaultPerpsFundingAdapters).not.toHaveBeenCalled();
+    expect(mockEvaluateClearinghouse).not.toHaveBeenCalled();
+
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: true, skipTransferReconcile: true },
+        React.createElement(Consumer, { key: 'root', routeId: 'root' })
+      )
+    );
+
+    await waitFor(() => {
+      expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+      expect(mockFetchClearinghouseState).toHaveBeenCalledTimes(2);
+      expect(mockReconcilePendingOrders).toHaveBeenCalledTimes(2);
+    });
+    expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
+    expect(mockBuildDefaultPerpsFundingAdapters).not.toHaveBeenCalled();
+
+    // Swapping child route screen inside PerpsRuntimeProvider reuses WS and does not re-burst REST/Vault fetches.
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: true, skipTransferReconcile: true },
+        React.createElement(Consumer, { key: 'market', routeId: 'market' })
+      )
+    );
+    await Promise.resolve();
+    expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+    expect(mockWsReset).not.toHaveBeenCalled();
+    expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+    expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+    expect(mockFetchClearinghouseState).toHaveBeenCalledTimes(2);
+    expect(mockReconcilePendingOrders).toHaveBeenCalledTimes(2);
+    expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
+
+    // Refreshing snapshot object reference with identical apiUrl/wsBaseUrl must NOT tear down WS or re-fetch markets.
+    mockAvailabilityValue = {
+      ...mockAvailabilityValue,
+      snapshot: { ...mockAvailabilityValue.snapshot, version: 99 }
+    };
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: true, skipTransferReconcile: true },
+        React.createElement(Consumer, { key: 'trade', routeId: 'trade' })
+      )
+    );
+    await Promise.resolve();
+    expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+    expect(mockWsReset).not.toHaveBeenCalled();
+    expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+    expect(mockReconcilePendingOrders).toHaveBeenCalledTimes(2);
+    expect(seenRuntimes.at(-1)?.infoClient).toBe(seenRuntimes[0]?.infoClient);
+    expect(seenRuntimes.at(-1)?.exchangeClient).toBe(seenRuntimes[0]?.exchangeClient);
+
+    // Toggling skipTransferReconcile from true to false resumes transfer reconciliation immediately.
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: true, skipTransferReconcile: false },
+        React.createElement(Consumer, { key: 'trade', routeId: 'trade' })
+      )
+    );
+    await waitFor(() => {
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(1);
+    });
+
+    // Leaving /perps* (active=false) tears down WS cleanly.
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: false, skipTransferReconcile: true },
+        React.createElement('div', null)
+      )
+    );
+    expect(mockWsReset).toHaveBeenCalledTimes(1);
     unmount();
   });
 });

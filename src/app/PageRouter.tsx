@@ -62,6 +62,7 @@ import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
 import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
 import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
+import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -822,6 +823,7 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
+  const perpsRuntimeActive = walletOpen && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';
@@ -859,12 +861,26 @@ const PageRouter: FC = () => {
       data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
     >
       {showCountdown && <MainnetCountdownBanner />}
-      <div className="relative min-h-0 flex-1">{layered}</div>
+      <div className="relative min-h-0 flex-1">
+        <PerpsRuntimeProvider active={perpsRuntimeActive} skipTransferReconcile>
+          {layered}
+        </PerpsRuntimeProvider>
+      </div>
     </div>
   );
 };
 
 export default PageRouter;
+
+function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): boolean {
+  if (pathname === '/perps/recovery') {
+    return perps.recoveryAvailable;
+  }
+  if (pathname === '/perps' || pathname.startsWith('/perps/')) {
+    return perps.canOpenPerps;
+  }
+  return false;
+}
 
 function onlyReady(factory: RouteFactory): RouteFactory {
   return (params, ctx) => (ctx.ready ? factory(params, ctx) : Woozie.Router.SKIP);
