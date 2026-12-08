@@ -74,6 +74,7 @@ export function buildPerpsWsManager(opts: {
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let staleTimer: ReturnType<typeof setInterval> | null = null;
   let lastMidUpdateAt: number | null = null;
+  let subscribedAt: number | null = null;
   let stale = false;
   let status: 'disconnected' | 'connecting' | 'connected' = 'disconnected';
 
@@ -89,12 +90,26 @@ export function buildPerpsWsManager(opts: {
     opts.onStaleChange?.(next);
   };
 
-  const computeStale = (now = Date.now()) => {
-    if (entries.size === 0 || lastMidUpdateAt === null) return false;
-    return now - lastMidUpdateAt > staleThresholdMs;
+  const hasPriceSubscription = () => {
+    for (const entry of entries.values()) {
+      const t = entry.sub.type;
+      if (t === 'allMids' || t === 'l2Book' || t === 'candle') return true;
+    }
+    return false;
   };
 
-  const clearTimers = () => {
+  const computeStale = (now = Date.now()) => {
+    if (paused || !hasPriceSubscription()) return false;
+    const baseline =
+      lastMidUpdateAt === null
+        ? subscribedAt
+        : subscribedAt === null
+          ? lastMidUpdateAt
+          : Math.max(lastMidUpdateAt, subscribedAt);
+    return baseline !== null && now - baseline > staleThresholdMs;
+  };
+
+  const clearConnectionTimers = () => {
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -103,9 +118,26 @@ export function buildPerpsWsManager(opts: {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
+  };
+
+  const stopStaleTimer = () => {
     if (staleTimer !== null) {
       clearInterval(staleTimer);
       staleTimer = null;
+    }
+  };
+
+  const clearTimers = () => {
+    clearConnectionTimers();
+    stopStaleTimer();
+  };
+
+  const ensureStaleTimer = () => {
+    if (staleTimer === null) {
+      staleTimer = setInterval(() => {
+        setStale(computeStale());
+      }, 1_000);
+      (staleTimer as { unref?: () => void }).unref?.();
     }
   };
 
@@ -187,7 +219,7 @@ export function buildPerpsWsManager(opts: {
       ws.onclose = () => {
         runningNow = false;
         if (socket === ws) socket = null;
-        clearTimers();
+        clearConnectionTimers();
         setStatus('disconnected');
         if (!paused && entries.size > 0) {
           scheduleReconnect();
@@ -230,6 +262,10 @@ export function buildPerpsWsManager(opts: {
         entries.set(key, entry);
       }
       entry.handlers.add(handler);
+      if (hasPriceSubscription()) {
+        if (subscribedAt === null) subscribedAt = Date.now();
+        if (!paused) ensureStaleTimer();
+      }
       if (isNew && socket?.readyState === 1 && !paused) {
         sendFrame({ method: 'subscribe', subscription });
       }
@@ -245,6 +281,12 @@ export function buildPerpsWsManager(opts: {
             sendFrame({ method: 'unsubscribe', subscription: cur.sub });
           }
         }
+        if (!hasPriceSubscription()) {
+          subscribedAt = null;
+          lastMidUpdateAt = null;
+          setStale(false);
+          stopStaleTimer();
+        }
         if (entries.size === 0) {
           closeSocketOnly();
         }
@@ -253,18 +295,24 @@ export function buildPerpsWsManager(opts: {
 
     pause() {
       paused = true;
+      setStale(false);
       closeSocketOnly();
     },
 
     resume() {
       if (!paused && socket) return;
       paused = false;
+      if (hasPriceSubscription()) {
+        subscribedAt = Date.now();
+        ensureStaleTimer();
+      }
       connectIfNeeded();
     },
 
     reset() {
       paused = false;
       entries.clear();
+      subscribedAt = null;
       lastMidUpdateAt = null;
       setStale(false);
       closeSocketOnly();

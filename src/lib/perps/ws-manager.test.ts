@@ -99,4 +99,71 @@ describe('perps ws-manager', () => {
     unsub();
     mgr.reset();
   });
+
+  it('keeps stale-price detection active while disconnected and when no mid ever arrives', () => {
+    const staleEvents: boolean[] = [];
+    const mgr = buildPerpsWsManager({
+      wsUrl: 'wss://hl.test/ws',
+      WebSocketCtor: FakeSocket as unknown as new (url: string) => PerpsWebSocketLike,
+      staleThresholdMs: 5_000,
+      reconnectBaseMs: 60_000,
+      onStaleChange: stale => staleEvents.push(stale)
+    });
+
+    const unsub = mgr.subscribe({ type: 'allMids' }, jest.fn());
+    FakeSocket.instances[0]!.emitOpen();
+
+    // Never receives an initial mid frame -> becomes stale after threshold
+    jest.advanceTimersByTime(6_000);
+    expect(mgr.isFeedStale()).toBe(true);
+    expect(staleEvents).toEqual([true]);
+
+    // Fresh mid clears stale, then socket disconnects and stays closed past threshold
+    FakeSocket.instances[0]!.emitMessage({ channel: 'allMids', data: { mids: { BTC: '95000' } } });
+    expect(mgr.isFeedStale()).toBe(false);
+    expect(staleEvents).toEqual([true, false]);
+
+    FakeSocket.instances[0]!.close();
+    jest.advanceTimersByTime(6_000);
+    expect(mgr.isFeedStale()).toBe(true);
+    expect(staleEvents).toEqual([true, false, true]);
+
+    // Pause clears active stale flag and stops stale polling; resume starts a fresh baseline
+    mgr.pause();
+    expect(staleEvents).toEqual([true, false, true, false]);
+    const afterPauseCount = staleEvents.length;
+    jest.advanceTimersByTime(10_000);
+    expect(mgr.isFeedStale()).toBe(false);
+    expect(staleEvents).toHaveLength(afterPauseCount);
+
+    mgr.resume();
+    expect(mgr.isFeedStale()).toBe(false);
+    jest.advanceTimersByTime(6_000);
+    expect(mgr.isFeedStale()).toBe(true);
+
+    // Unsubscribing the last price stream resets stale state & timer, and re-subscribing starts fresh
+    unsub();
+    expect(staleEvents[staleEvents.length - 1]).toBe(false);
+    expect(mgr.getLastMidUpdateAt()).toBeNull();
+    const unsub2 = mgr.subscribe({ type: 'allMids' }, jest.fn());
+    expect(mgr.isFeedStale()).toBe(false);
+    unsub2();
+
+    // Non-price subscriptions do not mark the price feed stale even past threshold.
+    const unsubEvents = mgr.subscribe({ type: 'userEvents', user: '0x1111111111111111111111111111111111111111' }, jest.fn());
+    jest.advanceTimersByTime(6_000);
+    expect(mgr.isFeedStale()).toBe(false);
+    unsubEvents();
+
+    // reset() clears subscribedAt and staleTimer cleanly across fresh subscribe
+    const unsubReset = mgr.subscribe({ type: 'allMids' }, jest.fn());
+    jest.advanceTimersByTime(6_000);
+    expect(mgr.isFeedStale()).toBe(true);
+    mgr.reset();
+    const unsubAfterReset = mgr.subscribe({ type: 'allMids' }, jest.fn());
+    expect(mgr.isFeedStale()).toBe(false);
+    unsubReset();
+    unsubAfterReset();
+    mgr.reset();
+  });
 });
