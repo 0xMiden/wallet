@@ -588,7 +588,11 @@ async function runSync(force: boolean): Promise<void> {
             zeroFillReclaims
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : { label: 'sw-notes-read' }
+        {
+          label: 'sw-notes-read',
+          queueKind: 'note-refresh',
+          ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
+        }
       ).catch((err: unknown) => {
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
