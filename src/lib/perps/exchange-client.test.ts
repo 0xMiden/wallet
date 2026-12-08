@@ -1296,4 +1296,85 @@ describe('perps exchange-client', () => {
       jest.useRealTimers();
     }
   });
+
+  it('coalesces concurrent reconcilePendingOrders calls per burner address (case-insensitive) and clears after settling', async () => {
+    const storage = createMemoryStorage();
+    const cloidA = ('0x' + '12'.repeat(16)) as Hex;
+    const cloidB = ('0x' + '34'.repeat(16)) as Hex;
+    await storage.set({
+      [PERPS_PENDING_CLOIDS_STORAGE_KEY]: [
+        {
+          cloid: cloidA,
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          user: BURNER,
+          coin: 'BTC',
+          submittedAt: Date.now()
+        }
+      ]
+    });
+
+    let frontendOpenOrdersCount = 0;
+    let releaseFirstPoll!: () => void;
+    let pollRound = 0;
+    const fetchMock = jest.fn((url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        frontendOpenOrdersCount += 1;
+        pollRound += 1;
+        if (pollRound === 1) {
+          return new Promise<Response>(resolve => {
+            releaseFirstPoll = () => resolve(jsonRes([{ oid: 10, cloid: cloidA, coin: 'BTC', side: 'B' }]));
+          });
+        }
+        return Promise.resolve(jsonRes([{ oid: 11, cloid: cloidB, coin: 'ETH', side: 'A' }]));
+      }
+      if (url.endsWith('/info') && body.type === 'userFillsByTime') {
+        return Promise.resolve(jsonRes([]));
+      }
+      return Promise.resolve(jsonRes([]));
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer: makeSigner(),
+      storage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    const p1 = exchangeClient.reconcilePendingOrders(BURNER);
+    const p2 = exchangeClient.reconcilePendingOrders(BURNER.replace('a', 'A') as Address);
+    expect(p2).toBe(p1);
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(frontendOpenOrdersCount).toBe(1);
+
+    releaseFirstPoll();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ matched: [cloidA], remaining: 0 });
+    expect(r2).toEqual({ matched: [cloidA], remaining: 0 });
+    expect(frontendOpenOrdersCount).toBe(1);
+
+    // Subsequent poll after settling is not pinned to the old resolved promise.
+    await storage.set({
+      [PERPS_PENDING_CLOIDS_STORAGE_KEY]: [
+        {
+          cloid: cloidB,
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          user: BURNER,
+          coin: 'ETH',
+          submittedAt: Date.now()
+        }
+      ]
+    });
+    const r3 = await exchangeClient.reconcilePendingOrders(BURNER);
+    expect(r3).toEqual({ matched: [cloidB], remaining: 0 });
+    expect(frontendOpenOrdersCount).toBe(2);
+  });
 });

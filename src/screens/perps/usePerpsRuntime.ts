@@ -20,6 +20,56 @@ import { selectPerpsConfig } from 'lib/remote-config/values';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
+// Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
+interface AlertRuntimeSession {
+  accountPublicKey: string;
+  monitor: PerpsAlertMonitor;
+  alertSinceMs: number;
+  polledActivatedBurners: Set<string>;
+  inFlightFillBurners: Set<string>;
+  sinceByBurner: Map<string, number>;
+  unregisterReset: () => void;
+}
+
+let activeAlertSession: AlertRuntimeSession | null = null;
+
+function disposeAlertSession(): void {
+  const session = activeAlertSession;
+  if (!session) return;
+  activeAlertSession = null;
+  session.unregisterReset();
+  session.monitor.reset();
+}
+
+function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
+  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+    return activeAlertSession;
+  }
+  disposeAlertSession();
+  const monitor = buildPerpsAlertMonitor({
+    notify: payload => {
+      void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+    }
+  });
+  let session: AlertRuntimeSession;
+  const unregisterReset = registerPerpsWsResetHook(() => {
+    if (activeAlertSession === session) {
+      disposeAlertSession();
+    }
+  });
+  session = {
+    accountPublicKey,
+    monitor,
+    alertSinceMs: Date.now(),
+    polledActivatedBurners: new Set<string>(),
+    inFlightFillBurners: new Set<string>(),
+    sinceByBurner: new Map<string, number>(),
+    unregisterReset
+  };
+  activeAlertSession = session;
+  return session;
+}
+
 export interface PerpsRuntimeState {
   closeOnly: boolean;
   snapshot: BridgeConfigSnapshot;
@@ -40,6 +90,8 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
   const { snapshot, closeOnly } = usePerpsAvailability();
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const perpsConfig = selectPerpsConfig(snapshot);
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
@@ -199,7 +251,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
         adapters: fundingAdapters,
         infoClient,
         exchangeClient,
-        snapshot
+        snapshot: snapshotRef.current
       }).catch(() => undefined);
 
       const currentBurners = usePerpsStore.getState().burners;
@@ -215,83 +267,50 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [
-    accountPublicKey,
-    activeBurnerIndex,
-    burnersKey,
-    closeOnly,
-    exchangeClient,
-    fundingAdapters,
-    infoClient,
-    perpsConfig?.isTestnet,
-    snapshot
-  ]);
-
-  // Privacy-preserving alert monitor lifecycle (reset on unmount or account switch).
-  const alertMonitorRef = useRef<PerpsAlertMonitor | null>(null);
-  const alertSinceRef = useRef<number>(Date.now());
+  }, [accountPublicKey, burnersKey, closeOnly, exchangeClient, fundingAdapters, infoClient, perpsConfig?.isTestnet]);
 
   useEffect(() => {
     if (!accountPublicKey) {
-      alertMonitorRef.current = null;
+      disposeAlertSession();
       return undefined;
     }
-    alertSinceRef.current = Date.now();
-    const monitor = buildPerpsAlertMonitor({
-      notify: payload => {
-        void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
-      }
-    });
-    alertMonitorRef.current = monitor;
-    return () => {
-      monitor.reset();
-      if (alertMonitorRef.current === monitor) {
-        alertMonitorRef.current = null;
-      }
-    };
-  }, [accountPublicKey]);
-
-  useEffect(() => {
-    const monitor = alertMonitorRef.current;
-    if (!accountPublicKey || !monitor) return undefined;
+    const session = getOrCreateAlertSession(accountPublicKey);
     let cancelled = false;
-    const polledActivatedBurners = new Set<string>();
-    const inFlightFillBurners = new Set<string>();
-    const sinceByBurner = new Map<string, number>();
 
     const evaluateSnapshotsClearinghouse = (
       snapshots: Record<number, PerpsBurnerAccountSnapshot>,
       mids: Record<string, string>
     ) => {
+      if (cancelled || activeAlertSession !== session) return;
       for (const snap of Object.values(snapshots)) {
         if (snap.activated && snap.clearinghouse) {
-          monitor.evaluateClearinghouse(snap.clearinghouse, mids, snap.address.toLowerCase());
+          session.monitor.evaluateClearinghouse(snap.clearinghouse, mids, snap.address.toLowerCase());
         }
       }
     };
 
     const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false) => {
-      if (!infoClient || !snap.activated) return;
+      if (cancelled || activeAlertSession !== session || !infoClient || !snap.activated) return;
       const burnerKey = snap.address.toLowerCase();
-      if (!force && polledActivatedBurners.has(burnerKey)) return;
-      if (inFlightFillBurners.has(burnerKey)) return;
-      polledActivatedBurners.add(burnerKey);
-      inFlightFillBurners.add(burnerKey);
+      if (!force && session.polledActivatedBurners.has(burnerKey)) return;
+      if (session.inFlightFillBurners.has(burnerKey)) return;
+      session.polledActivatedBurners.add(burnerKey);
+      session.inFlightFillBurners.add(burnerKey);
 
-      const prevSince = sinceByBurner.get(burnerKey) ?? alertSinceRef.current;
+      const prevSince = session.sinceByBurner.get(burnerKey) ?? session.alertSinceMs;
       const pollStartedAt = Date.now();
       void (async () => {
         try {
           const fills = await infoClient.fetchUserFillsByTime(snap.address, prevSince);
-          if (cancelled) return;
+          if (cancelled || activeAlertSession !== session) return;
           const maxFillTime = fills.reduce((max, fill) => Math.max(max, fill.time), -1);
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
-          sinceByBurner.set(burnerKey, nextSince);
-          monitor.evaluateFills(fills);
+          session.sinceByBurner.set(burnerKey, nextSince);
+          session.monitor.evaluateFills(fills);
         } catch {
           // Ignore transient fill polling failures; next interval will retry.
         } finally {
-          inFlightFillBurners.delete(burnerKey);
+          session.inFlightFillBurners.delete(burnerKey);
         }
       })();
     };

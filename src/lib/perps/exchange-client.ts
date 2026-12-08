@@ -170,6 +170,7 @@ export function buildPerpsExchangeClient(opts: {
   const exchangeUrl = `${opts.apiUrl.replace(/\/$/, '')}/exchange`;
   const storage = opts.storage ?? getStorageProvider();
   const getNow = opts.getNow ?? (() => Date.now());
+  const inFlightReconcileOrders = new Map<string, Promise<{ matched: Hex[]; remaining: number }>>();
 
   async function readPendingJournal(): Promise<PendingCloidEntry[]> {
     try {
@@ -545,31 +546,43 @@ export function buildPerpsExchangeClient(opts: {
       return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft);
     },
 
-    async reconcilePendingOrders(user) {
+    reconcilePendingOrders(user) {
       const targetUser = user.toLowerCase();
-      const snapshot = await withPerpsMutex('perps-cloid-journal', async () => {
-        const all = await readPendingJournal();
-        const mine = all.filter(e => e.user.toLowerCase() === targetUser);
-        return { mine, totalCount: all.length };
+      const existing = inFlightReconcileOrders.get(targetUser);
+      if (existing) return existing;
+
+      const promise = (async () => {
+        const snapshot = await withPerpsMutex('perps-cloid-journal', async () => {
+          const all = await readPendingJournal();
+          const mine = all.filter(e => e.user.toLowerCase() === targetUser);
+          return { mine, totalCount: all.length };
+        });
+        if (snapshot.mine.length === 0) {
+          return { matched: [], remaining: snapshot.totalCount };
+        }
+        const matched = await reconcileByCloids(user, snapshot.mine);
+        const matchedCloids = extractMatchedCloids(matched);
+        const matchedSet = new Set(matchedCloids.map(c => c.toLowerCase()));
+        const pollAt = getNow();
+        const expiredCheckedCloids = snapshot.mine
+          .filter(
+            entry =>
+              !matchedSet.has(entry.cloid.toLowerCase()) && pollAt - entry.submittedAt >= PERPS_PENDING_CLOID_TTL_MS
+          )
+          .map(entry => entry.cloid);
+        const toPrune = [...matchedCloids, ...expiredCheckedCloids];
+        const remaining = await withPerpsMutex('perps-cloid-journal', async () =>
+          toPrune.length > 0 ? clearPendingCloidsInner(toPrune) : (await readPendingJournal()).length
+        );
+        return { matched: matchedCloids, remaining };
+      })().finally(() => {
+        if (inFlightReconcileOrders.get(targetUser) === promise) {
+          inFlightReconcileOrders.delete(targetUser);
+        }
       });
-      if (snapshot.mine.length === 0) {
-        return { matched: [], remaining: snapshot.totalCount };
-      }
-      const matched = await reconcileByCloids(user, snapshot.mine);
-      const matchedCloids = extractMatchedCloids(matched);
-      const matchedSet = new Set(matchedCloids.map(c => c.toLowerCase()));
-      const pollAt = getNow();
-      const expiredCheckedCloids = snapshot.mine
-        .filter(
-          entry =>
-            !matchedSet.has(entry.cloid.toLowerCase()) && pollAt - entry.submittedAt >= PERPS_PENDING_CLOID_TTL_MS
-        )
-        .map(entry => entry.cloid);
-      const toPrune = [...matchedCloids, ...expiredCheckedCloids];
-      const remaining = await withPerpsMutex('perps-cloid-journal', async () =>
-        toPrune.length > 0 ? clearPendingCloidsInner(toPrune) : (await readPendingJournal()).length
-      );
-      return { matched: matchedCloids, remaining };
+
+      inFlightReconcileOrders.set(targetUser, promise);
+      return promise;
     }
   };
 }

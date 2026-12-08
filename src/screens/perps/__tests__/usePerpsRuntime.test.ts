@@ -28,7 +28,7 @@ jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
 
-const mockAvailabilityValue = {
+let mockAvailabilityValue = {
   closeOnly: false,
   snapshot: {
     network: 'mainnet',
@@ -110,6 +110,7 @@ jest.mock('lib/perps/ws-manager', () => ({
 
 describe('usePerpsRuntime', () => {
   beforeEach(() => {
+    usePerpsStore.getState().resetOnLock();
     jest.clearAllMocks();
     resetFetchUserRoleRateLimiterForTests();
     usePerpsStore.setState({
@@ -158,6 +159,22 @@ describe('usePerpsRuntime', () => {
     mockShowPerpsAlertNotification.mockResolvedValue(undefined);
     capturedAlertNotify = null;
     mockAccountPublicKey = 'mid1acct';
+    mockAvailabilityValue = {
+      closeOnly: false,
+      snapshot: {
+        network: 'mainnet',
+        version: 1,
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: 'v1'
+        }
+      }
+    };
   });
 
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
@@ -214,8 +231,26 @@ describe('usePerpsRuntime', () => {
     );
   });
 
-  it('re-evaluates clearinghouse on mids updates, polls periodically, and resets alert monitor on unmount', async () => {
+  it('re-evaluates clearinghouse on mids updates, polls periodically, preserves alert monitor across route unmounts, and resets on lock', async () => {
     jest.useFakeTimers();
+    const fillTime = Date.now() + 50_000;
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      {
+        coin: 'BTC',
+        px: '95000',
+        sz: '0.01',
+        side: 'B',
+        time: fillTime,
+        startPosition: '0',
+        dir: 'Open Long',
+        closedPnl: '0',
+        hash: '0xfill',
+        oid: 1,
+        crossed: true,
+        fee: '0.1',
+        tid: 101
+      }
+    ]);
     try {
       const { unmount } = renderHook(() => usePerpsRuntime());
 
@@ -231,19 +266,42 @@ describe('usePerpsRuntime', () => {
       expect(mockEvaluateClearinghouse.mock.calls.length).toBeGreaterThan(evalCallsBeforeMids);
 
       const reconcileCallsBeforeTick = mockReconcilePerpsTransfers.mock.calls.length;
-      act(() => {
-        jest.advanceTimersByTime(15_000);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
       });
       expect(mockReconcilePerpsTransfers.mock.calls.length).toBeGreaterThan(reconcileCallsBeforeTick);
 
       unmount();
-      expect(mockMonitorReset).toHaveBeenCalledTimes(1);
+      expect(mockMonitorReset).not.toHaveBeenCalled();
 
       const reconcileCallsAfterUnmount = mockReconcilePerpsTransfers.mock.calls.length;
       act(() => {
         jest.advanceTimersByTime(30_000);
       });
       expect(mockReconcilePerpsTransfers.mock.calls.length).toBe(reconcileCallsAfterUnmount);
+
+      // Remounting another /perps/* route reuses the same alert monitor and preserves sinceByBurner without re-polling activated burners.
+      const fillCallsBeforeRemount = mockFetchUserFillsByTime.mock.calls.length;
+      const mount2 = renderHook(() => usePerpsRuntime());
+      await waitFor(() => {
+        expect(mockReconcilePerpsTransfers.mock.calls.length).toBeGreaterThan(reconcileCallsAfterUnmount);
+      });
+      expect(mockMonitorReset).not.toHaveBeenCalled();
+      expect(mockFetchUserFillsByTime.mock.calls.length).toBe(fillCallsBeforeRemount);
+
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(
+        '0x1111111111111111111111111111111111111111',
+        fillTime + 1
+      );
+      mount2.unmount();
+
+      act(() => {
+        usePerpsStore.getState().resetOnLock();
+      });
+      expect(mockMonitorReset).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
     }
@@ -553,5 +611,114 @@ describe('usePerpsRuntime', () => {
     expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
     expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50.00');
     expect(usePerpsStore.getState().burnerSnapshots[0]?.activated).toBe(true);
+  });
+
+  it('does not fan out reconcilePendingOrders on snapshot reference or activeBurnerIndex changes, uses latest snapshotRef on interval, and resets alert session on accountPublicKey switch', async () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender, unmount } = renderHook(() => usePerpsRuntime());
+
+      await waitFor(() => {
+        expect(mockReconcilePendingOrders).toHaveBeenCalledTimes(2);
+      });
+      mockReconcilePendingOrders.mockClear();
+      mockReconcilePerpsTransfers.mockClear();
+
+      // Shallow snapshot identity change and activeBurnerIndex switch must NOT restart reconcile effect.
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        snapshot: { ...mockAvailabilityValue.snapshot, version: 2 }
+      };
+      act(() => {
+        usePerpsStore.getState().setActiveBurner(1);
+      });
+      rerender();
+
+      await waitFor(() => {
+        expect(mockFetchClearinghouseState).toHaveBeenCalledWith('0x2222222222222222222222222222222222222222');
+      });
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
+
+      // Next 15s tick reads the updated snapshot via snapshotRef.current rather than stale closure state.
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          snapshot: expect.objectContaining({ version: 2 })
+        })
+      );
+
+      // Switching accountPublicKey disposes old AlertRuntimeSession via monitor.reset() and starts a clean session.
+      expect(mockMonitorReset).not.toHaveBeenCalled();
+      mockAccountPublicKey = 'mid2acct';
+      rerender();
+
+      await waitFor(() => {
+        expect(mockMonitorReset).toHaveBeenCalledTimes(1);
+      });
+      unmount();
+      expect(mockMonitorReset).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('ignores clearinghouse evaluations, fill polls, and late fill responses after alert session is disposed while mounted', async () => {
+    let resolveInFlightFills!: (fills: unknown[]) => void;
+    mockFetchUserFillsByTime.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveInFlightFills = resolve;
+        })
+    );
+
+    const { unmount } = renderHook(() => usePerpsRuntime());
+
+    await waitFor(() => {
+      expect(typeof resolveInFlightFills).toBe('function');
+    });
+
+    const evalCountBeforeLock = mockEvaluateClearinghouse.mock.calls.length;
+    const fillPollsBeforeLock = mockFetchUserFillsByTime.mock.calls.length;
+    const evalFillsBeforeLock = mockEvaluateFills.mock.calls.length;
+
+    act(() => {
+      usePerpsStore.getState().resetOnLock();
+    });
+    expect(mockMonitorReset).toHaveBeenCalledTimes(1);
+
+    // Emit late snapshot + mids + in-flight fill resolution while hook is still mounted after lock.
+    await act(async () => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 1,
+        address: '0x2222222222222222222222222222222222222222',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '100',
+        withdrawableUsd: '100',
+        spotUsdcUsd: '0',
+        clearinghouse: {
+          marginSummary: { accountValue: '100', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMaintenanceMarginUsed: '0',
+          withdrawable: '100',
+          assetPositions: [],
+          time: 1
+        },
+        openOrders: [],
+        updatedAt: Date.now()
+      });
+      usePerpsStore.getState().applyMids({ ETH: '3600' });
+      resolveInFlightFills([{ coin: 'BTC', px: '95000', sz: '0.01', side: 'B', time: Date.now(), tid: 77 }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockEvaluateClearinghouse).toHaveBeenCalledTimes(evalCountBeforeLock);
+    expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(fillPollsBeforeLock);
+    expect(mockEvaluateFills).toHaveBeenCalledTimes(evalFillsBeforeLock);
+    unmount();
   });
 });
