@@ -103,18 +103,27 @@ export async function reconcilePerpsTransfers(deps: {
 
         const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
 
+        const nextExternalId = poll.externalId || undefined;
+        const nextTxHash = poll.txHash || undefined;
+        const nextErrorMessage = poll.errorMessage || undefined;
+        const clearErrorMessageOnSuccess =
+          (nextStatus === 'completed' || nextStatus === 'refunded') &&
+          nextErrorMessage === undefined &&
+          row.errorMessage !== undefined;
         if (
           nextStatus !== row.status ||
-          poll.txHash !== row.txHash ||
-          poll.errorMessage !== row.errorMessage ||
-          (poll.externalId !== undefined && poll.externalId !== row.externalId)
+          (nextTxHash !== undefined && nextTxHash !== row.txHash) ||
+          (nextErrorMessage !== undefined && nextErrorMessage !== row.errorMessage) ||
+          clearErrorMessageOnSuccess ||
+          (nextExternalId !== undefined && nextExternalId !== row.externalId)
         ) {
           throwIfAborted(signal);
           await store.update(row.id, {
             status: nextStatus,
-            ...(poll.externalId ? { externalId: poll.externalId } : {}),
-            ...(poll.txHash ? { txHash: poll.txHash } : {}),
-            ...(poll.errorMessage ? { errorMessage: poll.errorMessage } : {}),
+            ...(nextExternalId ? { externalId: nextExternalId } : {}),
+            ...(nextTxHash ? { txHash: nextTxHash } : {}),
+            ...(nextErrorMessage ? { errorMessage: nextErrorMessage } : {}),
+            ...(clearErrorMessageOnSuccess ? { errorMessage: undefined } : {}),
             updatedAt: getNow()
           });
           rowUpdated = true;
@@ -153,8 +162,9 @@ export async function reconcilePerpsTransfers(deps: {
               updatedAt: getNow()
             });
             rowUpdated = true;
-          } catch {
+          } catch (error) {
             // Keep non-terminal 'settling' persisted so the next pass retries the sweep.
+            console.warn('[perps-reconcile] spot sweep failed; keeping settling for retry', row.id, error);
           }
         }
 
@@ -163,8 +173,9 @@ export async function reconcilePerpsTransfers(deps: {
       if (didUpdate) {
         updated += 1;
       }
-    } catch {
+    } catch (error) {
       // Transient polling errors keep row non-terminal for next pass
+      console.warn('[perps-reconcile] transfer reconcile failed', staleRow.id, staleRow.rail, error);
     }
   }
 

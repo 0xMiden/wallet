@@ -203,6 +203,204 @@ describe('perps funding reconciler', () => {
     expect(rows[1]!.externalId).toBe('corr-1');
   });
 
+  it('skips store.update when poll omits txHash/errorMessage, clears stale errorMessage on refund/completion, and logs warnings on errors', async () => {
+    const closeOnlyNote = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
+    const rows: IPerpsTransfer[] = [
+      {
+        id: 'settling-close-only',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        externalId: 'job-1',
+        txHash: '0xpending-refund',
+        errorMessage: closeOnlyNote,
+        amountUsd: '50',
+        createdAt: 1,
+        updatedAt: 1
+      },
+      {
+        id: 'restored-with-note',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'restored',
+        txHash: '0xrestored-hash',
+        errorMessage: 'Restored note',
+        amountUsd: '25',
+        createdAt: 2,
+        updatedAt: 2,
+        restoredFromBackup: true
+      }
+    ];
+    const update = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const target = rows.find(r => r.id === id)!;
+      Object.assign(target, patch);
+    });
+    let phase: 'still-settling' | 'refunded' = 'still-settling';
+    const cctpAdapter: PerpsFundingAdapter = {
+      rail: 'usdcx-cctp',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async row =>
+        row.id === 'restored-with-note'
+          ? { status: 'restored' as const }
+          : phase === 'still-settling'
+            ? { status: 'settling' as const, externalId: 'job-1' }
+            : { status: 'refunded' as const, externalId: 'job-1', txHash: '0xrefunded-hash' }
+      )
+    };
+
+    const stillSettling = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: true,
+      adapters: [cctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: { listNonTerminal: async () => rows, update }
+    });
+    expect(stillSettling).toEqual({ checked: 2, updated: 0 });
+    expect(update).not.toHaveBeenCalled();
+    expect(rows[0]!.txHash).toBe('0xpending-refund');
+    expect(rows[0]!.errorMessage).toBe(closeOnlyNote);
+    expect(rows[1]!.txHash).toBe('0xrestored-hash');
+    expect(rows[1]!.errorMessage).toBe('Restored note');
+
+    phase = 'refunded';
+    const refunded = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: true,
+      adapters: [cctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: { listNonTerminal: async () => rows, update }
+    });
+    expect(refunded).toEqual({ checked: 2, updated: 1 });
+    expect(rows[0]!.status).toBe('refunded');
+    expect(rows[0]!.txHash).toBe('0xrefunded-hash');
+    expect(rows[0]!.errorMessage).toBeUndefined();
+
+    // Completing a row with a prior transient errorMessage clears stale errorMessage too.
+    const completedRows: IPerpsTransfer[] = [
+      {
+        id: 'completing-stale-err',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        errorMessage: 'Transient note',
+        amountUsd: '20',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    ];
+    await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [
+        {
+          rail: 'usdcx-cctp',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: jest.fn(async () => ({ status: 'completed' as const }))
+        }
+      ],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => completedRows,
+        update: async (id, patch) => {
+          const target = completedRows.find(r => r.id === id)!;
+          Object.assign(target, patch);
+        }
+      }
+    });
+    expect(completedRows[0]!.status).toBe('completed');
+    expect(completedRows[0]!.errorMessage).toBeUndefined();
+
+    // Errors in Spot sweep and pollTransferStatus log console.warn instead of failing silently.
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const errorRows: IPerpsTransfer[] = [
+        {
+          id: 'sweep-fail-row',
+          accountId: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'near-intents',
+          status: 'submitted',
+          amountUsd: '30',
+          createdAt: 3,
+          updatedAt: 3
+        },
+        {
+          id: 'poll-fail-row',
+          accountId: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'withdraw',
+          rail: 'near-intents',
+          status: 'submitted',
+          amountUsd: '15',
+          createdAt: 4,
+          updatedAt: 4
+        }
+      ];
+      const failingAdapter: PerpsFundingAdapter = {
+        rail: 'near-intents',
+        isAvailable: () => true,
+        quoteDeposit: jest.fn(),
+        executeDeposit: jest.fn(),
+        quoteWithdraw: jest.fn(),
+        executeWithdraw: jest.fn(),
+        pollTransferStatus: jest.fn(async row => {
+          if (row.id === 'poll-fail-row') throw new Error('poll boom');
+          return { status: 'completed' as const };
+        })
+      };
+
+      await reconcilePerpsTransfers({
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [failingAdapter],
+        infoClient: {
+          fetchSpotClearinghouseState: jest.fn(async () => {
+            throw new Error('spot boom');
+          })
+        } as unknown as PerpsInfoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        store: { listNonTerminal: async () => errorRows, update: async () => {} }
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[perps-reconcile] spot sweep failed; keeping settling for retry',
+        'sweep-fail-row',
+        expect.any(Error)
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[perps-reconcile] transfer reconcile failed',
+        'poll-fail-row',
+        'near-intents',
+        expect.any(Error)
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('scopes Dexie store by accountId, subtracts .hold on case-insensitive USDC, updates store before sweep, and serializes per-row reconciliation', async () => {
     mockDexieTransfers.length = 0;
     mockDexieTransfers.push(
