@@ -3185,6 +3185,13 @@ export class Vault {
   }
 
   private perpsNonceQueues = new Map<string, Promise<number>>();
+  private pendingPerpsAccountsUpdate: { accounts: WalletAccount[]; currentAccount: WalletAccount } | null = null;
+
+  consumePerpsAccountsUpdate(): { accounts: WalletAccount[]; currentAccount: WalletAccount } | null {
+    const pending = this.pendingPerpsAccountsUpdate;
+    this.pendingPerpsAccountsUpdate = null;
+    return pending;
+  }
 
   /**
    * WASM-free lookup of an account's encrypted root EVM key by normalized public key.
@@ -3209,17 +3216,34 @@ export class Vault {
       }
       await persistEvmKey(this.vaultKey, evmKey.address, evmKey.privateKeyHex);
       if (!account.evmAddress || !account.relayEvmAddress) {
-        const relayEvmAddress = account.relayEvmAddress ?? relayEvmAddressOf(evmKey.privateKeyHex);
-        const latestAccounts = (await this.fetchAccounts()).map(acc =>
-          normPerpsAccountKey(acc.publicKey) === target
-            ? {
-                ...acc,
-                evmAddress: acc.evmAddress ?? evmKey.address,
-                relayEvmAddress: acc.relayEvmAddress ?? relayEvmAddress
-              }
-            : acc
-        );
-        await encryptAndSaveMany([[accountsStrgKey, latestAccounts]], this.vaultKey);
+        await getAccountsWriteQueue().add(async () => {
+          const latestAccounts = await this.fetchAccounts();
+          const latestAccount = latestAccounts.find(acc => normPerpsAccountKey(acc.publicKey) === target);
+          if (!latestAccount) {
+            throw new PublicError('Account has no EVM key');
+          }
+          if (latestAccount.evmAddress && evmKey.address.toLowerCase() !== latestAccount.evmAddress.toLowerCase()) {
+            throw new PublicError('EVM key not found');
+          }
+          if (latestAccount.evmAddress && latestAccount.relayEvmAddress) {
+            return;
+          }
+          const relayEvmAddress = latestAccount.relayEvmAddress ?? relayEvmAddressOf(evmKey.privateKeyHex);
+          const updatedAccounts = latestAccounts.map(acc =>
+            normPerpsAccountKey(acc.publicKey) === target
+              ? {
+                  ...acc,
+                  evmAddress: acc.evmAddress ?? evmKey.address,
+                  relayEvmAddress: acc.relayEvmAddress ?? relayEvmAddress
+                }
+              : acc
+          );
+          await encryptAndSaveMany([[accountsStrgKey, updatedAccounts]], this.vaultKey);
+          this.pendingPerpsAccountsUpdate = {
+            accounts: updatedAccounts,
+            currentAccount: await this.getCurrentAccount()
+          };
+        });
       }
       return evmKey.privateKeyHex;
     }

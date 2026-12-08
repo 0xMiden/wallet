@@ -1099,8 +1099,19 @@ async function resolvePerpsWithdrawTarget(
   };
 }
 
+function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
+  return withUnlocked(async ({ vault }) => {
+    try {
+      return await fn(vault);
+    } finally {
+      const updated = vault.consumePerpsAccountsUpdate?.();
+      if (updated) accountsUpdated(updated);
+    }
+  });
+}
+
 export function perpsListBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
-  return withUnlocked(({ vault }) => vault.listPerpsBurners(accountPublicKey));
+  return withPerpsVault(vault => vault.listPerpsBurners(accountPublicKey));
 }
 
 export async function perpsCreateBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
@@ -1108,7 +1119,7 @@ export async function perpsCreateBurner(accountPublicKey: string, alias?: string
   if (policy.closeOnly) {
     throw new PublicError('PERPS_CLOSE_ONLY');
   }
-  return withUnlocked(({ vault }) => vault.createPerpsBurner(accountPublicKey, alias));
+  return withPerpsVault(vault => vault.createPerpsBurner(accountPublicKey, alias));
 }
 
 export function perpsRenameBurner(
@@ -1116,14 +1127,14 @@ export function perpsRenameBurner(
   burnerIndex: number,
   alias: string
 ): Promise<PerpsBurnerMetadata[]> {
-  return withUnlocked(({ vault }) => vault.renamePerpsBurner(accountPublicKey, burnerIndex, alias));
+  return withPerpsVault(vault => vault.renamePerpsBurner(accountPublicKey, burnerIndex, alias));
 }
 
 export function perpsRestoreBurners(
   accountPublicKey: string,
   discovered: PerpsDiscoveredBurnerInput[]
 ): Promise<PerpsBurnerMetadata[]> {
-  return withUnlocked(({ vault }) => vault.restorePerpsBurners(accountPublicKey, discovered));
+  return withPerpsVault(vault => vault.restorePerpsBurners(accountPublicKey, discovered));
 }
 
 export function perpsPreviewBurnerAddresses(
@@ -1131,7 +1142,7 @@ export function perpsPreviewBurnerAddresses(
   startIndex: number,
   count: number
 ): Promise<Array<{ index: number; address: Address }>> {
-  return withUnlocked(({ vault }) => vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count));
+  return withPerpsVault(vault => vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count));
 }
 
 export async function perpsEnsureAgent(
@@ -1140,7 +1151,7 @@ export async function perpsEnsureAgent(
   opts?: { forceRotate?: boolean }
 ): Promise<PerpsEnsureAgentResult> {
   const policy = await resolvePerpsBackendPolicy();
-  return withUnlocked(({ vault }) => vault.ensurePerpsAgent(accountPublicKey, burnerIndex, policy.network, opts));
+  return withPerpsVault(vault => vault.ensurePerpsAgent(accountPublicKey, burnerIndex, policy.network, opts));
 }
 
 export async function perpsMarkAgentApproved(
@@ -1149,7 +1160,7 @@ export async function perpsMarkAgentApproved(
   agentAddress: Address
 ): Promise<void> {
   const policy = await resolvePerpsBackendPolicy();
-  return withUnlocked(({ vault }) =>
+  return withPerpsVault(vault =>
     vault.markPerpsAgentApproved(accountPublicKey, burnerIndex, policy.network, agentAddress)
   );
 }
@@ -1161,7 +1172,7 @@ export async function perpsSignL1Action(
   opts?: { vaultAddress?: Address; expiresAfter?: number }
 ): Promise<PerpsSignL1ActionResult> {
   const policy = await resolvePerpsBackendPolicy();
-  return withUnlocked(({ vault }) =>
+  return withPerpsVault(vault =>
     vault.signPerpsL1Action(accountPublicKey, burnerIndex, policy.network, action, {
       closeOnly: policy.closeOnly,
       vaultAddress: opts?.vaultAddress,
@@ -1177,7 +1188,7 @@ export async function perpsSignUserAction(
   opts?: { credential?: string; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
   const policy = await resolvePerpsBackendPolicy();
-  return withUnlocked(({ vault }) =>
+  return withPerpsVault(vault =>
     vault.signPerpsUserAction(accountPublicKey, burnerIndex, policy.network, action, {
       closeOnly: policy.closeOnly,
       allowedBuilder: policy.perpsConfig.builderAddress,
@@ -1203,7 +1214,7 @@ export async function perpsSignBurnerEvmOp(
     isRecord(request) && request.op === 'batch'
       ? await resolvePerpsWithdrawTarget(policy.snapshot, accountPublicKey, cctpConfig.chainId)
       : undefined;
-  return withUnlocked(({ vault }) =>
+  return withPerpsVault(vault =>
     vault.signPerpsBurnerEvmOp(accountPublicKey, burnerIndex, request, {
       cctpConfig,
       relayConfig,

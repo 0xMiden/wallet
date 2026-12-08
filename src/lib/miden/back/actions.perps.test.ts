@@ -1,6 +1,7 @@
 import type { Address, Hex } from 'viem';
 
 import { PublicError } from 'lib/miden/back/defaults';
+import { accountsUpdated } from 'lib/miden/back/store';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
@@ -73,11 +74,13 @@ const mockVault = {
     Promise<PerpsBurnerMetadata[]>,
     [string, Array<{ index: number; activatedOnHyperCore?: boolean }>]
   >(),
+  previewPerpsBurnerAddresses: jest.fn(),
   ensurePerpsAgent: jest.fn(),
   markPerpsAgentApproved: jest.fn<Promise<void>, [string, number, 'mainnet' | 'testnet', Address]>(),
   signPerpsL1Action: jest.fn(),
   signPerpsUserAction: jest.fn(),
   signPerpsBurnerEvmOp: jest.fn(),
+  consumePerpsAccountsUpdate: jest.fn(),
   retire: jest.fn()
 };
 
@@ -482,5 +485,96 @@ describe('Actions Perps backend handlers', () => {
     resolveUnawaited();
     unsub1();
     unsub2();
+  });
+
+  it('broadcasts accountsUpdated when a Vault Perps call backfills HD EVM metadata, even if a later Vault step fails', async () => {
+    const accountsUpdatedMock = jest.mocked(accountsUpdated);
+    const backfilledUpdate = {
+      accounts: [{ publicKey: TEST_ACC_PUB, evmAddress: TEST_BURNER_ADDR, hdIndex: 0 }],
+      currentAccount: { publicKey: TEST_ACC_PUB, evmAddress: TEST_BURNER_ADDR, hdIndex: 0 }
+    };
+    const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
+
+    mockVault.listPerpsBurners.mockResolvedValueOnce([burner]);
+    mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfilledUpdate);
+
+    await Actions.perpsListBurners(TEST_ACC_PUB);
+    expect(accountsUpdatedMock).toHaveBeenCalledTimes(1);
+    expect(accountsUpdatedMock).toHaveBeenCalledWith(backfilledUpdate);
+
+    const perpsVaultCalls: Array<() => Promise<unknown>> = [
+      () => {
+        mockVault.createPerpsBurner.mockResolvedValueOnce(burner);
+        return Actions.perpsCreateBurner(TEST_ACC_PUB, 'Alt');
+      },
+      () => {
+        mockVault.renamePerpsBurner.mockResolvedValueOnce([burner]);
+        return Actions.perpsRenameBurner(TEST_ACC_PUB, 0, 'Renamed');
+      },
+      () => {
+        mockVault.restorePerpsBurners.mockResolvedValueOnce([burner]);
+        return Actions.perpsRestoreBurners(TEST_ACC_PUB, [{ index: 0, activatedOnHyperCore: true }]);
+      },
+      () => {
+        mockVault.previewPerpsBurnerAddresses.mockResolvedValueOnce([{ index: 0, address: TEST_BURNER_ADDR }]);
+        return Actions.perpsPreviewBurnerAddresses(TEST_ACC_PUB, 0, 1);
+      },
+      () => {
+        mockVault.ensurePerpsAgent.mockResolvedValueOnce({ agentAddress: TEST_AGENT_ADDR, alreadyApproved: false });
+        return Actions.perpsEnsureAgent(TEST_ACC_PUB, 0);
+      },
+      () => {
+        mockVault.markPerpsAgentApproved.mockResolvedValueOnce();
+        return Actions.perpsMarkAgentApproved(TEST_ACC_PUB, 0, TEST_AGENT_ADDR);
+      },
+      () => {
+        mockVault.signPerpsUserAction.mockResolvedValueOnce({
+          signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+          time: 3
+        });
+        return Actions.perpsSignUserAction(TEST_ACC_PUB, 0, {
+          type: 'withdraw3',
+          destination: TEST_BURNER_ADDR,
+          amount: '5',
+          time: 3
+        });
+      },
+      () => {
+        mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({
+          op: 'authorization',
+          authorization: {
+            chainId: 42161,
+            address: TEST_BURNER_ADDR,
+            nonce: 0,
+            r: `0x${'11'.repeat(32)}`,
+            s: `0x${'22'.repeat(32)}`,
+            yParity: 0
+          }
+        });
+        return Actions.perpsSignBurnerEvmOp(TEST_ACC_HEX, 0, {
+          op: 'authorization',
+          chainId: 42161,
+          nonce: 0
+        });
+      }
+    ];
+
+    for (const invoke of perpsVaultCalls) {
+      accountsUpdatedMock.mockClear();
+      mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfilledUpdate);
+      await invoke();
+      expect(accountsUpdatedMock).toHaveBeenCalledTimes(1);
+      expect(accountsUpdatedMock).toHaveBeenCalledWith(backfilledUpdate);
+    }
+
+    accountsUpdatedMock.mockClear();
+    mockVault.signPerpsL1Action.mockRejectedValueOnce(new Error('L1 signing failed'));
+    mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfilledUpdate);
+
+    await expect(
+      Actions.perpsSignL1Action(TEST_ACC_PUB, 0, { type: 'usdClassTransfer', amount: '1', toPerp: true, nonce: 1 })
+    ).rejects.toThrow('L1 signing failed');
+    expect(accountsUpdatedMock).toHaveBeenCalledTimes(1);
+    expect(accountsUpdatedMock).toHaveBeenCalledWith(backfilledUpdate);
   });
 });

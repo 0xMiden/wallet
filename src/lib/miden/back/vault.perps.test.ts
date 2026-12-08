@@ -17,6 +17,7 @@ import { encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 import { WalletType } from 'screens/onboarding/types';
 
+import { getAccountsWriteQueue } from './accounts-write-queue';
 import { PublicError } from './defaults';
 import { encryptAndSaveMany, isStored, removeMany, savePlain } from './safe-storage';
 import { Vault } from './vault';
@@ -503,5 +504,95 @@ describe('Vault Perps key management and structured signing', () => {
 
     // 4. Imported single-key account (hdIndex: -1) rejects with 'Account has no EVM key'.
     await expect(vault.listPerpsBurners(accImported)).rejects.toThrow('Account has no EVM key');
+  });
+
+  it('serializes HD EVM backfill on getAccountsWriteQueue without clobbering concurrent accountsStrgKey edits and queues accountsUpdated once', async () => {
+    for (const key of Object.keys(memoryStore)) delete memoryStore[key];
+    const vaultKeyBytes = Passworder.generateVaultKey();
+    const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
+    await savePlain('vault_key_password', await Passworder.encryptVaultKeyWithPassword(vaultKeyBytes, TEST_PASSWORD));
+    const evmAddr = privateKeyToAccount(TEST_ROOT_EVM_KEY).address.toLowerCase();
+    const mnemonic = 'test test test test test test test test test test test junk';
+    const accLegacyHd = '0xlegacy_hd_queue_0';
+    const accOther = '0ximported_queue_other';
+    const accNew = '0xconcurrent_new';
+
+    await encryptAndSaveMany(
+      [
+        ['vault_check', mnemonic],
+        ['vault_mnemonic', mnemonic],
+        [
+          'vault_accounts',
+          [
+            { publicKey: accLegacyHd, hdIndex: 0, name: 'Legacy HD', type: WalletType.OnChain, isPublic: false },
+            { publicKey: accOther, hdIndex: -1, name: 'Before Concurrent', type: WalletType.OnChain, isPublic: false }
+          ]
+        ]
+      ],
+      vaultKey
+    );
+    await savePlain('vault_curraccpubkey', accLegacyHd);
+    await savePlain('vault_ownmnemonic', true);
+    const vault = new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+
+    let markParkedEntered!: () => void;
+    const parkedEntered = new Promise<void>(resolve => {
+      markParkedEntered = resolve;
+    });
+    let releaseParked!: () => void;
+    const parkedReleaseGate = new Promise<void>(resolve => {
+      releaseParked = resolve;
+    });
+
+    const concurrentWritePromise = getAccountsWriteQueue().add(async () => {
+      const currentBeforePause = await vault.fetchAccounts();
+      markParkedEntered();
+      await parkedReleaseGate;
+      const updatedConcurrent = [
+        ...currentBeforePause.map(acc => (acc.publicKey === accOther ? { ...acc, name: 'Concurrent Rename' } : acc)),
+        { publicKey: accNew, hdIndex: -1, name: 'Concurrent Added', type: WalletType.OnChain, isPublic: false }
+      ];
+      await encryptAndSaveMany([['vault_accounts', updatedConcurrent]], vaultKey);
+    });
+
+    await parkedEntered;
+    const listPromise = vault.listPerpsBurners(accLegacyHd);
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    // Backfill must wait on getAccountsWriteQueue() before writing accountsStrgKey.
+    const accountsBeforeRelease = await vault.fetchAccounts();
+    expect(accountsBeforeRelease.find(a => a.publicKey === accLegacyHd)?.evmAddress).toBeUndefined();
+    expect(
+      (vault as unknown as { consumePerpsAccountsUpdate?: () => unknown }).consumePerpsAccountsUpdate?.()
+    ).toBeNull();
+
+    releaseParked();
+    await Promise.all([concurrentWritePromise, listPromise]);
+
+    const mergedAccounts = await vault.fetchAccounts();
+    expect(mergedAccounts.find(a => a.publicKey === accOther)?.name).toBe('Concurrent Rename');
+    expect(mergedAccounts.find(a => a.publicKey === accNew)?.name).toBe('Concurrent Added');
+    const backfilledLegacy = mergedAccounts.find(a => a.publicKey === accLegacyHd);
+    expect(backfilledLegacy?.evmAddress?.toLowerCase()).toBe(evmAddr);
+    expect(backfilledLegacy?.relayEvmAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+
+    const consume = (
+      vault as unknown as {
+        consumePerpsAccountsUpdate?: () => {
+          accounts: Array<{ publicKey: string; evmAddress?: string; name?: string }>;
+          currentAccount: { publicKey: string; evmAddress?: string };
+        } | null;
+      }
+    ).consumePerpsAccountsUpdate;
+    expect(typeof consume).toBe('function');
+    const pendingUpdate = consume?.call(vault);
+    expect(pendingUpdate?.currentAccount.publicKey).toBe(accLegacyHd);
+    expect(pendingUpdate?.currentAccount.evmAddress?.toLowerCase()).toBe(evmAddr);
+    expect(pendingUpdate?.accounts.find(a => a.publicKey === accNew)?.name).toBe('Concurrent Added');
+    expect(consume?.call(vault)).toBeNull();
+
+    // Subsequent call when already backfilled leaves consumePerpsAccountsUpdate() null.
+    await vault.listPerpsBurners(accLegacyHd);
+    expect(consume?.call(vault)).toBeNull();
   });
 });
