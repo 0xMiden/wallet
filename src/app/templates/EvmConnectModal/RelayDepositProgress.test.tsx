@@ -107,7 +107,6 @@ describe('RelayDepositProgress', () => {
         received={{ value: { amount: '1.49' }, symbol: 'ETH', rounding: 'down' }}
         networkName="Base"
         routeName="Agglayer"
-        bridgeFee={{ kind: 'amount', value: { amount: '0.01' } }}
         feeSymbol="ETH"
         slow={false}
         onDone={jest.fn()}
@@ -130,5 +129,16 @@ describe('RelayDepositProgress', () => {
 
     expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.497 ETH');
     expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.003 ETH');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('depositFlowAmountDeducted');
+
+    act(() =>
+      mockNext?.({
+        ...rowWith({ phase: 'received', outputAmount: '1.496' }),
+        amount: 1_497_000n,
+        faucetId: 'unknown-faucet'
+      })
+    );
+    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent(/^received\s*ETH$/);
+    expect(screen.queryByTestId('deposit-success-fee')).not.toBeInTheDocument();
   });
 });

@@ -21,7 +21,7 @@ export interface DepositSuccessViewProps {
   /** The source network's name (the From row). */
   networkName: string;
   routeName: string;
-  bridgeFee: DepositFee;
+  deducted?: DepositFee;
   /** The symbol a fee amount is in (the source token). */
   feeSymbol: string;
   onDone: () => void;
@@ -39,7 +39,7 @@ export const DepositSuccessView: React.FC<DepositSuccessViewProps> = ({
   received,
   networkName,
   routeName,
-  bridgeFee,
+  deducted,
   feeSymbol,
   onDone,
   onDepositAgain
@@ -83,9 +83,11 @@ export const DepositSuccessView: React.FC<DepositSuccessViewProps> = ({
         <DepositFactCard data-testid="deposit-success-facts">
           <DepositFactRow label={t('from')}>{networkName}</DepositFactRow>
           <DepositFactRow label={t('route')}>{routeName}</DepositFactRow>
-          <DepositFactRow label={t('depositFlowBridgeFee')} data-testid="deposit-success-fee">
-            <DepositFeeValue fee={bridgeFee} symbol={feeSymbol} />
-          </DepositFactRow>
+          {deducted !== undefined && (
+            <DepositFactRow label={t('depositFlowAmountDeducted')} data-testid="deposit-success-fee">
+              <DepositFeeValue fee={deducted} symbol={feeSymbol} />
+            </DepositFactRow>
+          )}
           <DepositFactRow label={t('received')} data-testid="deposit-success-received">
             {received.value === undefined ? (
               received.symbol

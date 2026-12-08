@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
-import { parseUnits } from 'viem';
+import { formatUnits, parseUnits } from 'viem';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase } from 'lib/miden/db/types';
+import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import * as Repo from 'lib/miden/repo';
+import { useWalletStore } from 'lib/store';
 import { isUserErrorId, type UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import {
   type DepositBadgeSide,
@@ -84,18 +88,18 @@ function failureIdOf(inputs: IBridgedReceiveExtraInputs | undefined): UserErrorI
   return isUserErrorId(inputs.errorId) ? inputs.errorId : 'raw_bridge_deposit_failed';
 }
 
-function feeFromTrackedOutput(
+function deductedFromTrackedOutput(
   sent: DepositAmountValue | undefined,
-  outputAmount: string | undefined,
-  fallback: DepositFee
-): DepositFee {
-  if (typeof sent?.amount !== 'bigint' || outputAmount === undefined) return fallback;
+  outputAmount: string | undefined
+): DepositFee | undefined {
+  if (typeof sent?.amount !== 'bigint' || outputAmount === undefined) return undefined;
 
   try {
     const fee = sent.amount - parseUnits(outputAmount, sent.decimals);
+    if (fee < 0n) return undefined;
     return fee > 0n ? { kind: 'amount', value: { amount: fee, decimals: sent.decimals } } : { kind: 'none' };
   } catch {
-    return fallback;
+    return undefined;
   }
 }
 
@@ -106,7 +110,6 @@ export interface RelayDepositProgressProps {
   received: DepositBadgeSide;
   networkName: string;
   routeName: string;
-  bridgeFee: DepositFee;
   feeSymbol: string;
   /** The route takes about 30 minutes (Agglayer). */
   slow: boolean;
@@ -124,7 +127,6 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   received,
   networkName,
   routeName,
-  bridgeFee,
   feeSymbol,
   slow,
   onDone,
@@ -132,25 +134,34 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
 }) => {
   const { t } = useTranslation();
   const { row } = useTransactionRow(txId);
-  const inputs: IBridgedReceiveExtraInputs | undefined = row?.id === txId ? row.extraInputs : undefined;
+  const nativeFaucetId = useMidenFaucetId();
+  const assetsMetadata = useWalletStore(state => state.assetsMetadata);
+  const matchingRow = row?.id === txId ? row : undefined;
+  const inputs: IBridgedReceiveExtraInputs | undefined = matchingRow?.extraInputs;
   const progress = relayDepositProgressOf(inputs?.phase);
   const trackedReceived =
     inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
 
   switch (progress.kind) {
-    case 'success':
+    case 'success': {
+      const metadata = resolveDisplayMetadata(matchingRow?.faucetId, assetsMetadata, nativeFaucetId);
+      const outputAmount =
+        matchingRow?.amount !== undefined && hasKnownScale(metadata)
+          ? formatUnits(matchingRow.amount, metadata.decimals)
+          : undefined;
       return (
         <DepositSuccessView
           sent={sent}
-          received={trackedReceived}
+          received={{ ...received, value: outputAmount === undefined ? undefined : { amount: outputAmount } }}
           networkName={networkName}
           routeName={routeName}
-          bridgeFee={feeFromTrackedOutput(sent.value, inputs?.outputAmount, bridgeFee)}
+          deducted={deductedFromTrackedOutput(sent.value, outputAmount)}
           feeSymbol={feeSymbol}
           onDone={onDone}
           onDepositAgain={onDepositAgain}
         />
       );
+    }
     case 'failed':
     case 'processing':
       return (

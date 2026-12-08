@@ -4430,7 +4430,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}
-            bridgeFee={pendingDepositFee(pendingDeposit)}
             feeSymbol={pendingDeposit.token.symbol}
             slow={pendingRoute === 'agglayer'}
             onDone={onExit}
