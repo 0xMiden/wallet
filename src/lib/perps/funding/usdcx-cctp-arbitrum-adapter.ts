@@ -17,6 +17,7 @@ import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
@@ -59,6 +60,9 @@ const MIN_CCTP_BURN_UNITS = 1_000_000n;
 const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
 const RELAY_JOB_ID_REGEX = /^0x[0-9a-fA-F]{64}$/;
 const CLOSE_ONLY_REFUND_NOTE = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
+const PENDING_LEDGER_LOOKBACK_MS = 5_000;
+const PENDING_LEDGER_NEGATIVE_FAIL_MS = 120_000;
+const PENDING_UNCONFIRMED_TTL_MS = 600_000;
 
 function isValidRelayJobId(value: string | undefined): value is Hex {
   return typeof value === 'string' && RELAY_JOB_ID_REGEX.test(value);
@@ -66,6 +70,7 @@ function isValidRelayJobId(value: string | undefined): value is Hex {
 
 export interface UsdcxCctpArbitrumAdapterDeps {
   exchangeClient: PerpsExchangeClient;
+  infoClient?: PerpsInfoClient;
   signer: PerpsSignerPort;
   estimateBurnFee?: typeof estimateUsdcxBurnFeeReserve;
   initiateBurn?: typeof initiateUsdcxBurn;
@@ -318,6 +323,47 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         ? requestedUnits - CCTP_FORWARD_MAX_FEE_UNITS
         : MIN_CCTP_BURN_UNITS;
     if (balance === 0n || balance < minArrivalUnits) {
+      if (row.status === 'pending' && row.restoredFromBackup !== true && !isValidRelayJobId(row.externalId)) {
+        const ageMs = getNow() - row.createdAt;
+        if (row.direction === 'withdraw') {
+          if (deps.infoClient) {
+            const minLedgerTime = row.createdAt - PENDING_LEDGER_LOOKBACK_MS;
+            try {
+              const updates = await deps.infoClient.fetchUserNonFundingLedgerUpdates(
+                burnerAddr,
+                Math.max(0, minLedgerTime),
+                undefined,
+                signal
+              );
+              throwIfAborted(signal);
+              const confirmed = updates.some(
+                entry =>
+                  entry.delta?.type === 'withdraw' &&
+                  typeof entry.delta.usdc === 'string' &&
+                  entry.time >= minLedgerTime &&
+                  new BigNumber(entry.delta.usdc).abs().eq(row.amountUsd)
+              );
+              if (confirmed) {
+                return { status: 'submitted' };
+              }
+              if (ageMs >= PENDING_LEDGER_NEGATIVE_FAIL_MS) {
+                return { status: 'failed', errorMessage: 'Withdrawal was not confirmed on Hyperliquid' };
+              }
+              return { status: row.status };
+            } catch (err) {
+              throwIfAborted(signal);
+              if (err instanceof DOMException && err.name === 'AbortError') {
+                throw err;
+              }
+            }
+          }
+          if (ageMs >= PENDING_UNCONFIRMED_TTL_MS) {
+            return { status: 'failed', errorMessage: 'Pending withdrawal timed out without Arbitrum settlement' };
+          }
+        } else if (!row.midenTxId && ageMs >= PENDING_UNCONFIRMED_TTL_MS) {
+          return { status: 'failed', errorMessage: 'Pending deposit timed out without Miden burn submission' };
+        }
+      }
       return { status: row.status };
     }
 

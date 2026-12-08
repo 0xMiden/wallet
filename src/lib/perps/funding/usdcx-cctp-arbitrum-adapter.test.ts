@@ -4,6 +4,7 @@ import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
 import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import type { PerpsInfoClient } from 'lib/perps/info-client';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
@@ -1773,5 +1774,132 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     });
     expect(missingArbBridgesRes.status).toBe('failed');
     expect(missingArbBridgesRes.errorMessage).toBe('Missing Arbitrum xReserve executor config for withdrawal');
+  });
+
+  it('marks RATE_LIMITED withdraw3 failed immediately and reconciles or expires unconfirmed pending withdrawals via ledger/TTL', async () => {
+    const snap = makeSnapshot();
+    const rows: IPerpsTransfer[] = [];
+    let nowMs = 1_700_000_000_000;
+    const withdraw3 = jest.fn();
+    const fetchRelayAccount = jest.fn(async () => ({
+      address: BURNER,
+      mode: 'sponsor' as const,
+      executor: EXECUTOR,
+      feeRecipient: null,
+      needsAuthorization: false,
+      authorizationNonce: 0,
+      salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+      sequence: 0n,
+      feeTokens: [],
+      allowedTargets: null,
+      balances: [{ token: ARB_USDC, balance: 0n }]
+    }));
+    const fetchUserNonFundingLedgerUpdates = jest.fn();
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      signer: {} as PerpsSignerPort,
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      infoClient: { fetchUserNonFundingLedgerUpdates } as unknown as PerpsInfoClient,
+      fetchRelayAccount: fetchRelayAccount as never,
+      getNow: () => nowMs,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: async (id, patch) => {
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async (accountId, burnerAddress) =>
+          rows.filter(
+            r =>
+              r.accountId === accountId &&
+              r.burnerAddress.toLowerCase() === burnerAddress.toLowerCase() &&
+              r.rail === 'usdcx-cctp' &&
+              r.status !== 'completed' &&
+              r.status !== 'failed' &&
+              r.status !== 'refunded' &&
+              r.status !== 'restored'
+          )
+      }
+    });
+
+    // 1. HTTP 429 RATE_LIMITED marks row failed immediately and does NOT brick subsequent withdrawals.
+    withdraw3.mockRejectedValueOnce(new PerpsError('RATE_LIMITED', 'perpsErrorRateLimited', 'HTTP 429', true));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('HTTP 429');
+    expect(rows[0]!.status).toBe('failed');
+
+    withdraw3.mockResolvedValueOnce({ status: 'ok' });
+    const unblocked = await adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '10',
+      slippageBps: 50
+    });
+    expect(unblocked.transfer.status).toBe('submitted');
+    rows[1]!.status = 'completed';
+
+    // 2. Post-fetch NETWORK leaves pending; matching ledger promotes to submitted; absent ledger fails after 120s.
+    nowMs = 1_700_000_000_000;
+    withdraw3.mockRejectedValueOnce(new PerpsError('NETWORK', 'perpsErrorNetwork', 'socket timeout', true));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('socket timeout');
+    expect(rows[2]!.status).toBe('pending');
+
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: nowMs, hash: '0xhl', delta: { type: 'withdraw', usdc: '10.0', fee: '1' } }
+    ]);
+    await expect(adapter.pollTransferStatus(rows[2]!, snap)).resolves.toMatchObject({ status: 'submitted' });
+
+    nowMs = rows[2]!.createdAt + 125_000;
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([]);
+    await expect(adapter.pollTransferStatus(rows[2]!, snap)).resolves.toMatchObject({
+      status: 'failed',
+      errorMessage: 'Withdrawal was not confirmed on Hyperliquid'
+    });
+
+    // 3. Without infoClient (or when ledger lookup errors), unconfirmed pending withdrawal & deposit expire cleanly at 600s.
+    fetchUserNonFundingLedgerUpdates.mockRejectedValueOnce(new Error('ledger unreachable'));
+    nowMs = rows[2]!.createdAt + 605_000;
+    await expect(adapter.pollTransferStatus(rows[2]!, snap)).resolves.toMatchObject({
+      status: 'failed',
+      errorMessage: 'Pending withdrawal timed out without Arbitrum settlement'
+    });
+
+    const adapterWithoutInfo = buildUsdcxCctpArbitrumAdapter({
+      signer: {} as PerpsSignerPort,
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      fetchRelayAccount: fetchRelayAccount as never,
+      getNow: () => nowMs
+    });
+    await expect(adapterWithoutInfo.pollTransferStatus(rows[2]!, snap)).resolves.toMatchObject({
+      status: 'failed',
+      errorMessage: 'Pending withdrawal timed out without Arbitrum settlement'
+    });
+    await expect(
+      adapterWithoutInfo.pollTransferStatus({ ...rows[2]!, direction: 'deposit', midenTxId: undefined }, snap)
+    ).resolves.toMatchObject({
+      status: 'failed',
+      errorMessage: 'Pending deposit timed out without Miden burn submission'
+    });
   });
 });

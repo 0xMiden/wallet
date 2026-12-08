@@ -120,8 +120,7 @@ export function selectPerpsFundingAdapter(
 }
 
 export function isAmbiguousHyperliquidError(err: unknown): boolean {
-  const code = classifyHyperliquidError(err).code;
-  return code === 'NETWORK' || code === 'RATE_LIMITED';
+  return classifyHyperliquidError(err).code === 'NETWORK';
 }
 
 export async function markPerpsTransferFailedBestEffort(

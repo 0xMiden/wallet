@@ -1749,4 +1749,58 @@ describe('perps exchange-client', () => {
       jest.useRealTimers();
     }
   });
+
+  it('normalizes pre-fetch user action failures to non-ambiguous UNKNOWN while keeping post-fetch drops as NETWORK', async () => {
+    const storage = createMemoryStorage();
+    const prevFetch = globalThis.fetch;
+    (globalThis as { fetch?: typeof fetch }).fetch = undefined;
+    try {
+      const noFetchClient = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: {
+          fetchFrontendOpenOrders: jest.fn(async () => []),
+          fetchUserFillsByTime: jest.fn(async () => []),
+          fetchMaxBuilderFee: jest.fn(async () => 0)
+        } as unknown as ReturnType<typeof buildPerpsInfoClient>,
+        signer: makeSigner(),
+        storage
+      });
+      let caughtPreFetch: unknown;
+      try {
+        await noFetchClient.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
+      } catch (err) {
+        caughtPreFetch = err;
+      }
+      expect(caughtPreFetch).toBeInstanceOf(PerpsError);
+      expect((caughtPreFetch as PerpsError).code).toBe('UNKNOWN');
+      expect((caughtPreFetch as PerpsError).retryable).toBe(false);
+      expect(isAmbiguousHyperliquidError(caughtPreFetch)).toBe(false);
+    } finally {
+      (globalThis as { fetch?: typeof fetch }).fetch = prevFetch;
+    }
+
+    const postFetchDrop = jest.fn(async () => {
+      throw new Error('network socket hang up');
+    });
+    const postFetchClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient: {
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserFillsByTime: jest.fn(async () => []),
+        fetchMaxBuilderFee: jest.fn(async () => 0)
+      } as unknown as ReturnType<typeof buildPerpsInfoClient>,
+      signer: makeSigner(),
+      storage,
+      fetchImpl: postFetchDrop as unknown as typeof fetch
+    });
+    let caughtPostFetch: unknown;
+    try {
+      await postFetchClient.spotSend('mainnet', ACC, 0, BURNER, AGENT, 'USDC', '5');
+    } catch (err) {
+      caughtPostFetch = err;
+    }
+    expect(caughtPostFetch).toBeInstanceOf(PerpsError);
+    expect((caughtPostFetch as PerpsError).code).toBe('NETWORK');
+    expect(isAmbiguousHyperliquidError(caughtPostFetch)).toBe(true);
+  });
 });

@@ -22,6 +22,7 @@ import {
 } from './canonicalize';
 import { PERPS_PENDING_CLOID_TTL_MS, PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
 import { classifyHyperliquidError, PerpsError } from './errors';
+import { isAmbiguousHyperliquidError } from './funding/adapter';
 import type { PerpsInfoClient } from './info-client';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from './lock';
 import type { PerpsSignerPort } from './signing';
@@ -233,11 +234,11 @@ export function buildPerpsExchangeClient(opts: {
     onBeforeDispatch?: () => void
   ): Promise<RawExchangeEnvelope> {
     throwIfExchangeAborted(signal);
-    onBeforeDispatch?.();
     const res = await postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
       retryable: false,
       signal,
-      fetchImpl: opts.fetchImpl
+      fetchImpl: opts.fetchImpl,
+      onBeforeFetch: onBeforeDispatch
     });
     if (!res || typeof res !== 'object') {
       throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'Malformed exchange response');
@@ -360,7 +361,7 @@ export function buildPerpsExchangeClient(opts: {
         timeoutMs
       );
     } catch (err) {
-      if (!dispatched && !(err instanceof PerpsError)) {
+      if (!dispatched && (!(err instanceof PerpsError) || isAmbiguousHyperliquidError(err))) {
         const message = err instanceof Error ? err.message : String(err);
         throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', message, false);
       }

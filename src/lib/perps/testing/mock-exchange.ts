@@ -17,6 +17,7 @@ import type {
   PerpsAssetCtx,
   PerpsAssetMeta,
   PerpsFundingPayment,
+  PerpsNonFundingLedgerUpdate,
   PerpsOpenOrder,
   PerpsUserFill,
   PerpsUserRole,
@@ -40,6 +41,7 @@ interface MockUserAccount {
   openOrders: PerpsOpenOrder[];
   fills: PerpsUserFill[];
   funding: PerpsFundingPayment[];
+  nonFundingLedgerUpdates: PerpsNonFundingLedgerUpdate[];
   maxBuilderFeeByAddress: Map<string, number>;
   activated: boolean;
 }
@@ -148,6 +150,7 @@ export class MockHyperliquidExchange {
         openOrders: [],
         fills: [],
         funding: [],
+        nonFundingLedgerUpdates: [],
         maxBuilderFeeByAddress: new Map(),
         activated: false
       };
@@ -377,6 +380,13 @@ export class MockHyperliquidExchange {
       case 'userFunding':
         return this.getOrCreateAccount(lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000')))
           .funding;
+      case 'userNonFundingLedgerUpdates': {
+        const startTime = Number(body.startTime ?? 0);
+        const endTime = Number(body.endTime ?? Number.MAX_SAFE_INTEGER);
+        return this.getOrCreateAccount(
+          lowerAddr(String(body.user ?? '0x0000000000000000000000000000000000000000'))
+        ).nonFundingLedgerUpdates.filter(u => u.time >= startTime && u.time <= endTime);
+      }
       case 'l2Book':
         return this.buildL2Book(String(body.coin ?? 'BTC'));
       case 'candleSnapshot': {
@@ -531,6 +541,16 @@ export class MockHyperliquidExchange {
             feeAmount: '1',
             netAmount: formatPerpsDecimal(net),
             time: userAction.time
+          });
+          acc.nonFundingLedgerUpdates.push({
+            time: userAction.time,
+            hash: `0x${this.withdrawals.length.toString(16).padStart(64, '0')}`,
+            delta: {
+              type: 'withdraw',
+              usdc: formatPerpsDecimal(gross),
+              fee: '1',
+              nonce: body.nonce
+            }
           });
           return { status: 'ok', response: { type: 'default' } };
         }

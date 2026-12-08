@@ -7,6 +7,7 @@ export interface PostPerpsJsonOptions {
   baseBackoffMs?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  onBeforeFetch?: () => void;
 }
 
 function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
@@ -65,10 +66,15 @@ export async function postPerpsJson<T>(url: string, body: unknown, opts: PostPer
     opts.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
+      const serializedBody = JSON.stringify(body);
+      if (opts.signal?.aborted) {
+        throw new PerpsError('NETWORK', 'perpsErrorNetwork', 'Request aborted', true);
+      }
+      opts.onBeforeFetch?.();
       const response = await fetchFn(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: serializedBody,
         signal: controller.signal
       });
 

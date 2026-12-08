@@ -162,5 +162,16 @@ describe('MockHyperliquidExchange', () => {
     await exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '5');
     expect(exchange.withdrawals).toHaveLength(1);
     expect(exchange.withdrawals[0]!.netAmount).toBe('4'); // $5 - $1 fee
+
+    const ledger = await exchange.handleInfo({
+      type: 'userNonFundingLedgerUpdates',
+      user: burner0.address,
+      startTime: 0
+    });
+    expect(ledger).toEqual([
+      expect.objectContaining({
+        delta: expect.objectContaining({ type: 'withdraw', usdc: '5', fee: '1' })
+      })
+    ]);
   });
 });

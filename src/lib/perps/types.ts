@@ -147,6 +147,22 @@ export interface PerpsFundingPayment {
   };
 }
 
+export interface PerpsNonFundingLedgerUpdate {
+  time: number;
+  hash: string;
+  delta: {
+    type: string;
+    usdc?: string;
+    fee?: string;
+    nonce?: number;
+    amount?: string;
+    token?: string;
+    destination?: string;
+    user?: string;
+    toPerp?: boolean;
+  };
+}
+
 export interface L2BookLevel {
   px: string;
   sz: string;

@@ -11,6 +11,7 @@ import type {
   PerpsAssetMeta,
   PerpsFundingPayment,
   PerpsMarket,
+  PerpsNonFundingLedgerUpdate,
   PerpsOpenOrder,
   PerpsUserFill,
   PerpsUserRole,
@@ -52,6 +53,12 @@ export interface PerpsInfoClient {
     endTime?: number,
     signal?: AbortSignal
   ) => Promise<PerpsFundingPayment[]>;
+  fetchUserNonFundingLedgerUpdates: (
+    user: Address,
+    startTime: number,
+    endTime?: number,
+    signal?: AbortSignal
+  ) => Promise<PerpsNonFundingLedgerUpdate[]>;
   fetchL2Book: (coin: string, nSigFigs?: number, signal?: AbortSignal) => Promise<L2BookSnapshot>;
   fetchCandleSnapshot: (
     coin: string,
@@ -151,6 +158,18 @@ export function buildPerpsInfoClient(opts: { apiUrl: string; fetchImpl?: typeof 
       return postInfo<PerpsFundingPayment[]>(
         {
           type: 'userFunding',
+          user: user.toLowerCase(),
+          startTime,
+          ...(endTime !== undefined ? { endTime } : {})
+        },
+        signal
+      );
+    },
+
+    fetchUserNonFundingLedgerUpdates(user, startTime, endTime, signal) {
+      return postInfo<PerpsNonFundingLedgerUpdate[]>(
+        {
+          type: 'userNonFundingLedgerUpdates',
           user: user.toLowerCase(),
           startTime,
           ...(endTime !== undefined ? { endTime } : {})

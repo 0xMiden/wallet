@@ -405,7 +405,7 @@ describe('near-intents perps funding adapter', () => {
     ).rejects.toThrow('Popup closed');
     expect(savedRows[1]!.status).toBe('failed');
 
-    // Withdraw: pending saved before spotSend; ambiguous NETWORK/RATE_LIMITED preserves pending row for reconciler.
+    // Withdraw: pending saved before spotSend; HTTP 429 RATE_LIMITED marks failed and rolls back deficit, while NETWORK preserves pending.
     await adapter.executeWithdraw({
       snapshot: makeSnapshot(),
       accountPublicKey: MIDEN_ACC,
@@ -427,7 +427,20 @@ describe('near-intents perps funding adapter', () => {
         slippageBps: 50
       })
     ).rejects.toThrow('429');
-    expect(savedRows[3]!.status).toBe('pending');
+    expect(savedRows[3]!.status).toBe('failed');
+
+    mockSpotSend.mockRejectedValueOnce(new PerpsError('NETWORK', 'perpsErrorNetwork', 'timeout', true));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('timeout');
+    expect(savedRows[4]!.status).toBe('pending');
 
     // Post-dispatch store.update failure leaves the pre-persisted pending row intact.
     updateStore.mockRejectedValueOnce(new Error('IndexedDB update failed'));
@@ -442,7 +455,7 @@ describe('near-intents perps funding adapter', () => {
         slippageBps: 50
       })
     ).rejects.toThrow('IndexedDB update failed');
-    expect(savedRows[4]!.status).toBe('pending');
+    expect(savedRows[5]!.status).toBe('pending');
 
     // Failure in deficit usdClassTransfer marks pre-persisted pending row failed without calling spotSend or rollback.
     fetchSpotClearinghouseState.mockResolvedValueOnce({
@@ -460,7 +473,7 @@ describe('near-intents perps funding adapter', () => {
         slippageBps: 50
       })
     ).rejects.toThrow('Insufficient perp margin');
-    expect(savedRows[5]!.status).toBe('failed');
+    expect(savedRows[6]!.status).toBe('failed');
     expect(mockSpotSend).toHaveBeenCalledTimes(spotSendCountBefore);
   });
 

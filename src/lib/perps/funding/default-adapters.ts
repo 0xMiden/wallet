@@ -13,6 +13,6 @@ export function buildDefaultPerpsFundingAdapters(opts: {
   const signer = buildWalletPerpsSigner();
   return [
     buildNearIntentsPerpsFundingAdapter({ exchangeClient: opts.exchangeClient, infoClient: opts.infoClient }),
-    buildUsdcxCctpArbitrumAdapter({ exchangeClient: opts.exchangeClient, signer })
+    buildUsdcxCctpArbitrumAdapter({ exchangeClient: opts.exchangeClient, infoClient: opts.infoClient, signer })
   ];
 }

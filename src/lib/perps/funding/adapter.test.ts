@@ -1,7 +1,30 @@
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import type { PerpsInfoClient } from 'lib/perps/info-client';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { buildDexiePerpsTransferStore } from './adapter';
+import { buildDefaultPerpsFundingAdapters } from './default-adapters';
+
+jest.mock('lib/evm-relay/client', () => ({
+  fetchRelayAccount: jest.fn(async () => ({
+    address: '0xaabbccddeeff0011223344556677889900112233',
+    mode: 'sponsor',
+    executor: '0x4444444444444444444444444444444444444444',
+    feeRecipient: null,
+    needsAuthorization: false,
+    authorizationNonce: 0,
+    salt: `0x${'00'.repeat(32)}`,
+    sequence: 0n,
+    feeTokens: [],
+    allowedTargets: null,
+    balances: [{ token: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', balance: 0n }]
+  })),
+  fetchRelayJob: jest.fn(),
+  fetchRelayQuote: jest.fn(),
+  submitRelay: jest.fn()
+}));
 
 jest.mock('lib/miden/repo', () => {
   const rows: IPerpsTransfer[] = [];
@@ -63,5 +86,68 @@ describe('buildDexiePerpsTransferStore', () => {
     await store.update('active-lower', { status: 'completed' });
     const afterUpdate = await store.listNonTerminalByBurner!('acc-1', '0xaabbccddeeff0011223344556677889900112233');
     expect(afterUpdate.map(r => r.id)).toEqual(['active-exact']);
+  });
+
+  it('buildDefaultPerpsFundingAdapters forwards infoClient to the usdcx-cctp adapter for pending withdraw verification', async () => {
+    const fetchUserNonFundingLedgerUpdates = jest.fn(async () => [
+      { time: 1_700_000_000_000, hash: '0xhl', delta: { type: 'withdraw', usdc: '10', fee: '1' } }
+    ]);
+    const adapters = buildDefaultPerpsFundingAdapters({
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: { fetchUserNonFundingLedgerUpdates } as unknown as PerpsInfoClient
+    });
+    const cctpAdapter = adapters.find(a => a.rail === 'usdcx-cctp');
+    expect(cctpAdapter).toBeDefined();
+
+    const snap: BridgeConfigSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      derived: null,
+      lastFetch: null,
+      config: {
+        network: 'mainnet',
+        version: 1,
+        'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+        supportedEvmChains: {},
+        features: { earn: true, nearIntents: false, relayDeposit: true, perps: true },
+        relay: {
+          baseUrl: 'https://relay.example.com',
+          executor: '0x4444444444444444444444444444444444444444',
+          calibur: {
+            address: '0x6666666666666666666666666666666666666666',
+            runtimeHash: `0x${'ab'.repeat(32)}`,
+            domainName: 'Calibur',
+            domainVersion: '1'
+          },
+          maxFee: { l1: 500_000, l2: 50_000 }
+        },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: 'v1',
+          funding: {
+            cctp: {
+              chainId: 42161,
+              usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+              tokenMessengerWithFees: '0x28b5a0e9c621a5badaa536219b3a228c8168cf6d',
+              cctpForwarder: '0x38b5a0e9c621a5badaa536219b3a228c8168cf6d',
+              bridge2: '0x2df1c51e09aecf9cacb7bc98cb1742757f163df7',
+              hyperEvmDomain: 999
+            }
+          }
+        }
+      }
+    };
+
+    const res = await cctpAdapter!.pollTransferStatus(
+      makeRow('pending-wd', { direction: 'withdraw', status: 'pending', createdAt: 1_700_000_000_000 }),
+      snap
+    );
+    expect(fetchUserNonFundingLedgerUpdates).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe('submitted');
   });
 });
