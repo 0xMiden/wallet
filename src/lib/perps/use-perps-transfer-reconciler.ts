@@ -28,14 +28,19 @@ export interface SharedPerpsTransferReconcileInput {
   snapshot?: BridgeConfigSnapshot;
 }
 
-function hasCompleteTradeAvailabilityInputs(snapshot?: BridgeConfigSnapshot): snapshot is BridgeConfigSnapshot {
-  return Boolean(
-    snapshot &&
-    snapshot.status === 'ready' &&
-    snapshot.config?.features &&
-    snapshot.config.perps?.platforms &&
-    snapshot.geo
-  );
+function shouldEnforceCloseOnlyFromSnapshot(snapshot?: BridgeConfigSnapshot): boolean {
+  if (
+    !snapshot ||
+    snapshot.status !== 'ready' ||
+    !snapshot.config?.features ||
+    !snapshot.config.perps?.platforms ||
+    !snapshot.geo
+  ) {
+    return false;
+  }
+  const availability = perpsTradeAvailability(snapshot);
+  // Hold off Close-Only escalation while startup geo eligibility is still pending; enforce Safe Mode once settled or explicitly disabled.
+  return availability.state === 'unavailable' && availability.reason !== 'pending';
 }
 
 /**
@@ -45,10 +50,7 @@ function hasCompleteTradeAvailabilityInputs(snapshot?: BridgeConfigSnapshot): sn
 export function runSharedPerpsTransferReconcile(
   input: SharedPerpsTransferReconcileInput
 ): Promise<{ checked: number; updated: number }> {
-  const effectiveCloseOnly =
-    input.closeOnly ||
-    (hasCompleteTradeAvailabilityInputs(input.snapshot) &&
-      perpsTradeAvailability(input.snapshot).state !== 'available');
+  const effectiveCloseOnly = input.closeOnly || shouldEnforceCloseOnlyFromSnapshot(input.snapshot);
   const key = `${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
   const oppositeKey = `${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
   const existing = inFlightReconcileByAccount.get(key);

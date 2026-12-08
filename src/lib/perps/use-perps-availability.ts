@@ -46,7 +46,8 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
   const closeOnlyAvailability = perpsCloseOnlyAvailability(snapshot, hasAnyExposure);
 
   const tradeAvailable = tradeAvailability.state === 'available';
-  const closeOnly = !tradeAvailable && closeOnlyAvailability.state === 'available';
+  const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
+  const closeOnly = !tradeAvailable && !geoPending && closeOnlyAvailability.state === 'available';
   const canOpenPerps = tradeAvailable || closeOnly;
   const perpsConfig = selectPerpsConfig(snapshot);
   const perpsApiUrl = perpsConfig?.apiUrl ?? null;
@@ -57,7 +58,8 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
     hydratedAccountPublicKey !== currentAccountPublicKey;
   const apiUrlMismatch = Boolean(perpsApiUrl) && Boolean(hydratedApiUrl) && hydratedApiUrl !== perpsApiUrl;
   const configResolved =
-    snapshot.status === 'ready' && (tradeAvailable || (!exposureChecking && !accountMismatch && !apiUrlMismatch));
+    snapshot.status === 'ready' &&
+    (tradeAvailable || (!geoPending && !exposureChecking && !accountMismatch && !apiUrlMismatch));
 
   return {
     snapshot,

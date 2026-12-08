@@ -284,4 +284,60 @@ describe('usePerpsTransferReconciler', () => {
     expect(escRes).toEqual({ checked: 1, updated: 1 });
     expect(events).toEqual(['open-start', 'open-end', 'second-start:true']);
   });
+
+  it('does not escalate to closeOnly:true while startup geo is loading unless features or platform are explicitly disabled', async () => {
+    const loadingGeoSnapshot: BridgeConfigSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { perps: true },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: 'v1'
+        }
+      } as unknown as BridgeConfigSnapshot['config'],
+      geo: { state: 'loading' } as BridgeConfigSnapshot['geo'],
+      derived: null,
+      lastFetch: null
+    };
+
+    mockReconcilePerpsTransfers.mockResolvedValue({ checked: 1, updated: 0 });
+    await runSharedPerpsTransferReconcile({
+      accountId: 'acc-loading-geo',
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: loadingGeoSnapshot
+    });
+    expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountId: 'acc-loading-geo', closeOnly: false })
+    );
+
+    const loadingGeoKillSwitchSnapshot: BridgeConfigSnapshot = {
+      ...loadingGeoSnapshot,
+      config: {
+        ...(loadingGeoSnapshot.config as unknown as Record<string, unknown>),
+        features: { perps: false }
+      } as unknown as BridgeConfigSnapshot['config']
+    };
+    await runSharedPerpsTransferReconcile({
+      accountId: 'acc-loading-kill',
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: loadingGeoKillSwitchSnapshot
+    });
+    expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountId: 'acc-loading-kill', closeOnly: true })
+    );
+  });
 });

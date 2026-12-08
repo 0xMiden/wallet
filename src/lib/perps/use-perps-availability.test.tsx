@@ -152,4 +152,46 @@ describe('usePerpsAvailability', () => {
     });
     expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(true);
   });
+
+  it('holds configResolved and closeOnly false while startup geo is pending, without delaying explicit config kill-switches', () => {
+    usePerpsStore.setState({ hasAnyExposure: true, exposureChecking: false });
+
+    for (const pendingGeo of [undefined, { state: 'loading' } as BridgeConfigSnapshot['geo']]) {
+      jest.mocked(useBridgeConfigSnapshot).mockReturnValue(mockSnapshot({ geo: pendingGeo }));
+      const pendingResult = renderHook(() => usePerpsAvailability()).result.current;
+      expect(pendingResult.tradeAvailable).toBe(false);
+      expect(pendingResult.closeOnly).toBe(false);
+      expect(pendingResult.canOpenPerps).toBe(false);
+      expect(pendingResult.configResolved).toBe(false);
+    }
+
+    // Explicit config kill-switch (features.perps: false) resolves immediately to Close-Only without waiting on geo.
+    const baseCfg = mockSnapshot().config!;
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        config: {
+          ...(baseCfg as unknown as Record<string, unknown>),
+          features: { perps: false }
+        } as unknown as BridgeConfigSnapshot['config'],
+        geo: { state: 'loading' } as BridgeConfigSnapshot['geo']
+      })
+    );
+    const killSwitchResult = renderHook(() => usePerpsAvailability()).result.current;
+    expect(killSwitchResult.tradeAvailable).toBe(false);
+    expect(killSwitchResult.closeOnly).toBe(true);
+    expect(killSwitchResult.canOpenPerps).toBe(true);
+    expect(killSwitchResult.configResolved).toBe(true);
+
+    // Settled eligibility failure fails closed into Safe Mode when exposure exists.
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        geo: { state: 'failed' } as BridgeConfigSnapshot['geo']
+      })
+    );
+    const failedGeoResult = renderHook(() => usePerpsAvailability()).result.current;
+    expect(failedGeoResult.tradeAvailable).toBe(false);
+    expect(failedGeoResult.closeOnly).toBe(true);
+    expect(failedGeoResult.canOpenPerps).toBe(true);
+    expect(failedGeoResult.configResolved).toBe(true);
+  });
 });
