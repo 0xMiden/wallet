@@ -15,11 +15,11 @@ import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch'
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
-import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import {
   CIRCLE_ARBITRUM_SEPOLIA_USDC,
   HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2
 } from 'lib/perps/funding/usdcx-cctp-arbitrum-adapter';
+import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import {
   PREDICTIONS_DUST_EXPOSURE_USD,
   PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD,
@@ -568,7 +568,10 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
         if (totalSpend <= availableUnits) break;
         const totalFee = current.feeTotalAmount + relayQuote.fee;
         if (availableUnits <= totalFee) {
-          return { status: 'failed', errorMessage: 'Arrived USDC balance is insufficient to cover CCTP and relay fees' };
+          return {
+            status: 'failed',
+            errorMessage: 'Arrived USDC balance is insufficient to cover CCTP and relay fees'
+          };
         }
         const clampedBurn = availableUnits - totalFee;
         if (clampedBurn < MIN_CCTP_BURN_UNITS) {
@@ -879,7 +882,9 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                   status: 'pending',
                   amountUsd: formatPredictionsDecimal(gross),
                   feeUsd: formatPredictionsDecimal(PREDICTIONS_WITHDRAW3_FEE_USD),
-                  expectedNetUsd: formatPredictionsDecimal(BigNumber.max(0, gross.minus(PREDICTIONS_WITHDRAW3_FEE_USD))),
+                  expectedNetUsd: formatPredictionsDecimal(
+                    BigNumber.max(0, gross.minus(PREDICTIONS_WITHDRAW3_FEE_USD))
+                  ),
                   createdAt: now,
                   updatedAt: now
                 };

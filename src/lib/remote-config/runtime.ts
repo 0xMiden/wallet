@@ -103,9 +103,7 @@ export interface PerpsBackendEligibilityResult {
 }
 export type PredictionsBackendEligibilityResult = PerpsBackendEligibilityResult;
 
-type RawBackendEligibilityResult =
-  | { ok: true; decision: FeatureEligibility }
-  | { ok: false; reason: string };
+type RawBackendEligibilityResult = { ok: true; decision: FeatureEligibility } | { ok: false; reason: string };
 
 const backendEligibilityCache = new Map<
   string,

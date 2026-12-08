@@ -214,11 +214,11 @@ beforeEach(() => {
   jest.useFakeTimers({ now: NOW });
   mockNetwork = 'testnet';
   mockStorage.clear();
-    mockLookup.mockReset().mockImplementation(async (network, version) => ({
-      network,
-      version,
-      allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
-    }));
+  mockLookup.mockReset().mockImplementation(async (network, version) => ({
+    network,
+    version,
+    allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
+  }));
   mockAvailability = {};
   visibility = 'visible';
   mockGet.mockReset().mockImplementation(async key => mockStorage.get(key) ?? null);
@@ -1925,7 +1925,10 @@ describe('ensurePerpsBackendEligibility & ensurePredictionsBackendEligibility', 
       version: 15,
       allowed: { wallet: true, earn: false, swap: true, perps: true, predictions: false }
     });
-    await expect(ensurePredictionsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    await expect(ensurePredictionsBackendEligibility()).resolves.toMatchObject({
+      allowed: false,
+      reason: 'restricted'
+    });
     expect(mockLookup).toHaveBeenCalledTimes(3);
   });
 

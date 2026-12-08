@@ -9,10 +9,7 @@ export function resetUserRoleRateLimiterForTests(): void {
 }
 
 function pruneExpiredTimestamps(timestamps: number[], nowMs: number): void {
-  while (
-    timestamps.length > 0 &&
-    (nowMs < timestamps[0]! || nowMs - timestamps[0]! >= USER_ROLE_WINDOW_MS)
-  ) {
+  while (timestamps.length > 0 && (nowMs < timestamps[0]! || nowMs - timestamps[0]! >= USER_ROLE_WINDOW_MS)) {
     timestamps.shift();
   }
 }

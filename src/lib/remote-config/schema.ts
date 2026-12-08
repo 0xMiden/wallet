@@ -876,7 +876,13 @@ function readPerps(
   let funding: PerpsFundingConfig | undefined;
   if (perps.funding !== undefined) {
     const fundingInput = record(perps.funding);
-    const ni = readHyperCoreNearIntents(fundingInput.nearIntents, network, allowLocalHttp, allowOneClickLocalE2E, false);
+    const ni = readHyperCoreNearIntents(
+      fundingInput.nearIntents,
+      network,
+      allowLocalHttp,
+      allowOneClickLocalE2E,
+      false
+    );
     const cctp = readPerpsCctp(fundingInput.cctp);
     if (ni !== undefined || cctp !== undefined) {
       funding = {

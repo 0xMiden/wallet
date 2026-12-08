@@ -34,11 +34,7 @@ export interface PredictionsSignerPort {
     burnerIndex: number,
     opts?: { forceRotate?: boolean }
   ) => Promise<PredictionsEnsureAgentResult>;
-  predictionsMarkAgentApproved: (
-    accountPublicKey: string,
-    burnerIndex: number,
-    agentAddress: Address
-  ) => Promise<void>;
+  predictionsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: Address) => Promise<void>;
   predictionsSignL1Action: (
     accountPublicKey: string,
     burnerIndex: number,

@@ -1,7 +1,7 @@
 import type { Address, Hex } from 'viem';
 
-import * as LockModule from 'lib/perps/lock';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import * as LockModule from 'lib/perps/lock';
 import type { PredictionsSignerPort } from 'lib/predictions/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
@@ -137,7 +137,15 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     const hop3Ok = await adapter.pollTransferStatus(hop3Row, SNAPSHOT, { closeOnly: false });
     expect(hop3Ok).toEqual({ status: 'completed', clearSubstage: true });
     expect(fetchRelayJobFn).toHaveBeenCalledTimes(1); // MUST NOT call pollRelayJobReadOnly again!
-    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', 'acc1', 0, BURNER.toLowerCase(), '49', false, expect.any(AbortSignal));
+    expect(usdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      'acc1',
+      0,
+      BURNER.toLowerCase(),
+      '49',
+      false,
+      expect.any(AbortSignal)
+    );
 
     // Hop 3 Close-Only with perpWithdrawable > DUST: immediately marks completed without sweeping!
     usdClassTransfer.mockClear();
@@ -221,7 +229,16 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     expect(spotCall?.[2]).toBe(90_000);
 
     // Deficit 15 moved Spot->Perp, then withdraw3 failed -> rolled back Perp->Spot with fresh undefined signal!
-    expect(usdClassTransfer).toHaveBeenNthCalledWith(1, 'mainnet', 'acc1', 0, BURNER, '15', true, expect.any(AbortSignal));
+    expect(usdClassTransfer).toHaveBeenNthCalledWith(
+      1,
+      'mainnet',
+      'acc1',
+      0,
+      BURNER,
+      '15',
+      true,
+      expect.any(AbortSignal)
+    );
     expect(usdClassTransfer).toHaveBeenNthCalledWith(2, 'mainnet', 'acc1', 0, BURNER, '15', false, undefined);
   });
 });

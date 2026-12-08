@@ -67,10 +67,7 @@ async function inspectBurnerIndex(
   const { spotUsdcUsd, shareCount } = summarizeSpotBalances(spot);
   const chActive = hasClearinghouseActivity(ch);
   const hasFundsOrOrders =
-    chActive ||
-    Number(spotUsdcUsd) > PREDICTIONS_DUST_EXPOSURE_USD ||
-    shareCount > 0 ||
-    openOrders.length > 0;
+    chActive || Number(spotUsdcUsd) > PREDICTIONS_DUST_EXPOSURE_USD || shareCount > 0 || openOrders.length > 0;
 
   if (hasFundsOrOrders) {
     return {

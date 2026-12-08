@@ -94,7 +94,14 @@ export function usePredictionsTransferReconciler(
   snapshotRef.current = snapshot;
 
   const venueClient = useMemo(
-    () => (activeApiUrl ? createPredictionVenueClient(venueId, { apiUrl: activeApiUrl, wsUrl: wsBaseUrl, signer: buildWalletPredictionsSigner() }) : null),
+    () =>
+      activeApiUrl
+        ? createPredictionVenueClient(venueId, {
+            apiUrl: activeApiUrl,
+            wsUrl: wsBaseUrl,
+            signer: buildWalletPredictionsSigner()
+          })
+        : null,
     [activeApiUrl, venueId, wsBaseUrl]
   );
   const adapters = useMemo(

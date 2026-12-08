@@ -20,20 +20,13 @@ export function isValidOutcomePriceString(value: string): boolean {
  * Quantizes an outcome probability price strictly inside `(0, 1)` with up to 5 decimals
  * and zero trailing zeros so both `p` and `1 - p` stay within 5 significant figures.
  */
-export function quantizeOutcomePrice(
-  price: BigNumber.Value,
-  rounding: 'up' | 'down' | 'nearest' = 'nearest'
-): string {
+export function quantizeOutcomePrice(price: BigNumber.Value, rounding: 'up' | 'down' | 'nearest' = 'nearest'): string {
   const bn = new BigNumber(price);
   if (!bn.isFinite()) {
     throw new RangeError(`Non-finite outcome price: ${String(price)}`);
   }
   const rm =
-    rounding === 'up'
-      ? BigNumber.ROUND_UP
-      : rounding === 'down'
-        ? BigNumber.ROUND_DOWN
-        : BigNumber.ROUND_HALF_UP;
+    rounding === 'up' ? BigNumber.ROUND_UP : rounding === 'down' ? BigNumber.ROUND_DOWN : BigNumber.ROUND_HALF_UP;
   let rounded = bn.decimalPlaces(PREDICTIONS_MAX_PRICE_DECIMALS, rm);
   if (rounded.lte(0)) {
     rounded = new BigNumber(HIP4_MIN_PRICE);

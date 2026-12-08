@@ -39,7 +39,9 @@ export function outcomeAssetId(encoding: number): number {
   return HIP4_OUTCOME_ASSET_OFFSET + encoding;
 }
 
-export function parseOutcomeCoin(coin: string): { encoding: number; outcomeId: number; side: PredictionSideIndex } | null {
+export function parseOutcomeCoin(
+  coin: string
+): { encoding: number; outcomeId: number; side: PredictionSideIndex } | null {
   if (!/^#\d+$/.test(coin)) return null;
   const encoding = Number(coin.slice(1));
   const decoded = decodeOutcome(encoding);

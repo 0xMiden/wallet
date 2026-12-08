@@ -510,7 +510,14 @@ describe('1Click client', () => {
       });
     });
 
-    const pending = fetchOneClickStatus(config, wetDepositAddress, undefined, pinnedWetQuote, fetchMock, controller.signal);
+    const pending = fetchOneClickStatus(
+      config,
+      wetDepositAddress,
+      undefined,
+      pinnedWetQuote,
+      fetchMock,
+      controller.signal
+    );
     expect(capturedSignal?.aborted).toBe(false);
     controller.abort('timed out');
     expect(capturedSignal?.aborted).toBe(true);

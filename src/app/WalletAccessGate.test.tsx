@@ -413,9 +413,9 @@ describe('published disclosures of the startup check', () => {
 
   it('documents Perpetuals and Prediction Markets alongside Earn and Swap across all startup eligibility summaries and store declarations', () => {
     const privacy = readFileSync(join(__dirname, '..', '..', 'docs/privacy/index.md'), 'utf8');
-    expect(privacy.match(/whether wallet access, Earn, Swap, Perpetuals and Prediction Markets are allowed/g)).toHaveLength(
-      2
-    );
+    expect(
+      privacy.match(/whether wallet access, Earn, Swap, Perpetuals and Prediction Markets are allowed/g)
+    ).toHaveLength(2);
     const declarations = readFileSync(join(__dirname, '..', '..', 'docs/telemetry-store-declarations.md'), 'utf8');
     expect(declarations).toContain('only wallet, Earn, Swap, Perpetuals and Prediction Markets decisions');
     expect(declarations).not.toContain('only wallet, Earn and Swap decisions');

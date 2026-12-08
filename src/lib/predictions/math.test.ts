@@ -75,10 +75,7 @@ describe('Predictions precision, math, and error classification', () => {
     expect(depth.insufficientDepth).toBe(false);
     expect(depth.avgFillPrice).toBe('0.65');
 
-    const inverted = invertYesBookToNoLevels(
-      [{ px: '0.6', sz: '10', n: 1 }],
-      [{ px: '0.65', sz: '8', n: 1 }]
-    );
+    const inverted = invertYesBookToNoLevels([{ px: '0.6', sz: '10', n: 1 }], [{ px: '0.65', sz: '8', n: 1 }]);
     expect(inverted.noBids).toEqual([{ px: '0.35', sz: '8', n: 1 }]);
     expect(inverted.noAsks).toEqual([{ px: '0.4', sz: '10', n: 1 }]);
   });

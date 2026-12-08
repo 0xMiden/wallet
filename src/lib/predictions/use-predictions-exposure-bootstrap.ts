@@ -4,6 +4,7 @@ import type { PredictionsTransferStatus } from 'lib/miden/db/types';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { tryAcquireUserRoleSlot } from 'lib/perps/user-role-rate-limiter';
+import { PREDICTIONS_DUST_EXPOSURE_USD } from 'lib/predictions/config';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type {
@@ -14,13 +15,8 @@ import type {
   PredictionSettledOutcome
 } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
-import {
-  outcomeAssetId,
-  outcomeCoin,
-  parseOutcomeBalanceCoin
-} from 'lib/predictions/venues/hyperliquid-hip4/encoding';
+import { outcomeAssetId, outcomeCoin, parseOutcomeBalanceCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
-import { PREDICTIONS_DUST_EXPOSURE_USD } from 'lib/predictions/config';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPredictionsConfig } from 'lib/remote-config/values';
 
@@ -138,7 +134,9 @@ export async function fetchPredictionBurnerAccountSnapshot(
   // Query `settledOutcome` STRICTLY for outcome IDs with non-zero shares!
   const settledOutcomes =
     heldOutcomeIds.length > 0
-      ? await venueClient.fetchSettledOutcomesForHoldings(heldOutcomeIds).catch(() => ({} as Record<number, PredictionSettledOutcome>))
+      ? await venueClient
+          .fetchSettledOutcomesForHoldings(heldOutcomeIds)
+          .catch(() => ({}) as Record<number, PredictionSettledOutcome>)
       : {};
 
   let sharesValueUsd = 0;
@@ -158,9 +156,7 @@ export async function fetchPredictionBurnerAccountSnapshot(
   const perpAccountValueUsd = chOk
     ? (clearinghouse?.marginSummary.accountValue ?? '0')
     : (prevSnapshot?.perpAccountValueUsd ?? '0');
-  const perpWithdrawableUsd = chOk
-    ? (clearinghouse?.withdrawable ?? '0')
-    : (prevSnapshot?.perpWithdrawableUsd ?? '0');
+  const perpWithdrawableUsd = chOk ? (clearinghouse?.withdrawable ?? '0') : (prevSnapshot?.perpWithdrawableUsd ?? '0');
 
   const hasWeight4FundsOrOrders =
     (clearinghouse != null &&

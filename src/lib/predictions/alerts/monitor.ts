@@ -1,9 +1,5 @@
 import { getMessage } from 'lib/i18n/core';
-import type {
-  PerpsUserFill,
-  PredictionAlertPayload,
-  PredictionSettledOutcome
-} from 'lib/predictions/types';
+import type { PerpsUserFill, PredictionAlertPayload, PredictionSettledOutcome } from 'lib/predictions/types';
 import { parseOutcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 
 const MAX_SEEN_FILL_IDS = 2_000;
@@ -47,7 +43,11 @@ export function buildPredictionsAlertMonitor(deps: {
           idOffset: 10 + (Math.abs(fill.tid) % 100),
           kind: 'fill',
           title: resolveCopy(translate, 'predictionsAlertFillTitle', 'Prediction order updated'),
-          body: resolveCopy(translate, 'predictionsAlertFillBody', 'Open Miden Wallet to review your outcome activity.'),
+          body: resolveCopy(
+            translate,
+            'predictionsAlertFillBody',
+            'Open Miden Wallet to review your outcome activity.'
+          ),
           route: `/predictions/event/${parsed.outcomeId}`
         });
       }
@@ -66,7 +66,11 @@ export function buildPredictionsAlertMonitor(deps: {
           idOffset: 200 + (Math.abs(outcomeId) % 200),
           kind: 'settled',
           title: resolveCopy(translate, 'predictionsAlertSettledTitle', 'Prediction market settled'),
-          body: resolveCopy(translate, 'predictionsAlertSettledBody', 'Open Miden Wallet to check your settled outcome.'),
+          body: resolveCopy(
+            translate,
+            'predictionsAlertSettledBody',
+            'Open Miden Wallet to check your settled outcome.'
+          ),
           route: `/predictions/event/${outcomeId}`
         });
       }

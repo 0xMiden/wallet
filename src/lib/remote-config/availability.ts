@@ -288,7 +288,10 @@ export function predictionsTradeAvailability(
 }
 
 /** Close-Only Safe Mode availability: unlocks whenever predictions exposure exists and config endpoints remain defined. */
-export function predictionsCloseOnlyAvailability(snapshot: AvailabilityInput, hasExposure: boolean): FeatureAvailability {
+export function predictionsCloseOnlyAvailability(
+  snapshot: AvailabilityInput,
+  hasExposure: boolean
+): FeatureAvailability {
   return externalMarketCloseOnlyAvailability('predictions', snapshot, hasExposure);
 }
 

@@ -67,7 +67,9 @@ const mockPredictionsCreateBurner = jest.fn(async () => ({
 }));
 const mockPredictionsRenameBurner = jest.fn(async () => []);
 const mockPredictionsRestoreBurners = jest.fn(async () => []);
-const mockPredictionsPreviewBurnerAddresses = jest.fn(async () => [{ index: 2, address: '0x3333333333333333333333333333333333333333' }]);
+const mockPredictionsPreviewBurnerAddresses = jest.fn(async () => [
+  { index: 2, address: '0x3333333333333333333333333333333333333333' }
+]);
 const mockPredictionsEnsureAgent = jest.fn(async () => ({
   agentAddress: '0x2222222222222222222222222222222222222222',
   approveAgentAction: { type: 'approveAgent', agentAddress: '0x2222222222222222222222222222222222222222', nonce: 1 },
@@ -141,15 +143,19 @@ jest.mock('lib/miden/back/actions', () => ({
   perpsSignUserAction: (...args: unknown[]) => (mockPerpsSignUserAction as (...a: unknown[]) => unknown)(...args),
   perpsSignBurnerEvmOp: (...args: unknown[]) => (mockPerpsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args),
   predictionsListBurners: (...args: unknown[]) => (mockPredictionsListBurners as (...a: unknown[]) => unknown)(...args),
-  predictionsCreateBurner: (...args: unknown[]) => (mockPredictionsCreateBurner as (...a: unknown[]) => unknown)(...args),
-  predictionsRenameBurner: (...args: unknown[]) => (mockPredictionsRenameBurner as (...a: unknown[]) => unknown)(...args),
-  predictionsRestoreBurners: (...args: unknown[]) => (mockPredictionsRestoreBurners as (...a: unknown[]) => unknown)(...args),
+  predictionsCreateBurner: (...args: unknown[]) =>
+    (mockPredictionsCreateBurner as (...a: unknown[]) => unknown)(...args),
+  predictionsRenameBurner: (...args: unknown[]) =>
+    (mockPredictionsRenameBurner as (...a: unknown[]) => unknown)(...args),
+  predictionsRestoreBurners: (...args: unknown[]) =>
+    (mockPredictionsRestoreBurners as (...a: unknown[]) => unknown)(...args),
   predictionsPreviewBurnerAddresses: (...args: unknown[]) =>
     (mockPredictionsPreviewBurnerAddresses as (...a: unknown[]) => unknown)(...args),
   predictionsEnsureAgent: (...args: unknown[]) => (mockPredictionsEnsureAgent as (...a: unknown[]) => unknown)(...args),
   predictionsMarkAgentApproved: (...args: unknown[]) =>
     (mockPredictionsMarkAgentApproved as (...a: unknown[]) => unknown)(...args),
-  predictionsSignL1Action: (...args: unknown[]) => (mockPredictionsSignL1Action as (...a: unknown[]) => unknown)(...args),
+  predictionsSignL1Action: (...args: unknown[]) =>
+    (mockPredictionsSignL1Action as (...a: unknown[]) => unknown)(...args),
   predictionsSignUserAction: (...args: unknown[]) =>
     (mockPredictionsSignUserAction as (...a: unknown[]) => unknown)(...args),
   predictionsSignBurnerEvmOp: (...args: unknown[]) =>
@@ -383,7 +389,11 @@ describe('processInProcessRequest', () => {
 
     expect(
       await processInProcessRequest(
-        { type: WalletMessageType.PredictionsCreateBurnerRequest, accountPublicKey: 'pk1', alias: 'A' } as WalletRequest,
+        {
+          type: WalletMessageType.PredictionsCreateBurnerRequest,
+          accountPublicKey: 'pk1',
+          alias: 'A'
+        } as WalletRequest,
         'test-adapter'
       )
     ).toMatchObject({ type: WalletMessageType.PredictionsCreateBurnerResponse });

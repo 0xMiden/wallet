@@ -93,11 +93,7 @@ function interpolateTemplateVars(text: string, vars: Map<string, string>): strin
   });
 }
 
-function normalizeSingleSideSpec(
-  specName: string | undefined,
-  fallback: string,
-  vars: Map<string, string>
-): string {
+function normalizeSingleSideSpec(specName: string | undefined, fallback: string, vars: Map<string, string>): string {
   if (!specName) return fallback;
   const withoutPrefix = specName.replace(/^template:/i, '').trim();
   const interpolated = interpolateTemplateVars(withoutPrefix, vars);
@@ -132,9 +128,7 @@ export function classifyPredictionCategory(text: string, vars?: Map<string, stri
     return explicit;
   }
   const lc = text.toLowerCase();
-  if (
-    /\b(btc|bitcoin|eth|ethereum|sol|solana|miden|xrp|doge|crypto|token|hype|defi|altcoin)\b/.test(lc)
-  ) {
+  if (/\b(btc|bitcoin|eth|ethereum|sol|solana|miden|xrp|doge|crypto|token|hype|defi|altcoin)\b/.test(lc)) {
     return 'crypto';
   }
   if (
@@ -175,9 +169,10 @@ export function resolveHip4OutcomeCopy(
 
   const cached = cachedTitles?.[String(raw.outcome)];
   const rawLooksOpaque = !rawCandidate || /^template:/i.test(rawCandidate) || /^#\d+$/.test(rawCandidate.trim());
-  const title = rawLooksOpaque && cached?.title
-    ? cached.title
-    : sanitizePredictionDisplayText(rawCandidate, cached?.title ?? fallbackTitle);
+  const title =
+    rawLooksOpaque && cached?.title
+      ? cached.title
+      : sanitizePredictionDisplayText(rawCandidate, cached?.title ?? fallbackTitle);
 
   const shortLabel = sanitizePredictionDisplayText(
     vars.get('shortName') ?? vars.get('shortTitle') ?? raw.name,

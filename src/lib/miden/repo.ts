@@ -17,7 +17,13 @@ import {
 } from 'lib/telemetry/crash-diagnostics';
 
 import { advanceCursorToTarget, historyRowFromCursor, RANGE_ANY, RANGE_BOUND } from './db/index-query';
-import { IPerpsTransfer, IPredictionsTransfer, ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
+import {
+  IPerpsTransfer,
+  IPredictionsTransfer,
+  ITransaction,
+  ITransactionStatus,
+  type ITransactionType
+} from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 
 export enum Table {

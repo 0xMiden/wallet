@@ -1862,11 +1862,17 @@ describe('predictions config section', () => {
       }
     };
     expect(
-      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: missingSpotToken }), 'mainnet')
+      parseBridgeConfig(
+        doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: missingSpotToken }),
+        'mainnet'
+      )
     ).toBeNull();
     expect(
       parseBridgeConfig(
-        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, minOrderNotionalUsd: 0.5 } }),
+        doc({
+          features: { earn: true, predictions: true },
+          predictions: { ...validPredictions, minOrderNotionalUsd: 0.5 }
+        }),
         'testnet'
       )
     ).toBeNull();

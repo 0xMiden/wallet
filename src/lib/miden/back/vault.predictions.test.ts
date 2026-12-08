@@ -157,7 +157,9 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
     const initial = await vault.listPredictionsBurners(TEST_ACC_PUB);
     expect(initial).toHaveLength(1);
     expect(initial[0]!.address).toBe(derivePredictionsBurnerKey(TEST_ROOT_EVM_KEY, 0).address);
-    expect(initial[0]!.address.toLowerCase()).not.toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
+    expect(initial[0]!.address.toLowerCase()).not.toBe(
+      derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase()
+    );
     expect(JSON.stringify(initial)).not.toContain(derivePredictionsBurnerKey(TEST_ROOT_EVM_KEY, 0).privateKey.slice(2));
 
     const b1 = await vault.createPredictionsBurner(TEST_ACC_PUB, 'Election');

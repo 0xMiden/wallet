@@ -102,7 +102,9 @@ export function geoFeatureEnabled(
     case 'perps':
       return config.features.perps === true && Boolean(config.perps?.apiUrl && config.perps?.wsBaseUrl);
     case 'predictions':
-      return config.features.predictions === true && Boolean(config.predictions?.apiUrl && config.predictions?.wsBaseUrl);
+      return (
+        config.features.predictions === true && Boolean(config.predictions?.apiUrl && config.predictions?.wsBaseUrl)
+      );
   }
 }
 

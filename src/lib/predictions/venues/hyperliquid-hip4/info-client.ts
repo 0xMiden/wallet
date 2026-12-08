@@ -1,7 +1,7 @@
 import type { Address } from 'viem';
 
-import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { postPerpsJson } from 'lib/perps/transport';
+import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { computeScalarSettleFraction, invertYesBookToNoLevels } from 'lib/predictions/math';
 import { complementPrice, isValidOutcomePriceString, quantizeOutcomePrice } from 'lib/predictions/precision';
 import type {
@@ -23,13 +23,7 @@ import type {
 } from 'lib/predictions/types';
 import type { PredictionMarketSnapshot } from 'lib/predictions/venue';
 
-import {
-  encodeOutcome,
-  outcomeAssetId,
-  outcomeBalanceCoin,
-  outcomeCoin,
-  parseOutcomeCoin
-} from './encoding';
+import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin, parseOutcomeCoin } from './encoding';
 import {
   readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
@@ -85,7 +79,11 @@ export interface Hip4InfoClient {
   fetchOutcomeTemplates: (signal?: AbortSignal) => Promise<RawHip4OutcomeTemplate[]>;
   fetchSpotMetaAndAssetCtxs: (signal?: AbortSignal) => Promise<RawSpotMetaAndAssetCtxsResponse>;
   fetchMarkets: (signal?: AbortSignal) => Promise<PredictionMarketSnapshot>;
-  fetchMergedOrderBook: (outcomeId: number, nSigFigs?: number, signal?: AbortSignal) => Promise<PredictionMergedOrderBook>;
+  fetchMergedOrderBook: (
+    outcomeId: number,
+    nSigFigs?: number,
+    signal?: AbortSignal
+  ) => Promise<PredictionMergedOrderBook>;
   fetchOutcomeCandles: (
     outcomeId: number,
     side: PredictionSideIndex,
@@ -162,7 +160,8 @@ function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<st
     // Accept when quote is USDC (or when universe lookup identifies it as a USDC-quoted outcome coin).
     const pairKey = rawCoin.split('/')[0] ?? rawCoin;
     const resolvedBase = coinFromUniverseName.get(rawCoin) ?? (parseOutcomeCoin(pairKey) ? pairKey : undefined);
-    const isUsdcPair = usdcPairCoins.size === 0 ? Boolean(resolvedBase) : usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
+    const isUsdcPair =
+      usdcPairCoins.size === 0 ? Boolean(resolvedBase) : usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
     if (!isUsdcPair || !resolvedBase) continue;
     map.set(resolvedBase, ctx);
   }
@@ -224,8 +223,7 @@ export function normalizeHip4Markets(
     const prevRaw = Number(ctx?.prevDayPx);
     const prevYesPx =
       Number.isFinite(prevRaw) && prevRaw > 0 && prevRaw < 1 ? safeProbabilityString(ctx?.prevDayPx, yesPx) : yesPx;
-    const change24hPct =
-      Number.isFinite(prevRaw) && prevRaw > 0 ? ((Number(yesPx) - prevRaw) / prevRaw) * 100 : 0;
+    const change24hPct = Number.isFinite(prevRaw) && prevRaw > 0 ? ((Number(yesPx) - prevRaw) / prevRaw) * 100 : 0;
 
     titleUpdates[String(raw.outcome)] = {
       title: copy.title,
@@ -341,11 +339,7 @@ function parseSettledOutcomeResponse(
   }
 
   const winningSide: PredictionSideIndex | null =
-    res.winningSide === 0 || fraction0 >= 0.9999
-      ? 0
-      : res.winningSide === 1 || fraction0 <= 0.0001
-        ? 1
-        : null;
+    res.winningSide === 0 || fraction0 >= 0.9999 ? 0 : res.winningSide === 1 || fraction0 <= 0.0001 ? 1 : null;
 
   return {
     outcomeId,
@@ -498,11 +492,7 @@ export function buildHip4InfoClient(opts: {
         { type: 'settledOutcome', outcome: outcomeId },
         signal
       );
-      const parsed = parseSettledOutcomeResponse(
-        outcomeId,
-        res,
-        scalarBounds ?? scalarBoundsByOutcome.get(outcomeId)
-      );
+      const parsed = parseSettledOutcomeResponse(outcomeId, res, scalarBounds ?? scalarBoundsByOutcome.get(outcomeId));
       if (parsed) {
         settledCache.set(outcomeId, parsed);
       }

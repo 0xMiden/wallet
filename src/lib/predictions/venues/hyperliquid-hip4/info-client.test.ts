@@ -27,16 +27,17 @@ function createMemoryStorage() {
 
 describe('HIP-4 info client', () => {
   it('joins outcomeMeta to USDC-quoted spotMetaAndAssetCtxs by coin Map, guards prevDayPx=0, and derives NO prices', async () => {
+    const l2Coins: Array<string | undefined> = [];
     const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as { type: string; coin?: string; outcome?: number };
       if (body.type === 'outcomeMeta') {
         return jsonRes({
-            outcomes: [
-              { outcome: 5, name: 'BTC above $120k', description: 'category:crypto', question: 1 },
-              { outcome: 9, name: 'Non-USDC test', description: 'category:other' }
-            ],
-            questions: [{ question: 1, name: 'Bitcoin 2026 Milestones' }]
-          });
+          outcomes: [
+            { outcome: 5, name: 'BTC above $120k', description: 'category:crypto', question: 1 },
+            { outcome: 9, name: 'Non-USDC test', description: 'category:other' }
+          ],
+          questions: [{ question: 1, name: 'Bitcoin 2026 Milestones' }]
+        });
       }
       if (body.type === 'outcomeTemplates') {
         return jsonRes([]);
@@ -44,34 +45,31 @@ describe('HIP-4 info client', () => {
       if (body.type === 'spotMetaAndAssetCtxs') {
         // Put outcomes at shuffled indices and include a non-USDC quote pair to verify Map join + USDC filter!
         return jsonRes([
-            {
-              tokens: [
-                { name: 'USDC', index: 0 },
-                { name: 'USDH', index: 1 },
-                { name: '#90', index: 2 },
-                { name: '#50', index: 3 }
-              ],
-              universe: [
-                { name: '#90/USDH', tokens: [2, 1], index: 0 },
-                { name: '#50/USDC', tokens: [3, 0], index: 1 }
-              ]
-            },
-            [
-              { coin: '#90/USDH', midPx: '0.3', markPx: '0.3', prevDayPx: '0.2', dayNtlVlm: '100' },
-              { coin: '#50/USDC', midPx: null, markPx: '0.72', prevDayPx: '0', dayNtlVlm: '42000' }
+          {
+            tokens: [
+              { name: 'USDC', index: 0 },
+              { name: 'USDH', index: 1 },
+              { name: '#90', index: 2 },
+              { name: '#50', index: 3 }
+            ],
+            universe: [
+              { name: '#90/USDH', tokens: [2, 1], index: 0 },
+              { name: '#50/USDC', tokens: [3, 0], index: 1 }
             ]
-          ]);
+          },
+          [
+            { coin: '#90/USDH', midPx: '0.3', markPx: '0.3', prevDayPx: '0.2', dayNtlVlm: '100' },
+            { coin: '#50/USDC', midPx: null, markPx: '0.72', prevDayPx: '0', dayNtlVlm: '42000' }
+          ]
+        ]);
       }
       if (body.type === 'l2Book') {
-        expect(body.coin).toBe('#50');
+        l2Coins.push(body.coin);
         return jsonRes({
-            coin: '#50',
-            time: 1000,
-            levels: [
-              [{ px: '0.71', sz: '20', n: 1 }],
-              [{ px: '0.73', sz: '15', n: 1 }]
-            ]
-          });
+          coin: '#50',
+          time: 1000,
+          levels: [[{ px: '0.71', sz: '20', n: 1 }], [{ px: '0.73', sz: '15', n: 1 }]]
+        });
       }
       return jsonRes([]);
     }) as unknown as typeof fetch;
@@ -86,6 +84,7 @@ describe('HIP-4 info client', () => {
     expect(groups[0]!.title).toBe('Bitcoin 2026 Milestones');
 
     const book = await info.fetchMergedOrderBook(5);
+    expect(l2Coins).toEqual(['#50']);
     expect(book.yesCoin).toBe('#50');
     expect(book.noBids).toEqual([{ px: '0.27', sz: '15', n: 1 }]);
     expect(book.noAsks).toEqual([{ px: '0.29', sz: '20', n: 1 }]);

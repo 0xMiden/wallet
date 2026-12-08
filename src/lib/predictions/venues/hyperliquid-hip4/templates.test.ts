@@ -7,7 +7,9 @@ import {
 
 describe('HIP-4 template resolution and zero-leak sanitizer', () => {
   it('interpolates pipe variables, normalizes all 4 sideSpec forms, extracts scalar bounds, and avoids raw token leaks', () => {
-    const vars = parsePipeVariables('template:priceBinary|asset:BTC|target:120000|category:crypto|shortNameA:Above|shortNameB:Below');
+    const vars = parsePipeVariables(
+      'template:priceBinary|asset:BTC|target:120000|category:crypto|shortNameA:Above|shortNameB:Below'
+    );
     expect(vars.get('asset')).toBe('BTC');
 
     const resolved1 = resolveHip4OutcomeCopy(
@@ -20,7 +22,9 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
       [
         {
           name: 'priceBinary',
+          // eslint-disable-next-line no-template-curly-in-string
           title: 'Will ${asset} close above $${target}?',
+          // eslint-disable-next-line no-template-curly-in-string
           description: 'Resolves Yes if ${asset} spot price closes at or above $${target}.'
         }
       ]

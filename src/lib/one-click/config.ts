@@ -72,9 +72,9 @@ export function getPredictionsNearIntentsConfig(
   return predictionsTradeAvailability(snapshot).state === 'available' ? predNear : null;
 }
 
-export function usePredictionsNearIntentsConfig(
-  opts?: { allowCloseOnly?: boolean }
-): PredictionsNearIntentsFundingConfig | null {
+export function usePredictionsNearIntentsConfig(opts?: {
+  allowCloseOnly?: boolean;
+}): PredictionsNearIntentsFundingConfig | null {
   const snapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
   return getPredictionsNearIntentsConfig(snapshot, opts);
 }

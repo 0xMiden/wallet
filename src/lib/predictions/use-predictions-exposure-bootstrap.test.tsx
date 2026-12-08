@@ -1,10 +1,10 @@
 import type { Address } from 'viem';
 
+import * as Repo from 'lib/miden/repo';
 import { resetUserRoleRateLimiterForTests } from 'lib/perps/user-role-rate-limiter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
-import * as Repo from 'lib/miden/repo';
 
 import {
   fetchPredictionBurnerAccountSnapshot,
@@ -66,7 +66,12 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
   it('queries settledOutcome strictly for non-zero +<enc> holdings and respects shared userRole rate limiter', async () => {
     const fetchSettledOutcomesForHoldings = jest.fn(async (ids: number[]) => ({
-      5: { outcomeId: ids[0]!, settledPxBySide: ['1', '0'] as [string, string], settleFractionSide0: 1, winningSide: 0 as const }
+      5: {
+        outcomeId: ids[0]!,
+        settledPxBySide: ['1', '0'] as [string, string],
+        settleFractionSide0: 1,
+        winningSide: 0 as const
+      }
     }));
 
     const venueClient = {
@@ -94,7 +99,12 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     expect(res.ok).toBe(true);
     expect(fetchSettledOutcomesForHoldings).toHaveBeenCalledWith([5]);
     expect(res.snapshot?.holdings).toHaveLength(1);
-    expect(res.snapshot?.holdings[0]).toMatchObject({ outcomeId: 5, shares: '20', markPx: '1', marketValueUsd: '20.0000' });
+    expect(res.snapshot?.holdings[0]).toMatchObject({
+      outcomeId: 5,
+      shares: '20',
+      markPx: '1',
+      marketValueUsd: '20.0000'
+    });
     expect(venueClient.fetchUserRole).not.toHaveBeenCalled();
 
     // Unfunded burner uses throttled shared userRole slot (max 2 per 15s).

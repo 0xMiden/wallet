@@ -82,7 +82,8 @@ export async function reconcilePredictionsTransfers(deps: {
 
         throwIfAborted(signal);
         const poll = await adapter.pollTransferStatus(row, snapshot, { closeOnly: deps.closeOnly, signal });
-        const nextSubstage = poll.clearSubstage || TERMINAL_STATUSES.has(poll.status) ? undefined : (poll.substage ?? row.substage);
+        const nextSubstage =
+          poll.clearSubstage || TERMINAL_STATUSES.has(poll.status) ? undefined : (poll.substage ?? row.substage);
         const nextSweepSince =
           poll.clearSubstage || TERMINAL_STATUSES.has(poll.status)
             ? undefined

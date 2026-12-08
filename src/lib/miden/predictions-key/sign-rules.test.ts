@@ -67,30 +67,39 @@ describe('validatePredictionsL1Action', () => {
       validatePredictionsL1Action(validBuyOrder, { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 })
     ).toEqual({ ok: true });
     expect(validatePredictionsL1Action(validSellOrder, { closeOnly: false })).toEqual({ ok: true });
-    expect(validatePredictionsL1Action({ type: 'cancel', cancels: [{ a: 100_000_050, o: 7 }] }, { closeOnly: false })).toEqual(
-      { ok: true }
-    );
+    expect(
+      validatePredictionsL1Action({ type: 'cancel', cancels: [{ a: 100_000_050, o: 7 }] }, { closeOnly: false })
+    ).toEqual({ ok: true });
     expect(
       validatePredictionsL1Action(
         { type: 'cancelByCloid', cancels: [{ asset: 100_000_051, cloid: `0x${'aa'.repeat(16)}` }] },
         { closeOnly: true }
       )
     ).toEqual({ ok: true });
-    expect(validatePredictionsL1Action({ type: 'scheduleCancel', time: 1_800_000_000_000 }, { closeOnly: true })).toEqual(
-      { ok: true }
-    );
+    expect(
+      validatePredictionsL1Action({ type: 'scheduleCancel', time: 1_800_000_000_000 }, { closeOnly: true })
+    ).toEqual({ ok: true });
   });
 
   it('rejects perp/leverage/vault actions, non-HIP4 asset IDs, reduceOnly=true, and bad price/size formats', () => {
-    expect(validatePredictionsL1Action({ type: 'updateLeverage', asset: 0, isCross: true, leverage: 2 }, { closeOnly: false }).ok).toBe(false);
-    expect(validatePredictionsL1Action({ type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 100 }, { closeOnly: false }).ok).toBe(false);
-    expect(validatePredictionsL1Action({ ...validSellOrder, vaultAddress: OTHER }, { closeOnly: false }).ok).toBe(false);
     expect(
       validatePredictionsL1Action(
-        { ...validSellOrder, grouping: 'normalTpsl' },
+        { type: 'updateLeverage', asset: 0, isCross: true, leverage: 2 },
         { closeOnly: false }
       ).ok
     ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 100 },
+        { closeOnly: false }
+      ).ok
+    ).toBe(false);
+    expect(validatePredictionsL1Action({ ...validSellOrder, vaultAddress: OTHER }, { closeOnly: false }).ok).toBe(
+      false
+    );
+    expect(validatePredictionsL1Action({ ...validSellOrder, grouping: 'normalTpsl' }, { closeOnly: false }).ok).toBe(
+      false
+    );
 
     for (const badOrder of [
       { ...validSellOrder.orders[0], a: 0 },

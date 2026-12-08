@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 
-import type { L2BookLevel } from './types';
 import { complementPrice, isValidOutcomePriceString, quantizeOutcomePrice } from './precision';
+import type { L2BookLevel } from './types';
 
 export const BUILDER_FEE_DENOMINATOR = 10_000;
 

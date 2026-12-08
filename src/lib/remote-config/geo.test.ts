@@ -76,7 +76,9 @@ describe('geoFeatureEnabled', () => {
   it('enables Predictions only when features.predictions and endpoints are configured', () => {
     const predictions = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
     expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true }, predictions })).toBe(true);
-    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: false }, predictions })).toBe(false);
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: false }, predictions })).toBe(
+      false
+    );
     expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true } })).toBe(false);
   });
 });

@@ -344,9 +344,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         <div className="flex flex-col gap-1">
           <div className="text-row-title font-bold text-ink">{outcome.title}</div>
           <div className="flex items-center gap-2 text-caption text-muted tabular-nums">
-            <span>{`${outcome.sideSpecs[0]?.shortLabel || 'Yes'} ${formatOutcomeCents(outcome.yesPx, locale)}`}</span>
+            <span>{`${outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')} ${formatOutcomeCents(outcome.yesPx, locale)}`}</span>
             <span aria-hidden="true">·</span>
-            <span>{`${outcome.sideSpecs[1]?.shortLabel || 'No'} ${formatOutcomeCents(outcome.noPx, locale)}`}</span>
+            <span>{`${outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')} ${formatOutcomeCents(outcome.noPx, locale)}`}</span>
           </div>
         </div>
       )}

@@ -1,6 +1,12 @@
 import { PREDICTIONS_STALE_PRICE_MS, PREDICTIONS_WS_HEARTBEAT_MS } from 'lib/predictions/config';
 import { invertYesBookToNoLevels } from 'lib/predictions/math';
-import type { CandleBar, CandleInterval, L2BookSnapshot, PredictionMergedOrderBook, PredictionSideIndex } from 'lib/predictions/types';
+import type {
+  CandleBar,
+  CandleInterval,
+  L2BookSnapshot,
+  PredictionMergedOrderBook,
+  PredictionSideIndex
+} from 'lib/predictions/types';
 import type { PredictionWsConnection } from 'lib/predictions/venue';
 
 import { encodeOutcome, outcomeCoin, parseOutcomeCoin } from './encoding';

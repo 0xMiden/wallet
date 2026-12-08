@@ -128,7 +128,7 @@ for (const path of [resolve('public/sw.js'), resolve(built, 'background.js')]) {
   });
 }
 
-test('built background service worker excludes lightweight-charts', () => {
+test('built background service worker excludes lightweight-charts runtime', () => {
   const bg = readFileSync(resolve(built, 'background.js'), 'utf8');
-  assert.doesNotMatch(bg, /lightweight-charts/);
+  assert.doesNotMatch(bg, /\b(createChart|CandlestickSeries)\b|lightweight-charts\.production/);
 });

@@ -100,6 +100,10 @@ describe('Predictions funding transfer reconciler', () => {
       getNow: () => 600
     });
     expect(pass2).toEqual({ checked: 2, updated: 1 });
-    expect(rows.get('cctp-1')).toMatchObject({ status: 'completed', substage: undefined, sweepPendingSince: undefined });
+    expect(rows.get('cctp-1')).toMatchObject({
+      status: 'completed',
+      substage: undefined,
+      sweepPendingSince: undefined
+    });
   });
 });

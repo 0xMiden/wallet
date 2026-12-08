@@ -1,8 +1,5 @@
 import type { StorageProvider } from 'lib/platform/storage-adapter';
-import {
-  PREDICTIONS_DEFAULT_MAINNET_API_URL,
-  PREDICTIONS_DEFAULT_MAINNET_WS_URL
-} from 'lib/predictions/config';
+import { PREDICTIONS_DEFAULT_MAINNET_API_URL, PREDICTIONS_DEFAULT_MAINNET_WS_URL } from 'lib/predictions/config';
 import type { PredictionsSignerPort } from 'lib/predictions/signing';
 import { registerPredictionsWsResetHook } from 'lib/predictions/store';
 import type { PredictionVenueId } from 'lib/predictions/types';
