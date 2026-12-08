@@ -12928,5 +12928,13 @@
   "perpsNotificationChannelDescription": {
     "message": "개인정보를 보호하는 마진 및 주문 체결 알림",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "이 계정에는 EVM 키가 없어 Perps를 사용할 수 없습니다.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Perps 거래 주소를 불러올 수 없습니다. 다시 시도해 주세요.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

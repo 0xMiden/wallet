@@ -63,8 +63,11 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<void> {
   }
 }
 
+export type PerpsBurnerLoadError = 'no-evm-key' | 'load-failed';
+
 export interface PerpsStoreState {
   loaded: boolean;
+  burnerLoadError: PerpsBurnerLoadError | null;
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
   hydratedApiUrl: string | null;
@@ -107,12 +110,14 @@ export interface PerpsStoreState {
   setCloseOnly: (closeOnly: boolean) => void;
   setExposureChecking: (checking: boolean) => void;
   setHasActiveTransfers: (active: boolean) => void;
+  setBurnerLoadError: (err: PerpsBurnerLoadError | null) => void;
   resetOnLock: () => void;
 }
 
 export const usePerpsStore = create<PerpsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
+    burnerLoadError: null,
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
     hydratedApiUrl: null,
@@ -187,6 +192,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         const activeStillValid = burners.some(b => b.index === state.activeBurnerIndex);
         return {
           loaded: true,
+          burnerLoadError: null,
           burners,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
@@ -304,6 +310,10 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }));
     },
 
+    setBurnerLoadError(burnerLoadError) {
+      set({ burnerLoadError });
+    },
+
     resetOnLock() {
       for (const hook of activeWsResetHooks) {
         try {
@@ -314,6 +324,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }
       set({
         loaded: false,
+        burnerLoadError: null,
         exposureHydrated: false,
         hydratedAccountPublicKey: null,
         hydratedApiUrl: null,

@@ -15,9 +15,10 @@ import * as Repo from 'lib/miden/repo';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import { encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
+import { WalletType } from 'screens/onboarding/types';
 
 import { PublicError } from './defaults';
-import { encryptAndSaveMany, savePlain } from './safe-storage';
+import { encryptAndSaveMany, isStored, removeMany, savePlain } from './safe-storage';
 import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
@@ -432,5 +433,75 @@ describe('Vault Perps key management and structured signing', () => {
     const rotated = await rotatePromise;
     expect(rotated.agentAddress).not.toBe(ensured.agentAddress);
     await expect(staleApprove).rejects.toThrow(PublicError);
+  });
+
+  it('derives and backfills HD EVM keys for legacy accounts missing evmAddress, restores missing HD key blobs, and rejects mismatched or hdIndex -1 imported accounts', async () => {
+    for (const key of Object.keys(memoryStore)) delete memoryStore[key];
+    const vaultKeyBytes = Passworder.generateVaultKey();
+    const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
+    await savePlain('vault_key_password', await Passworder.encryptVaultKeyWithPassword(vaultKeyBytes, TEST_PASSWORD));
+    const evmAddr = privateKeyToAccount(TEST_ROOT_EVM_KEY).address.toLowerCase();
+    const mnemonic = 'test test test test test test test test test test test junk';
+    const accLegacyHd = '0xlegacy_hd_0';
+    const accMissingBlobHd = '0xmissing_blob_hd_0';
+    const accMismatchHd = '0xmismatch_hd_1';
+    const accImported = '0ximported_single';
+
+    await encryptAndSaveMany(
+      [
+        ['vault_check', mnemonic],
+        ['vault_mnemonic', mnemonic],
+        [
+          'vault_accounts',
+          [
+            { publicKey: accLegacyHd, hdIndex: 0, name: 'Legacy HD', type: WalletType.OnChain, isPublic: false },
+            {
+              publicKey: accMissingBlobHd,
+              evmAddress: evmAddr,
+              hdIndex: 0,
+              name: 'Missing Blob HD',
+              type: WalletType.OnChain,
+              isPublic: false
+            },
+            {
+              publicKey: accMismatchHd,
+              evmAddress: '0x000000000000000000000000000000000000dead',
+              hdIndex: 1,
+              name: 'Mismatch HD',
+              type: WalletType.OnChain,
+              isPublic: false
+            },
+            { publicKey: accImported, hdIndex: -1, name: 'Imported Key', type: WalletType.OnChain, isPublic: false }
+          ]
+        ]
+      ],
+      vaultKey
+    );
+    await savePlain('vault_curraccpubkey', accLegacyHd);
+    await savePlain('vault_ownmnemonic', true);
+    const vault = new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+
+    // 1. Legacy HD account missing evmAddress derives from stored mnemonic, backfills account metadata, and persists encrypted key.
+    const listedLegacy = await vault.listPerpsBurners(accLegacyHd);
+    expect(listedLegacy).toHaveLength(1);
+    expect(listedLegacy[0]?.address).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address);
+
+    const accountsAfterBackfill = await vault.fetchAccounts();
+    const updatedLegacy = accountsAfterBackfill.find(a => a.publicKey === accLegacyHd);
+    expect(updatedLegacy?.evmAddress?.toLowerCase()).toBe(evmAddr);
+    expect(updatedLegacy?.relayEvmAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(await isStored(`vault_accevmsecretkey_${evmAddr}`)).toBe(true);
+
+    // 2. HD account with matching evmAddress but missing secret key blob restores key blob without modifying evmAddress.
+    await removeMany([`vault_accevmsecretkey_${evmAddr}`]);
+    const listedMissingBlob = await vault.listPerpsBurners(accMissingBlobHd);
+    expect(listedMissingBlob[0]?.address).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address);
+    expect(await isStored(`vault_accevmsecretkey_${evmAddr}`)).toBe(true);
+
+    // 3. HD account whose stored evmAddress does not match derived address is rejected cleanly.
+    await expect(vault.listPerpsBurners(accMismatchHd)).rejects.toThrow('EVM key not found');
+
+    // 4. Imported single-key account (hdIndex: -1) rejects with 'Account has no EVM key'.
+    await expect(vault.listPerpsBurners(accImported)).rejects.toThrow('Account has no EVM key');
   });
 });

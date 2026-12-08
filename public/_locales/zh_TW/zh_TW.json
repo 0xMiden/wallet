@@ -2759,5 +2759,7 @@
   "perpsAlertFillTitle": "訂單已成交",
   "perpsAlertFillBody": "請開啟 Miden Wallet 檢視最新活動紀錄。",
   "perpsNotificationChannelName": "Perps 警報",
-  "perpsNotificationChannelDescription": "保護隱私的保證金與訂單成交警報"
+  "perpsNotificationChannelDescription": "保護隱私的保證金與訂單成交警報",
+  "perpsUnavailableNoEvmKey": "由於此帳戶沒有 EVM 金鑰，無法使用 Perps。",
+  "perpsBurnerLoadFailed": "無法載入 Perps 交易地址。請重試。"
 }

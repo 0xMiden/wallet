@@ -183,6 +183,14 @@ describe('usePerpsStore', () => {
     store.setHydratedAccountPublicKey('acct-a', 'https://api.hyperliquid-testnet.xyz');
     store.setExposureHydrated(true);
     store.setHasActiveTransfers(true);
+    store.setBurnerLoadError('no-evm-key');
+    expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+
+    // Hydrating burners clears any prior burnerLoadError cleanly.
+    store.hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    expect(usePerpsStore.getState().burnerLoadError).toBeNull();
+
+    store.setBurnerLoadError('load-failed');
     usePerpsStore.getState().resetOnLock();
     expect(usePerpsStore.getState()).toMatchObject({
       loaded: false,
@@ -191,7 +199,8 @@ describe('usePerpsStore', () => {
       hasActiveTransfers: false,
       hasAnyExposure: false,
       hydratedAccountPublicKey: null,
-      hydratedApiUrl: null
+      hydratedApiUrl: null,
+      burnerLoadError: null
     });
   });
 });

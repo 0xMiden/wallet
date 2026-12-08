@@ -2753,5 +2753,7 @@
   "perpsAlertFillTitle": "Ордер исполнен",
   "perpsAlertFillBody": "Откройте Miden Wallet, чтобы просмотреть обновлённую активность.",
   "perpsNotificationChannelName": "Уведомления перпов",
-  "perpsNotificationChannelDescription": "Конфиденциальные уведомления о марже и исполнении ордеров"
+  "perpsNotificationChannelDescription": "Конфиденциальные уведомления о марже и исполнении ордеров",
+  "perpsUnavailableNoEvmKey": "Perps недоступны для этого аккаунта, так как у него нет EVM-ключа.",
+  "perpsBurnerLoadFailed": "Не удалось загрузить торговые адреса Perps. Попробуйте ещё раз."
 }

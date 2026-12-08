@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import { beginFlow } from 'lib/telemetry';
@@ -58,6 +58,7 @@ describe('PerpsRoot', () => {
     mockRuntimeState.closeOnly = false;
     usePerpsStore.setState({
       loaded: true,
+      burnerLoadError: null,
       acceptedTermsVersion: '2026-12-01',
       activeBurnerIndex: 0,
       burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
@@ -152,6 +153,21 @@ describe('PerpsRoot', () => {
     render(<PerpsRoot />);
     expect(screen.getByTestId('perps-root-loading')).toBeInTheDocument();
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
+  });
+
+  it('renders localized unavailability state instead of infinite skeleton or onboarding when burnerLoadError is set', () => {
+    usePerpsStore.setState({ loaded: false, acceptedTermsVersion: undefined, burnerLoadError: 'no-evm-key' });
+    const { rerender } = render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-root-unavailable')).toHaveTextContent('perpsUnavailableNoEvmKey');
+    expect(screen.queryByTestId('perps-root-loading')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+
+    act(() => {
+      usePerpsStore.setState({ burnerLoadError: 'load-failed' });
+    });
+    rerender(<PerpsRoot />);
+    expect(screen.getByTestId('perps-root-unavailable')).toHaveTextContent('perpsBurnerLoadFailed');
   });
 
   it('shows onboarding until acceptedTermsVersion matches config.termsVersion', () => {

@@ -2749,5 +2749,7 @@
   "perpsAlertFillTitle": "Order ausgeführt",
   "perpsAlertFillBody": "Öffnen Sie Miden Wallet, um die aktualisierte Aktivität anzuzeigen.",
   "perpsNotificationChannelName": "Perps-Benachrichtigungen",
-  "perpsNotificationChannelDescription": "Datenschutzfreundliche Benachrichtigungen zu Margin und Orders"
+  "perpsNotificationChannelDescription": "Datenschutzfreundliche Benachrichtigungen zu Margin und Orders",
+  "perpsUnavailableNoEvmKey": "Perps sind für dieses Konto nicht verfügbar, da es keinen EVM-Schlüssel hat.",
+  "perpsBurnerLoadFailed": "Perps-Handelsadressen konnten nicht geladen werden. Bitte versuchen Sie es erneut."
 }

@@ -2759,5 +2759,7 @@
   "perpsAlertFillTitle": "注文約定",
   "perpsAlertFillBody": "Miden Walletを開いて最新の履歴を確認してください。",
   "perpsNotificationChannelName": "Perps通知",
-  "perpsNotificationChannelDescription": "プライバシー保護された証拠金・注文約定の通知"
+  "perpsNotificationChannelDescription": "プライバシー保護された証拠金・注文約定の通知",
+  "perpsUnavailableNoEvmKey": "このアカウントには EVM キーがないため、Perps を利用できません。",
+  "perpsBurnerLoadFailed": "Perps の取引アドレスを読み込めませんでした。もう一度お試しください。"
 }

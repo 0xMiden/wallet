@@ -12938,5 +12938,13 @@
   "perpsNotificationChannelDescription": {
     "message": "Datenschutzfreundliche Benachrichtigungen zu Margin und Orders",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Perps sind für dieses Konto nicht verfügbar, da es keinen EVM-Schlüssel hat.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Perps-Handelsadressen konnten nicht geladen werden. Bitte versuchen Sie es erneut.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

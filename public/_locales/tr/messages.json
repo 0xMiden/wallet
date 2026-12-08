@@ -12930,5 +12930,13 @@
   "perpsNotificationChannelDescription": {
     "message": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Bu hesabın bir EVM anahtarı olmadığı için Perps kullanılamıyor.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Perps işlem adresleri yüklenemedi. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

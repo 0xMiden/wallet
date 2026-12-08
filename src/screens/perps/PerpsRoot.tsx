@@ -44,6 +44,7 @@ export const PerpsRoot: FC = () => {
   const { closeOnly, perpsConfig, accountPublicKey, exchangeClient, refreshSnapshot } = runtime;
 
   const loaded = usePerpsStore(state => state.loaded);
+  const burnerLoadError = usePerpsStore(state => state.burnerLoadError);
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
@@ -109,6 +110,23 @@ export const PerpsRoot: FC = () => {
     }
     return matched;
   }, [filter, markets, search]);
+
+  if (burnerLoadError) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-page">
+        <TabRootHeader title={t('perps')} />
+        <div className="px-4 pt-2">
+          <Notice
+            tone="warning"
+            icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
+            data-testid="perps-root-unavailable"
+          >
+            {burnerLoadError === 'no-evm-key' ? t('perpsUnavailableNoEvmKey') : t('perpsBurnerLoadFailed')}
+          </Notice>
+        </div>
+      </div>
+    );
+  }
 
   if (!loaded) {
     return (

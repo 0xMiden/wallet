@@ -721,4 +721,33 @@ describe('usePerpsRuntime', () => {
     expect(mockEvaluateFills).toHaveBeenCalledTimes(evalFillsBeforeLock);
     unmount();
   });
+
+  it('records burnerLoadError on perpsListBurners failures and clears it when a valid account loads', async () => {
+    mockPerpsListBurners.mockRejectedValueOnce(new Error('Account has no EVM key'));
+    const { rerender, unmount } = renderHook(() => usePerpsRuntime());
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+    });
+
+    mockAccountPublicKey = 'mid2acct';
+    mockPerpsListBurners.mockRejectedValueOnce(new Error('Vault locked'));
+    rerender();
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerLoadError).toBe('load-failed');
+    });
+
+    mockAccountPublicKey = 'mid3acct';
+    mockPerpsListBurners.mockResolvedValueOnce([
+      { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }
+    ]);
+    rerender();
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().loaded).toBe(true);
+      expect(usePerpsStore.getState().burnerLoadError).toBeNull();
+    });
+    unmount();
+  });
 });

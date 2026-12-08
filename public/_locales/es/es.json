@@ -2751,5 +2751,7 @@
   "perpsAlertFillTitle": "Orden ejecutada",
   "perpsAlertFillBody": "Abre Miden Wallet para ver la actividad actualizada.",
   "perpsNotificationChannelName": "Alertas de Perps",
-  "perpsNotificationChannelDescription": "Alertas privadas de margen y ejecución de órdenes"
+  "perpsNotificationChannelDescription": "Alertas privadas de margen y ejecución de órdenes",
+  "perpsUnavailableNoEvmKey": "Perps no está disponible para esta cuenta porque no tiene una clave EVM.",
+  "perpsBurnerLoadFailed": "No se pudieron cargar las direcciones de trading de Perps. Inténtalo de nuevo."
 }

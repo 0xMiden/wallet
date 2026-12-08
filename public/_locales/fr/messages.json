@@ -12933,5 +12933,13 @@
   "perpsNotificationChannelDescription": {
     "message": "Alertes confidentielles de marge et d’exécution d’ordres",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Perps est indisponible pour ce compte car il ne possède pas de clé EVM.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Impossible de charger les adresses de trading Perps. Veuillez réessayer.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

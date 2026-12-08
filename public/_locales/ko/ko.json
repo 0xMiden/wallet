@@ -2759,5 +2759,7 @@
   "perpsAlertFillTitle": "주문 체결됨",
   "perpsAlertFillBody": "업데이트된 활동을 보려면 Miden Wallet을 여세요.",
   "perpsNotificationChannelName": "Perps 알림",
-  "perpsNotificationChannelDescription": "개인정보를 보호하는 마진 및 주문 체결 알림"
+  "perpsNotificationChannelDescription": "개인정보를 보호하는 마진 및 주문 체결 알림",
+  "perpsUnavailableNoEvmKey": "이 계정에는 EVM 키가 없어 Perps를 사용할 수 없습니다.",
+  "perpsBurnerLoadFailed": "Perps 거래 주소를 불러올 수 없습니다. 다시 시도해 주세요."
 }

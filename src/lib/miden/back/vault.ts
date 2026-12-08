@@ -3194,14 +3194,36 @@ export class Vault {
     const target = normPerpsAccountKey(accountPublicKey);
     const accounts = await this.fetchAccounts();
     const account = accounts.find(acc => normPerpsAccountKey(acc.publicKey) === target);
-    if (!account?.evmAddress) {
+    if (!account) {
       throw new PublicError('Account has no EVM key');
     }
-    const keyPath = accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase());
-    if (!(await isStored(keyPath))) {
-      throw new PublicError('EVM key not found');
+    const keyPath = account.evmAddress ? accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase()) : undefined;
+    if (keyPath && (await isStored(keyPath))) {
+      return fetchAndDecryptOne<Hex>(keyPath, this.vaultKey);
     }
-    return fetchAndDecryptOne<Hex>(keyPath, this.vaultKey);
+    if (account.hdIndex >= 0 && (await this.fetchSeedPhraseStatus()) === 'stored') {
+      const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+      const evmKey = deriveEvmKeyPair(mnemonic, account.type, account.hdIndex);
+      if (account.evmAddress && evmKey.address.toLowerCase() !== account.evmAddress.toLowerCase()) {
+        throw new PublicError('EVM key not found');
+      }
+      await persistEvmKey(this.vaultKey, evmKey.address, evmKey.privateKeyHex);
+      if (!account.evmAddress || !account.relayEvmAddress) {
+        const relayEvmAddress = account.relayEvmAddress ?? relayEvmAddressOf(evmKey.privateKeyHex);
+        const latestAccounts = (await this.fetchAccounts()).map(acc =>
+          normPerpsAccountKey(acc.publicKey) === target
+            ? {
+                ...acc,
+                evmAddress: acc.evmAddress ?? evmKey.address,
+                relayEvmAddress: acc.relayEvmAddress ?? relayEvmAddress
+              }
+            : acc
+        );
+        await encryptAndSaveMany([[accountsStrgKey, latestAccounts]], this.vaultKey);
+      }
+      return evmKey.privateKeyHex;
+    }
+    throw new PublicError(account.evmAddress ? 'EVM key not found' : 'Account has no EVM key');
   }
 
   private async allocatePerpsNonce(

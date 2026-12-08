@@ -18,6 +18,14 @@ const MAX_BOOTSTRAP_RETRIES = 3;
 const INITIAL_BOOTSTRAP_RETRY_DELAY_MS = 2_000;
 const ACTIVE_PERPS_TRANSFER_STATUSES = new Set<PerpsTransferStatus>(['pending', 'submitted', 'settling']);
 
+const MISSING_EVM_KEY_ERROR_RE = /Account has no EVM key|EVM key not found/i;
+
+/** Returns true when a Vault error indicates the account permanently lacks an EVM key. */
+export function isMissingEvmKeyError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return MISSING_EVM_KEY_ERROR_RE.test(message);
+}
+
 /** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
 export async function syncActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
   try {
@@ -222,7 +230,20 @@ export function usePerpsExposureBootstrap(
         }
 
         const signer = buildWalletPerpsSigner();
-        const list = await signer.perpsListBurners(accountPublicKey);
+        let list: PerpsBurnerMetadata[];
+        try {
+          list = await signer.perpsListBurners(accountPublicKey);
+        } catch (err) {
+          if (cancelled) return;
+          if (isMissingEvmKeyError(err)) {
+            const latest = usePerpsStore.getState();
+            latest.setBurnerLoadError('no-evm-key');
+            latest.setHasActiveTransfers(false);
+            shouldRetry = false;
+            return;
+          }
+          throw err;
+        }
         if (cancelled) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.setHydratedAccountPublicKey(accountPublicKey, apiUrl);

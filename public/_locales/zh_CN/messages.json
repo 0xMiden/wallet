@@ -12928,5 +12928,13 @@
   "perpsNotificationChannelDescription": {
     "message": "保护隐私的保证金与订单成交警报",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "由于此账户没有 EVM 密钥，无法使用 Perps。",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "无法加载 Perps 交易地址。请重试。",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

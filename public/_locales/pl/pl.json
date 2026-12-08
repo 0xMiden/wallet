@@ -2754,5 +2754,7 @@
   "perpsAlertFillTitle": "Zlecenie zrealizowane",
   "perpsAlertFillBody": "Otwórz Miden Wallet, aby zobaczyć zaktualizowaną aktywność.",
   "perpsNotificationChannelName": "Alerty Perps",
-  "perpsNotificationChannelDescription": "Prywatne powiadomienia o depozycie i realizacji zleceń"
+  "perpsNotificationChannelDescription": "Prywatne powiadomienia o depozycie i realizacji zleceń",
+  "perpsUnavailableNoEvmKey": "Perps są niedostępne dla tego konta, ponieważ nie ma ono klucza EVM.",
+  "perpsBurnerLoadFailed": "Nie udało się załadować adresów handlowych Perps. Spróbuj ponownie."
 }

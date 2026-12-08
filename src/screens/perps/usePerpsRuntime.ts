@@ -11,7 +11,7 @@ import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
-import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
+import { fetchBurnerAccountSnapshot, isMissingEvmKeyError } from 'lib/perps/use-perps-exposure-bootstrap';
 import { runSharedPerpsTransferReconcile } from 'lib/perps/use-perps-transfer-reconciler';
 import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -166,7 +166,10 @@ export function usePerpsRuntime(): PerpsRuntimeState {
         if (cancelled) return;
         store.hydrateBurners(list);
       })
-      .catch(() => undefined);
+      .catch(err => {
+        if (cancelled) return;
+        store.setBurnerLoadError(isMissingEvmKeyError(err) ? 'no-evm-key' : 'load-failed');
+      });
 
     return () => {
       cancelled = true;

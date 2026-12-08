@@ -597,4 +597,47 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
   });
+
+  it('skips retry backoff immediately and sets burnerLoadError no-evm-key on permanent missing EVM key errors', async () => {
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
+    });
+    mockDexieTransfers = [{ id: 't-stale', accountId: 'miden-acc-1', status: 'submitted', restoredFromBackup: false }];
+    mockPerpsListBurners.mockRejectedValue(new Error('Account has no EVM key'));
+
+    jest.useFakeTimers();
+    try {
+      const { rerender } = renderHook(({ acc }) => usePerpsExposureBootstrap(true, acc, readySnapshot(true)), {
+        initialProps: { acc: 'miden-acc-1' }
+      });
+
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+        expect(usePerpsStore.getState().exposureChecking).toBe(false);
+      });
+      expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+      expect(jest.getTimerCount()).toBe(0);
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        await Promise.resolve();
+      });
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+
+      // 'EVM key not found' also bypasses backoff retries immediately.
+      mockPerpsListBurners.mockClear();
+      mockPerpsListBurners.mockRejectedValueOnce(new Error('EVM key not found'));
+      rerender({ acc: 'miden-acc-2' });
+
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+        expect(usePerpsStore.getState().exposureChecking).toBe(false);
+      });
+      expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

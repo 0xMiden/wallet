@@ -2757,5 +2757,7 @@
   "perpsAlertFillTitle": "Emir gerçekleşti",
   "perpsAlertFillBody": "Güncel etkinliği görmek için Miden Wallet’ı açın.",
   "perpsNotificationChannelName": "Perps Uyarıları",
-  "perpsNotificationChannelDescription": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları"
+  "perpsNotificationChannelDescription": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları",
+  "perpsUnavailableNoEvmKey": "Bu hesabın bir EVM anahtarı olmadığı için Perps kullanılamıyor.",
+  "perpsBurnerLoadFailed": "Perps işlem adresleri yüklenemedi. Lütfen tekrar deneyin."
 }

@@ -2759,5 +2759,7 @@
   "perpsAlertFillTitle": "订单已成交",
   "perpsAlertFillBody": "请打开 Miden Wallet 查看最新活动记录。",
   "perpsNotificationChannelName": "Perps 警报",
-  "perpsNotificationChannelDescription": "保护隐私的保证金与订单成交警报"
+  "perpsNotificationChannelDescription": "保护隐私的保证金与订单成交警报",
+  "perpsUnavailableNoEvmKey": "由于此账户没有 EVM 密钥，无法使用 Perps。",
+  "perpsBurnerLoadFailed": "无法加载 Perps 交易地址。请重试。"
 }
