@@ -171,4 +171,99 @@ describe('near-intents perps funding adapter', () => {
     expect(mockSubmitDeposit).not.toHaveBeenCalled();
     expect(savedRows).toHaveLength(2);
   });
+
+  it('matches Spot USDC case-insensitively minus hold and rolls back moved margin if spotSend fails', async () => {
+    const savedRows: IPerpsTransfer[] = [];
+    const mockQuote = jest.fn<Promise<OneClickQuoteResponse>, unknown[]>(async () => ({
+      correlationId: 'corr-hold',
+      timestamp: '2026-12-07T00:00:00Z',
+      signature: 'ed25519:sig',
+      quoteRequest: {
+        dry: false,
+        swapType: 'EXACT_INPUT',
+        slippageTolerance: 50,
+        originAsset: 'nep141:hl-usdc.omft.near',
+        depositType: 'ORIGIN_CHAIN',
+        destinationAsset: 'nep141:miden-usdc.omft.near',
+        amount: '25000000',
+        refundTo: BURNER,
+        refundType: 'ORIGIN_CHAIN',
+        recipient: MIDEN_ACC,
+        recipientType: 'DESTINATION_CHAIN',
+        deadline: '2026-12-08T00:00:00Z'
+      },
+      quote: {
+        amountIn: '25000000',
+        amountInFormatted: '25',
+        amountInUsd: '25',
+        minAmountIn: '25000000',
+        amountOut: '24900000',
+        amountOutFormatted: '24.9',
+        amountOutUsd: '24.9',
+        minAmountOut: '24500000',
+        depositAddress: DEPOSIT_ADDR,
+        deadline: '2026-12-08T00:00:00Z',
+        timeEstimate: 15
+      }
+    }));
+
+    const mockUsdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const mockSpotSend = jest.fn().mockRejectedValueOnce(new Error('Auth canceled'));
+
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: mockQuote as unknown as typeof import('lib/one-click/client').requestOneClickQuote,
+      exchangeClient: {
+        spotSend: mockSpotSend,
+        usdClassTransfer: mockUsdClassTransfer
+      } as unknown as PerpsExchangeClient,
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'usdc', token: 0, total: '20', hold: '15' }]
+        })),
+        fetchClearinghouseState: jest.fn(async () => ({ withdrawable: '30' }))
+      } as unknown as PerpsInfoClient,
+      transferStore: {
+        add: async row => {
+          savedRows.push(row);
+        },
+        update: async () => {}
+      }
+    });
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Auth canceled');
+
+    // Available Spot is 20 - 15 = 5, so deficit must be 20 (NOT 25 or 5), rolled back when spotSend fails.
+    expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(1, 'mainnet', MIDEN_ACC, 0, BURNER, '20', false);
+    expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(2, 'mainnet', MIDEN_ACC, 0, BURNER, '20', true);
+    expect(savedRows).toHaveLength(0);
+
+    // Even if rollback itself throws (e.g., Close-Only mode), preserve original spotSend error.
+    mockUsdClassTransfer.mockClear();
+    mockUsdClassTransfer
+      .mockResolvedValueOnce({ status: 'ok' })
+      .mockRejectedValueOnce(new Error('Close-Only blocks toPerp'));
+    mockSpotSend.mockRejectedValueOnce(new Error('Wrong credential'));
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Wrong credential');
+    expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2);
+  });
 });

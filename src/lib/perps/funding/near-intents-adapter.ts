@@ -237,9 +237,11 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
 
       // Check existing Spot USDC before moving only the needed deficit out of Perp margin.
       const spotState = await deps.infoClient.fetchSpotClearinghouseState(input.burnerAddress);
-      const spotTotal = new BigNumber(spotState.balances.find(b => b.coin === 'USDC')?.total ?? '0');
+      const usdcBalance = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
+      const spotAvailable = BigNumber.max(0, new BigNumber(usdcBalance?.total ?? '0').minus(usdcBalance?.hold ?? '0'));
       const requested = new BigNumber(input.amountUsd);
-      const deficit = requested.minus(spotTotal);
+      const deficit = requested.minus(spotAvailable);
+      let movedDeficit = false;
       if (deficit.gt(0)) {
         await deps.exchangeClient.usdClassTransfer(
           network,
@@ -249,20 +251,39 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
           formatPerpsDecimal(deficit),
           false
         );
+        movedDeficit = true;
       }
 
       const spotToken = cfg.spotUsdcTokenId ? `USDC:${cfg.spotUsdcTokenId}` : 'USDC';
       // HyperCore spotSend is off-EVM L1; NEVER invoke /v0/deposit/submit afterwards.
-      await deps.exchangeClient.spotSend(
-        network,
-        input.accountPublicKey,
-        input.burnerIndex,
-        input.burnerAddress,
-        depositAddress,
-        spotToken,
-        formatPerpsDecimal(requested),
-        input.credential
-      );
+      try {
+        await deps.exchangeClient.spotSend(
+          network,
+          input.accountPublicKey,
+          input.burnerIndex,
+          input.burnerAddress,
+          depositAddress,
+          spotToken,
+          formatPerpsDecimal(requested),
+          input.credential
+        );
+      } catch (err) {
+        if (movedDeficit) {
+          try {
+            await deps.exchangeClient.usdClassTransfer(
+              network,
+              input.accountPublicKey,
+              input.burnerIndex,
+              input.burnerAddress,
+              formatPerpsDecimal(deficit),
+              true
+            );
+          } catch {
+            // Preserve the original spotSend failure if Close-Only mode or network rejects rollback.
+          }
+        }
+        throw err;
+      }
 
       const now = getNow();
       const transfer: IPerpsTransfer = {
