@@ -47,7 +47,7 @@ function computeSpread(bestBid?: L2BookLevel, bestAsk?: L2BookLevel): string {
   if (!bid.isFinite() || !ask.isFinite() || ask.lte(0)) return '-';
   const diff = ask.minus(bid);
   const pct = diff.div(ask).times(100);
-  return `${diff.toFixed(2)} (${pct.toFixed(3)}%)`;
+  return `${formatPerpsDecimal(diff)} (${pct.toFixed(3)}%)`;
 }
 
 /**
