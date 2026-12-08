@@ -307,11 +307,16 @@ jest.mock('lib/evm-relay/source', () => ({
 // relay (`useRelayFeeReserve`) and the relay's quote.
 let mockGasMode: 'sponsor' | 'deduct' = 'sponsor';
 let mockReservePerRelay = 0n;
+let mockCircleEstimate: bigint | undefined;
 jest.mock('./useRelayFeeReserve', () => ({
   useRelayFeeReserve: ({ gasMode }: { gasMode: string }) => {
     if (gasMode !== 'deduct') return { status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n } };
     const units = mockReservePerRelay;
-    return { status: 'ready', perRelay: { agglayer: units, epoch: units, usdcx: units } };
+    return {
+      status: 'ready',
+      perRelay: { agglayer: units, epoch: units, usdcx: units },
+      ...(mockCircleEstimate === undefined ? {} : { circleEstimate: mockCircleEstimate })
+    };
   }
 }));
 // `mockClockAheadMs` moves the clock that judges the age of the exact fees, so a case can make them too old for the
@@ -542,6 +547,7 @@ beforeEach(() => {
   mockClockAheadMs = 0;
   mockOldPlans = 0;
   mockReservePerRelay = 0n;
+  mockCircleEstimate = undefined;
   reviewedFees.length = 0;
   mockAllowance = 0n;
   mockChainBalance = FUNDED;
@@ -837,6 +843,26 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
           outputAmount: '1.43'
         })
       );
+    });
+
+    it('shows the relay estimate and names the reserve the maximum relay fee, on the amount and review steps', async () => {
+      // The relay's estimate is 0.02 USDC; the reserve of the review is the limit of 0.05 USDC.
+      mockCircleEstimate = 20_000n;
+      await renderRelay();
+      await typeAmount('1.5');
+
+      const amountRow = screen.getByTestId('deposit-receipt-relay-fee-estimate');
+      expect(amountRow).toHaveTextContent('depositFlowRelayFeeEstimate');
+      expect(amountRow).toHaveTextContent('0.02 USDC');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('depositFlowRelayFeeLimit');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.05 USDC');
+
+      fireEvent.click(screen.getByTestId('deposit-amount-review'));
+      await settle();
+      const reviewRow = screen.getByTestId('deposit-review-relay-fee-estimate');
+      expect(reviewRow).toHaveTextContent('depositFlowRelayFeeEstimate');
+      expect(reviewRow).toHaveTextContent('0.02 USDC');
+      expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('depositFlowRelayFeeLimit');
     });
 
     it('burns the typed amount less the checked relay fee and the Circle fee', async () => {

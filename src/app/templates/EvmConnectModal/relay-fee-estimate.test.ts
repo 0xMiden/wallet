@@ -8,8 +8,10 @@ import { type Address, decodeFunctionData, getAddress, type Hex } from 'viem';
 import { AGGLAYER_BRIDGE_ABI } from 'lib/agglayer/constant';
 import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { CctpBurnQuote } from 'lib/usdcx/cctp';
 import { ERC20_APPROVE_ABI, type UsdcxSourceChain, XRESERVE_ABI } from 'lib/usdcx/constant';
 import type { DepositToRemoteArgs } from 'lib/usdcx/deposit';
+import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent } from 'lib/usdcx/executor';
 
 import {
   agglayerBridgeArgs,
@@ -21,6 +23,7 @@ import {
   ESTIMATE_CLAIM_HASH,
   ESTIMATE_TYPEHASH,
   RELAY_ESTIMATE_UNITS,
+  executorDepositCalls,
   relayEstimateCallsOf,
   type RelayEstimateCallsInput,
   xReserveDepositCalls
@@ -222,6 +225,24 @@ describe('relayEstimateCallsOf', () => {
     expect(deposit.args?.[0]).toBe(RELAY_ESTIMATE_UNITS);
     expect(deposit.args?.[2]).toBe(RECIPIENT);
     expect(relayEstimateCallsOf(input({ routes: ['usdcx'], token: USDC, usdcxSource: EXECUTOR_SOURCE }))).toEqual({});
+  });
+
+  it('uses the signed Circle executor estimate calls when they are supplied', () => {
+    const recipient: Hex = `0x${'ab'.repeat(32)}`;
+    const sender: Address = '0x00000000000000000000000000000000000000f2';
+    const intent = buildExecutorBurnIntent('0.001', EXECUTOR_SOURCE, recipient, sender);
+    const quote: CctpBurnQuote = { signedQuote: '0x1234', feeTotalAmount: 7n };
+    const executorEstimateCalls = executorDepositCalls(
+      EXECUTOR_SOURCE,
+      buildDepositForBurnWithHookAndFeesArgs(EXECUTOR_SOURCE, intent, quote, sender),
+      { spender: EXECUTOR_SOURCE.tokenMessengerWithFees, value: intent.value + quote.feeTotalAmount }
+    );
+
+    expect(
+      relayEstimateCallsOf(
+        input({ routes: ['usdcx'], token: USDC, usdcxSource: EXECUTOR_SOURCE, executorEstimateCalls })
+      ).usdcx
+    ).toEqual(executorEstimateCalls);
   });
 
   it('gives no estimate without a route config or a token', () => {

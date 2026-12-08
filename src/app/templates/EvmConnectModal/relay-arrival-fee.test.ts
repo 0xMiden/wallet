@@ -9,7 +9,7 @@ import { type quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/e
 import type { RelaySource } from 'lib/evm-relay/source';
 import { FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE } from 'lib/evm-relay/testing';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
-import { ERC20_APPROVE_ABI, getUsdcxExecutorSource } from 'lib/usdcx/constant';
+import { ERC20_APPROVE_ABI, getUsdcxExecutorSource, type UsdcxSourceChain, XRESERVE_ABI } from 'lib/usdcx/constant';
 import { buildExecutorBurnIntent, type ExecutorBurnPlan, type quoteExecutorBurnForBudget } from 'lib/usdcx/executor';
 
 import {
@@ -45,6 +45,7 @@ const DESTINATION: Address = '0x00000000000000000000000000000000000000a1';
 const BRIDGE: Address = '0x00000000000000000000000000000000000000b2';
 const COMPACT: Address = '0x00000000000000000000000000000000000000cc';
 const OTHER_COMPACT = '0x00000000000000000000000000000000000000dd';
+const REMOTE_RECIPIENT: Hex = `0x${'ab'.repeat(32)}`;
 
 const TYPED = 1_000_000n;
 const RESERVE = 100_000n;
@@ -70,6 +71,15 @@ const EPOCH_LOCK: CompactLockConfig = {
   allocator: '0x00000000000000000000000000000000000000e2',
   resetPeriod: 3,
   scope: 0
+};
+const XRESERVE_SOURCE: UsdcxSourceChain = {
+  route: 'xreserve',
+  chain: { ...baseSepolia, rpcUrls: { default: { http: ['https://rpc.test'] } } },
+  usdc: USDC,
+  domain: 0,
+  midenDomain: 10007,
+  xReserve: '0x00000000000000000000000000000000000000d1',
+  attestationApi: 'https://attest.test'
 };
 
 const checkedQuote = (fee: bigint): RelayCheckedQuote => ({
@@ -312,6 +322,34 @@ describe('priceRelayArrival: Epoch', () => {
 });
 
 describe('priceRelayArrival: Circle', () => {
+  it('quotes the xReserve approval and provisional deposit when allowance is below the typed amount', async () => {
+    const fake = fakes({ allowance: TYPED - 1n, fees: [3_000n] });
+    const fees = await priceRelayArrival(input(fake, { route: 'usdcx', usdcxSource: XRESERVE_SOURCE }));
+
+    expect(fake.readAllowance).toHaveBeenCalledWith(XRESERVE_SOURCE.xReserve);
+    expect(fake.quote).toHaveBeenCalledTimes(1);
+    const [approve, deposit] = quotedCalls(fake, 0);
+    expect(approveArgs(approve)).toEqual([getAddress(XRESERVE_SOURCE.xReserve), PROVISIONAL]);
+    const decoded = decodeFunctionData({ abi: XRESERVE_ABI, data: deposit?.data ?? '0x' });
+    expect(decoded.functionName).toBe('depositToRemote');
+    expect(decoded.args?.[0]).toBe(PROVISIONAL);
+    expect(decoded.args?.[2]).toBe(REMOTE_RECIPIENT);
+    expect(fees?.fee.amount).toBe(3_000n);
+    expect(fees?.circleBurn).toBeUndefined();
+  });
+
+  it('quotes only the xReserve deposit when allowance covers the typed amount', async () => {
+    const fake = fakes({ allowance: TYPED });
+    await priceRelayArrival(input(fake, { route: 'usdcx', usdcxSource: XRESERVE_SOURCE }));
+
+    expect(fake.quote).toHaveBeenCalledTimes(1);
+    expect(quotedCalls(fake, 0)).toHaveLength(1);
+    const deposit = quotedCalls(fake, 0)[0];
+    const decoded = decodeFunctionData({ abi: XRESERVE_ABI, data: deposit?.data ?? '0x' });
+    expect(decoded.functionName).toBe('depositToRemote');
+    expect(decoded.args?.[0]).toBe(PROVISIONAL);
+  });
+
   it('uses the signed relay fee to increase the burn and quotes Circle for the new amount', async () => {
     const fake = fakes({ fees: [36_760n] });
     const source = getUsdcxExecutorSource(baseSepolia.id);

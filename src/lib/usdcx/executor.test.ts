@@ -30,6 +30,11 @@ import {
   UsdcxForwardQuoteUnavailableError
 } from './executor';
 
+jest.mock('./cctp', () => ({
+  ...jest.requireActual('./cctp'),
+  validateCctpBurnQuote: jest.fn(async () => performance.now() + 60_000)
+}));
+
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () =>
     jest
@@ -294,6 +299,38 @@ describe('usdcxExecutorFeeShortfall', () => {
 });
 
 describe('runUsdcxExecutorDeposit', () => {
+  it('signs the matching prepared burn and quote without requesting another quote', async () => {
+    const intent = buildExecutorBurnIntent('1.5', SOURCE, RECIPIENT, DEPOSITOR);
+    const preparedBurn = { intent, quote: QUOTE };
+    const fetchQuote = jest.fn(async () => REQUOTE);
+    const { deps, approveAndBurn } = makeBatchDeps({ preparedBurn, fetchQuote });
+
+    await runUsdcxExecutorDeposit('row-1', '1.5', RECIPIENT, deps);
+
+    expect(fetchQuote).not.toHaveBeenCalled();
+    expect(approveAndBurn).toHaveBeenCalledWith(
+      { spender: SOURCE.tokenMessengerWithFees, value: 1_500_000n + QUOTE.feeTotalAmount },
+      buildDepositForBurnWithHookAndFeesArgs(SOURCE, intent, QUOTE, DEPOSITOR),
+      expect.objectContaining({ cctp: { sourceDomain: 6, forwarded: true, forwardFee: '31908' } })
+    );
+  });
+
+  it('rejects a prepared burn for another amount before asking for a signature', async () => {
+    const intent = buildExecutorBurnIntent('1', SOURCE, RECIPIENT, DEPOSITOR);
+    const preparedBurn = { intent, quote: QUOTE };
+    const fetchQuote = jest.fn(async () => REQUOTE);
+    const { deps, approveAndBurn } = makeBatchDeps({ preparedBurn, fetchQuote });
+
+    await expect(runUsdcxExecutorDeposit('row-1', '1.5', RECIPIENT, deps)).rejects.toBeInstanceOf(
+      UsdcxForwardQuoteUnavailableError
+    );
+
+    expect(fetchQuote).not.toHaveBeenCalled();
+    expect(approveAndBurn).not.toHaveBeenCalled();
+    expect(deps.signer.approve).not.toHaveBeenCalled();
+    expect(deps.signer.depositForBurnWithHookAndFees).not.toHaveBeenCalled();
+  });
+
   it('checks Arc, reads the allowance, quotes, approves with headroom, re-quotes, burns and writes the phases', async () => {
     const { deps, calls } = makeDeps();
 
