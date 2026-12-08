@@ -39,6 +39,19 @@ describe('perps funding reconciler', () => {
         depositAddress: '0xdep2',
         createdAt: 2,
         updatedAt: 2
+      },
+      {
+        id: 't-settling-id',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'near-intents',
+        status: 'settling',
+        txHash: '0xpending',
+        amountUsd: '10',
+        createdAt: 3,
+        updatedAt: 3
       }
     ];
 
@@ -50,10 +63,15 @@ describe('perps funding reconciler', () => {
       executeDeposit: jest.fn(),
       quoteWithdraw: jest.fn(),
       executeWithdraw: jest.fn(),
-      pollTransferStatus: jest.fn(async row => ({
-        status: 'completed' as const,
-        txHash: row.id === 't-restored' ? '0x1' : '0x2'
-      }))
+      pollTransferStatus: jest.fn(async row =>
+        row.id === 't-settling-id'
+          ? { status: 'settling' as const, externalId: '0xjob-settling', txHash: '0xpending' }
+          : {
+              status: 'completed' as const,
+              externalId: row.id === 't-active' ? '0xjob-active' : undefined,
+              txHash: row.id === 't-restored' ? '0x1' : '0x2'
+            }
+      )
     };
 
     const result = await reconcilePerpsTransfers({
@@ -75,11 +93,84 @@ describe('perps funding reconciler', () => {
       }
     });
 
-    expect(result.updated).toBe(2);
+    expect(result.updated).toBe(3);
     expect(rows[0]!.status).toBe('completed');
     expect(rows[1]!.status).toBe('completed');
+    expect(rows[1]!.externalId).toBe('0xjob-active');
+    expect(rows[2]!.externalId).toBe('0xjob-settling');
     // Only the active (non-restored) row sweeps Spot -> Perp!
     expect(usdClassTransfer).toHaveBeenCalledTimes(1);
     expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '39', true);
+  });
+
+  it('persists externalId on settling transition without rewriting unchanged rows that omit externalId', async () => {
+    const rows: IPerpsTransfer[] = [
+      {
+        id: 't-settling',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: '25',
+        createdAt: 1,
+        updatedAt: 1
+      },
+      {
+        id: 't-existing-ext',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'near-intents',
+        status: 'submitted',
+        externalId: 'corr-1',
+        amountUsd: '20',
+        createdAt: 2,
+        updatedAt: 2
+      }
+    ];
+    const update = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const target = rows.find(r => r.id === id)!;
+      Object.assign(target, patch);
+    });
+    const cctpAdapter: PerpsFundingAdapter = {
+      rail: 'usdcx-cctp',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async () => ({
+        status: 'settling' as const,
+        externalId: `0x${'ab'.repeat(32)}`,
+        txHash: `0x${'cd'.repeat(32)}`
+      }))
+    };
+    const nearAdapter: PerpsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async () => ({ status: 'submitted' as const }))
+    };
+
+    const result = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [cctpAdapter, nearAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: { listNonTerminal: async () => rows, update }
+    });
+
+    expect(result).toEqual({ checked: 2, updated: 1 });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(rows[0]!.status).toBe('settling');
+    expect(rows[0]!.externalId).toBe(`0x${'ab'.repeat(32)}`);
+    expect(rows[1]!.externalId).toBe('corr-1');
   });
 });

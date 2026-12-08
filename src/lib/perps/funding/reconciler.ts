@@ -76,9 +76,15 @@ export async function reconcilePerpsTransfers(deps: {
         }
       }
 
-      if (poll.status !== row.status || poll.txHash !== row.txHash || poll.errorMessage !== row.errorMessage) {
+      if (
+        poll.status !== row.status ||
+        poll.txHash !== row.txHash ||
+        poll.errorMessage !== row.errorMessage ||
+        (poll.externalId !== undefined && poll.externalId !== row.externalId)
+      ) {
         await store.update(row.id, {
           status: poll.status,
+          ...(poll.externalId ? { externalId: poll.externalId } : {}),
           ...(poll.txHash ? { txHash: poll.txHash } : {}),
           ...(poll.errorMessage ? { errorMessage: poll.errorMessage } : {}),
           updatedAt: getNow()

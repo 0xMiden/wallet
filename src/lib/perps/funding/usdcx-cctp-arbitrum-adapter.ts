@@ -12,11 +12,12 @@ import {
 import { arbitrum, arbitrumSepolia, mainnet, sepolia } from 'viem/chains';
 
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
-import { fetchRelayAccount, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
+import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import { withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import { perpsTradeAvailability } from 'lib/remote-config/availability';
@@ -38,6 +39,7 @@ import {
   buildDexiePerpsTransferStore,
   type PerpsFundingAdapter,
   type PerpsFundingDepositInput,
+  type PerpsFundingPollResult,
   type PerpsFundingWithdrawInput,
   type PerpsTransferStore
 } from './adapter';
@@ -47,6 +49,11 @@ export const CIRCLE_ARBITRUM_SEPOLIA_USDC: Address = '0x75faf114eafb1BDbe2F0316D
 
 const ARBITRUM_CIRCLE_DOMAIN = 3;
 const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
+const RELAY_JOB_ID_REGEX = /^0x[0-9a-fA-F]{64}$/;
+
+function isValidRelayJobId(value: string | undefined): value is Hex {
+  return typeof value === 'string' && RELAY_JOB_ID_REGEX.test(value);
+}
 
 export interface UsdcxCctpArbitrumAdapterDeps {
   exchangeClient: PerpsExchangeClient;
@@ -80,6 +87,10 @@ export interface UsdcxCctpArbitrumAdapterDeps {
     submission: Parameters<typeof submitRelay>[0],
     relayConfig: RelayConfig
   ) => Promise<Awaited<ReturnType<typeof submitRelay>>>;
+  fetchRelayJobFn?: (
+    query: Parameters<typeof fetchRelayJob>[0],
+    relayConfig: RelayConfig
+  ) => Promise<Awaited<ReturnType<typeof fetchRelayJob>>>;
   transferStore?: PerpsTransferStore;
   getRemoteRecipientHex?: (accountPublicKey: string) => Hex;
   getNow?: () => number;
@@ -194,8 +205,33 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     ((chain, address, feeToken, calls, relay) =>
       fetchRelayQuote({ chainId: chain.chainId, evmAddress: address, feeToken, calls }, { baseUrl: relay.baseUrl }));
   const postRelay = deps.submitRelayFn ?? ((sub, relay) => submitRelay(sub, { baseUrl: relay.baseUrl }));
+  const readRelayJob = deps.fetchRelayJobFn ?? ((query, relay) => fetchRelayJob(query, { baseUrl: relay.baseUrl }));
 
-  async function relayArbitrumBatch(row: IPerpsTransfer, snapshot: BridgeConfigSnapshot, mode: 'deposit' | 'withdraw') {
+  async function pollRelayJobReadOnly(
+    externalId: Hex,
+    snapshot: BridgeConfigSnapshot,
+    pendingStatus: 'settling' | 'restored'
+  ): Promise<PerpsFundingPollResult> {
+    const { cctp, relay } = assertValidPerpsCctpConfig(snapshot);
+    const job = await readRelayJob({ id: externalId, chainId: cctp.chainId }, relay);
+    const status =
+      job.state === 'succeeded'
+        ? ('completed' as const)
+        : job.state === 'pending'
+          ? pendingStatus
+          : ('failed' as const);
+    return {
+      status,
+      externalId: job.id,
+      txHash: job.txHash
+    };
+  }
+
+  async function relayArbitrumBatchUnlocked(
+    row: IPerpsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    mode: 'deposit' | 'withdraw'
+  ): Promise<PerpsFundingPollResult> {
     const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
     const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay);
@@ -206,7 +242,9 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     }
 
     const irisUrl = snapshot.config?.['bridge-providers'].usdcx.irisUrl ?? 'https://iris-api.circle.com';
-    const burnBaseCalls = async (burnAmount: bigint): Promise<{ approveCall: BatchCall; burnCall: BatchCall }> => {
+    const burnBaseCalls = async (
+      burnAmount: bigint
+    ): Promise<{ approveCall: BatchCall; burnCall: BatchCall; feeTotalAmount: bigint }> => {
       if (mode === 'deposit') {
         const forwarderBytes32 = padHex(cctp.cctpForwarder.toLowerCase() as Address, { size: 32 }).toLowerCase() as Hex;
         const hookData = encodeHookFrame('hypercore-deposit', encodeAbiParameters([{ type: 'address' }], [burnerAddr]));
@@ -239,7 +277,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         });
         return {
           approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
-          burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData }
+          burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData },
+          feeTotalAmount: quote.feeTotalAmount
         };
       }
 
@@ -274,32 +313,61 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       });
       return {
         approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
-        burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData }
+        burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData },
+        feeTotalAmount: quote.feeTotalAmount
       };
     };
 
     // Reserve conservative 0.05 USDC headroom for deduct fee + forward fee if full balance arrived
     let burnAmount = balance < requestedUnits ? balance : requestedUnits;
-    const probe = await burnBaseCalls(burnAmount);
-    const probeCalls = [probe.approveCall, probe.burnCall];
-
+    let current = await burnBaseCalls(burnAmount);
     let relayQuote: Awaited<ReturnType<typeof fetchRelayQuote>> | undefined;
-    let finalCalls: BatchCall[] = probeCalls;
+    let finalCalls: BatchCall[] = [current.approveCall, current.burnCall];
+
     if (account.mode === 'deduct') {
-      relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, probeCalls, relay);
-      if (burnAmount + relayQuote.fee > balance) {
-        burnAmount = balance > relayQuote.fee ? balance - relayQuote.fee : burnAmount;
+      relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const totalSpend = burnAmount + current.feeTotalAmount + relayQuote.fee;
+        if (totalSpend <= balance) break;
+        const totalFee = current.feeTotalAmount + relayQuote.fee;
+        if (balance <= totalFee) {
+          return { status: row.status };
+        }
+        const clampedBurn = balance - totalFee;
+        if (clampedBurn < 1_000_000n) {
+          return { status: row.status };
+        }
+        burnAmount = clampedBurn;
+        current = await burnBaseCalls(burnAmount);
+        finalCalls = [current.approveCall, current.burnCall];
+        relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay);
       }
-      const rebuilt = await burnBaseCalls(burnAmount);
+      if (burnAmount + current.feeTotalAmount + relayQuote.fee > balance) {
+        return { status: row.status };
+      }
       finalCalls = [
-        rebuilt.approveCall,
-        rebuilt.burnCall,
+        current.approveCall,
+        current.burnCall,
         buildFeeCall({
           token: cctp.usdc.toLowerCase() as Address,
           recipient: relayQuote.recipient.toLowerCase() as Address,
           amount: relayQuote.fee
         })
       ];
+    } else if (burnAmount + current.feeTotalAmount > balance) {
+      if (balance <= current.feeTotalAmount) {
+        return { status: row.status };
+      }
+      const clampedBurn = balance - current.feeTotalAmount;
+      if (clampedBurn < 1_000_000n) {
+        return { status: row.status };
+      }
+      burnAmount = clampedBurn;
+      current = await burnBaseCalls(burnAmount);
+      if (burnAmount + current.feeTotalAmount > balance) {
+        return { status: row.status };
+      }
+      finalCalls = [current.approveCall, current.burnCall];
     }
 
     let authorization: RelayAuthorization | undefined;
@@ -348,8 +416,19 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           : job.state === 'pending'
             ? ('settling' as const)
             : ('failed' as const),
+      externalId: job.id,
       txHash: job.txHash
     };
+  }
+
+  function relayArbitrumBatch(
+    row: IPerpsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    mode: 'deposit' | 'withdraw'
+  ): Promise<PerpsFundingPollResult> {
+    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, () =>
+      relayArbitrumBatchUnlocked(row, snapshot, mode)
+    );
   }
 
   return {
@@ -488,6 +567,15 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     },
 
     async pollTransferStatus(row, snapshot) {
+      if (row.restoredFromBackup === true || row.status === 'restored') {
+        if (!isValidRelayJobId(row.externalId)) {
+          return { status: 'restored' };
+        }
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'restored');
+      }
+      if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling');
+      }
       return relayArbitrumBatch(row, snapshot, row.direction);
     }
   };

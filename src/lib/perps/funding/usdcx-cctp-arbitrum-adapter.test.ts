@@ -1,4 +1,4 @@
-import { encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
+import { decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
 
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
@@ -8,6 +8,15 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 
 import { buildUsdcxCctpArbitrumAdapter } from './usdcx-cctp-arbitrum-adapter';
+
+const mockFetchRelayJob = jest.fn();
+jest.mock('lib/evm-relay/client', () => {
+  const actual = jest.requireActual('lib/evm-relay/client');
+  return {
+    ...actual,
+    fetchRelayJob: (...args: unknown[]) => mockFetchRelayJob(...args)
+  };
+});
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const MIDEN_ACC = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
@@ -258,6 +267,18 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(2); // auth + batch
     expect(submitRelayFn).toHaveBeenCalledTimes(1);
 
+    // Total ERC-20 outflow (approve(burnAmount + feeTotalAmount) + fee transfer) must fit within balance.
+    const firstBatch = signedBatches[0] as { calls: Array<{ to: Address; data: Hex }> };
+    const [, approvedAmount] = decodeFunctionData({ abi: erc20Abi, data: firstBatch.calls[0]!.data }).args as [
+      Address,
+      bigint
+    ];
+    const [, feeTransferAmount] = decodeFunctionData({ abi: erc20Abi, data: firstBatch.calls[2]!.data }).args as [
+      Address,
+      bigint
+    ];
+    expect(approvedAmount + feeTransferAmount).toBeLessThanOrEqual(parseUnits('50', 6));
+
     // Withdrawal < $2 rejected; >= $2 proceeds even under relayDeposit=false (Close-Only safe)
     await expect(
       adapter.executeWithdraw({
@@ -321,5 +342,261 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         args: [TOKEN_MESSENGER, 1n]
       })
     ).toBeDefined();
+  });
+
+  it('clamps sponsor-mode burnAmount for feeTotalAmount, persists/polls settling externalId via fetchRelayJob, guards restored rows, and serializes per-burner relays', async () => {
+    const snap = makeSnapshot();
+    const jobId = `0x${'ab'.repeat(32)}` as Hex;
+    const txHash = `0x${'cd'.repeat(32)}` as Hex;
+    const batchRequests: Array<{ calls: Array<{ to: Address; data: Hex }> }> = [];
+    const quoteCallsSeen: number[] = [];
+    let releaseFirstSubmit!: () => void;
+    let firstRelayDone = false;
+    const submitEvents: string[] = [];
+
+    const perpsSignBurnerEvmOp = jest.fn(async (_acc, _idx, req) => {
+      if (req.op === 'batch') batchRequests.push(req);
+      return {
+        op: 'batch' as const,
+        digest: `0x${'33'.repeat(32)}` as Hex,
+        signature: `0x${'44'.repeat(65)}` as Hex
+      };
+    });
+    const submitRelayFn = jest.fn(async () => {
+      if (!firstRelayDone) {
+        firstRelayDone = true;
+        submitEvents.push('relay-1-start');
+        await new Promise<void>(r => {
+          releaseFirstSubmit = r;
+        });
+        submitEvents.push('relay-1-end');
+        return { id: jobId, state: 'pending' as const, txHash };
+      }
+      submitEvents.push('relay-2');
+      return { id: `0x${'ef'.repeat(32)}` as Hex, state: 'succeeded' as const, txHash };
+    });
+    mockFetchRelayJob
+      .mockReset()
+      .mockResolvedValueOnce({ id: jobId, state: 'pending', txHash })
+      .mockResolvedValueOnce({ id: jobId, state: 'succeeded', txHash })
+      .mockResolvedValueOnce({ id: jobId, state: 'reverted', txHash });
+
+    let relayMode: 'sponsor' | 'deduct' = 'sponsor';
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      estimateBurnFee: jest.fn(),
+      initiateBurn: jest.fn(),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(async () => ({
+        signedQuote: '0x1234' as Hex,
+        feeTotalAmount: 20_000n
+      })),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: relayMode,
+        executor: EXECUTOR,
+        feeRecipient: relayMode === 'deduct' ? EXECUTOR : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
+      })),
+      fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
+        quoteCallsSeen.push(calls.length);
+        return {
+          chainId: 42161,
+          token: ARB_USDC,
+          recipient: EXECUTOR,
+          fee: 25_000n,
+          gas: 120_000n,
+          sequence: 0n,
+          validUntil: Math.floor(Date.now() / 1000) + 600,
+          signature: '0x55' as Hex
+        };
+      }),
+      submitRelayFn,
+      transferStore: { add: async () => {}, update: async () => {} }
+    });
+
+    const baseRow: IPerpsTransfer = {
+      id: 'cctp-1',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    // Concurrent relays on same burner serialize on perps-relay:<burner>, and pending postRelay returns externalId.
+    const r1 = adapter.pollTransferStatus(baseRow, snap);
+    await new Promise(r => setTimeout(r, 25));
+    const r2 = adapter.pollTransferStatus({ ...baseRow, id: 'cctp-2' }, snap);
+    await new Promise(r => setTimeout(r, 25));
+    expect(submitEvents).toEqual(['relay-1-start']);
+    releaseFirstSubmit();
+    const [res1] = await Promise.all([r1, r2]);
+    expect(submitEvents).toEqual(['relay-1-start', 'relay-1-end', 'relay-2']);
+
+    // Sponsor mode clamped approve(burnAmount + feeTotalAmount) <= 50_000_000n.
+    const [, sponsorApproved] = decodeFunctionData({
+      abi: erc20Abi,
+      data: batchRequests[0]!.calls[0]!.data
+    }).args as [Address, bigint];
+    expect(sponsorApproved).toBeLessThanOrEqual(parseUnits('50', 6));
+
+    expect(res1).toMatchObject({ status: 'settling', externalId: jobId, txHash });
+
+    // In deduct mode, fetchRelayQuote must re-quote after clamping so quoted calls match signed calls.
+    relayMode = 'deduct';
+    await adapter.pollTransferStatus({ ...baseRow, id: 'cctp-deduct' }, snap);
+    expect(quoteCallsSeen.length).toBeGreaterThanOrEqual(2);
+
+    // Settling row with externalId polls fetchRelayJob read-only without signing or submitting.
+    const signsBeforeSettling = perpsSignBurnerEvmOp.mock.calls.length;
+    const postsBeforeSettling = submitRelayFn.mock.calls.length;
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'settling', externalId: jobId }, snap)
+    ).resolves.toMatchObject({ status: 'settling', externalId: jobId, txHash });
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'settling', externalId: jobId }, snap)
+    ).resolves.toMatchObject({ status: 'completed', txHash });
+    expect(mockFetchRelayJob).toHaveBeenCalledTimes(2);
+    expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(signsBeforeSettling);
+    expect(submitRelayFn).toHaveBeenCalledTimes(postsBeforeSettling);
+
+    // Restored rows stay strictly read-only: poll fetchRelayJob only when externalId exists, never sign or postRelay.
+    await expect(adapter.pollTransferStatus({ ...baseRow, status: 'restored' }, snap)).resolves.toEqual({
+      status: 'restored'
+    });
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'submitted', restoredFromBackup: true, externalId: jobId }, snap)
+    ).resolves.toMatchObject({ status: 'failed', txHash });
+    expect(mockFetchRelayJob).toHaveBeenCalledTimes(3);
+    expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(signsBeforeSettling);
+    expect(submitRelayFn).toHaveBeenCalledTimes(postsBeforeSettling);
+  });
+
+  it('re-quotes deduct mode with clamped calls, aborts below 1 USDC after clamping, and supports injected fetchRelayJobFn for restored states', async () => {
+    const snap = makeSnapshot();
+    const jobId = `0x${'ab'.repeat(32)}` as Hex;
+    const txHash = `0x${'cd'.repeat(32)}` as Hex;
+    const quotedCallBatches: Array<Array<{ to: Address; value: string; data: Hex }>> = [];
+    const signedCallBatches: Array<Array<{ to: Address; value: string; data: Hex }>> = [];
+    let balance = parseUnits('50', 6);
+    let relayMode: 'deduct' | 'sponsor' = 'deduct';
+
+    const perpsSignBurnerEvmOp = jest.fn(async (_acc, _idx, req) => {
+      if (req.op === 'batch') signedCallBatches.push(req.calls);
+      return {
+        op: 'batch' as const,
+        digest: `0x${'33'.repeat(32)}` as Hex,
+        signature: `0x${'44'.repeat(65)}` as Hex
+      };
+    });
+    const submitRelayFn = jest.fn(async () => ({ id: jobId, state: 'succeeded' as const, txHash }));
+    const fetchRelayJobFn = jest
+      .fn()
+      .mockResolvedValueOnce({ id: jobId, state: 'pending', txHash })
+      .mockResolvedValueOnce({ id: jobId, state: 'expired', txHash })
+      .mockResolvedValueOnce({ id: jobId, state: 'succeeded', txHash });
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      estimateBurnFee: jest.fn(),
+      initiateBurn: jest.fn(),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(async () => ({
+        signedQuote: '0x1234' as Hex,
+        feeTotalAmount: 20_000n
+      })),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: relayMode,
+        executor: EXECUTOR,
+        feeRecipient: relayMode === 'deduct' ? EXECUTOR : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance }]
+      })),
+      fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
+        quotedCallBatches.push(calls.map(c => ({ to: c.to, value: c.value.toString(), data: c.data })));
+        return {
+          chainId: 42161,
+          token: ARB_USDC,
+          recipient: EXECUTOR,
+          fee: 25_000n,
+          gas: 120_000n,
+          sequence: 0n,
+          validUntil: Math.floor(Date.now() / 1000) + 600,
+          signature: '0x55' as Hex
+        };
+      }),
+      submitRelayFn,
+      fetchRelayJobFn,
+      transferStore: { add: async () => {}, update: async () => {} }
+    });
+
+    const baseRow: IPerpsTransfer = {
+      id: 'cctp-edge',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    // Deduct mode re-quotes with the clamped calls that match the signed batch.
+    await adapter.pollTransferStatus(baseRow, snap);
+    expect(quotedCallBatches).toHaveLength(2);
+    expect(quotedCallBatches[1]).toEqual(signedCallBatches[0]!.slice(0, 2));
+
+    // If clamping pushes burnAmount below 1 USDC in deduct or sponsor mode, skip signing/submitting.
+    balance = 1_030_000n;
+    await expect(adapter.pollTransferStatus({ ...baseRow, amountUsd: '1.03' }, snap)).resolves.toEqual({
+      status: 'submitted'
+    });
+    relayMode = 'sponsor';
+    balance = 1_010_000n;
+    await expect(adapter.pollTransferStatus({ ...baseRow, amountUsd: '1.01' }, snap)).resolves.toEqual({
+      status: 'submitted'
+    });
+    expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(1);
+    expect(submitRelayFn).toHaveBeenCalledTimes(1);
+
+    // Restored rows ignore invalid externalId and map pending/expired/succeeded via fetchRelayJobFn.
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'restored', externalId: 'not-a-job-id' }, snap)
+    ).resolves.toEqual({ status: 'restored' });
+    expect(fetchRelayJobFn).not.toHaveBeenCalled();
+
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'restored', externalId: jobId }, snap)
+    ).resolves.toEqual({ status: 'restored', externalId: jobId, txHash });
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'restored', externalId: jobId }, snap)
+    ).resolves.toEqual({ status: 'failed', externalId: jobId, txHash });
+    await expect(
+      adapter.pollTransferStatus({ ...baseRow, status: 'submitted', restoredFromBackup: true, externalId: jobId }, snap)
+    ).resolves.toEqual({ status: 'completed', externalId: jobId, txHash });
+    expect(fetchRelayJobFn).toHaveBeenCalledTimes(3);
   });
 });

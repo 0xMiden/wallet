@@ -46,6 +46,7 @@ export interface PerpsFundingExecutionResult {
 
 export interface PerpsFundingPollResult {
   status: PerpsTransferStatus;
+  externalId?: string;
   txHash?: string;
   errorMessage?: string;
 }
