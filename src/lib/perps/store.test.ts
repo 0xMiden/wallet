@@ -130,4 +130,46 @@ describe('usePerpsStore', () => {
     expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
     expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
   });
+
+  it('tracks exposureHydrated and hydratedApiUrl independently from loaded and resets both on resetOnLock', () => {
+    jest.isolateModules(() => {
+      const { usePerpsStore: freshStore } = require('./store') as typeof import('./store');
+      expect(freshStore.getState().exposureHydrated).toBe(false);
+      expect(freshStore.getState().hydratedApiUrl).toBeNull();
+    });
+
+    const store = usePerpsStore.getState();
+    expect(store.exposureHydrated).toBe(false);
+    expect(store.hydratedApiUrl).toBeNull();
+
+    // First burner snapshot sets loaded=true without falsely marking exposureHydrated=true.
+    store.hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    store.applyBurnerSnapshot(makeSnapshot(0, B0, '0'));
+    expect(usePerpsStore.getState().loaded).toBe(true);
+    expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+
+    store.setHydratedAccountPublicKey('acct-a', 'https://api.hyperliquid-testnet.xyz');
+    store.setExposureHydrated(true);
+    expect(usePerpsStore.getState()).toMatchObject({
+      exposureHydrated: true,
+      hydratedAccountPublicKey: 'acct-a',
+      hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+    });
+
+    // Updating account without explicit apiUrl preserves hydratedApiUrl; passing null clears both.
+    store.setHydratedAccountPublicKey('acct-b');
+    expect(usePerpsStore.getState().hydratedApiUrl).toBe('https://api.hyperliquid-testnet.xyz');
+    store.setHydratedAccountPublicKey(null);
+    expect(usePerpsStore.getState().hydratedApiUrl).toBeNull();
+
+    store.setHydratedAccountPublicKey('acct-a', 'https://api.hyperliquid-testnet.xyz');
+    store.setExposureHydrated(true);
+    usePerpsStore.getState().resetOnLock();
+    expect(usePerpsStore.getState()).toMatchObject({
+      loaded: false,
+      exposureHydrated: false,
+      hydratedAccountPublicKey: null,
+      hydratedApiUrl: null
+    });
+  });
 });

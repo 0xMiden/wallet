@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
+import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 
 import { usePerpsRuntime } from '../usePerpsRuntime';
 
@@ -110,8 +111,12 @@ jest.mock('lib/perps/ws-manager', () => ({
 describe('usePerpsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetFetchUserRoleRateLimiterForTests();
     usePerpsStore.setState({
       loaded: false,
+      exposureHydrated: false,
+      hydratedAccountPublicKey: null,
+      hydratedApiUrl: null,
       burners: [],
       activeBurnerIndex: 0,
       burnerSnapshots: {},
@@ -514,5 +519,39 @@ describe('usePerpsRuntime', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('preserves prior snapshot instead of writing synthetic $0 on transient refreshSnapshot errors and bypasses fetchUserRole for funded burners', async () => {
+    mockAccountPublicKey = 'mid1acct';
+    const { result } = renderHook(() => usePerpsRuntime());
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+    expect(mockFetchUserRole).not.toHaveBeenCalledWith('0x1111111111111111111111111111111111111111');
+
+    mockFetchClearinghouseState.mockRejectedValueOnce(new Error('503'));
+    mockFetchSpotClearinghouseState.mockRejectedValueOnce(new Error('503'));
+    mockFetchFrontendOpenOrders.mockRejectedValueOnce(new Error('503'));
+
+    await act(async () => {
+      await result.current.refreshSnapshot(0);
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.activated).toBe(true);
+
+    // Partial rejection preserves rejected fields while updating fulfilled fields.
+    mockFetchClearinghouseState.mockRejectedValueOnce(new Error('ch 503'));
+    mockFetchSpotClearinghouseState.mockResolvedValueOnce({
+      balances: [{ coin: 'USDC', token: 0, total: '50.00', hold: '0' }]
+    });
+    mockFetchFrontendOpenOrders.mockResolvedValueOnce([]);
+
+    await act(async () => {
+      await result.current.refreshSnapshot(0);
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50.00');
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.activated).toBe(true);
   });
 });

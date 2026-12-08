@@ -65,7 +65,9 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<void> {
 
 export interface PerpsStoreState {
   loaded: boolean;
+  exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
+  hydratedApiUrl: string | null;
   burners: PerpsBurnerMetadata[];
   activeBurnerIndex: number;
   burnerSnapshots: Record<number, PerpsBurnerAccountSnapshot>;
@@ -86,7 +88,8 @@ export interface PerpsStoreState {
   exposureChecking: boolean;
 
   hydratePrefs: () => Promise<void>;
-  setHydratedAccountPublicKey: (publicKey: string | null) => void;
+  setHydratedAccountPublicKey: (publicKey: string | null, apiUrl?: string | null) => void;
+  setExposureHydrated: (hydrated: boolean) => void;
   hydrateBurners: (burners: PerpsBurnerMetadata[]) => void;
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PerpsBurnerAccountSnapshot) => void;
@@ -108,7 +111,9 @@ export interface PerpsStoreState {
 export const usePerpsStore = create<PerpsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
+    exposureHydrated: false,
     hydratedAccountPublicKey: null,
+    hydratedApiUrl: null,
     burners: [],
     activeBurnerIndex: 0,
     burnerSnapshots: {},
@@ -148,8 +153,20 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }
     },
 
-    setHydratedAccountPublicKey(hydratedAccountPublicKey) {
-      set({ hydratedAccountPublicKey });
+    setHydratedAccountPublicKey(hydratedAccountPublicKey, hydratedApiUrl) {
+      set(state => ({
+        hydratedAccountPublicKey,
+        hydratedApiUrl:
+          hydratedAccountPublicKey === null
+            ? null
+            : hydratedApiUrl !== undefined
+              ? hydratedApiUrl
+              : state.hydratedApiUrl
+      }));
+    },
+
+    setExposureHydrated(exposureHydrated) {
+      set({ exposureHydrated });
     },
 
     hydrateBurners(burners) {
@@ -287,7 +304,9 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }
       set({
         loaded: false,
+        exposureHydrated: false,
         hydratedAccountPublicKey: null,
+        hydratedApiUrl: null,
         burners: [],
         activeBurnerIndex: 0,
         burnerSnapshots: {},

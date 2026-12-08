@@ -12,6 +12,7 @@ import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
 import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
@@ -78,12 +79,10 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       const burner = store.burners.find(b => b.index === targetIndex);
       if (!burner) return;
 
-      const [chResult, spotResult, ordersResult, roleResult] = await Promise.allSettled([
-        infoClient.fetchClearinghouseState(burner.address),
-        infoClient.fetchSpotClearinghouseState(burner.address),
-        infoClient.fetchFrontendOpenOrders(burner.address),
-        infoClient.fetchUserRole(burner.address)
-      ]);
+      const existingSnap = store.burnerSnapshots[burner.index];
+      const prevSnapshot =
+        existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase() ? existingSnap : undefined;
+      const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
 
       const latestStore = usePerpsStore.getState();
       const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
@@ -94,27 +93,9 @@ export function usePerpsRuntime(): PerpsRuntimeState {
         return;
       }
 
-      const clearinghouse = chResult.status === 'fulfilled' ? chResult.value : null;
-      const spot = spotResult.status === 'fulfilled' ? spotResult.value : null;
-      const openOrders = ordersResult.status === 'fulfilled' ? ordersResult.value : [];
-      const userRole = roleResult.status === 'fulfilled' ? roleResult.value : 'missing';
-
-      const usdcSpot = spot?.balances.find(b => b.coin.toUpperCase() === 'USDC')?.total ?? '0';
-
-      const snap: PerpsBurnerAccountSnapshot = {
-        burnerIndex: burner.index,
-        address: burner.address,
-        userRole,
-        activated: userRole !== 'missing',
-        accountValueUsd: clearinghouse?.marginSummary.accountValue ?? '0',
-        withdrawableUsd: clearinghouse?.withdrawable ?? '0',
-        spotUsdcUsd: usdcSpot,
-        clearinghouse,
-        openOrders,
-        updatedAt: Date.now()
-      };
-
-      store.applyBurnerSnapshot(snap);
+      if (result.snapshot && result.snapshot !== prevSnapshot) {
+        latestStore.applyBurnerSnapshot(result.snapshot);
+      }
     },
     [accountPublicKey, infoClient]
   );

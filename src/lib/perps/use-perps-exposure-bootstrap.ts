@@ -1,12 +1,120 @@
 import { useEffect } from 'react';
 
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 
-import { buildPerpsInfoClient } from './info-client';
+import { PERPS_DUST_EXPOSURE_USD } from './config';
+import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
 import { usePerpsStore } from './store';
-import type { PerpsBurnerAccountSnapshot } from './types';
+import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
+
+const USER_ROLE_WINDOW_MS = 15_000;
+const USER_ROLE_MAX_CALLS_PER_WINDOW = 2;
+const MAX_BOOTSTRAP_RETRIES = 3;
+const INITIAL_BOOTSTRAP_RETRY_DELAY_MS = 2_000;
+
+const userRoleCallTimestamps: number[] = [];
+
+/** Clears the module-level fetchUserRole rate-limiter window for unit tests. */
+export function resetFetchUserRoleRateLimiterForTests(): void {
+  userRoleCallTimestamps.length = 0;
+}
+
+function tryAcquireUserRoleSlot(now = Date.now()): boolean {
+  while (
+    userRoleCallTimestamps.length > 0 &&
+    (now < userRoleCallTimestamps[0]! || now - userRoleCallTimestamps[0]! >= USER_ROLE_WINDOW_MS)
+  ) {
+    userRoleCallTimestamps.shift();
+  }
+  if (userRoleCallTimestamps.length >= USER_ROLE_MAX_CALLS_PER_WINDOW) {
+    return false;
+  }
+  userRoleCallTimestamps.push(now);
+  return true;
+}
+
+export interface FetchBurnerSnapshotResult {
+  snapshot: PerpsBurnerAccountSnapshot | null;
+  ok: boolean;
+}
+
+/**
+ * Fetches clearinghouse, spot, open-order, and role state for a burner while
+ * preserving prior or unknown state on /info failures and limiting $0 userRole checks.
+ */
+export async function fetchBurnerAccountSnapshot(
+  infoClient: PerpsInfoClient,
+  burner: Pick<PerpsBurnerMetadata, 'index' | 'address'>,
+  prevSnapshot?: PerpsBurnerAccountSnapshot
+): Promise<FetchBurnerSnapshotResult> {
+  const [chRes, spotRes, ordersRes] = await Promise.allSettled([
+    infoClient.fetchClearinghouseState(burner.address),
+    infoClient.fetchSpotClearinghouseState(burner.address),
+    infoClient.fetchFrontendOpenOrders(burner.address)
+  ]);
+
+  const chOk = chRes.status === 'fulfilled';
+  const spotOk = spotRes.status === 'fulfilled';
+  const ordersOk = ordersRes.status === 'fulfilled';
+  const allOk = chOk && spotOk && ordersOk;
+
+  if (!chOk && !spotOk && !ordersOk) {
+    return { snapshot: prevSnapshot ?? null, ok: false };
+  }
+
+  if (!allOk && !prevSnapshot) {
+    return { snapshot: null, ok: false };
+  }
+
+  const clearinghouse = chOk ? chRes.value : prevSnapshot!.clearinghouse;
+  const spot = spotOk ? spotRes.value : null;
+  const openOrders = ordersOk ? ordersRes.value : prevSnapshot!.openOrders;
+  const spotUsdcUsd = spotOk
+    ? (spot?.balances.find(b => b.coin.toUpperCase() === 'USDC')?.total ?? '0')
+    : prevSnapshot!.spotUsdcUsd;
+  const accountValueUsd = chOk ? (clearinghouse?.marginSummary.accountValue ?? '0') : prevSnapshot!.accountValueUsd;
+  const withdrawableUsd = chOk ? (clearinghouse?.withdrawable ?? '0') : prevSnapshot!.withdrawableUsd;
+
+  const hasWeight4FundsOrOrders =
+    (clearinghouse != null &&
+      (Math.abs(Number(clearinghouse.marginSummary.accountValue)) > PERPS_DUST_EXPOSURE_USD ||
+        Math.abs(Number(clearinghouse.withdrawable)) > PERPS_DUST_EXPOSURE_USD ||
+        (clearinghouse.assetPositions?.some(p => Math.abs(Number(p.position.szi)) > 0) ?? false))) ||
+    (spot != null && (spot.balances?.some(b => Math.abs(Number(b.total)) > PERPS_DUST_EXPOSURE_USD) ?? false)) ||
+    Math.abs(Number(spotUsdcUsd)) > PERPS_DUST_EXPOSURE_USD ||
+    openOrders.length > 0;
+
+  let userRole: PerpsUserRole;
+  if (hasWeight4FundsOrOrders || prevSnapshot?.activated) {
+    userRole = prevSnapshot?.userRole && prevSnapshot.userRole !== 'missing' ? prevSnapshot.userRole : 'user';
+  } else if (tryAcquireUserRoleSlot()) {
+    try {
+      userRole = await infoClient.fetchUserRole(burner.address);
+    } catch {
+      userRole = prevSnapshot?.userRole ?? 'missing';
+    }
+  } else {
+    userRole = prevSnapshot?.userRole ?? 'missing';
+  }
+
+  const snapshot: PerpsBurnerAccountSnapshot = {
+    burnerIndex: burner.index,
+    address: burner.address,
+    userRole,
+    activated: userRole !== 'missing',
+    accountValueUsd,
+    withdrawableUsd,
+    spotUsdcUsd,
+    clearinghouse,
+    openOrders,
+    updatedAt: Date.now()
+  };
+
+  return { snapshot, ok: allOk };
+}
 
 /**
  * Hydrates Perps burner exposure at router root once the wallet is unlocked so
@@ -23,18 +131,30 @@ export function usePerpsExposureBootstrap(
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const store = usePerpsStore.getState();
 
     if (!ready || !accountPublicKey) {
       store.setExposureChecking(false);
       return undefined;
     }
-    if (store.loaded && store.hydratedAccountPublicKey === accountPublicKey) {
+    if (
+      (store.hydratedAccountPublicKey && store.hydratedAccountPublicKey !== accountPublicKey) ||
+      (store.hydratedAccountPublicKey === accountPublicKey &&
+        store.hydratedApiUrl &&
+        store.hydratedApiUrl !== apiUrl &&
+        (snapshot.status === 'ready' || Boolean(apiUrl)))
+    ) {
+      store.resetOnLock();
+    }
+    const currentStore = usePerpsStore.getState();
+    if (
+      currentStore.exposureHydrated &&
+      currentStore.hydratedAccountPublicKey === accountPublicKey &&
+      currentStore.hydratedApiUrl === apiUrl
+    ) {
       store.setExposureChecking(false);
       return undefined;
-    }
-    if (store.hydratedAccountPublicKey && store.hydratedAccountPublicKey !== accountPublicKey) {
-      store.resetOnLock();
     }
     if (snapshot.status !== 'ready') {
       store.setExposureChecking(true);
@@ -47,62 +167,91 @@ export function usePerpsExposureBootstrap(
 
     store.setExposureChecking(true);
 
-    void (async () => {
+    const scheduleRetry = (attempt: number) => {
+      if (cancelled || attempt >= MAX_BOOTSTRAP_RETRIES) return;
+      const delayMs = INITIAL_BOOTSTRAP_RETRY_DELAY_MS * 2 ** attempt;
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (cancelled) return;
+        void runAttempt(attempt + 1);
+      }, delayMs);
+    };
+
+    const runAttempt = async (attempt: number): Promise<void> => {
+      let shouldRetry = false;
       try {
         await usePerpsStore.getState().hydratePrefs();
-        const { acceptedTermsVersion, loaded, hydratedAccountPublicKey } = usePerpsStore.getState();
-        if (cancelled || !acceptedTermsVersion || (loaded && hydratedAccountPublicKey === accountPublicKey)) return;
+        const { acceptedTermsVersion, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
+          usePerpsStore.getState();
+        if (
+          cancelled ||
+          !acceptedTermsVersion ||
+          (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl)
+        ) {
+          return;
+        }
 
         const signer = buildWalletPerpsSigner();
         const list = await signer.perpsListBurners(accountPublicKey);
         if (cancelled) return;
         const perpsStore = usePerpsStore.getState();
-        perpsStore.setHydratedAccountPublicKey(accountPublicKey);
+        perpsStore.setHydratedAccountPublicKey(accountPublicKey, apiUrl);
         perpsStore.hydrateBurners(list);
 
         const infoClient = buildPerpsInfoClient({ apiUrl });
-        await Promise.allSettled(
+        const results = await Promise.allSettled(
           list.map(async burner => {
-            const [chRes, spotRes, ordersRes, roleRes] = await Promise.allSettled([
-              infoClient.fetchClearinghouseState(burner.address),
-              infoClient.fetchSpotClearinghouseState(burner.address),
-              infoClient.fetchFrontendOpenOrders(burner.address),
-              infoClient.fetchUserRole(burner.address)
-            ]);
-            if (cancelled || usePerpsStore.getState().hydratedAccountPublicKey !== accountPublicKey) return;
+            const existingSnap = usePerpsStore.getState().burnerSnapshots[burner.index];
+            const prevSnapshot =
+              existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
+                ? existingSnap
+                : undefined;
 
-            const clearinghouse = chRes.status === 'fulfilled' ? chRes.value : null;
-            const spot = spotRes.status === 'fulfilled' ? spotRes.value : null;
-            const openOrders = ordersRes.status === 'fulfilled' ? ordersRes.value : [];
-            const userRole = roleRes.status === 'fulfilled' ? roleRes.value : 'missing';
-            const usdcSpot = spot?.balances.find(b => b.coin.toUpperCase() === 'USDC')?.total ?? '0';
-
-            const snap: PerpsBurnerAccountSnapshot = {
-              burnerIndex: burner.index,
-              address: burner.address,
-              userRole,
-              activated: userRole !== 'missing',
-              accountValueUsd: clearinghouse?.marginSummary.accountValue ?? '0',
-              withdrawableUsd: clearinghouse?.withdrawable ?? '0',
-              spotUsdcUsd: usdcSpot,
-              clearinghouse,
-              openOrders,
-              updatedAt: Date.now()
-            };
-            usePerpsStore.getState().applyBurnerSnapshot(snap);
+            const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
+            const latest = usePerpsStore.getState();
+            if (cancelled || latest.hydratedAccountPublicKey !== accountPublicKey || latest.hydratedApiUrl !== apiUrl) {
+              return false;
+            }
+            if (result.snapshot && result.snapshot !== prevSnapshot) {
+              latest.applyBurnerSnapshot(result.snapshot);
+            }
+            return result.ok;
           })
         );
+
+        if (cancelled) return;
+        const latestState = usePerpsStore.getState();
+        if (latestState.hydratedAccountPublicKey !== accountPublicKey || latestState.hydratedApiUrl !== apiUrl) {
+          return;
+        }
+
+        const allOk = results.every(r => r.status === 'fulfilled' && r.value === true);
+        if (allOk) {
+          latestState.setExposureHydrated(true);
+        } else {
+          shouldRetry = true;
+        }
       } catch {
-        // Fail closed on network/Vault errors
+        // Fail closed on network/Vault errors and retry up to MAX_BOOTSTRAP_RETRIES
+        shouldRetry = !cancelled;
       } finally {
         if (!cancelled) {
           usePerpsStore.getState().setExposureChecking(false);
+          if (shouldRetry) {
+            scheduleRetry(attempt);
+          }
         }
       }
-    })();
+    };
+
+    void runAttempt(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
     };
   }, [ready, accountPublicKey, snapshot.status, apiUrl]);
 }

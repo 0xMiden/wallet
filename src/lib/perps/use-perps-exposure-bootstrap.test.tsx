@@ -1,10 +1,14 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-import { usePerpsExposureBootstrap } from './use-perps-exposure-bootstrap';
+import {
+  fetchBurnerAccountSnapshot,
+  resetFetchUserRoleRateLimiterForTests,
+  usePerpsExposureBootstrap
+} from './use-perps-exposure-bootstrap';
 
 const B0 = '0x1111111111111111111111111111111111111111' as Address;
 
@@ -56,9 +60,12 @@ const readySnapshot = (withPerps = true): BridgeConfigSnapshot => ({
 describe('usePerpsExposureBootstrap', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetFetchUserRoleRateLimiterForTests();
     usePerpsStore.setState({
       loaded: false,
+      exposureHydrated: false,
       hydratedAccountPublicKey: null,
+      hydratedApiUrl: null,
       burners: [],
       burnerSnapshots: {},
       hasAnyExposure: false,
@@ -269,5 +276,252 @@ describe('usePerpsExposureBootstrap', () => {
     });
     await new Promise(r => setTimeout(r, 20));
     expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).not.toBe('500.0');
+  });
+
+  it('re-hydrates on apiUrl change for the same account, skips synthetic $0 on /info failure with bounded retry, and limits fetchUserRole', async () => {
+    const B1 = '0x2222222222222222222222222222222222222222' as Address;
+    const B2 = '0x3333333333333333333333333333333333333333' as Address;
+    const B3 = '0x4444444444444444444444444444444444444444' as Address;
+    const B4 = '0x5555555555555555555555555555555555555555' as Address;
+
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
+    });
+    mockPerpsListBurners.mockResolvedValue([
+      { index: 0, address: B0, alias: 'PerpFunded', createdAt: 1 },
+      { index: 1, address: B1, alias: 'SpotFunded', createdAt: 2 },
+      { index: 2, address: B2, alias: 'Empty1', createdAt: 3 },
+      { index: 3, address: B3, alias: 'Empty2', createdAt: 4 },
+      { index: 4, address: B4, alias: 'Empty3', createdAt: 5 }
+    ]);
+
+    jest.useFakeTimers();
+    let failAllInfo = true;
+    let isMainnet = false;
+
+    mockFetchClearinghouseState.mockImplementation(async (addr: Address) => {
+      if (failAllInfo) throw new Error('upstream 503');
+      return {
+        marginSummary: {
+          accountValue: !isMainnet && addr === B0 ? '250.0' : '0',
+          totalNtlPos: '0',
+          totalRawUsd: '0',
+          totalMarginUsed: '0'
+        },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: !isMainnet && addr === B0 ? '250.0' : '0',
+        assetPositions: [],
+        time: 1_700_000_000_000
+      };
+    });
+    mockFetchSpotClearinghouseState.mockImplementation(async (addr: Address) => {
+      if (failAllInfo) throw new Error('upstream 503');
+      return {
+        balances: !isMainnet && addr === B1 ? [{ coin: 'USDC', token: 0, total: '12.5', hold: '0' }] : []
+      };
+    });
+    mockFetchFrontendOpenOrders.mockImplementation(async () => {
+      if (failAllInfo) throw new Error('upstream 503');
+      return [];
+    });
+    mockFetchUserRole.mockResolvedValue('missing');
+
+    try {
+      const { rerender } = renderHook(({ snap }) => usePerpsExposureBootstrap(true, 'miden-acc-1', snap), {
+        initialProps: { snap: readySnapshot(true) }
+      });
+
+      // Transient outage pass must NOT commit synthetic $0 snapshots and must keep exposureHydrated=false.
+      await waitFor(() => {
+        expect(mockFetchClearinghouseState).toHaveBeenCalledTimes(5);
+        expect(usePerpsStore.getState().exposureChecking).toBe(false);
+      });
+      expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+      expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+      expect(mockFetchUserRole).not.toHaveBeenCalled();
+
+      // Bounded backoff retry recovers once /info responds; Weight-4 funded B0 & B1 bypass fetchUserRole,
+      // and empty B2..B4 trigger at most 2 fetchUserRole calls within 15s.
+      failAllInfo = false;
+      jest.advanceTimersByTime(10_000);
+
+      await waitFor(() => {
+        expect(usePerpsStore.getState().exposureHydrated).toBe(true);
+        expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+      });
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.activated).toBe(true);
+      expect(usePerpsStore.getState().burnerSnapshots[1]?.activated).toBe(true);
+      expect(mockFetchUserRole).not.toHaveBeenCalledWith(B0);
+      expect(mockFetchUserRole).not.toHaveBeenCalledWith(B1);
+      expect(mockFetchUserRole.mock.calls.length).toBeLessThanOrEqual(2);
+
+      // Switching apiUrl on the SAME accountPublicKey must reset stale testnet exposure and re-hydrate mainnet.
+      isMainnet = true;
+      mockFetchClearinghouseState.mockClear();
+      const mainnetSnap: BridgeConfigSnapshot = {
+        ...readySnapshot(true),
+        network: 'mainnet',
+        config: {
+          perps: {
+            apiUrl: 'https://api.hyperliquid.xyz',
+            wsBaseUrl: 'wss://api.hyperliquid.xyz/ws'
+          }
+        } as BridgeConfigSnapshot['config']
+      };
+      rerender({ snap: mainnetSnap });
+
+      await waitFor(() => {
+        expect(mockFetchClearinghouseState).toHaveBeenCalled();
+        expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
+        expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('0');
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('caps bootstrap retries at 3 exponential-backoff attempts, cancels on unmount, and skips re-hydration when already hydrated for same apiUrl', async () => {
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
+    });
+    mockPerpsListBurners.mockRejectedValue(new Error('vault busy'));
+
+    jest.useFakeTimers();
+    try {
+      const { unmount, rerender } = renderHook(({ acc }) => usePerpsExposureBootstrap(true, acc, readySnapshot(true)), {
+        initialProps: { acc: 'miden-acc-1' }
+      });
+
+      // Initial attempt (1)
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+        expect(usePerpsStore.getState().exposureChecking).toBe(false);
+      });
+
+      // Retry 1 (2s), Retry 2 (4s), Retry 3 (8s) -> 4 total attempts, then bounded.
+      for (const delay of [2_000, 4_000, 8_000]) {
+        await act(async () => {
+          jest.advanceTimersByTime(delay);
+          await Promise.resolve();
+        });
+      }
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(4);
+      });
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+        await Promise.resolve();
+      });
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(4);
+
+      // Unmount cancels pending retry timer cleanly.
+      mockPerpsListBurners.mockClear();
+      rerender({ acc: 'miden-acc-2' });
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+      });
+      unmount();
+      expect(jest.getTimerCount()).toBe(0);
+      await act(async () => {
+        jest.advanceTimersByTime(20_000);
+        await Promise.resolve();
+      });
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+
+      // Early return when exposureHydrated matches (accountPublicKey, apiUrl).
+      mockPerpsListBurners.mockClear();
+      usePerpsStore.getState().setHydratedAccountPublicKey('miden-acc-3', 'https://api.hyperliquid-testnet.xyz');
+      usePerpsStore.getState().setExposureHydrated(true);
+      renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-3', readySnapshot(true)));
+      await Promise.resolve();
+      expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('preserves prevSnapshot on partial /info rejection, skips synthetic $0 on unknown partial rejection, and enforces 15s fetchUserRole sliding window', async () => {
+    const infoClient = {
+      fetchClearinghouseState: mockFetchClearinghouseState,
+      fetchSpotClearinghouseState: mockFetchSpotClearinghouseState,
+      fetchFrontendOpenOrders: mockFetchFrontendOpenOrders,
+      fetchUserRole: mockFetchUserRole
+    } as unknown as Parameters<typeof fetchBurnerAccountSnapshot>[0];
+    const burner = { index: 0, address: B0 };
+
+    // Unknown burner + partial rejection must not commit synthetic $0.
+    mockFetchClearinghouseState.mockResolvedValueOnce({
+      marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '0',
+      assetPositions: [],
+      time: 1
+    });
+    mockFetchSpotClearinghouseState.mockRejectedValueOnce(new Error('spot 503'));
+    mockFetchFrontendOpenOrders.mockResolvedValueOnce([]);
+    const unknownPartial = await fetchBurnerAccountSnapshot(infoClient, burner);
+    expect(unknownPartial).toEqual({ snapshot: null, ok: false });
+
+    // Existing prevSnapshot + partial rejection preserves rejected fields while updating fulfilled fields.
+    const prior = {
+      burnerIndex: 0,
+      address: B0,
+      userRole: 'user' as const,
+      activated: true,
+      accountValueUsd: '250.0',
+      withdrawableUsd: '200.0',
+      spotUsdcUsd: '10.0',
+      clearinghouse: null,
+      openOrders: [],
+      updatedAt: 100
+    };
+    mockFetchClearinghouseState.mockRejectedValueOnce(new Error('ch 503'));
+    mockFetchSpotClearinghouseState.mockResolvedValueOnce({
+      balances: [{ coin: 'USDC', token: 0, total: '45.0', hold: '0' }]
+    });
+    mockFetchFrontendOpenOrders.mockResolvedValueOnce([]);
+    const partialWithPrev = await fetchBurnerAccountSnapshot(infoClient, burner, prior);
+    expect(partialWithPrev.ok).toBe(false);
+    expect(partialWithPrev.snapshot?.accountValueUsd).toBe('250.0');
+    expect(partialWithPrev.snapshot?.spotUsdcUsd).toBe('45.0');
+    expect(partialWithPrev.snapshot?.activated).toBe(true);
+    expect(mockFetchUserRole).not.toHaveBeenCalled();
+
+    // Sliding window allows 2 $0 fetchUserRole calls per 15s and preserves prev userRole when throttled.
+    jest.useFakeTimers();
+    try {
+      const zeroCh = {
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      };
+      mockFetchClearinghouseState.mockResolvedValue(zeroCh);
+      mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+      mockFetchFrontendOpenOrders.mockResolvedValue([]);
+      mockFetchUserRole.mockResolvedValue('user');
+
+      const r1 = await fetchBurnerAccountSnapshot(infoClient, burner);
+      const r2 = await fetchBurnerAccountSnapshot(infoClient, burner);
+      const r3 = await fetchBurnerAccountSnapshot(infoClient, burner);
+      expect(r1.snapshot?.activated).toBe(true);
+      expect(r2.snapshot?.activated).toBe(true);
+      expect(r3.snapshot?.userRole).toBe('missing');
+      expect(mockFetchUserRole).toHaveBeenCalledTimes(2);
+
+      // After 15s window expires, fetchUserRole slot opens again.
+      jest.advanceTimersByTime(15_000);
+      mockFetchUserRole.mockRejectedValueOnce(new Error('role timeout'));
+      const r4 = await fetchBurnerAccountSnapshot(infoClient, burner);
+      expect(mockFetchUserRole).toHaveBeenCalledTimes(3);
+      expect(r4.snapshot?.userRole).toBe('missing');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
