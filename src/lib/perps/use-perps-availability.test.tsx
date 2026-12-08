@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { useWalletStore } from 'lib/store';
 
 import { usePerpsAvailability } from './use-perps-availability';
 
@@ -38,7 +39,9 @@ const mockSnapshot = (overrides: Partial<BridgeConfigSnapshot> = {}): BridgeConf
 describe('usePerpsAvailability', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    usePerpsStore.getState().resetOnLock();
     usePerpsStore.setState({ hasAnyExposure: false, exposureChecking: false });
+    useWalletStore.setState({ currentAccount: null });
   });
 
   it('holds configResolved false while exposureChecking is active under geolock, without blocking full trade mode', () => {
@@ -108,5 +111,45 @@ describe('usePerpsAvailability', () => {
     expect(activeTransferResult.closeOnly).toBe(true);
     expect(activeTransferResult.canOpenPerps).toBe(true);
     expect(activeTransferResult.configResolved).toBe(true);
+  });
+
+  it('holds configResolved false under geolock when active account or apiUrl mismatches hydrated Perps scope', () => {
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+
+    act(() => {
+      useWalletStore.setState({
+        currentAccount: { publicKey: 'miden-acc-b', name: 'B', type: 0, hdIndex: 1, isPublic: false } as never
+      });
+      usePerpsStore.setState({
+        exposureChecking: false,
+        hydratedAccountPublicKey: 'miden-acc-a',
+        hydratedApiUrl: 'https://api.hyperliquid.xyz'
+      });
+    });
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(false);
+
+    // Matching account resolves; mismatched apiUrl keeps configResolved false until aligned.
+    act(() => {
+      usePerpsStore.setState({
+        hydratedAccountPublicKey: 'miden-acc-b',
+        hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+      });
+    });
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(false);
+
+    act(() => {
+      usePerpsStore.setState({
+        hydratedAccountPublicKey: 'miden-acc-b',
+        hydratedApiUrl: 'https://api.hyperliquid.xyz'
+      });
+    });
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(true);
   });
 });

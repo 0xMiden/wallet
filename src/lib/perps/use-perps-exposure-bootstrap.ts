@@ -167,7 +167,11 @@ export function usePerpsExposureBootstrap(
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const store = usePerpsStore.getState();
 
-    if (!ready || !accountPublicKey) {
+    if (!ready) {
+      store.setExposureChecking(true);
+      return undefined;
+    }
+    if (!accountPublicKey) {
       store.setExposureChecking(false);
       return undefined;
     }
@@ -221,11 +225,12 @@ export function usePerpsExposureBootstrap(
 
         const { acceptedTermsVersion, hasRestoredBurners, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
           usePerpsStore.getState();
-        if (
-          cancelled ||
-          (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) ||
-          (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl)
-        ) {
+        if (cancelled) return;
+        if (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) {
+          usePerpsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+          return;
+        }
+        if (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl) {
           return;
         }
 

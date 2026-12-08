@@ -678,4 +678,53 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
     expect(usePerpsStore.getState().burnerSnapshots[2]?.accountValueUsd).toBe('125.0');
   });
+
+  it('keeps exposureChecking true while locked across unlock transitions, clears when unlocked with no account, and records skipped scope', async () => {
+    usePerpsStore.getState().setExposureChecking(false);
+
+    const { rerender, unmount } = renderHook(
+      ({ ready, acc }: { ready: boolean; acc: string | undefined }) =>
+        usePerpsExposureBootstrap(ready, acc, readySnapshot(true)),
+      { initialProps: { ready: false, acc: 'miden-acc-1' as string | undefined } }
+    );
+    expect(usePerpsStore.getState().exposureChecking).toBe(true);
+
+    // Flipping ready false -> true must preserve exposureChecking: true while bootstrap runs.
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
+    });
+    let releaseList!: () => void;
+    mockPerpsListBurners.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseList = () => resolve([]);
+        })
+    );
+    rerender({ ready: true, acc: 'miden-acc-1' });
+    expect(usePerpsStore.getState().exposureChecking).toBe(true);
+    await waitFor(() => {
+      expect(typeof releaseList).toBe('function');
+    });
+    releaseList();
+    await waitFor(() => {
+      expect(usePerpsStore.getState().exposureChecking).toBe(false);
+    });
+
+    // Unlocked with no active account clears exposureChecking to false cleanly.
+    usePerpsStore.getState().setExposureChecking(true);
+    rerender({ ready: true, acc: undefined });
+    expect(usePerpsStore.getState().exposureChecking).toBe(false);
+
+    // Unlocked account skipping bootstrap records (accountPublicKey, apiUrl) while leaving exposureHydrated false.
+    mockStorageGet.mockResolvedValue({});
+    usePerpsStore.setState({ acceptedTermsVersion: undefined, hasRestoredBurners: false });
+    rerender({ ready: true, acc: 'miden-acc-skip' });
+    await waitFor(() => {
+      expect(usePerpsStore.getState().exposureChecking).toBe(false);
+    });
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe('miden-acc-skip');
+    expect(usePerpsStore.getState().hydratedApiUrl).toBe('https://api.hyperliquid-testnet.xyz');
+    expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+    unmount();
+  });
 });
