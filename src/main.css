@@ -811,16 +811,19 @@ body[data-home-band]::before {
     --action-earn: var(--card-slate);
     --action-swap: var(--card-purple);
     --action-perps: #477c82;
+    --action-predictions: #5b5bd6;
     --action-send-tint: #eceff2;
     --action-receive-tint: #eff1ee;
     --action-earn-tint: #efeef0;
     --action-swap-tint: #f0eef2;
     --action-perps-tint: #e9eff0;
+    --action-predictions-tint: #ebebfa;
     --action-send-ink: #566f83;
     --action-receive-ink: #60715c;
     --action-earn-ink: #6d697b;
     --action-swap-ink: #746682;
     --action-perps-ink: #3a696e;
+    --action-predictions-ink: #4747b8;
     /* Each flow's accent is its tab's action colour. */
     --accent-send: var(--action-send);
     --accent-send-tint: var(--action-send-tint);
@@ -837,6 +840,9 @@ body[data-home-band]::before {
     --accent-perps: var(--action-perps);
     --accent-perps-tint: var(--action-perps-tint);
     --accent-perps-ink: var(--action-perps-ink);
+    --accent-predictions: var(--action-predictions);
+    --accent-predictions-tint: var(--action-predictions-tint);
+    --accent-predictions-ink: var(--action-predictions-ink);
     /* What a flow draws ON its fill (a glyph, the toggle thumb, the CTA label) needs 3:1 there. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #ffffff;
@@ -844,6 +850,11 @@ body[data-home-band]::before {
     --accent-earn-on: #ffffff;
     --accent-swap-on: #ffffff;
     --accent-perps-on: #ffffff;
+    --accent-predictions-on: #ffffff;
+    --predictions-yes-bg: #2f7236;
+    --predictions-yes-on: #ffffff;
+    --predictions-no-bg: #b83227;
+    --predictions-no-on: #ffffff;
     /* Network chips: each network's own soft tint in Bread's warm palette; its logo stays as-is. */
     --network-miden-tint: #fff3ec;
     --network-miden-border: #f7d6c2;
@@ -876,6 +887,7 @@ body[data-home-band]::before {
     --tx-swap: var(--action-swap);
     --tx-earn: var(--action-earn);
     --tx-perps: var(--action-perps);
+    --tx-predictions: var(--action-predictions);
     --tx-faucet: #ba839f;
     /* A mark with no category of its own (the Activity groups' "Other"): the same neutral a
      * cancelled row's mark already wears. */
@@ -994,12 +1006,15 @@ body[data-home-band]::before {
     --action-swap-tint: #2d2b2f;
     --action-perps: #94c4ca;
     --action-perps-tint: #282e2e;
+    --action-predictions: #9ea2ff;
+    --action-predictions-tint: #292935;
     /* Dark mode's brand colours already read at 4.5:1 as text, all but the slate. */
     --action-send-ink: var(--action-send);
     --action-receive-ink: var(--action-receive);
     --action-earn-ink: #8d8a9a;
     --action-swap-ink: var(--action-swap);
     --action-perps-ink: var(--action-perps);
+    --action-predictions-ink: var(--action-predictions);
     /* Dark mode's send, receive and swap fills are pastels, where white falls under 3:1. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #191919;
@@ -1007,6 +1022,11 @@ body[data-home-band]::before {
     --accent-earn-on: #ffffff;
     --accent-swap-on: #191919;
     --accent-perps-on: #191919;
+    --accent-predictions-on: #191919;
+    --predictions-yes-bg: #82c48c;
+    --predictions-yes-on: #191919;
+    --predictions-no-bg: #f27469;
+    --predictions-no-on: #191919;
     --network-miden-tint: #3a2418;
     --network-miden-border: #5c3622;
     --network-miden-text: #f2a57a;
@@ -1033,6 +1053,7 @@ body[data-home-band]::before {
     --tx-swap: #a289bf;
     --tx-earn: #777487;
     --tx-perps: #6d989d;
+    --tx-predictions: #6266d6;
     --tx-faucet: #ba839f;
     --tx-other: #737373;
     --rule-default: rgba(255, 255, 255, 0.08);

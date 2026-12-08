@@ -1,0 +1,307 @@
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { ErrorLine, Notice, Pill, StatusBadge, SwipeToConfirm } from 'components/ui';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
+import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
+import { usePredictionsStore } from 'lib/predictions/store';
+import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { navigate } from 'lib/woozie';
+import { truncateAddress } from 'utils/string';
+
+import { PredictionsOnboarding } from './PredictionsOnboarding';
+import { usePredictionsRuntime } from './usePredictionsRuntime';
+
+const DEPOSIT_PRESETS = ['10', '25', '50', '100'] as const;
+
+/**
+ * Spot-first Predictions USDC deposit screen supporting direct NEAR Intents deposits
+ * and Arbitrum CCTP bridge deposits with live transfer & sweep tracking.
+ */
+export const PredictionsDeposit: FC = () => {
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const handleBack = useBackWithFallback('/predictions');
+
+  const { closeOnly, snapshot, predictionsConfig, accountPublicKey, fundingAdapters, refreshSnapshot } =
+    usePredictionsRuntime();
+
+  const burners = usePredictionsStore(s => s.burners);
+  const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
+  const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
+  const slippageBps = usePredictionsStore(s => s.slippageBps);
+  const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+
+  const availableAdapters = useMemo<PredictionsFundingAdapter[]>(
+    () => fundingAdapters.filter(a => a.isAvailable(snapshot, 'deposit')),
+    [fundingAdapters, snapshot]
+  );
+
+  const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
+  const [selectedBurnerIdx, setSelectedBurnerIdx] = useState(activeBurnerIndex);
+  const [amountUsd, setAmountUsd] = useState('50');
+  const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [activeTransfers, setActiveTransfers] = useState<IPredictionsTransfer[]>([]);
+  const [errorId, setErrorId] = useState<'predictionsFundingQuoteFailed' | 'predictionsFundingSubmitFailed' | null>(
+    null
+  );
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const adapter = useMemo(
+    () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
+    [availableAdapters, selectedRail]
+  );
+
+  const selectedBurner = useMemo(
+    () => burners.find(b => b.index === selectedBurnerIdx) ?? burners[0],
+    [burners, selectedBurnerIdx]
+  );
+  const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
+  const activated = selectedSnap?.activated ?? false;
+
+  const termsVersion = predictionsConfig?.termsVersion ?? null;
+  const needsOnboarding = !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+  const [onboardingOpen, setOnboardingOpen] = useState(needsOnboarding);
+
+  useEffect(() => {
+    if (needsOnboarding) setOnboardingOpen(true);
+  }, [needsOnboarding]);
+
+  useEffect(() => {
+    if (!accountPublicKey) return undefined;
+    let cancelled = false;
+    void Repo.predictionsTransfers
+      .where('accountId')
+      .equals(accountPublicKey)
+      .reverse()
+      .sortBy('createdAt')
+      .then(rows => {
+        if (!cancelled) {
+          setActiveTransfers(
+            rows.filter(
+              r =>
+                r.direction === 'deposit' &&
+                r.status !== 'completed' &&
+                r.status !== 'failed' &&
+                r.status !== 'refunded'
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [accountPublicKey]);
+
+  useEffect(() => {
+    if (!adapter || !selectedBurner || !accountPublicKey) return undefined;
+    const numeric = Number(amountUsd);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      setQuote(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setErrorId(null);
+    setErrorMsg(null);
+    void adapter
+      .quoteDeposit({
+        snapshot,
+        accountPublicKey,
+        burnerIndex: selectedBurner.index,
+        burnerAddress: selectedBurner.address,
+        burnerActivated: activated,
+        amountUsd: amountUsd.trim(),
+        slippageBps
+      })
+      .then(res => {
+        if (!cancelled) setQuote(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQuote(null);
+          setErrorId('predictionsFundingQuoteFailed');
+          setErrorMsg(tRef.current('predictionsFundingQuoteFailed'));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accountPublicKey, activated, adapter, amountUsd, selectedBurner, slippageBps, snapshot]);
+
+  const handleSubmit = async () => {
+    if (needsOnboarding && termsVersion) {
+      setOnboardingOpen(true);
+      return;
+    }
+    if (!adapter || !selectedBurner || !quote || submitting || closeOnly) return;
+    setSubmitting(true);
+    setErrorId(null);
+    setErrorMsg(null);
+    try {
+      await adapter.executeDeposit({
+        snapshot,
+        accountPublicKey,
+        burnerIndex: selectedBurner.index,
+        burnerAddress: selectedBurner.address,
+        burnerActivated: activated,
+        amountUsd: amountUsd.trim(),
+        slippageBps
+      });
+      await syncActivePredictionsTransfers(accountPublicKey);
+      await refreshSnapshot(selectedBurner.index);
+      navigate('/predictions');
+    } catch {
+      setErrorId('predictionsFundingSubmitFailed');
+      setErrorMsg(t('predictionsFundingSubmitFailed'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const railLabelFor = (rail: 'near-intents' | 'usdcx-cctp') =>
+    rail === 'near-intents' ? t('predictionsFundingRailNear') : t('predictionsFundingRailCctp');
+
+  const canSubmit = Boolean(adapter && selectedBurner && quote && !submitting && !closeOnly && !needsOnboarding);
+
+  return (
+    <SubPageLayout
+      data-testid="predictions-deposit"
+      title={t('predictionsDepositTitle')}
+      onBack={handleBack}
+      footer={
+        <SwipeToConfirm
+          accent="predictions"
+          label={t('predictionsSwipeToDeposit')}
+          disabled={!canSubmit}
+          loading={submitting}
+          onConfirm={() => void handleSubmit()}
+          data-testid="predictions-deposit-submit"
+        />
+      }
+    >
+      <Notice tone="neutral">{t('predictionsDepositSpotFirstHint')}</Notice>
+
+      {availableAdapters.length > 1 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('predictionsFundingRailLabel')}</span>
+          <div className="flex flex-wrap gap-2">
+            {availableAdapters.map(item => (
+              <Pill
+                key={item.rail}
+                size="sm"
+                tone={adapter?.rail === item.rail ? 'selected' : 'neutral'}
+                onClick={() => setSelectedRail(item.rail)}
+              >
+                {railLabelFor(item.rail)}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {burners.length > 1 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('predictionsDestinationAddress')}</span>
+          <div className="flex flex-wrap gap-1.5">
+            {burners.map(burner => (
+              <Pill
+                key={burner.index}
+                size="sm"
+                tone={selectedBurner?.index === burner.index ? 'selected' : 'neutral'}
+                onClick={() => setSelectedBurnerIdx(burner.index)}
+              >
+                {truncateAddress(burner.address, false, 4)}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <label className="flex flex-col gap-1.5">
+        <span className="text-caption text-muted">{t('predictionsDepositAmountLabel')}</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={amountUsd}
+          data-testid="predictions-deposit-amount"
+          onChange={e => setAmountUsd(e.target.value)}
+          className="h-12 rounded-2xl border border-hairline bg-fill px-4 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+        />
+      </label>
+
+      <div className="flex flex-wrap gap-1.5">
+        {DEPOSIT_PRESETS.map(preset => (
+          <Pill
+            key={preset}
+            size="sm"
+            tone={amountUsd === preset ? 'selected' : 'neutral'}
+            onClick={() => setAmountUsd(preset)}
+          >
+            {`$${preset}`}
+          </Pill>
+        ))}
+      </div>
+
+      {quote && (
+        <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums">
+          <div className="flex items-center justify-between">
+            <span className="text-muted">{t('predictionsFundingRailLabel')}</span>
+            <span className="font-semibold text-ink">{railLabelFor(quote.rail)}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-muted">{t('predictionsFundingFeeRow')}</span>
+            <span className="text-ink">{`-${formatUsdDisplay(quote.feeUsd)}`}</span>
+          </div>
+          {Number(quote.activationFeeUsd) > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-muted">{t('predictionsActivationFeeRow')}</span>
+              <span className="text-ink">{`-${formatUsdDisplay(quote.activationFeeUsd)}`}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between border-t border-hairline pt-2 font-bold">
+            <span className="text-ink">{t('predictionsEstimatedSpotCredit')}</span>
+            <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd)}</span>
+          </div>
+        </div>
+      )}
+
+      {activeTransfers.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="text-caption font-semibold text-muted">{t('predictionsPendingTransfers')}</div>
+          {activeTransfers.map(row => (
+            <div
+              key={row.id}
+              className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-fill p-3"
+            >
+              <div className="min-w-0">
+                <div className="text-row-title font-semibold text-ink tabular-nums">
+                  {`${formatUsdDisplay(row.amountUsd)} · ${railLabelFor(row.rail)}`}
+                </div>
+                {row.substage === 'awaiting-hypercore-sweep' && (
+                  <div className="text-caption text-pending-ink">{t('predictionsAwaitingSweep')}</div>
+                )}
+              </div>
+              <StatusBadge status="pending" size="sm" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      <ErrorLine errorId={errorId ?? 'predictionsFundingSubmitFailed'}>{errorMsg}</ErrorLine>
+
+      {termsVersion && (
+        <PredictionsOnboarding open={onboardingOpen} onOpenChange={setOnboardingOpen} termsVersion={termsVersion} />
+      )}
+    </SubPageLayout>
+  );
+};

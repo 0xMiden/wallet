@@ -1,0 +1,218 @@
+import React, { FC, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { Icon, IconName } from 'app/icons/v2';
+import { AlertSheet, Button, ButtonVariant, Notice, Pill } from 'components/ui';
+import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
+import { PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/predictions/config';
+import { usePredictionsStore } from 'lib/predictions/store';
+import { useWalletStore } from 'lib/store';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { cn } from 'lib/ui/util';
+import { truncateAddress } from 'utils/string';
+
+export interface PredictionsTradingAddressSwitcherProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  accountPublicKey: string;
+  closeOnly?: boolean;
+}
+
+function trailingUnfundedCount(
+  burners: ReadonlyArray<{ index: number }>,
+  snapshots: Record<
+    number,
+    { activated: boolean; spotUsdcUsd: string; outcomeSharesValueUsd: string; holdings: unknown[] }
+  >
+): number {
+  const ordered = [...burners].sort((a, b) => a.index - b.index);
+  let streak = 0;
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    const snap = snapshots[ordered[i]!.index];
+    const hasFunds = snap
+      ? snap.activated ||
+        Number(snap.spotUsdcUsd) > 0 ||
+        Number(snap.outcomeSharesValueUsd) > 0 ||
+        snap.holdings.length > 0
+      : false;
+    if (hasFunds) break;
+    streak += 1;
+  }
+  return streak;
+}
+
+/**
+ * Isolated trading address switcher for Predictions burners (`0..19`).
+ */
+export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwitcherProps> = ({
+  open,
+  onOpenChange,
+  accountPublicKey,
+  closeOnly = false
+}) => {
+  const { t } = useTranslation();
+  const burners = usePredictionsStore(state => state.burners);
+  const activeBurnerIndex = usePredictionsStore(state => state.activeBurnerIndex);
+  const burnerSnapshots = usePredictionsStore(state => state.burnerSnapshots);
+  const setActiveBurner = usePredictionsStore(state => state.setActiveBurner);
+  const hydrateBurners = usePredictionsStore(state => state.hydrateBurners);
+
+  const predictionsCreateBurner = useWalletStore(state => state.predictionsCreateBurner);
+  const predictionsRenameBurner = useWalletStore(state => state.predictionsRenameBurner);
+
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [aliasInput, setAliasInput] = useState('');
+  const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  const unfundedStreak = trailingUnfundedCount(burners, burnerSnapshots);
+  const maxIndexReached = burners.some(b => b.index >= MAX_PREDICTIONS_BURNER_INDEX);
+  const capReached = unfundedStreak >= PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS || maxIndexReached;
+
+  const handleSaveRename = async (index: number) => {
+    const trimmed = aliasInput.trim();
+    if (!trimmed || !accountPublicKey) {
+      setEditingIndex(null);
+      return;
+    }
+    const updated = await predictionsRenameBurner(accountPublicKey, index, trimmed);
+    hydrateBurners(updated);
+    setEditingIndex(null);
+  };
+
+  const handleConfirmCreate = async () => {
+    if (creating || !accountPublicKey || capReached || closeOnly) return;
+    setCreating(true);
+    try {
+      const created = await predictionsCreateBurner(accountPublicKey);
+      hydrateBurners([...burners, created]);
+      setActiveBurner(created.index);
+      setConfirmCreateOpen(false);
+      onOpenChange(false);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <>
+      <Drawer open={open} onOpenChange={onOpenChange} screenKey="predictions-trading-addresses">
+        <DrawerContent data-testid="predictions-trading-address-switcher">
+          <DrawerHeader>
+            <DrawerTitle>{t('predictionsTradingAddressTitle')}</DrawerTitle>
+          </DrawerHeader>
+          <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-4 pb-6">
+            {burners.map(burner => {
+              const snap = burnerSnapshots[burner.index];
+              const isSelected = burner.index === activeBurnerIndex;
+              const displayName = burner.alias || t('predictionsDefaultAddressName', { num: burner.index + 1 });
+              const equity = snap ? Number(snap.spotUsdcUsd) + Number(snap.outcomeSharesValueUsd) : 0;
+              const positionsCount = snap?.holdings.length ?? 0;
+
+              return (
+                <div
+                  key={burner.index}
+                  className={cn(
+                    'flex flex-col gap-2 rounded-2xl border p-3 transition-colors',
+                    isSelected ? 'border-accent-predictions bg-accent-predictions-tint' : 'border-hairline bg-fill'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-testid={`predictions-burner-row-${burner.index}`}
+                      data-address={burner.address}
+                      onClick={() => {
+                        setActiveBurner(burner.index);
+                        onOpenChange(false);
+                      }}
+                      className="flex min-w-0 flex-1 flex-col text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                    >
+                      <span className="truncate text-row-title font-semibold text-ink">{displayName}</span>
+                      <span className="text-caption text-muted tabular-nums">
+                        {truncateAddress(burner.address, false, 6)}
+                        {positionsCount > 0 ? ` · ${t('predictionsPositionsCount', { count: positionsCount })}` : ''}
+                      </span>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="text-body-sm font-semibold text-ink tabular-nums">{`$${equity.toFixed(2)}`}</span>
+                      <Pill size="xs" tone={snap?.activated ? 'positive' : 'neutral'}>
+                        {snap?.activated ? t('predictionsActivatedBadge') : t('predictionsUnactivatedBadge')}
+                      </Pill>
+                      <button
+                        type="button"
+                        aria-label={t('predictionsRenameAddressAria')}
+                        onClick={() => {
+                          setEditingIndex(burner.index);
+                          setAliasInput(displayName);
+                        }}
+                        className="flex size-7 items-center justify-center rounded-full text-muted hover:bg-fill-pressed hover:text-ink"
+                      >
+                        <Icon name={IconName.Edit} size="xs" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {editingIndex === burner.index && (
+                    <div className="flex items-center gap-2 border-t border-hairline pt-2">
+                      <input
+                        type="text"
+                        value={aliasInput}
+                        onChange={e => setAliasInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') void handleSaveRename(burner.index);
+                        }}
+                        className="min-w-0 flex-1 rounded-xl border border-hairline bg-page px-2.5 py-1.5 text-body-sm text-ink outline-none focus:border-accent-predictions"
+                        autoFocus
+                      />
+                      <Button
+                        size="sm"
+                        accent="predictions"
+                        title={t('confirm')}
+                        onClick={() => void handleSaveRename(burner.index)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {!closeOnly && (
+              <div className="mt-2 flex flex-col gap-2">
+                {capReached && (
+                  <Notice tone="warning" className="py-2">
+                    {t('predictionsUnfundedCapReached')}
+                  </Notice>
+                )}
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  size="lg"
+                  disabled={capReached}
+                  data-testid="predictions-create-address-btn"
+                  title={t('predictionsCreateAddressButton')}
+                  onClick={() => setConfirmCreateOpen(true)}
+                />
+              </div>
+            )}
+          </div>
+        </DrawerContent>
+      </Drawer>
+
+      <AlertSheet
+        open={confirmCreateOpen}
+        title={t('predictionsCreateAddressConfirmTitle')}
+        actionLabel={t('predictionsCreateAddressConfirmCta')}
+        cancelLabel={t('cancel')}
+        actionTestId="predictions-create-burner-confirm"
+        cancelTestId="predictions-create-burner-cancel"
+        onAction={() => void handleConfirmCreate()}
+        onCancel={() => setConfirmCreateOpen(false)}
+        screenKey="predictions-create-burner-warning"
+      >
+        {t('predictionsCreateAddressConfirmBody')}
+      </AlertSheet>
+    </>
+  );
+};

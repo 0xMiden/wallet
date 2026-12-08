@@ -12936,5 +12936,846 @@
   "perpsBurnerLoadFailed": {
     "message": "Unable to load Perps trading addresses. Please try again.",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "commandPredictions": {
+    "message": "Predict",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "Predictions",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "Account activation fee",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsAllOutcomes": {
+    "message": "All outcomes",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "Avg entry",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "Finalizing settlement...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "Markets",
+    "englishSource": "Markets"
+  },
+  "predictionsBookEmpty": {
+    "message": "No order book liquidity yet",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "Price",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "Shares",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "Spread",
+    "englishSource": "Spread"
+  },
+  "predictionsBrowseCta": {
+    "message": "Explore",
+    "englishSource": "Explore"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase.",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "Trading account unavailable",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "Buy",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "Buy more",
+    "englishSource": "Buy more"
+  },
+  "predictionsCancelOrder": {
+    "message": "Cancel",
+    "englishSource": "Cancel"
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "USDC balance ready to trade",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "Available $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "Market categories",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "All",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "Crypto",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "Macro",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "Other",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "Sports",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "Saved",
+    "englishSource": "Saved"
+  },
+  "predictionsChartEmpty": {
+    "message": "No price history yet",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "Not enough trading intervals to plot candlesticks yet",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "Loading chart...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "Close-Only",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime.",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "Close-Only Safe Mode",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "Only selling existing outcome shares and withdrawing USDC are permitted.",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCreateAddressButton": {
+    "message": "Create fresh trading address",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded.",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "Create",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "New trading address?",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "Current value",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "Address #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4.",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "Deposit",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "Amount (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "Funds credit directly to your Spot USDC balance for immediate outcome share trading.",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "Deposit USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "Trading address",
+    "englishSource": "Trading address"
+  },
+  "predictionsDiscoverySubtitle": {
+    "message": "Trade live event odds onchain",
+    "englishSource": "Trade live event odds onchain"
+  },
+  "predictionsEstCost": {
+    "message": "Est. cost",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "Est. fill price",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "Est. proceeds",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "Spot USDC credit",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "Market",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$ live outcome markets ready to trade",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "Open",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "Event contracts & live probabilities",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "Live price updates paused. Reconnecting automatically before allowing new trades.",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "Reconnecting live odds",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "Final settlement price",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "Estimated fee",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Arbitrum USDC Bridge",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "Funding rail",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "Instant Spot USDC (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsHighSlippageBody": {
+    "message": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "Price impact notice",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "No prediction activity yet",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "Trades",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "Transfers",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "History",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "You hold $shares$ $side$ shares",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "shares": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "Implied value",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "Order requires $needed$, Spot USDC balance is $available$.",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "Insufficient Spot USDC",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsLimitPriceCents": {
+    "message": "Limit price (cents)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "Thin order book depth",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "Manage position",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "Mark price",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "No matching markets",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "Markets ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "Could not reach market quotes right now.",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "Unable to load markets",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "Max payout",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "Max reservation",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMoreOutcomes": {
+    "message": "+$count$ more outcomes",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsNo": {
+    "message": "No",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "No active shares",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "No open orders",
+    "englishSource": "No open orders"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "I understand prediction outcome risks and settlement rules",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "Agree & continue",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked.",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "Private isolated trading account",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "Review and accept the short predictions risk notice once before placing a buy order.",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "Risk acceptance required",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount.",
+    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "Outcome risk disclosure",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC.",
+    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "Spot USDC settlement",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "Confirm once before depositing USDC or placing your first buy.",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "Enable Prediction Trading",
+    "englishSource": "Enable Prediction Trading"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "Use",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$ open",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "Open orders",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "Order book",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "Limit",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "Market",
+    "englishSource": "Market"
+  },
+  "predictionsOrderTitle": {
+    "message": "Place order",
+    "englishSource": "Place order"
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "Outcome #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "Outcome contract not found",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "Resolved",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "Won",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$ outcomes",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPayoutOnWin": {
+    "message": "Payout if right",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "Active transfers",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "Predictions balance",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "Position",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$ positions",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryDescription": {
+    "message": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares.",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "Scan predictions balances",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "No funded prediction addresses found in this range",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "Scan addresses",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "Scan next batch",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryTitle": {
+    "message": "Predictions recovery",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "Rename trading address",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "Resolution rules",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "Accept",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "Rules",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "Implied scalar level",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "Scalar bounds: $low$ to $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "Scalar settlement factor",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "Search markets",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "Sell",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "Sell position",
+    "englishSource": "Sell position"
+  },
+  "predictionsSettledBadge": {
+    "message": "Settled",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "Settlement receipt",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "$count$ shares held",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesLabel": {
+    "message": "Shares",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "sh",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "Ending soon",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "Volume",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "Move $amount$ from margin subaccount into Spot USDC before withdrawing.",
+    "englishSource": "Move $amount$ from margin subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "Move to Spot",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "Subaccount USDC balance",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "Slide to buy $side$",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "Slide to deposit",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "Slide to sell $side$",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "Slide to withdraw",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "Trading addresses",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "Unused",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "Fund an existing empty address before creating another.",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "Unrealized P&L",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "Remove from saved markets",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC.",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "Vol",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "Save market",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "Star any market to keep track of it here",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "Withdraw",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "Withdraw amount (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and margin balances automatically.",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and margin balances automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawMinError": {
+    "message": "Enter at least $min$ USDC",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "Estimated received",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "Withdraw USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "Yes",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "Your positions",
+    "englishSource": "Your positions"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "Confirm Predictions withdrawal",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "Confirm Predictions spot transfer",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "Could not cancel order.",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "Could not fetch a funding quote. Try again.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "Funding transfer could not be submitted.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "Could not submit order. Check balance and try again.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderValidationError": {
+    "message": "Check your order details before submitting.",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsPositionActionFailed": {
+    "message": "Could not update shares. Try again.",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "Address scan failed. Try again.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsWithdrawFailed": {
+    "message": "Withdrawal failed. Try again.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "Prediction order updated",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Open Miden Wallet to review your outcome activity.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "Prediction market settled",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Open Miden Wallet to check your settled outcome.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsNotificationChannelName": {
+    "message": "Prediction Alerts",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "Privacy-preserving outcome settlement and order alerts",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
   }
 }

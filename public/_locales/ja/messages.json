@@ -12936,5 +12936,846 @@
   "perpsBurnerLoadFailed": {
     "message": "Perps の取引アドレスを読み込めませんでした。もう一度お試しください。",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "commandPredictions": {
+    "message": "予測",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "予測市場",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "有効",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "有効化手数料",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsAllOutcomes": {
+    "message": "すべての結果",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "平均取得価格",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "決済処理を完了中...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "市場一覧",
+    "englishSource": "Markets"
+  },
+  "predictionsBookEmpty": {
+    "message": "板情報がありません",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "価格",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "株数",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "スプレッド",
+    "englishSource": "Spread"
+  },
+  "predictionsBrowseCta": {
+    "message": "見る",
+    "englishSource": "Explore"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "予測用アカウントを読み込めませんでした。ロック解除を再試行するかリカバリーフレーズをご確認ください。",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "取引アカウント利用不可",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "購入",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "追加購入",
+    "englishSource": "Buy more"
+  },
+  "predictionsCancelOrder": {
+    "message": "取消",
+    "englishSource": "Cancel"
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "取引可能なUSDC残高",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "利用可能 $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "市場カテゴリ",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "すべて",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "暗号資産",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "マクロ",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "その他",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "スポーツ",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "保存",
+    "englishSource": "Saved"
+  },
+  "predictionsChartEmpty": {
+    "message": "価格履歴がありません",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "チャート表示に必要な取引間隔が不足しています",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "チャートを読み込み中...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "決済専用",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "お住まいの地域では新規入金と購入が無効です。保有ポジションの売却とUSDCの出金は可能です。",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "決済専用セーフモード",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "保有シェアの売却とUSDCの出金のみ許可されています。",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCreateAddressButton": {
+    "message": "新しい取引アドレスを作成",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "ウォレットから分離された新しい予測取引アドレスを作成します。",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "作成",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "新しい取引アドレスを作成しますか？",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "現在価値",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "アドレス #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "結果シェアはHyperliquid HIP-4の公式ルールに基づきUSDCで決済されます。",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "入金",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "金額 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "資金はSpot USDC残高に直接反映され、すぐに取引できます。",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "USDCを入金",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "取引アドレス",
+    "englishSource": "Trading address"
+  },
+  "predictionsDiscoverySubtitle": {
+    "message": "イベント確率をオンチェーン取引",
+    "englishSource": "Trade live event odds onchain"
+  },
+  "predictionsEstCost": {
+    "message": "推定コスト",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "推定約定価格",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "推定受取額",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "Spot USDC受取額",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "マーケット",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$件の予測市場が取引可能",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "開く",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "イベント予測とリアルタイム確率",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "価格配信が一時停止しています。自動再接続中です。",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "ライブ配信へ再接続中",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "最終決済価格",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "推定手数料",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Arbitrum USDCブリッジ",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "送金ルート",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "即時Spot USDC (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsHighSlippageBody": {
+    "message": "推定価格が中間値から$pct$%乖離しています。指値注文をご検討ください。",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "価格スリッページ注意",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "取引履歴はありません",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "取引",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "入出金",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "履歴",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "$side$を$shares$シェア保有中",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "shares": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "市場織り込み値",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "必要額は$needed$ですが、Spot USDC残高は$available$です。",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "Spot USDC残高不足",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsLimitPriceCents": {
+    "message": "指値価格 (¢)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "板の上位気配にある数量は$filled$シェアです。",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "板の流動性が少なめです",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "ポジション管理",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "現在価格",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "一致する市場がありません",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "マーケット ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "市場データを取得できませんでした。",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "読み込みエラー",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "最大払戻額",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "最大拘束額",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMoreOutcomes": {
+    "message": "他$count$件の結果",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsNo": {
+    "message": "いいえ",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "保有シェアなし",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "未約定注文はありません",
+    "englishSource": "No open orders"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "予測市場のリスクと決済ルールを理解しました",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "同意して続ける",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "取引はメインのMidenアカウントから分離された専用アドレスで実行されます。",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "独立したプライベート取引口座",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "初回購入前にリスク説明をご確認ください。",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "規約への同意が必要です",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "結果シェアは決済時に0.00〜1.00 USDCで確定し、購入金額の全額を失う可能性があります。",
+    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "リスクに関する重要事項",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "1〜99¢の整数シェアで取引され、決済後は自動的にSpot USDCへ反映されます。",
+    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "Spot USDCで直接決済",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "初回入金または購入の前に一度ご確認ください。",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "予測取引を有効化",
+    "englishSource": "Enable Prediction Trading"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "選択",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$件注文",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "未約定注文",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "板情報",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "指値",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "成行",
+    "englishSource": "Market"
+  },
+  "predictionsOrderTitle": {
+    "message": "注文",
+    "englishSource": "Place order"
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "結果 #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "該当する予測市場が見つかりません",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "解決済み",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "的中",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$件の結果",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPayoutOnWin": {
+    "message": "的中時の払戻",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "進行中の転送",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "予測市場残高",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "ポジション",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$件の保有",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryDescription": {
+    "message": "派生した予測取引アドレスからUSDCや保有シェアを検索します。",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "予測残高をスキャン",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "残高のある予測アドレスは見つかりませんでした",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "アドレスをスキャン",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "さらにスキャン",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryTitle": {
+    "message": "予測残高の復元",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "アドレス名を変更",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "決済ルール",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "確認",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "ルール",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "注文価格換算値",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "スカラー決済比率 = (確定値 - $low$) / ($high$ - $low$)。",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "スカラー範囲: $low$ 〜 $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "スカラー決済比率",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "マーケットを検索",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "売却",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "ポジション売却",
+    "englishSource": "Sell position"
+  },
+  "predictionsSettledBadge": {
+    "message": "決済済",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "決済明細",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "保有 $count$ シェア",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesLabel": {
+    "message": "シェア数",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "株",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "間もなく終了",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "出来高",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "$amount$をSpot USDC残高へ移動できます。",
+    "englishSource": "Move $amount$ from margin subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "Spotへ移動",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "サブアカウント残高",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "スライドで $side$ 購入",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "スライドして入金",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "スライドで $side$ 売却",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "スライドして出金",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "取引アドレス",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "未使用",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "新しいアドレスを作る前に既存の未使用アドレスへ入金してください。",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "含み損益",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "保存リストから削除",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "各市場はHyperliquid HIP-4のオンチェーンUSDC契約で運用されています。",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "出来高",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "マーケットを保存",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "星アイコンでマーケットを保存できます",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "出金",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "出金額 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "最小出金額は$min$ USDCです。出金時にSpot残高へ自動集約されます。",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and margin balances automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawMinError": {
+    "message": "最低$min$ USDC以上を入力してください",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "受取予定額",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "USDCを出金",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "はい",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "保有ポジション",
+    "englishSource": "Your positions"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "予測口座からの出金を確認",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "予測口座のSpot送金を確認",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "注文をキャンセルできませんでした。",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "送金見積もりを取得できませんでした。再試行してください。",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "資金移動を送信できませんでした。",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "注文を送信できませんでした。残高を確認してください。",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderValidationError": {
+    "message": "送信前に注文内容をご確認ください。",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsPositionActionFailed": {
+    "message": "保有シェアを更新できませんでした。",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "アドレスのスキャンに失敗しました。",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsWithdrawFailed": {
+    "message": "出金に失敗しました。もう一度お試しください。",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "予測注文が更新されました",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Miden Walletを開いて取引状況をご確認ください。",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "予測市場が決済されました",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Miden Walletを開いて決済結果をご確認ください。",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsNotificationChannelName": {
+    "message": "予測アラート",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "プライバシーを保護した約定・決済通知",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
   }
 }

@@ -1,4 +1,4 @@
-export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'bridge' | 'perps';
+export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'bridge' | 'perps' | 'predictions';
 
 export type CommandRoute =
   | { kind: 'dashboard' }
@@ -26,6 +26,12 @@ const perpsRoutes = [
   /^\/perps\/(?:market|trade|position)\/[^/]+$/
 ];
 
+const predictionsRoutes = [
+  /^\/predictions$/,
+  /^\/predictions\/(?:deposit|withdraw|history|recovery)$/,
+  /^\/predictions\/(?:event|trade|position)\/[^/]+$/
+];
+
 const operationRoutes = [
   /^\/history-details\/([^/]+)$/,
   /^\/generating-transaction(?:-full)?\/([^/]+)$/,
@@ -38,6 +44,7 @@ export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (action) return { kind: 'flow', action };
   if (earnRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'earn' };
   if (perpsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'perps' };
+  if (predictionsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'predictions' };
   for (const route of operationRoutes) {
     const match = route.exec(pathname);
     if (match?.[1]) return { kind: 'operation', id: match[1] };

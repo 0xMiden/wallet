@@ -5,17 +5,38 @@ import type { CandlestickData, IChartApi, IPriceLine, ISeriesApi, UTCTimestamp }
 import type { CandleBar } from 'lib/perps/types';
 import { cn } from 'lib/ui/util';
 
+export type CandlestickPriceFormat =
+  | { type: 'price'; precision?: number; minMove?: number }
+  | { type: 'percent'; precision?: number; minMove?: number }
+  | { type: 'custom'; minMove?: number; formatter: (price: number) => string };
+
 export interface CandlestickChartProps {
   candles: readonly CandleBar[];
   entryPx?: number | null;
   liquidationPx?: number | null;
   entryLabel?: string;
   liquidationLabel?: string;
+  priceFormat?: CandlestickPriceFormat;
+  emptyMessage?: string;
   emptyLabel: string;
   loadingLabel: string;
   height?: number;
   className?: string;
   'data-testid'?: string;
+}
+
+function readThemePalette() {
+  const style =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(document.documentElement)
+      : null;
+
+  return {
+    textColor: readThemeVar(style, '--ds-muted', 'rgba(107, 107, 107, 1)'),
+    hairlineColor: readThemeVar(style, '--ds-hairline', 'rgba(63, 63, 63, 0.1)'),
+    upColor: readThemeVar(style, '--ds-positive-ink', 'rgba(61, 122, 52, 1)'),
+    downColor: readThemeVar(style, '--ds-negative-ink', 'rgba(198, 58, 0, 1)')
+  };
 }
 
 function readThemeVar(style: CSSStyleDeclaration | null, name: string, fallback: string): string {
@@ -63,6 +84,8 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   liquidationPx,
   entryLabel,
   liquidationLabel,
+  priceFormat,
+  emptyMessage,
   emptyLabel,
   loadingLabel,
   height = 240,
@@ -75,8 +98,10 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const [ready, setReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const priceFormatRef = useRef(priceFormat);
+  priceFormatRef.current = priceFormat;
 
-  const hasCandles = candles.length > 0;
+  const hasCandles = candles.length >= 2;
 
   useEffect(() => {
     setLoadFailed(false);
@@ -86,20 +111,13 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
 
     let cancelled = false;
     let observer: ResizeObserver | null = null;
+    let themeObserver: MutationObserver | null = null;
 
     void import('lightweight-charts')
       .then(lc => {
         if (cancelled || !containerRef.current) return;
 
-        const style =
-          typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-            ? window.getComputedStyle(document.documentElement)
-            : null;
-
-        const textColor = readThemeVar(style, '--ds-muted', 'rgba(107, 107, 107, 1)');
-        const hairlineColor = readThemeVar(style, '--ds-hairline', 'rgba(63, 63, 63, 0.1)');
-        const upColor = readThemeVar(style, '--ds-positive-ink', 'rgba(61, 122, 52, 1)');
-        const downColor = readThemeVar(style, '--ds-negative-ink', 'rgba(198, 58, 0, 1)');
+        const palette = readThemePalette();
 
         const chart = lc.createChart(container, {
           width: container.clientWidth || 320,
@@ -107,28 +125,29 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
           layout: {
             attributionLogo: false,
             background: { color: 'transparent' },
-            textColor
+            textColor: palette.textColor
           },
           grid: {
-            vertLines: { color: hairlineColor },
-            horzLines: { color: hairlineColor }
+            vertLines: { color: palette.hairlineColor },
+            horzLines: { color: palette.hairlineColor }
           },
           rightPriceScale: {
-            borderColor: hairlineColor
+            borderColor: palette.hairlineColor
           },
           timeScale: {
-            borderColor: hairlineColor,
+            borderColor: palette.hairlineColor,
             timeVisible: true,
             secondsVisible: false
           }
         });
 
         const series = chart.addSeries(lc.CandlestickSeries, {
-          upColor,
-          downColor,
-          wickUpColor: upColor,
-          wickDownColor: downColor,
-          borderVisible: false
+          upColor: palette.upColor,
+          downColor: palette.downColor,
+          wickUpColor: palette.upColor,
+          wickDownColor: palette.downColor,
+          borderVisible: false,
+          ...(priceFormatRef.current ? { priceFormat: priceFormatRef.current } : {})
         });
 
         chartRef.current = chart;
@@ -144,6 +163,33 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
           });
           observer.observe(container);
         }
+
+        if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+          themeObserver = new MutationObserver(() => {
+            const next = readThemePalette();
+            chart.applyOptions({
+              layout: { textColor: next.textColor },
+              grid: {
+                vertLines: { color: next.hairlineColor },
+                horzLines: { color: next.hairlineColor }
+              },
+              rightPriceScale: { borderColor: next.hairlineColor },
+              timeScale: { borderColor: next.hairlineColor }
+            });
+            if (typeof series.applyOptions === 'function') {
+              series.applyOptions({
+                upColor: next.upColor,
+                downColor: next.downColor,
+                wickUpColor: next.upColor,
+                wickDownColor: next.downColor
+              });
+            }
+          });
+          themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class', 'data-network']
+          });
+        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -155,6 +201,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     return () => {
       cancelled = true;
       observer?.disconnect();
+      themeObserver?.disconnect();
       priceLinesRef.current = [];
       seriesRef.current = null;
       chartRef.current?.remove();
@@ -162,6 +209,12 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
       setReady(false);
     };
   }, [hasCandles, height]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!ready || !series || !priceFormat || typeof series.applyOptions !== 'function') return;
+    series.applyOptions({ priceFormat });
+  }, [ready, priceFormat]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -211,11 +264,14 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   if (!hasCandles || loadFailed) {
     return (
       <div
-        className={cn('flex w-full items-center justify-center rounded-2xl bg-fill text-caption text-muted', className)}
+        className={cn(
+          'flex w-full items-center justify-center rounded-2xl bg-fill px-4 text-center text-caption text-muted',
+          className
+        )}
         style={{ height }}
         data-testid={dataTestId}
       >
-        {emptyLabel}
+        {emptyMessage ?? emptyLabel}
       </div>
     );
   }

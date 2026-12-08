@@ -58,6 +58,33 @@ jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection
 let mockSwapEnabled = true;
 jest.mock('lib/feature-flags', () => ({ isSwapEnabled: () => mockSwapEnabled }));
 
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual('lib/woozie'),
+  navigate: (...args: unknown[]) => mockNavigate(...args)
+}));
+
+let mockCanOpenPredictions = false;
+let mockPredictionsCloseOnly = false;
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => ({
+    canOpenPredictions: mockCanOpenPredictions,
+    closeOnly: mockPredictionsCloseOnly
+  })
+}));
+jest.mock('screens/predictions/PredictionsExploreCard', () => ({
+  PredictionsExploreCard: ({ closeOnly }: { closeOnly?: boolean }) => (
+    <button
+      type="button"
+      data-testid="predictions-explore-card"
+      data-close-only={String(!!closeOnly)}
+      onClick={() => mockNavigate('/predictions')}
+    >
+      predictions
+    </button>
+  )
+}));
+
 let mockRecents: RecentDapp[] = [];
 jest.mock('lib/dapp-browser', () => ({
   ...jest.requireActual('lib/dapp-browser/explore-catalog'),
@@ -765,4 +792,34 @@ it('refreshes recents when the retained launcher becomes active again', async ()
   await waitFor(() =>
     expect(within(screen.getByTestId('explore-recents')).getByRole('button', { name: 'New recent' })).toBeVisible()
   );
+});
+
+describe('DappLauncher — Predictions Explore integration', () => {
+  beforeEach(() => {
+    mockCanOpenPredictions = false;
+    mockPredictionsCloseOnly = false;
+    mockNavigate.mockClear();
+  });
+
+  it('shows PredictionsExploreCard on All/Finance, suppresses empty state on search, and navigates on Enter', async () => {
+    mockCanOpenPredictions = true;
+    mockCatalog = {
+      ...catalog,
+      items: [],
+      sections: []
+    };
+
+    render(<DappLauncher onOpen={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('predictions-explore-card')).toBeInTheDocument());
+    expect(screen.queryByTestId('explore-empty')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('explore-search-toggle'));
+    const input = screen.getByTestId('dapp-hero-search');
+    fireEvent.change(input, { target: { value: 'predictions' } });
+    await waitFor(() => expect(screen.getByTestId('predictions-explore-card')).toBeInTheDocument());
+    expect(screen.queryByTestId('explore-empty')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mockNavigate).toHaveBeenCalledWith('/predictions');
+  });
 });

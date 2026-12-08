@@ -16,6 +16,8 @@ export interface OrderBookProps {
   spreadLabel: string;
   emptyLabel: string;
   onSelectPrice?: (px: string) => void;
+  formatPrice?: (px: string) => string;
+  formatSpread?: (spread: number, bestBid: number, bestAsk: number) => string;
   className?: string;
   'data-testid'?: string;
 }
@@ -62,6 +64,8 @@ export const OrderBook: FC<OrderBookProps> = ({
   spreadLabel,
   emptyLabel,
   onSelectPrice,
+  formatPrice,
+  formatSpread,
   className,
   'data-testid': dataTestId
 }) => {
@@ -86,7 +90,18 @@ export const OrderBook: FC<OrderBookProps> = ({
   }
 
   const maxDepth = BigNumber.max(maxLevelSize(bids), maxLevelSize(asksDisplay));
-  const spreadText = computeSpread(bids[0], asksAscending[0]);
+  const spreadText = (() => {
+    const bestBid = bids[0];
+    const bestAsk = asksAscending[0];
+    if (formatSpread && bestBid && bestAsk) {
+      const b = Number(bestBid.px);
+      const a = Number(bestAsk.px);
+      if (Number.isFinite(b) && Number.isFinite(a)) {
+        return formatSpread(a - b, b, a);
+      }
+    }
+    return computeSpread(bestBid, bestAsk);
+  })();
 
   const depthPct = (sz: string): number => {
     if (maxDepth.lte(0)) return 0;
@@ -95,41 +110,44 @@ export const OrderBook: FC<OrderBookProps> = ({
     return Math.min(100, Math.max(4, bn.div(maxDepth).times(100).toNumber()));
   };
 
-  const renderRow = (level: L2BookLevel, side: 'ask' | 'bid', index: number) => (
-    <button
-      key={`${side}-${index}-${level.px}`}
-      type="button"
-      onClick={() => {
-        if (!onSelectPrice) return;
-        void hapticSelection();
-        onSelectPrice(level.px);
-      }}
-      aria-label={`${level.px} ${formatLevelSize(level.sz, szDecimals)}`}
-      className={cn(
-        'relative flex w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left outline-none',
-        'transition-colors hover:bg-fill-pressed focus-visible:ring-2 focus-visible:ring-accent-primary',
-        !onSelectPrice && 'cursor-default'
-      )}
-    >
-      <span
-        aria-hidden="true"
+  const renderRow = (level: L2BookLevel, side: 'ask' | 'bid', index: number) => {
+    const displayPx = formatPrice ? formatPrice(level.px) : level.px;
+    return (
+      <button
+        key={`${side}-${index}-${level.px}`}
+        type="button"
+        onClick={() => {
+          if (!onSelectPrice) return;
+          void hapticSelection();
+          onSelectPrice(level.px);
+        }}
+        aria-label={`${displayPx} ${formatLevelSize(level.sz, szDecimals)}`}
         className={cn(
-          'pointer-events-none absolute inset-y-0 right-0 rounded-r-lg',
-          side === 'ask' ? 'bg-negative-tint' : 'bg-positive-tint'
-        )}
-        style={{ width: `${depthPct(level.sz)}%` }}
-      />
-      <span
-        className={cn(
-          'relative z-10 text-badge tabular-nums',
-          side === 'ask' ? 'text-negative-tint-ink' : 'text-positive-tint-ink'
+          'relative flex w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left outline-none',
+          'transition-colors hover:bg-fill-pressed focus-visible:ring-2 focus-visible:ring-accent-primary',
+          !onSelectPrice && 'cursor-default'
         )}
       >
-        {level.px}
-      </span>
-      <span className="relative z-10 text-badge text-ink tabular-nums">{formatLevelSize(level.sz, szDecimals)}</span>
-    </button>
-  );
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-y-0 right-0 rounded-r-lg',
+            side === 'ask' ? 'bg-negative-tint' : 'bg-positive-tint'
+          )}
+          style={{ width: `${depthPct(level.sz)}%` }}
+        />
+        <span
+          className={cn(
+            'relative z-10 text-badge tabular-nums',
+            side === 'ask' ? 'text-negative-tint-ink' : 'text-positive-tint-ink'
+          )}
+        >
+          {displayPx}
+        </span>
+        <span className="relative z-10 text-badge text-ink tabular-nums">{formatLevelSize(level.sz, szDecimals)}</span>
+      </button>
+    );
+  };
 
   return (
     <div className={cn('flex flex-col gap-1 rounded-2xl bg-fill p-3', className)} data-testid={dataTestId}>

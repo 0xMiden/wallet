@@ -1,15 +1,13 @@
 import { usePredictionsStore } from 'lib/predictions/store';
-import {
-  resolvePredictionsAvailability,
-  type ResolvedPredictionsAvailability
-} from 'lib/remote-config/availability';
+import { resolvePredictionsAvailability, type ResolvedPredictionsAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { type BridgeConfigSnapshotOptions, useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPredictionsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 
 export interface PredictionsAvailability extends ResolvedPredictionsAvailability {
+  snapshot: BridgeConfigSnapshot;
   config: PredictionsConfig | null;
   termsVersion: string | null;
   acceptedTermsVersion?: string;
@@ -24,8 +22,8 @@ const LOADING_SNAPSHOT: BridgeConfigSnapshot = {
   geo: undefined
 };
 
-export function usePredictionsAvailability(): PredictionsAvailability {
-  const snapshot = useBridgeConfigSnapshot();
+export function usePredictionsAvailability(options?: BridgeConfigSnapshotOptions): PredictionsAvailability {
+  const snapshot = useBridgeConfigSnapshot(options);
   const effectiveSnapshot = snapshot ?? LOADING_SNAPSHOT;
   const predictionsConfig = selectPredictionsConfig(effectiveSnapshot);
   const expectedApiUrl = predictionsConfig?.apiUrl ?? null;
@@ -41,10 +39,7 @@ export function usePredictionsAvailability(): PredictionsAvailability {
     Boolean(currentAccountPublicKey) &&
     hydratedAccountPublicKey !== null &&
     hydratedAccountPublicKey !== currentAccountPublicKey;
-  const apiUrlMismatch =
-    Boolean(expectedApiUrl) &&
-    hydratedApiUrl !== null &&
-    hydratedApiUrl !== expectedApiUrl;
+  const apiUrlMismatch = Boolean(expectedApiUrl) && hydratedApiUrl !== null && hydratedApiUrl !== expectedApiUrl;
 
   const resolved = resolvePredictionsAvailability(effectiveSnapshot, {
     hasAnyExposure,
@@ -55,6 +50,7 @@ export function usePredictionsAvailability(): PredictionsAvailability {
 
   return {
     ...resolved,
+    snapshot: effectiveSnapshot,
     config: predictionsConfig,
     termsVersion: predictionsConfig?.termsVersion ?? null,
     acceptedTermsVersion

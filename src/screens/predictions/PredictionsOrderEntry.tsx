@@ -1,0 +1,593 @@
+import React, { FC, useEffect, useMemo, useState } from 'react';
+
+import BigNumber from 'bignumber.js';
+import { useTranslation } from 'react-i18next';
+
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SegmentedControl, SwipeToConfirm } from 'components/ui';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { classifyPredictionsError } from 'lib/predictions/errors';
+import {
+  computeBinaryPayoutSummary,
+  computeImpliedScalarValue,
+  computeMaxBuyShares,
+  computeOrderReservationUsd,
+  computeOutcomeMarketLimitCap,
+  estimateBookDepthFill
+} from 'lib/predictions/math';
+import { quantizeOutcomePrice } from 'lib/predictions/precision';
+import { usePredictionsStore } from 'lib/predictions/store';
+import type { PredictionOrderTif, PredictionSideIndex } from 'lib/predictions/types';
+import type { UserVisibleErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { cn } from 'lib/ui/util';
+import { navigate, useLocation } from 'lib/woozie';
+
+import { formatOutcomeCents, formatProbabilityPct, formatScalarValue, formatSharesCount } from './formatters';
+import { PredictionsOnboarding } from './PredictionsOnboarding';
+import { usePredictionsRuntime } from './usePredictionsRuntime';
+
+type OrderAction = 'buy' | 'sell';
+type OrderTypeMode = 'market' | 'limit';
+
+export interface PredictionsOrderEntryProps {
+  outcomeId: number;
+}
+
+/**
+ * Binary & Scalar Outcome order entry screen featuring Buy/Sell & Yes/No selection,
+ * Spot-reservation-accurate Max computation, L2 depth estimation & slippage warning,
+ * binary payout / scalar breakeven preview, and Slide-to-Confirm submission.
+ */
+export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeId }) => {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage ?? 'en';
+  const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
+  const { closeOnly, predictionsConfig, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
+
+  const location = useLocation();
+  const initialQuery = useMemo(() => {
+    if (location.search) {
+      return new URLSearchParams(location.search.startsWith('?') ? location.search : `?${location.search}`);
+    }
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    const qIdx = hash.indexOf('?');
+    const searchStr = qIdx >= 0 ? hash.slice(qIdx + 1) : '';
+    return new URLSearchParams(searchStr);
+  }, [location.search]);
+
+  const initialSide: PredictionSideIndex = initialQuery.get('side') === '1' ? 1 : 0;
+  const initialAction: OrderAction = closeOnly || initialQuery.get('action') === 'sell' ? 'sell' : 'buy';
+  const initialPx = initialQuery.get('px');
+
+  const markets = usePredictionsStore(s => s.markets);
+  const orderBooks = usePredictionsStore(s => s.orderBooks);
+  const applyOrderBook = usePredictionsStore(s => s.applyOrderBook);
+  const slippageBps = usePredictionsStore(s => s.slippageBps);
+  const builderFeeConsentedBps = usePredictionsStore(s => s.builderFeeConsentedBps);
+  const setBuilderFeeConsent = usePredictionsStore(s => s.setBuilderFeeConsent);
+  const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
+  const burners = usePredictionsStore(s => s.burners);
+  const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
+  const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+
+  const [action, setAction] = useState<OrderAction>(initialAction);
+  const [side, setSide] = useState<PredictionSideIndex>(initialSide);
+  const [orderType, setOrderType] = useState<OrderTypeMode>(initialPx ? 'limit' : 'market');
+  const [limitCentsInput, setLimitCentsInput] = useState(() => {
+    if (initialPx && Number(initialPx) > 0 && Number(initialPx) < 1) {
+      return String(Math.round(Number(initialPx) * 100));
+    }
+    return '50';
+  });
+  const [sharesInput, setSharesInput] = useState('10');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorId, setErrorId] = useState<UserVisibleErrorId | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+
+  const outcome = useMemo(() => markets.find(m => m.outcomeId === outcomeId), [markets, outcomeId]);
+  const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+
+  useEffect(() => {
+    if (closeOnly) setAction('sell');
+  }, [closeOnly]);
+
+  // Fetch initial L2 orderbook and subscribe live updates
+  useEffect(() => {
+    if (!venueClient) return undefined;
+    const controller = new AbortController();
+    void venueClient
+      .fetchMergedOrderBook(outcomeId, controller.signal)
+      .then(book => {
+        if (!controller.signal.aborted) applyOrderBook(book);
+      })
+      .catch(() => undefined);
+
+    const unsub = venueClient.getWsConnection().subscribeOutcomeBook(outcomeId, book => applyOrderBook(book));
+    return () => {
+      controller.abort();
+      unsub();
+    };
+  }, [applyOrderBook, outcomeId, venueClient]);
+
+  // Default limit cents when market loads and no query price was provided
+  useEffect(() => {
+    if (!initialPx && outcome) {
+      const refPx = side === 0 ? Number(outcome.yesPx) : Number(outcome.noPx);
+      if (Number.isFinite(refPx) && refPx > 0 && refPx < 1) {
+        setLimitCentsInput(String(Math.min(99, Math.max(1, Math.round(refPx * 100)))));
+      }
+    }
+  }, [initialPx, outcome, side]);
+
+  const spotUsdcBalance = useMemo(() => {
+    const usdcRow = snapshot?.spotBalances.find(b => b.coin.toUpperCase() === 'USDC');
+    const total = new BigNumber(usdcRow?.total ?? snapshot?.spotUsdcUsd ?? '0');
+    const hold = new BigNumber(usdcRow?.hold ?? '0');
+    return BigNumber.max(0, total.minus(hold));
+  }, [snapshot]);
+
+  const holding = useMemo(
+    () => snapshot?.holdings.find(h => h.outcomeId === outcomeId && h.side === side),
+    [outcomeId, side, snapshot]
+  );
+  const availableShares = useMemo(() => Math.floor(Math.max(0, Number(holding?.availableShares ?? '0'))), [holding]);
+
+  const mergedBook = orderBooks[outcomeId];
+  const relevantLevels = useMemo(() => {
+    if (!mergedBook) return [];
+    if (side === 0) {
+      return action === 'buy' ? mergedBook.yesAsks : mergedBook.yesBids;
+    }
+    return action === 'buy' ? mergedBook.noAsks : mergedBook.noBids;
+  }, [action, mergedBook, side]);
+
+  const refMidPx = useMemo(() => {
+    const raw = side === 0 ? outcome?.yesPx : outcome?.noPx;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 && num < 1 ? raw! : '0.5';
+  }, [outcome, side]);
+
+  const parsedLimitPx = useMemo(() => {
+    const cents = Number(limitCentsInput);
+    if (!Number.isFinite(cents) || cents <= 0 || cents >= 100) return '0.5';
+    return quantizeOutcomePrice(cents / 100, action === 'buy' ? 'up' : 'down');
+  }, [action, limitCentsInput]);
+
+  // Market cap for IOC orders includes slippage cushion; limit uses exact limit price
+  const marketBestRef = relevantLevels[0]?.px ?? refMidPx;
+  const orderLimitCapPx = useMemo(() => {
+    if (orderType === 'limit') return parsedLimitPx;
+    return computeOutcomeMarketLimitCap(marketBestRef, action === 'buy', slippageBps);
+  }, [action, marketBestRef, orderType, parsedLimitPx, slippageBps]);
+
+  const activeBuilderFeeBps =
+    action === 'sell' || closeOnly ? 0 : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
+
+  const sharesInt = Math.floor(Number(sharesInput) || 0);
+  const depth = useMemo(
+    () => estimateBookDepthFill(relevantLevels, sharesInt, marketBestRef),
+    [marketBestRef, relevantLevels, sharesInt]
+  );
+
+  const execPxStr = orderType === 'limit' ? parsedLimitPx : (depth.avgFillPrice ?? marketBestRef);
+
+  const maxBuyShares = useMemo(
+    () => computeMaxBuyShares(spotUsdcBalance, orderLimitCapPx, activeBuilderFeeBps),
+    [activeBuilderFeeBps, orderLimitCapPx, spotUsdcBalance]
+  );
+
+  const reservationUsd = useMemo(
+    () =>
+      action === 'buy' ? computeOrderReservationUsd(sharesInt, orderLimitCapPx, activeBuilderFeeBps) : new BigNumber(0),
+    [action, activeBuilderFeeBps, orderLimitCapPx, sharesInt]
+  );
+
+  const payoutSummary = useMemo(
+    () =>
+      computeBinaryPayoutSummary({
+        shares: sharesInt,
+        avgPrice: execPxStr,
+        builderFeeBps: activeBuilderFeeBps
+      }),
+    [activeBuilderFeeBps, execPxStr, sharesInt]
+  );
+
+  const minNotionalUsd = predictionsConfig?.minOrderNotionalUsd ?? 1;
+  const estNotionalUsd = sharesInt * Number(execPxStr);
+  const insufficientSpotUsdc = action === 'buy' && reservationUsd.gt(spotUsdcBalance);
+  const insufficientShares = action === 'sell' && sharesInt > availableShares;
+  const belowMinNotional = sharesInt > 0 && estNotionalUsd < minNotionalUsd;
+
+  const termsVersion = predictionsConfig?.termsVersion ?? null;
+  const needsOnboarding =
+    action === 'buy' && !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+
+  const canSubmit =
+    Boolean(venueClient && activeBurner && outcome) &&
+    !outcome?.settled &&
+    sharesInt >= 1 &&
+    !belowMinNotional &&
+    !insufficientSpotUsdc &&
+    !insufficientShares &&
+    !submitting &&
+    !(closeOnly && action === 'buy');
+
+  const handleUsdPreset = (usd: number) => {
+    const px = new BigNumber(orderLimitCapPx).times(1 + activeBuilderFeeBps / 10_000);
+    if (px.lte(0)) return;
+    const affordableUsd = BigNumber.min(spotUsdcBalance, new BigNumber(usd));
+    const shares = affordableUsd.div(px).integerValue(BigNumber.ROUND_DOWN).toNumber();
+    setSharesInput(String(Math.max(1, Number.isFinite(shares) ? shares : 1)));
+    setErrorMsg(null);
+  };
+
+  const handleSellPct = (pct: number) => {
+    const qty = Math.max(0, Math.floor((availableShares * pct) / 100));
+    setSharesInput(String(qty));
+    setErrorMsg(null);
+  };
+
+  const handleStepCents = (delta: number) => {
+    const cur = Number(limitCentsInput) || 50;
+    const next = Math.min(99, Math.max(1, cur + delta));
+    setLimitCentsInput(String(next));
+  };
+
+  const handleSubmit = async () => {
+    if (needsOnboarding && termsVersion) {
+      setOnboardingOpen(true);
+      return;
+    }
+    if (!canSubmit || !venueClient || !activeBurner || !outcome) return;
+
+    setSubmitting(true);
+    setErrorId(null);
+    setErrorMsg(null);
+    try {
+      const builderConfig =
+        activeBuilderFeeBps > 0 && predictionsConfig?.builderAddress
+          ? { address: predictionsConfig.builderAddress, feeBps: activeBuilderFeeBps }
+          : null;
+
+      if (builderConfig && builderFeeConsentedBps < builderConfig.feeBps && predictionsConfig) {
+        await venueClient.approveBuilderFee(
+          predictionsConfig.isTestnet ? 'testnet' : 'mainnet',
+          accountPublicKey,
+          activeBurner.index,
+          activeBurner.address,
+          builderConfig.address,
+          builderConfig.feeBps
+        );
+        setBuilderFeeConsent(builderConfig.feeBps);
+      }
+
+      const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
+      await venueClient.placeOrder({
+        accountPublicKey,
+        burnerIndex: activeBurner.index,
+        burnerAddress: activeBurner.address,
+        outcomeId: outcome.outcomeId,
+        side,
+        isBuy: action === 'buy',
+        price: orderLimitCapPx,
+        shares: String(sharesInt),
+        tif,
+        closeOnly,
+        builder: action === 'buy' && !closeOnly ? builderConfig : null
+      });
+
+      await refreshSnapshot(activeBurner.index);
+      navigate('/predictions');
+    } catch (err) {
+      const classified = classifyPredictionsError(err);
+      setErrorId(classified.userErrorId);
+      setErrorMsg(classified.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const actionItems = useMemo(
+    () => [
+      { id: 'buy' as const, label: t('predictionsBuy'), disabled: closeOnly },
+      { id: 'sell' as const, label: t('predictionsSell') }
+    ],
+    [closeOnly, t]
+  );
+
+  const orderTypeItems = useMemo(
+    () => [
+      { id: 'market' as const, label: t('predictionsOrderMarket') },
+      { id: 'limit' as const, label: t('predictionsOrderLimit') }
+    ],
+    [t]
+  );
+
+  const impliedScalarAtExec =
+    outcome?.scalarBounds?.isScalar && side === 0
+      ? computeImpliedScalarValue(Number(execPxStr), outcome.scalarBounds.low, outcome.scalarBounds.high)
+      : outcome?.scalarBounds?.isScalar && side === 1
+        ? computeImpliedScalarValue(1 - Number(execPxStr), outcome.scalarBounds.low, outcome.scalarBounds.high)
+        : null;
+
+  const confirmLabel =
+    action === 'buy'
+      ? t('predictionsSwipeToBuy', { side: side === 0 ? t('predictionsYes') : t('predictionsNo') })
+      : t('predictionsSwipeToSell', { side: side === 0 ? t('predictionsYes') : t('predictionsNo') });
+
+  return (
+    <SubPageLayout
+      data-testid="predictions-order-entry"
+      title={t('predictionsOrderTitle')}
+      onBack={handleBack}
+      footer={
+        <SwipeToConfirm
+          accent="predictions"
+          label={confirmLabel}
+          disabled={!canSubmit}
+          loading={submitting}
+          onConfirm={() => void handleSubmit()}
+          data-testid="predictions-order-submit"
+        />
+      }
+    >
+      {outcome && (
+        <div className="flex flex-col gap-1">
+          <div className="text-row-title font-bold text-ink">{outcome.title}</div>
+          <div className="flex items-center gap-2 text-caption text-muted tabular-nums">
+            <span>{`${outcome.sideSpecs[0]?.shortLabel || 'Yes'} ${formatOutcomeCents(outcome.yesPx, locale)}`}</span>
+            <span aria-hidden="true">·</span>
+            <span>{`${outcome.sideSpecs[1]?.shortLabel || 'No'} ${formatOutcomeCents(outcome.noPx, locale)}`}</span>
+          </div>
+        </div>
+      )}
+
+      {closeOnly && (
+        <Notice tone="warning" title={t('predictionsCloseOnlyBannerTitle')}>
+          {t('predictionsCloseOnlySellOnlyHint')}
+        </Notice>
+      )}
+
+      {needsOnboarding && (
+        <Notice
+          tone="caution"
+          title={t('predictionsOnboardingRequiredTitle')}
+          trailing={
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              title={t('predictionsReviewTermsCta')}
+              onClick={() => setOnboardingOpen(true)}
+            />
+          }
+          data-testid="predictions-onboarding-required-notice"
+        >
+          {t('predictionsOnboardingRequiredBody')}
+        </Notice>
+      )}
+
+      {/* Buy / Sell + Market / Limit */}
+      <div className="flex items-center justify-between gap-2">
+        <SegmentedControl
+          items={actionItems}
+          value={action}
+          onChange={v => {
+            setAction(v);
+            setErrorMsg(null);
+          }}
+          layout="fill"
+          size="sm"
+          accent="predictions"
+          className="flex-1"
+        />
+        <SegmentedControl
+          items={orderTypeItems}
+          value={orderType}
+          onChange={setOrderType}
+          layout="scroll"
+          size="sm"
+          accent="predictions"
+        />
+      </div>
+
+      {/* Yes / No Outcome Pill Toggle */}
+      <div className="grid grid-cols-2 gap-2">
+        {([0, 1] as const).map(s => {
+          const active = side === s;
+          const px = s === 0 ? outcome?.yesPx : outcome?.noPx;
+          return (
+            <button
+              key={s}
+              type="button"
+              data-testid={s === 0 ? 'predictions-side-yes' : 'predictions-side-no'}
+              onClick={() => {
+                setSide(s);
+                setErrorMsg(null);
+              }}
+              className={cn(
+                'flex items-center justify-between rounded-2xl border px-3.5 py-3 transition-all',
+                active
+                  ? s === 0
+                    ? 'border-transparent bg-predictions-yes-bg text-predictions-yes-on'
+                    : 'border-transparent bg-predictions-no-bg text-predictions-no-on'
+                  : 'border-hairline bg-fill text-ink hover:bg-fill-pressed'
+              )}
+            >
+              <span className="text-row-title font-bold">
+                {outcome?.sideSpecs[s]?.shortLabel || (s === 0 ? t('predictionsYes') : t('predictionsNo'))}
+              </span>
+              <span className="text-value font-bold tabular-nums">{formatOutcomeCents(px, locale)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Limit Price Control */}
+      {orderType === 'limit' && (
+        <Card
+          surface="fill"
+          padding="none"
+          className="flex items-center justify-between gap-2 border border-hairline p-3.5"
+        >
+          <div className="flex flex-col">
+            <span className="text-caption text-muted">{t('predictionsLimitPriceCents')}</span>
+            <span className="text-badge text-muted tabular-nums">{formatProbabilityPct(parsedLimitPx)}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant={ButtonVariant.Secondary} title="-1¢" onClick={() => handleStepCents(-1)} />
+            <input
+              type="number"
+              min={1}
+              max={99}
+              step={1}
+              value={limitCentsInput}
+              onChange={e => setLimitCentsInput(e.target.value)}
+              data-testid="predictions-limit-price-input"
+              className="w-16 rounded-xl border border-hairline bg-page px-2 py-1.5 text-center text-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+            />
+            <Button size="sm" variant={ButtonVariant.Secondary} title="+1¢" onClick={() => handleStepCents(1)} />
+          </div>
+        </Card>
+      )}
+
+      {/* Shares Quantity & Presets */}
+      <Card surface="fill" padding="none" className="flex flex-col gap-3 border border-hairline p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-caption text-muted">{t('predictionsSharesLabel')}</span>
+          <span className="text-caption text-muted tabular-nums">
+            {action === 'buy'
+              ? t('predictionsCashAvailableWithAmount', {
+                  amount: formatUsdDisplay(spotUsdcBalance.toFixed(2))
+                })
+              : t('predictionsSharesAvailableLabel', { count: availableShares })}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={sharesInput}
+            onChange={e => {
+              setSharesInput(e.target.value.replace(/[^\d]/g, ''));
+              setErrorMsg(null);
+            }}
+            data-testid="predictions-shares-input"
+            className="min-w-0 flex-1 rounded-xl border border-hairline bg-page px-3 py-2 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+          />
+          <Button
+            size="sm"
+            variant={ButtonVariant.Secondary}
+            data-testid="predictions-max-shares-btn"
+            title={t('max')}
+            onClick={() => {
+              setSharesInput(String(action === 'buy' ? maxBuyShares : availableShares));
+              setErrorMsg(null);
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {action === 'buy'
+            ? [5, 25, 50, 100].map(usd => (
+                <Pill key={usd} size="sm" tone="neutral" onClick={() => handleUsdPreset(usd)}>
+                  {`$${usd}`}
+                </Pill>
+              ))
+            : [25, 50, 75, 100].map(pct => (
+                <Pill key={pct} size="sm" tone="neutral" onClick={() => handleSellPct(pct)}>
+                  {`${pct}%`}
+                </Pill>
+              ))}
+        </div>
+      </Card>
+
+      {/* Depth / Insufficient Funds Warnings */}
+      {insufficientSpotUsdc && (
+        <Notice
+          tone="warning"
+          title={t('predictionsInsufficientSpotTitle')}
+          trailing={
+            closeOnly ? undefined : (
+              <Button
+                size="sm"
+                variant={ButtonVariant.Secondary}
+                title={t('predictionsDeposit')}
+                onClick={() => navigate('/predictions/deposit')}
+              />
+            )
+          }
+        >
+          {t('predictionsInsufficientSpotBody', {
+            needed: formatUsdDisplay(reservationUsd.toFixed(2)),
+            available: formatUsdDisplay(spotUsdcBalance.toFixed(2))
+          })}
+        </Notice>
+      )}
+
+      {!insufficientSpotUsdc && sharesInt > 0 && depth.insufficientDepth && relevantLevels.length > 0 && (
+        <Notice tone="warning" title={t('predictionsLowDepthTitle')}>
+          {t('predictionsLowDepthBody', { filled: formatSharesCount(depth.filledShares) })}
+        </Notice>
+      )}
+
+      {depth.slippagePct > 3 && !depth.insufficientDepth && (
+        <Notice tone="warning" title={t('predictionsHighSlippageTitle')}>
+          {t('predictionsHighSlippageBody', { pct: depth.slippagePct.toFixed(1) })}
+        </Notice>
+      )}
+
+      {/* Order & Payout Summary */}
+      <Card
+        surface="fill"
+        padding="none"
+        className="flex flex-col gap-2 border border-hairline p-4 text-body-sm tabular-nums"
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-muted">{t('predictionsEstFillPrice')}</span>
+          <span className="font-semibold text-ink">{formatOutcomeCents(execPxStr, locale)}</span>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="text-muted">{action === 'buy' ? t('predictionsEstCost') : t('predictionsEstProceeds')}</span>
+          <span className="font-semibold text-ink">{formatUsdDisplay(payoutSummary.costUsd.toFixed(2))}</span>
+        </div>
+
+        {action === 'buy' && (
+          <>
+            <div className="flex items-center justify-between">
+              <span className="text-muted">{t('predictionsMaxReservation')}</span>
+              <span className="font-semibold text-ink">{formatUsdDisplay(reservationUsd.toFixed(2))}</span>
+            </div>
+            <div className="flex items-center justify-between border-t border-hairline pt-2">
+              <span className="text-muted">{t('predictionsPayoutOnWin')}</span>
+              <span className="font-bold text-positive-tint-ink">
+                {`${formatUsdDisplay(payoutSummary.maxPayoutUsd.toFixed(2))} (+${formatUsdDisplay(payoutSummary.netProfitUsd.toFixed(2))})`}
+              </span>
+            </div>
+          </>
+        )}
+
+        {impliedScalarAtExec !== null && outcome?.scalarBounds && (
+          <div className="flex items-center justify-between border-t border-hairline pt-2">
+            <span className="text-muted">{t('predictionsScalarBreakeven')}</span>
+            <span className="font-semibold text-ink">
+              {formatScalarValue(impliedScalarAtExec, outcome.scalarBounds.unit)}
+            </span>
+          </div>
+        )}
+      </Card>
+
+      <ErrorLine errorId={errorId ?? 'predictionsOrderSubmitFailed'}>{errorMsg}</ErrorLine>
+
+      {termsVersion && (
+        <PredictionsOnboarding open={onboardingOpen} onOpenChange={setOnboardingOpen} termsVersion={termsVersion} />
+      )}
+    </SubPageLayout>
+  );
+};

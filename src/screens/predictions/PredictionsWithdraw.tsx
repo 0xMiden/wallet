@@ -1,0 +1,329 @@
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+
+import BigNumber from 'bignumber.js';
+import { useTranslation } from 'react-i18next';
+
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
+import { Icon, IconName } from 'app/icons/v2';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm } from 'components/ui';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
+import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
+import { usePredictionsStore } from 'lib/predictions/store';
+import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { navigate } from 'lib/woozie';
+
+import { usePredictionsRuntime } from './usePredictionsRuntime';
+
+/**
+ * Spot-first Predictions USDC withdrawal screen accessible in BOTH normal and Close-Only Safe Mode,
+ * showing combined Spot USDC + Perp withdrawable funds and hardware-protector password confirmation.
+ */
+export const PredictionsWithdraw: FC = () => {
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const handleBack = useBackWithFallback('/predictions');
+
+  const { snapshot, predictionsConfig, accountPublicKey, venueClient, fundingAdapters, refreshSnapshot } =
+    usePredictionsRuntime();
+  const { hasHardwareProtector } = useHardwareProtector();
+
+  const burners = usePredictionsStore(s => s.burners);
+  const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
+  const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
+  const slippageBps = usePredictionsStore(s => s.slippageBps);
+
+  const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const burnerSnap = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+  const spotUsdcStr = burnerSnap?.spotUsdcUsd ?? '0';
+  const perpWithdrawableStr = burnerSnap?.perpWithdrawableUsd ?? '0';
+  const combinedUsd = useMemo(
+    () => BigNumber.max(0, new BigNumber(spotUsdcStr)).plus(BigNumber.max(0, new BigNumber(perpWithdrawableStr))),
+    [perpWithdrawableStr, spotUsdcStr]
+  );
+
+  const availableAdapters = useMemo<PredictionsFundingAdapter[]>(
+    () => fundingAdapters.filter(a => a.isAvailable(snapshot, 'withdraw')),
+    [fundingAdapters, snapshot]
+  );
+
+  const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
+  const [amountUsd, setAmountUsd] = useState('25');
+  const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [sweepingPerp, setSweepingPerp] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [password, setPassword] = useState('');
+
+  const adapter = useMemo(
+    () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
+    [availableAdapters, selectedRail]
+  );
+
+  const minWithdrawUsd = adapter?.getMinWithdrawUsd?.(snapshot) ?? PREDICTIONS_WITHDRAW3_MIN_USD;
+  const amountNum = Number(amountUsd);
+  const belowMin = amountUsd.trim() !== '' && (!Number.isFinite(amountNum) || amountNum < minWithdrawUsd);
+  const exceedsAvailable =
+    amountUsd.trim() !== '' && Number.isFinite(amountNum) && new BigNumber(amountUsd).gt(combinedUsd);
+
+  useEffect(() => {
+    if (!adapter || !activeBurner || !accountPublicKey || belowMin || exceedsAvailable || amountUsd.trim() === '') {
+      setQuote(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setErrorMsg(null);
+    void adapter
+      .quoteWithdraw({
+        snapshot,
+        accountPublicKey,
+        burnerIndex: activeBurner.index,
+        burnerAddress: activeBurner.address,
+        amountUsd: amountUsd.trim(),
+        slippageBps
+      })
+      .then(res => {
+        if (!cancelled) setQuote(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQuote(null);
+          setErrorMsg(tRef.current('predictionsWithdrawFailed'));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accountPublicKey, activeBurner, adapter, amountUsd, belowMin, exceedsAvailable, slippageBps, snapshot]);
+
+  const executeWithdrawWithCredential = async (credential?: string) => {
+    if (!adapter || !activeBurner || !quote || belowMin || exceedsAvailable || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await adapter.executeWithdraw({
+        snapshot,
+        accountPublicKey,
+        burnerIndex: activeBurner.index,
+        burnerAddress: activeBurner.address,
+        amountUsd: amountUsd.trim(),
+        slippageBps,
+        credential
+      });
+      setPassword('');
+      setAuthOpen(false);
+      await syncActivePredictionsTransfers(accountPublicKey);
+      await refreshSnapshot(activeBurner.index);
+      navigate('/predictions');
+    } catch {
+      setPassword('');
+      setErrorMsg(t('predictionsWithdrawFailed'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmWithdraw = () => {
+    if (
+      !adapter ||
+      !activeBurner ||
+      !quote ||
+      belowMin ||
+      exceedsAvailable ||
+      submitting ||
+      hasHardwareProtector === null
+    ) {
+      return;
+    }
+    if (hasHardwareProtector) {
+      void executeWithdrawWithCredential(undefined);
+      return;
+    }
+    setErrorMsg(null);
+    setAuthOpen(true);
+  };
+
+  const handleSweepPerpToSpot = async () => {
+    if (!venueClient || !activeBurner || Number(perpWithdrawableStr) <= 0 || sweepingPerp) return;
+    setSweepingPerp(true);
+    setErrorMsg(null);
+    const network = predictionsConfig?.isTestnet ? 'testnet' : 'mainnet';
+    try {
+      await venueClient.usdClassTransfer(
+        network,
+        accountPublicKey,
+        activeBurner.index,
+        activeBurner.address,
+        perpWithdrawableStr,
+        false
+      );
+      await refreshSnapshot(activeBurner.index);
+    } catch {
+      setErrorMsg(t('predictionsWithdrawFailed'));
+    } finally {
+      setSweepingPerp(false);
+    }
+  };
+
+  const canSubmit =
+    Boolean(adapter && activeBurner && quote) &&
+    !belowMin &&
+    !exceedsAvailable &&
+    !submitting &&
+    hasHardwareProtector !== null;
+
+  return (
+    <SubPageLayout
+      data-testid="predictions-withdraw"
+      title={t('predictionsWithdrawTitle')}
+      onBack={handleBack}
+      footer={
+        <SwipeToConfirm
+          accent="predictions"
+          label={t('predictionsSwipeToWithdraw')}
+          disabled={!canSubmit}
+          loading={submitting}
+          onConfirm={handleConfirmWithdraw}
+          data-testid="predictions-withdraw-submit"
+        />
+      }
+    >
+      <Notice tone="neutral" icon={<Icon name={IconName.Information} size="xs" fill="currentColor" />}>
+        {t('predictionsWithdrawFeeNotice', { min: minWithdrawUsd })}
+      </Notice>
+
+      {availableAdapters.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {availableAdapters.map(item => (
+            <Pill
+              key={item.rail}
+              size="sm"
+              tone={adapter?.rail === item.rail ? 'selected' : 'neutral'}
+              onClick={() => setSelectedRail(item.rail)}
+            >
+              {item.rail === 'near-intents' ? t('predictionsFundingRailNear') : t('predictionsFundingRailCctp')}
+            </Pill>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between text-caption text-muted">
+          <span>{t('predictionsWithdrawAmountLabel')}</span>
+          <span className="tabular-nums">
+            {t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(combinedUsd.toFixed(2)) })}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            inputMode="decimal"
+            value={amountUsd}
+            data-testid="predictions-withdraw-amount"
+            onChange={e => setAmountUsd(e.target.value)}
+            className="h-12 min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+          />
+          <Button
+            size="sm"
+            variant={ButtonVariant.Secondary}
+            title={t('max')}
+            onClick={() => setAmountUsd(combinedUsd.decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))}
+          />
+        </div>
+      </div>
+
+      {belowMin && (
+        <ErrorLine errorId="predictionsWithdrawFailed">
+          {t('predictionsWithdrawMinError', { min: minWithdrawUsd })}
+        </ErrorLine>
+      )}
+      {!belowMin && exceedsAvailable && (
+        <ErrorLine errorId="predictionsWithdrawFailed">{t('predictionsInsufficientSpotTitle')}</ErrorLine>
+      )}
+
+      {quote && !belowMin && !exceedsAvailable && (
+        <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums">
+          <div className="flex items-center justify-between">
+            <span className="text-muted">{t('predictionsFundingFeeRow')}</span>
+            <span className="text-ink">{`-${formatUsdDisplay(quote.feeUsd)}`}</span>
+          </div>
+          <div className="flex items-center justify-between border-t border-hairline pt-2 font-bold">
+            <span className="text-ink">{t('predictionsWithdrawNetRow')}</span>
+            <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd)}</span>
+          </div>
+        </div>
+      )}
+
+      {Number(perpWithdrawableStr) > 0 && (
+        <Card surface="fill" padding="tile" className="flex flex-col gap-2 border border-hairline">
+          <div className="text-row-title font-semibold text-ink">{t('predictionsSweepPerpTitle')}</div>
+          <div className="text-caption text-muted tabular-nums">
+            {t('predictionsSweepPerpBody', { amount: formatUsdDisplay(perpWithdrawableStr) })}
+          </div>
+          <Button
+            size="sm"
+            variant={ButtonVariant.Secondary}
+            title={t('predictionsSweepPerpCta')}
+            isLoading={sweepingPerp}
+            onClick={() => void handleSweepPerpToSpot()}
+          />
+        </Card>
+      )}
+
+      {!belowMin && !exceedsAvailable && <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>}
+
+      <Drawer
+        open={authOpen}
+        onOpenChange={next => {
+          setAuthOpen(next);
+          if (!next) setPassword('');
+        }}
+        screenKey="predictions-withdraw-auth"
+      >
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle>{t('predictionsWithdrawTitle')}</DrawerTitle>
+          </DrawerHeader>
+          <form
+            className="flex flex-col gap-3 px-4 pb-6"
+            onSubmit={e => {
+              e.preventDefault();
+              if (password.length > 0 && !submitting) {
+                void executeWithdrawWithCredential(password);
+              }
+            }}
+          >
+            <p className="text-body-sm text-muted">{t('authReasonPredictionsWithdraw')}</p>
+            <input
+              type="password"
+              autoComplete="current-password"
+              aria-label={t('password')}
+              placeholder={t('password')}
+              value={password}
+              disabled={submitting}
+              onChange={e => setPassword(e.target.value)}
+              data-testid="predictions-withdraw-password"
+              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            />
+            <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>
+            <Button
+              type="submit"
+              accent="predictions"
+              title={t('continue')}
+              isLoading={submitting}
+              disabled={password.length === 0 || submitting}
+              data-testid="predictions-withdraw-auth-confirm"
+            />
+          </form>
+        </DrawerContent>
+      </Drawer>
+    </SubPageLayout>
+  );
+};

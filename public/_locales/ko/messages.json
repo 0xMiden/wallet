@@ -12936,5 +12936,846 @@
   "perpsBurnerLoadFailed": {
     "message": "Perps 거래 주소를 불러올 수 없습니다. 다시 시도해 주세요.",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "commandPredictions": {
+    "message": "예측",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "예측 마켓",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "활성",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "계정 활성화 수수료",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsAllOutcomes": {
+    "message": "모든 결과",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "평균 진입가",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "정산 마무리 중...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "마켓",
+    "englishSource": "Markets"
+  },
+  "predictionsBookEmpty": {
+    "message": "호가 잔량이 없습니다",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "가격",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "지분",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "스프레드",
+    "englishSource": "Spread"
+  },
+  "predictionsBrowseCta": {
+    "message": "보기",
+    "englishSource": "Explore"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "예측 거래 계정을 불러올 수 없습니다. 다시 잠금 해제하거나 복구 구문을 확인하세요.",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "거래 계정 사용 불가",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "매수",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "추가 매수",
+    "englishSource": "Buy more"
+  },
+  "predictionsCancelOrder": {
+    "message": "취소",
+    "englishSource": "Cancel"
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "거래 가능한 USDC 잔액",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "사용 가능 $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "마켓 카테고리",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "전체",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "크립토",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "거시경제",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "기타",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "스포츠",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "관심",
+    "englishSource": "Saved"
+  },
+  "predictionsChartEmpty": {
+    "message": "가격 기록이 없습니다",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "차트를 그릴 거래 구간이 아직 충분하지 않습니다",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "차트 불러오는 중...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "청산 전용",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "해당 지역에서는 신규 입금과 매수가 제한됩니다. 보유 포지션 매도 및 USDC 출금은 가능합니다.",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "청산 전용 안전 모드",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "보유 지분 매도와 USDC 출금만 허용됩니다.",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCreateAddressButton": {
+    "message": "새 거래 주소 만들기",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "지갑에서 파생된 새 분리 예측 거래 주소를 생성합니다.",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "생성",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "새 거래 주소를 만들까요?",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "현재 가치",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "주소 #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "결과 지분은 Hyperliquid HIP-4 공식 정산 기준에 따라 USDC로 정산됩니다.",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "입금",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "금액 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "자금이 Spot USDC 잔액에 바로 입금되어 즉시 거래할 수 있습니다.",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "USDC 입금",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "거래 주소",
+    "englishSource": "Trading address"
+  },
+  "predictionsDiscoverySubtitle": {
+    "message": "온체인 이벤트 확률 거래",
+    "englishSource": "Trade live event odds onchain"
+  },
+  "predictionsEstCost": {
+    "message": "예상 비용",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "예상 체결가",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "예상 수령액",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "Spot USDC 입금액",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "마켓",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "거래 가능한 예측 마켓 $count$개",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "열기",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "이벤트 계약 및 실시간 확률",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "실시간 시세가 일시 중단되어 자동 재연결 중입니다.",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "실시간 시세 재연결 중",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "최종 정산 가격",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "예상 수수료",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Arbitrum USDC 브리지",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "전송 경로",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "즉시 Spot USDC (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsHighSlippageBody": {
+    "message": "예상 체결가가 중간가 대비 $pct$% 차이가 납니다.",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "가격 변동 주의",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "아직 거래 내역이 없습니다",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "거래",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "입출금",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "내역",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "$side$ 지분 $shares$개 보유 중",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "shares": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "내재 가치",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "주문에 $needed$가 필요하지만 현재 잔액은 $available$입니다.",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "Spot USDC 부족",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsLimitPriceCents": {
+    "message": "지정가 (¢)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "호가창 상단에 $filled$개 지분만 대기 중입니다.",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "호가 유동성 부족",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "포지션 관리",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "시장가",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "일치하는 마켓이 없습니다",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "마켓 ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "마켓 시세를 불러올 수 없습니다.",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "마켓 로드 실패",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "최대 수익금",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "최대 예약금",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMoreOutcomes": {
+    "message": "+$count$개 결과 더보기",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsNo": {
+    "message": "아니오",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "보유 지분 없음",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "미체결 주문 없음",
+    "englishSource": "No open orders"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "예측 마켓의 위험과 정산 규칙을 이해했습니다",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "동의 후 계속",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "주 Miden 계정과 분리된 전용 거래 주소를 통해 거래됩니다.",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "분리된 프라이빗 거래 계정",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "첫 매수 전 위험 고지를 한 번 확인해 주세요.",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "약관 동의 필요",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "결과 지분은 정산 시 0.00~1.00 USDC를 지급하며 전액 손실이 발생할 수 있습니다.",
+    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "결과 거래 위험 고지",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "0.01~0.99달러 범위의 정수 지분으로 거래되며 Spot USDC로 자동 정산됩니다.",
+    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "Spot USDC 정산",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "입금 또는 첫 매수 전 한 번만 동의해 주세요.",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "예측 거래 활성화",
+    "englishSource": "Enable Prediction Trading"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "사용",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "미체결 $count$",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "미체결 주문",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "호가창",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "지정가",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "시장가",
+    "englishSource": "Market"
+  },
+  "predictionsOrderTitle": {
+    "message": "주문하기",
+    "englishSource": "Place order"
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "결과 #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "계약 정보를 찾을 수 없습니다",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "종료됨",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "승리",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$개 결과",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPayoutOnWin": {
+    "message": "적중 시 지급",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "진행 중인 전송",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "예측 자산",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "포지션",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "포지션 $count$개",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryDescription": {
+    "message": "파생된 예측 거래 주소에서 USDC 또는 지분을 스캔합니다.",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "예측 잔액 스캔",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "잔액이 있는 예측 주소를 찾지 못했습니다",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "주소 스캔",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "추가 스캔",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryTitle": {
+    "message": "예측 잔액 복구",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "주소 이름 바꾸기",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "정산 규칙",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "동의",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "규칙",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "주문 내재 스칼라 값",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "스칼라 정산 비율은 (최종값 - $low$) / ($high$ - $low$)로 계산됩니다.",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "스칼라 범위: $low$ ~ $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "스칼라 정산 비율",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "마켓 검색",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "매도",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "포지션 매도",
+    "englishSource": "Sell position"
+  },
+  "predictionsSettledBadge": {
+    "message": "정산됨",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "정산 영수증",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "보유 $count$ 지분",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesLabel": {
+    "message": "지분 수량",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "주",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "마감 임박",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "거래량",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "$amount$를 Spot USDC 잔액으로 이동할 수 있습니다.",
+    "englishSource": "Move $amount$ from margin subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "Spot으로 이동",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "서브계정 잔액",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "밀어서 $side$ 매수",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "밀어서 입금",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "밀어서 $side$ 매도",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "밀어서 출금",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "거래 주소",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "미사용",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "새 주소를 만들기 전에 기존 빈 주소에 먼저 입금하세요.",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "미실현 손익",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "관심 마켓에서 제거",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "마켓은 Hyperliquid HIP-4 온체인 USDC 계약으로 운영됩니다.",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "거래량",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "관심 마켓 저장",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "관심 있는 마켓에 별표를 눌러 모아보세요",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "출금",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "출금 금액 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "최소 출금액은 $min$ USDC입니다. 출금 시 잔액이 자동 정산됩니다.",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and margin balances automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawMinError": {
+    "message": "최소 $min$ USDC 이상 입력하세요",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "예상 수령액",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "USDC 출금",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "예",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "보유 포지션",
+    "englishSource": "Your positions"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "예측 출금 확인",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "예측 Spot 전송 확인",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "주문을 취소할 수 없습니다.",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "전송 견적을 가져올 수 없습니다. 다시 시도하세요.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "자금 전송을 제출할 수 없습니다.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "주문을 제출할 수 없습니다. 잔액을 확인하세요.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderValidationError": {
+    "message": "제출 전 주문 내역을 확인하세요.",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsPositionActionFailed": {
+    "message": "지분을 업데이트할 수 없습니다.",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "주소 스캔에 실패했습니다.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsWithdrawFailed": {
+    "message": "출금에 실패했습니다. 다시 시도하세요.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "예측 주문 업데이트됨",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Miden Wallet을 열어 거래 내역을 확인하세요.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "예측 마켓이 정산되었습니다",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Miden Wallet을 열어 정산 결과를 확인하세요.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsNotificationChannelName": {
+    "message": "예측 알림",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "프라이버시를 보호하는 주문 및 정산 알림",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
   }
 }

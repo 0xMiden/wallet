@@ -60,6 +60,14 @@ const mockPerpsAvailability = {
   recoveryAvailable: false,
   configResolved: true
 };
+const mockPredictionsAvailability = {
+  snapshot: { status: 'ready', network: 'mainnet', config: null, derived: null, lastFetch: null },
+  canOpenPredictions: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
 // Whether the user has already answered the telemetry consent prompt. Read by
 // the `/help-improve-wallet` route factory, which refuses to re-ask.
 const mockTelemetryChoice = { made: false };
@@ -328,6 +336,46 @@ jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-t
 jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
 jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
 jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => mockPredictionsAvailability
+}));
+jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
+  usePredictionsExposureBootstrap: jest.fn()
+}));
+const mockUsePredictionsTransferReconciler = jest.fn();
+jest.mock('lib/predictions/use-predictions-transfer-reconciler', () => ({
+  usePredictionsTransferReconciler: (...args: unknown[]) => mockUsePredictionsTransferReconciler(...args)
+}));
+jest.mock('screens/predictions/PredictionsRoot', () => ({
+  PredictionsRoot: () => <div data-testid="predictions-root" />
+}));
+jest.mock('screens/predictions/PredictionsEventDetail', () => ({
+  PredictionsEventDetail: ({ eventId }: { eventId: number }) => (
+    <div data-testid="predictions-event" data-event-id={String(eventId)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsOrderEntry', () => ({
+  PredictionsOrderEntry: ({ outcomeId }: { outcomeId: number }) => (
+    <div data-testid="predictions-trade" data-outcome-id={String(outcomeId)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsPositionDetail', () => ({
+  PredictionsPositionDetail: ({ encoding }: { encoding: number }) => (
+    <div data-testid="predictions-position" data-encoding={String(encoding)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsDeposit', () => ({
+  PredictionsDeposit: () => <div data-testid="predictions-deposit" />
+}));
+jest.mock('screens/predictions/PredictionsWithdraw', () => ({
+  PredictionsWithdraw: () => <div data-testid="predictions-withdraw" />
+}));
+jest.mock('screens/predictions/PredictionsHistory', () => ({
+  PredictionsHistory: () => <div data-testid="predictions-history" />
+}));
+jest.mock('screens/predictions/PredictionsRecovery', () => ({
+  PredictionsRecovery: () => <div data-testid="predictions-recovery" />
+}));
 
 jest.mock('./pages/AllHistory', () => ({
   __esModule: true,
@@ -1344,5 +1392,78 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     mockUsePerpsTransferReconciler.mockClear();
     renderAt('/perps', { ready: true, locked: true, hydrated: true });
     expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), false);
+  });
+});
+
+describe('app/PageRouter — Predictions routes and compliance guards', () => {
+  afterEach(() => {
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.closeOnly = false;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = false;
+    mockPredictionsAvailability.configResolved = true;
+  });
+
+  it('redirects /predictions to / when disabled with $0 exposure', () => {
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+    mockPredictionsAvailability.configResolved = true;
+
+    renderAt('/predictions', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+    expect(screen.queryByTestId('predictions-root')).not.toBeInTheDocument();
+  });
+
+  it('renders /predictions inside FullScreenPage (preserving 5 BottomNav tabs) and subroutes cleanly', () => {
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.tradeAvailable = true;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/predictions', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-root'));
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+    unmount();
+
+    renderAt('/predictions/event/101', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-event'));
+    expect(screen.getByTestId('predictions-event')).toHaveAttribute('data-event-id', '101');
+  });
+
+  it('enforces Close-Only Safe Mode on Predictions by blocking deposit/trade and allowing withdraw/positions', () => {
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.closeOnly = true;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { unmount: unmountDeposit } = renderAt('/predictions/deposit', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    unmountDeposit();
+
+    const { unmount: unmountTrade } = renderAt('/predictions/trade/101', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    unmountTrade();
+
+    const { unmount: unmountWithdraw } = renderAt('/predictions/withdraw', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-withdraw'));
+    unmountWithdraw();
+
+    renderAt('/predictions/position/1010', ready);
+    expect(screen.getByTestId('predictions-position')).toHaveAttribute('data-encoding', '1010');
+  });
+
+  it('wires Predictions transfer reconciler and guards /predictions/recovery on recoveryAvailable', () => {
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+    mockPredictionsAvailability.configResolved = true;
+
+    const { unmount } = renderAt('/predictions/recovery', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-recovery'));
+    unmount();
+
+    mockUsePredictionsTransferReconciler.mockClear();
+    mockPredictionsAvailability.tradeAvailable = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    renderAt('/predictions', ready);
+    expect(mockUsePredictionsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
   });
 });
