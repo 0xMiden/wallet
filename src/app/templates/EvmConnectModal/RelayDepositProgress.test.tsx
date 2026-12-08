@@ -4,6 +4,7 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
+import type { AssetMetadata } from 'lib/miden/metadata/types';
 
 import { hasOpenRelayJob, RelayDepositProgress, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
 
@@ -11,6 +12,14 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+const mockAssetsMetadata: Record<string, AssetMetadata> = {
+  'eth-faucet': { symbol: 'ETH', name: 'Ether', decimals: 6 }
+};
+jest.mock('lib/store', () => ({
+  useWalletStore: (select: (state: { assetsMetadata: Record<string, AssetMetadata> }) => unknown) =>
+    select({ assetsMetadata: mockAssetsMetadata })
+}));
+jest.mock('app/hooks/useMidenFaucetId', () => ({ __esModule: true, default: () => null }));
 
 const JOB: RelayJobRef = { chainId: 1, id: `0x${'ab'.repeat(32)}`, deadline: 1 };
 
@@ -90,7 +99,7 @@ describe('useOpenRelayJob', () => {
 });
 
 describe('RelayDepositProgress', () => {
-  it('shows the tracked received amount and fee on the deposit receipt', () => {
+  it('shows the credited amount and fee on the settled deposit receipt', () => {
     render(
       <RelayDepositProgress
         txId="tx"
@@ -111,9 +120,15 @@ describe('RelayDepositProgress', () => {
     act(() => mockNext?.(rowWith({ phase: 'delivering', outputAmount: '1.496' })));
     expect(screen.getByTestId('deposit-badge-received')).toHaveTextContent('1.496 ETH');
 
-    act(() => mockNext?.(rowWith({ phase: 'received', outputAmount: '1.496' })));
+    act(() =>
+      mockNext?.({
+        ...rowWith({ phase: 'received', outputAmount: '1.496' }),
+        amount: 1_497_000n,
+        faucetId: 'eth-faucet'
+      })
+    );
 
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.496 ETH');
-    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.004 ETH');
+    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.497 ETH');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.003 ETH');
   });
 });
