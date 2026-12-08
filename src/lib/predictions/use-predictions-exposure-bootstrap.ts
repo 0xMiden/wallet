@@ -89,7 +89,7 @@ export async function fetchPredictionBurnerAccountSnapshot(
   const ordersOk = ordersRes.status === 'fulfilled';
   const allOk = chOk && spotOk && ordersOk;
 
-  if (!chOk && !spotOk && !ordersOk) {
+  if ((!chOk && !spotOk && !ordersOk) || (!prevSnapshot && !allOk)) {
     return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
   }
 
@@ -275,7 +275,10 @@ export function usePredictionsExposureBootstrap(
       if (cancelled) return;
       let shouldRetry = false;
       try {
-        await usePredictionsStore.getState().hydratePrefs();
+        await usePredictionsStore.getState().hydratePrefs({
+          accountPublicKey,
+          networkScope: snapshot.network ?? apiUrl
+        });
         if (cancelled) return;
 
         const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey);
@@ -402,5 +405,5 @@ export function usePredictionsExposureBootstrap(
         retryTimer = undefined;
       }
     };
-  }, [ready, accountPublicKey, snapshot.status, apiUrl, wsUrl, venueId]);
+  }, [ready, accountPublicKey, snapshot.status, snapshot.network, apiUrl, wsUrl, venueId]);
 }

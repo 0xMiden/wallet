@@ -62,7 +62,7 @@ describe('validatePredictionsL1Action', () => {
     grouping: 'na'
   };
 
-  it('accepts valid HIP-4 buy/sell orders, cancels, and scheduleCancel when trading is enabled', () => {
+  it('accepts valid HIP-4 buy/sell orders and cancels when trading is enabled', () => {
     expect(
       validatePredictionsL1Action(validBuyOrder, { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 })
     ).toEqual({ ok: true });
@@ -70,15 +70,18 @@ describe('validatePredictionsL1Action', () => {
     expect(
       validatePredictionsL1Action({ type: 'cancel', cancels: [{ a: 100_000_050, o: 7 }] }, { closeOnly: false })
     ).toEqual({ ok: true });
+  });
+
+  it('rejects disallowed cancelByCloid and scheduleCancel L1 actions', () => {
     expect(
       validatePredictionsL1Action(
         { type: 'cancelByCloid', cancels: [{ asset: 100_000_051, cloid: `0x${'aa'.repeat(16)}` }] },
         { closeOnly: true }
-      )
-    ).toEqual({ ok: true });
+      ).ok
+    ).toBe(false);
     expect(
-      validatePredictionsL1Action({ type: 'scheduleCancel', time: 1_800_000_000_000 }, { closeOnly: true })
-    ).toEqual({ ok: true });
+      validatePredictionsL1Action({ type: 'scheduleCancel', time: 1_800_000_000_000 }, { closeOnly: true }).ok
+    ).toBe(false);
   });
 
   it('rejects perp/leverage/vault actions, non-HIP4 asset IDs, reduceOnly=true, and bad price/size formats', () => {
@@ -288,6 +291,156 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           agentName: 'x',
           nonce: 1
         },
+        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+  });
+
+  it('rejects malformed L1 orders, cancels, and user action fields across every validation guard', () => {
+    expect(validatePredictionsL1Action(null, { closeOnly: false }).ok).toBe(false);
+    expect(validatePredictionsL1Action({ type: 'order', grouping: 'na', orders: [] }, { closeOnly: false }).ok).toBe(
+      false
+    );
+    expect(
+      validatePredictionsL1Action({ type: 'order', grouping: 'na', orders: [null] }, { closeOnly: false }).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: 'yes', r: false, p: '0.5', s: '1', t: { limit: { tif: 'Gtc' } } }]
+        },
+        { closeOnly: false }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: true, r: false, p: '0.5', s: '1', t: { market: {} } }]
+        },
+        { closeOnly: false }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: true, r: false, p: '0.5', s: '1', t: { limit: { tif: 'Gtc' } }, c: 'bad' }]
+        },
+        { closeOnly: false }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: true, r: false, p: '0.5', s: '1', t: { limit: { tif: 'Gtc' } } }],
+          builder: 'bad'
+        },
+        { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: true, r: false, p: '0.5', s: '1', t: { limit: { tif: 'Gtc' } } }],
+          builder: { b: OTHER, f: 1 }
+        },
+        { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          grouping: 'na',
+          orders: [{ a: 100_000_050, b: true, r: false, p: '0.5', s: '1', t: { limit: { tif: 'Gtc' } } }],
+          builder: { b: BUILDER, f: 99 }
+        },
+        { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(validatePredictionsL1Action({ type: 'cancel', cancels: [] }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePredictionsL1Action({ type: 'cancel', cancels: [{ a: 10, o: -1 }] }, { closeOnly: false }).ok).toBe(
+      false
+    );
+
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'usdClassTransfer',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          amount: 'bad',
+          toPerp: false,
+          nonce: 1
+        },
+        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: 'bad' as Address,
+          amount: '5',
+          time: 1
+        },
+        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: BURNER,
+          amount: '0',
+          time: 1
+        },
+        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'spotSend',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: 'bad' as Address,
+          token: `USDC:${SPOT_USDC_TOKEN_ID}`,
+          amount: '5',
+          time: 1
+        },
+        { closeOnly: false, burnerAddress: BURNER, spotUsdcTokenId: SPOT_USDC_TOKEN_ID, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'approveBuilderFee',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          builder: OTHER,
+          maxFeeRate: '0.01%',
+          nonce: 1
+        },
+        { closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        { type: 'unknown' } as unknown as Parameters<typeof validatePredictionsUserAction>[0],
         { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);

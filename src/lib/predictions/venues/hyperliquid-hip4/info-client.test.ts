@@ -169,4 +169,134 @@ describe('HIP-4 info client', () => {
     expect(groups[0]!.title).toBe('Federal Reserve Decision');
     expect(groups[0]!.title).not.toContain('category:');
   });
+
+  it('handles empty universe USDC fallback, scalar settlement bounds, and frontendOpenOrders/fills/ledger queries', async () => {
+    const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type: string; outcome?: number };
+      if (body.type === 'outcomeMeta') {
+        return jsonRes({
+          outcomes: [
+            { outcome: 20, name: 'Scalar Q', description: 'class:scalarPrice|low:100|high:200|unit:pts' },
+            { outcome: 21, name: 'Zero universe fallback', description: '' }
+          ]
+        });
+      }
+      if (body.type === 'spotMetaAndAssetCtxs') {
+        return jsonRes([
+          { tokens: [{ name: 'USDH', index: 0 }], universe: [{ name: '#200/USDH', tokens: [0, 0], index: 0 }] },
+          [{ coin: '#200/USDH', midPx: '0.25', markPx: '0.25', prevDayPx: '0.2', dayNtlVlm: '10' }]
+        ]);
+      }
+      if (body.type === 'spotClearinghouseState') return jsonRes({ balances: [] });
+      if (body.type === 'clearinghouseState') {
+        return jsonRes({
+          marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          withdrawable: '0',
+          assetPositions: []
+        });
+      }
+      if (body.type === 'frontendOpenOrders') return jsonRes([]);
+      if (body.type === 'userFillsByTime') return jsonRes([]);
+      if (body.type === 'userNonFundingLedgerUpdates') return jsonRes([]);
+      if (body.type === 'userRole') return jsonRes(null);
+      if (body.type === 'settledOutcome') return jsonRes({ settledPx: ['0.3', '0.7'] });
+      return jsonRes([]);
+    }) as unknown as typeof fetch;
+
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example/', fetchImpl, storage: createMemoryStorage() });
+    const { outcomes } = await info.fetchMarkets();
+    expect(outcomes).toHaveLength(0);
+    expect(await info.fetchUserRole('0x1111111111111111111111111111111111111111')).toBe('missing');
+    expect(await info.fetchSpotClearinghouseState('0x1111111111111111111111111111111111111111')).toEqual({
+      balances: []
+    });
+    expect(await info.fetchClearinghouseState('0x1111111111111111111111111111111111111111')).toHaveProperty(
+      'withdrawable',
+      '0'
+    );
+    expect(await info.fetchFrontendOpenOrders('0x1111111111111111111111111111111111111111')).toEqual([]);
+    expect(await info.fetchUserFillsByTime('0x1111111111111111111111111111111111111111', 0)).toEqual([]);
+    expect(await info.fetchUserNonFundingLedgerUpdates('0x1111111111111111111111111111111111111111', 0)).toEqual([]);
+    expect(await info.fetchSettledOutcome(20)).toMatchObject({ settleFractionSide0: 0.3, winningSide: null });
+  });
+
+  it('normalizes live mainnet bare #<enc> ctxs beyond spotMeta.universe and groups namedOutcomes via questions', async () => {
+    const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type: string };
+      if (body.type === 'outcomeMeta') {
+        return jsonRes({
+          outcomes: [
+            {
+              outcome: 1480,
+              name: 'template:sportsTournamentParticipant',
+              description: 'participant:Barcelona',
+              sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+              quoteToken: 'USDC'
+            },
+            {
+              outcome: 1481,
+              name: 'template:sportsTournamentParticipant',
+              description: 'participant:Real Madrid',
+              sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+              quoteToken: 'USDC'
+            },
+            {
+              outcome: 1482,
+              name: 'template:sportsTournamentParticipant',
+              description: 'participant:NonUSDC',
+              sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+              quoteToken: 'USDH'
+            }
+          ],
+          questions: [
+            {
+              question: 50,
+              name: 'template:sportsContestResult',
+              description: 'participantA:Barcelona|participantB:Real Madrid|sport:Soccer|competition:La Liga',
+              namedOutcomes: [1480],
+              fallbackOutcome: 1481,
+              settledNamedOutcomes: []
+            }
+          ]
+        });
+      }
+      if (body.type === 'outcomeTemplates') {
+        return jsonRes([
+          {
+            id: 'sportsContestResult',
+            name: '{participantA} vs {participantB} ({competition})',
+            description: 'Settled per {sport} rules. metadata=category:sports'
+          }
+        ]);
+      }
+      if (body.type === 'spotMetaAndAssetCtxs') {
+        return jsonRes([
+          {
+            tokens: [
+              { name: 'USDC', index: 0 },
+              { name: 'PURR', index: 1 }
+            ],
+            universe: [{ name: 'PURR/USDC', tokens: [1, 0], index: 0 }]
+          },
+          [
+            { coin: 'PURR/USDC', midPx: '0.1', markPx: '0.1', prevDayPx: '0.1', dayNtlVlm: '100' },
+            { coin: '#14800', midPx: '0.213', markPx: '0.212', prevDayPx: '0.207', dayNtlVlm: '265754' },
+            { coin: '#14810', midPx: '0.18', markPx: '0.18', prevDayPx: '0.19', dayNtlVlm: '120000' },
+            { coin: '#14820', midPx: '0.50', markPx: '0.50', prevDayPx: '0.50', dayNtlVlm: '50' }
+          ]
+        ]);
+      }
+      return jsonRes([]);
+    }) as unknown as typeof fetch;
+
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+    const { outcomes, groups } = await info.fetchMarkets();
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes.map(o => o.shortLabel)).toEqual(['Barcelona', 'Real Madrid']);
+    expect(outcomes[0]!.questionId).toBe(50);
+    expect(outcomes[1]!.questionId).toBe(50);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.title).toBe('Barcelona vs Real Madrid (La Liga)');
+    expect(groups[0]!.outcomes).toHaveLength(2);
+  });
 });

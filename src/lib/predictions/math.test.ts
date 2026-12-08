@@ -86,4 +86,60 @@ describe('Predictions precision, math, and error classification', () => {
     expect(classifyPredictionsError('Minimum value at least $10').userErrorId).toBe('predictionsOrderValidationError');
     expect(classifyPredictionsError('HTTP 429 Too Many Requests').userErrorId).toBe('predictionsOrderSubmitFailed');
   });
+
+  it('handles edge bounds, non-finite inputs, empty order books, and precision rounding limits', () => {
+    expect(() => quantizeOutcomePrice('NaN')).toThrow(RangeError);
+    expect(() => quantizeOutcomeShares('-1')).toThrow(RangeError);
+    expect(complementPrice('bad')).toBeNull();
+    expect(complementPrice('0.00001')).toBe('0.99999');
+    expect(formatOutcomePrice('bad')).toBe('—');
+    expect(formatOutcomePrice('0.625', { mode: 'usd', decimals: 3, locale: 'en_US' })).toBe('$0.625');
+    expect(formatOutcomePrice('0.5', { locale: 'invalid@@locale' })).toBe('50¢');
+
+    expect(computeOrderReservationUsd(0, '0.5', 10).toNumber()).toBe(0);
+    expect(computeOrderReservationUsd(10, '0', 10).toNumber()).toBe(0);
+    expect(computeMaxBuyShares('0', '0.5', 10)).toBe(0);
+    expect(computeMaxBuyShares('10', 'bad', 10)).toBe(0);
+    expect(computeOutcomeMarketLimitCap('2', true, 100)).toBe('0.9999');
+    expect(computeOutcomeMarketLimitCap('-1', false, 100)).toBe('0.0001');
+
+    expect(computeScalarSettleFraction(5000, 5000, 5000)).toBe(0);
+    expect(computeScalarSettleFraction(Number.NaN, 1000, 5000)).toBe(0);
+    expect(computeImpliedScalarValue(Number.NaN, 1000, 5000)).toBe(1000);
+    expect(computeImpliedScalarValue(2, 1000, 5000)).toBe(5000);
+    expect(computeImpliedScalarValue(-1, 1000, 5000)).toBe(1000);
+
+    expect(estimateBookDepthFill([], 10)).toMatchObject({
+      insufficientDepth: true,
+      filledShares: 0,
+      avgFillPrice: null
+    });
+    expect(
+      estimateBookDepthFill(
+        [
+          { px: 'bad', sz: '10', n: 1 },
+          { px: '0.5', sz: '0', n: 1 }
+        ],
+        5
+      )
+    ).toMatchObject({ insufficientDepth: true, filledShares: 0 });
+    expect(estimateBookDepthFill([{ px: '0.6', sz: '3', n: 1 }], 10, '0')).toMatchObject({
+      insufficientDepth: true,
+      filledShares: 3,
+      avgFillPrice: '0.6'
+    });
+
+    const inv = invertYesBookToNoLevels(
+      [
+        { px: '0', sz: '10', n: 1 },
+        { px: '0.4', sz: '10', n: 1 }
+      ],
+      [
+        { px: '1', sz: '10', n: 1 },
+        { px: '0.6', sz: '5', n: 1 }
+      ]
+    );
+    expect(inv.noBids).toEqual([{ px: '0.4', sz: '5', n: 1 }]);
+    expect(inv.noAsks).toEqual([{ px: '0.6', sz: '10', n: 1 }]);
+  });
 });

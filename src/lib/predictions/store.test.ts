@@ -1,4 +1,9 @@
-import { registerPredictionsWsResetHook, usePredictionsStore } from './store';
+import {
+  buildPredictionsPrefsStorageKey,
+  computePredictionBurnerEquityUsd,
+  registerPredictionsWsResetHook,
+  usePredictionsStore
+} from './store';
 
 describe('Predictions Zustand store', () => {
   beforeEach(() => {
@@ -150,5 +155,99 @@ describe('Predictions Zustand store', () => {
     usePredictionsStore.getState().resetOnLock();
     expect(usePredictionsStore.getState().markets).toEqual([]);
     expect(usePredictionsStore.getState().questionGroups).toEqual([]);
+  });
+
+  it('re-marks holdings on applySettledOutcomes, computes unified equity, and scopes prefs across accounts', async () => {
+    const storeMap: Record<string, unknown> = {};
+    const chromeMock = {
+      storage: {
+        local: {
+          get: jest.fn(async (keys: string[]) =>
+            Object.fromEntries(keys.filter(k => k in storeMap).map(k => [k, storeMap[k]]))
+          ),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            Object.assign(storeMap, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        }
+      }
+    };
+    (globalThis as unknown as { chrome?: unknown }).chrome = chromeMock;
+
+    usePredictionsStore.getState().hydrateBurners([
+      {
+        index: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        alias: 'Predictions 1',
+        createdAt: 1
+      }
+    ]);
+    usePredictionsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: true,
+      spotUsdcUsd: '10',
+      perpWithdrawableUsd: '0',
+      perpAccountValueUsd: '25',
+      outcomeSharesValueUsd: '6.0000',
+      clearinghouse: null,
+      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      holdings: [
+        {
+          outcomeId: 5,
+          side: 0,
+          encoding: 50,
+          balanceCoin: '+50',
+          coin: '#50',
+          assetId: 100_000_050,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '0.6',
+          marketValueUsd: '6.0000'
+        }
+      ],
+      openOrders: [],
+      updatedAt: 100
+    });
+
+    expect(computePredictionBurnerEquityUsd(usePredictionsStore.getState().burnerSnapshots[0]!)).toBe(41);
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(41);
+
+    // Late settledOutcomes arrival re-marks shares and updates totalExposureUsd
+    usePredictionsStore.getState().applySettledOutcomes({
+      5: { outcomeId: 5, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.marketValueUsd).toBe('10.0000');
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(45);
+
+    // Scoped prefs isolation across accounts & networks + resetOnLock clearing
+    expect(buildPredictionsPrefsStorageKey('AcctA', 'testnet')).toBe('predictions_prefs_v1:accta:testnet');
+    expect(buildPredictionsPrefsStorageKey(null)).toBe('predictions_prefs_v1');
+
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
+    usePredictionsStore.getState().acceptTerms('v1');
+    usePredictionsStore.getState().toggleWatchlist(5);
+    usePredictionsStore.getState().setProMode(true);
+    usePredictionsStore.getState().setSlippageBps(200);
+    usePredictionsStore.getState().setBuilderFeeConsent(10, '0x1111111111111111111111111111111111111111');
+    usePredictionsStore.getState().setHasRestoredBurners(true);
+    usePredictionsStore.getState().setHasActiveTransfers(true);
+
+    // Switching to Account B resets Account A prefs in memory
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctB', networkScope: 'testnet' });
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+    expect(usePredictionsStore.getState().watchlist).toEqual([]);
+    expect(usePredictionsStore.getState().proMode).toBe(false);
+
+    // Switching back to Account A restores saved Account A prefs
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v1');
+    expect(usePredictionsStore.getState().watchlist).toEqual([5]);
+
+    usePredictionsStore.getState().resetOnLock();
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+    expect(usePredictionsStore.getState().watchlist).toEqual([]);
   });
 });

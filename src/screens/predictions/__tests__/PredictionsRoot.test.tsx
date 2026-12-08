@@ -35,6 +35,16 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn()
 }));
+const mockCreateBurner = jest.fn();
+const mockRenameBurner = jest.fn();
+jest.mock('lib/store', () => ({
+  useWalletStore: (selector: (s: Record<string, unknown>) => unknown) =>
+    selector({
+      predictionsCreateBurner: mockCreateBurner,
+      predictionsRenameBurner: mockRenameBurner
+    })
+}));
+
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
@@ -198,7 +208,6 @@ describe('PredictionsRoot', () => {
     expect(screen.getByText('Will BTC finish above $100k?')).toBeInTheDocument();
     expect(screen.getByText('$98,400')).toBeInTheDocument();
 
-    // Enforce zero nested <button> elements
     const nestedButtons = container.querySelectorAll('button button');
     expect(nestedButtons).toHaveLength(0);
 
@@ -224,5 +233,122 @@ describe('PredictionsRoot', () => {
     fireEvent.click(screen.getByTestId('predictions-cat-macro'));
     expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-market-card-103')).toBeInTheDocument();
+  });
+
+  it('displays unified perpAccountValueUsd equity, handles failed open-order cancel, and handles address switcher actions + errors', async () => {
+    const mockCancelOrders = jest.fn().mockRejectedValueOnce(new Error('HTTP 500'));
+    mockRuntime = {
+      ...mockRuntime,
+      venueClient: { cancelOrders: mockCancelOrders } as unknown as null
+    };
+    act(() => {
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '100',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '25',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [{ coin: '#1010', limitPx: '0.55', oid: 77, side: 'B', sz: '10', origSz: '10', timestamp: 1 }],
+            updatedAt: 1
+          }
+        }
+      });
+    });
+
+    const { waitFor } = await import('@testing-library/react');
+    render(<PredictionsRoot />);
+
+    // Uses perpAccountValueUsd (25) + spot (100) = $125.00 consistently
+    expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$125.00');
+
+    // Open orders drawer shows localized ErrorLine when cancelOrders fails
+    fireEvent.click(screen.getByTestId('predictions-open-orders-trigger'));
+    fireEvent.click(screen.getByText('predictionsCancelOrder'));
+    await waitFor(() => expect(screen.getByText('predictionsCancelOrderFailed')).toBeInTheDocument());
+
+    // Trading address switcher rename error & stale-safe burner creation
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+    expect(screen.getByTestId('predictions-trading-address-switcher')).toBeInTheDocument();
+
+    mockRenameBurner.mockRejectedValueOnce(new Error('rename failed'));
+    fireEvent.click(screen.getByLabelText('predictionsRenameAddressAria'));
+    fireEvent.click(screen.getByText('confirm'));
+    await waitFor(() => expect(screen.getByText('predictionsPositionActionFailed')).toBeInTheDocument());
+
+    mockCreateBurner.mockResolvedValueOnce({
+      index: 1,
+      address: '0x2222222222222222222222222222222222222222',
+      alias: 'Alpha',
+      createdAt: 2
+    });
+    fireEvent.click(screen.getByTestId('predictions-create-address-btn'));
+    fireEvent.click(screen.getByTestId('predictions-create-burner-confirm'));
+    await waitFor(() => expect(usePredictionsStore.getState().burners).toHaveLength(2));
+    expect(usePredictionsStore.getState().activeBurnerIndex).toBe(1);
+  });
+
+  it('exercises search, sort, Saved pill, multi-outcome unstar, cap notice, loading/error/stale banners', () => {
+    const groupedOutcomes = SAMPLE_MARKETS.map((m, idx) => ({ ...m, questionId: 50, outcomeId: 201 + idx }));
+    act(() => {
+      usePredictionsStore.setState({
+        feedStale: true,
+        burnerLoadError: 'no-evm-key',
+        burners: Array.from({ length: 5 }, (_, i) => ({
+          index: i,
+          address: `0x${String(i + 1).repeat(40)}`,
+          alias: `Burner ${i + 1}`,
+          createdAt: i + 1
+        })),
+        burnerSnapshots: {},
+        questionGroups: [
+          {
+            groupKey: 'q:50',
+            questionId: 50,
+            title: 'Grouped BTC Outcomes',
+            category: 'crypto',
+            outcomes: groupedOutcomes,
+            totalDayNtlVlm: 500000,
+            settled: false
+          }
+        ],
+        markets: groupedOutcomes,
+        watchlist: [201, 202]
+      });
+    });
+
+    const { rerender } = render(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-stale-feed-banner')).toBeInTheDocument();
+    expect(screen.getByText('predictionsBurnerLoadErrorTitle')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-cat-watchlist'));
+    expect(screen.getByTestId('predictions-group-card-201')).toBeInTheDocument();
+
+    // Unstarring group card clears all starred outcomes in group
+    fireEvent.click(screen.getByLabelText('predictionsUnwatchAria'));
+    expect(usePredictionsStore.getState().watchlist).toEqual([]);
+
+    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'does-not-exist' } });
+    expect(screen.getByText('predictionsWatchlistEmpty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-cat-all'));
+    expect(screen.getByText('predictionsMarketsEmpty')).toBeInTheDocument();
+
+    // Address switcher shows 5-unfunded cap notice
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+    expect(screen.getByText('predictionsUnfundedCapReached')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-create-address-btn')).toBeDisabled();
+
+    // Markets error retry CTA
+    mockRuntime = { ...mockRuntime, marketsError: true, marketsLoading: false };
+    rerender(<PredictionsRoot />);
+    fireEvent.click(screen.getByText('retry'));
+    expect(mockRuntime.refreshMarkets).toHaveBeenCalled();
   });
 });

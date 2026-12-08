@@ -172,30 +172,6 @@ export function validatePredictionsL1Action(
     return { ok: true };
   }
 
-  if (type === 'cancelByCloid') {
-    if (!Array.isArray(action.cancels) || action.cancels.length === 0) {
-      return { ok: false, reason: 'CancelByCloid requires at least one cancel entry' };
-    }
-    for (const c of action.cancels) {
-      if (
-        !isPlainRecord(c) ||
-        !isOutcomeAssetId(c.asset) ||
-        typeof c.cloid !== 'string' ||
-        !CLOID_REGEX.test(c.cloid)
-      ) {
-        return { ok: false, reason: 'CancelByCloid entry must target a valid HIP-4 outcome asset and cloid' };
-      }
-    }
-    return { ok: true };
-  }
-
-  if (type === 'scheduleCancel') {
-    if (action.time !== undefined && (!Number.isSafeInteger(action.time) || (action.time as number) <= 0)) {
-      return { ok: false, reason: 'scheduleCancel time must be a positive integer' };
-    }
-    return { ok: true };
-  }
-
   return { ok: false, reason: `Disallowed Predictions L1 action type: ${String(type)}` };
 }
 

@@ -85,4 +85,65 @@ describe('Predictions gap-limit recovery scanner', () => {
     });
     expect(batch.highestScannedIndex).toBe(16);
   });
+
+  it('respects AbortSignal mid-scan, stops cleanly on empty range, and handles RPC rejections', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const emptyVenue = {
+      fetchClearinghouseState: jest.fn(async () => {
+        throw new Error('ch error');
+      }),
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'missing' as const)
+    } as unknown as PredictionVenueClient;
+
+    const aborted = await scanPredictionsBurners({
+      accountPublicKey: ACC_PUB,
+      deriveAddress: idx => derivePredictionsBurnerKey(ROOT_KEY, idx).address,
+      venueClient: emptyVenue,
+      signal: controller.signal,
+      sleep: async () => {}
+    });
+    expect(aborted.discovered).toEqual([]);
+    expect(aborted.highestScannedIndex).toBe(-1);
+
+    const nextCtrl = new AbortController();
+    await expect(
+      scanNextPredictionsBurnerBatch({
+        accountPublicKey: ACC_PUB,
+        startIndex: 0,
+        batchSize: 3,
+        deriveAddress: idx => derivePredictionsBurnerKey(ROOT_KEY, idx).address,
+        venueClient: emptyVenue,
+        signal: nextCtrl.signal,
+        sleep: async () => {}
+      })
+    ).rejects.toThrow('ch error');
+
+    const idleVenue = {
+      fetchClearinghouseState: jest.fn(async () => ({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      })),
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'missing' as const)
+    } as unknown as PredictionVenueClient;
+    const res = await scanNextPredictionsBurnerBatch({
+      accountPublicKey: ACC_PUB,
+      startIndex: 0,
+      batchSize: 3,
+      deriveAddress: idx => derivePredictionsBurnerKey(ROOT_KEY, idx).address,
+      venueClient: idleVenue,
+      signal: nextCtrl.signal,
+      sleep: async () => {}
+    });
+    expect(res.discovered).toEqual([]);
+    expect(res.highestScannedIndex).toBe(2);
+  });
 });

@@ -180,4 +180,62 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     fireEvent.click(screen.getByText('predictionsOpenBurnerCta'));
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
+
+  it('handles empty fills/transfers, next-batch pagination, active badge, Use button, and scan failure in Recovery', async () => {
+    const { scanNextPredictionsBurnerBatch } = await import('lib/predictions/recovery/scanner');
+    const mockNextBatch = scanNextPredictionsBurnerBatch as jest.Mock;
+    mockVenueClient.fetchUserFillsByTime.mockResolvedValueOnce([]);
+    render(<PredictionsHistory />);
+    await waitFor(() => expect(screen.getByText('predictionsHistoryEmpty')).toBeInTheDocument());
+
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({
+      predictionsPreviewBurnerAddresses: jest.fn().mockResolvedValue([]),
+      predictionsListBurners: jest
+        .fn()
+        .mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]),
+      predictionsRestoreBurners: jest.fn().mockResolvedValue(undefined)
+    });
+    (scanPredictionsBurners as jest.Mock).mockRejectedValueOnce(new Error('network error'));
+    const { unmount } = render(<PredictionsRecovery />);
+    fireEvent.click(screen.getByTestId('predictions-recovery-scan'));
+    await waitFor(() => expect(screen.getByText('predictionsRecoveryFailed')).toBeInTheDocument());
+    unmount();
+
+    (scanPredictionsBurners as jest.Mock).mockResolvedValueOnce({
+      discovered: [
+        {
+          index: 0,
+          address: '0x1111111111111111111111111111111111111111',
+          activatedOnHyperCore: true,
+          spotUsdcUsd: '10',
+          perpWithdrawableUsd: '0',
+          outcomeSharesCount: 0,
+          hasOpenOrdersOrPositions: false
+        }
+      ],
+      highestScannedIndex: 4,
+      stoppedByGapLimit: true
+    });
+    mockNextBatch.mockResolvedValueOnce({
+      discovered: [
+        {
+          index: 5,
+          address: '0x5555555555555555555555555555555555555555',
+          activatedOnHyperCore: false,
+          spotUsdcUsd: '0',
+          perpWithdrawableUsd: '5',
+          outcomeSharesCount: 0,
+          hasOpenOrdersOrPositions: false
+        }
+      ],
+      highestScannedIndex: 9,
+      stoppedByGapLimit: false
+    });
+
+    render(<PredictionsRecovery />);
+    fireEvent.click(screen.getByTestId('predictions-recovery-scan'));
+    await screen.findByTestId('predictions-recovered-burner-0');
+    fireEvent.click(screen.getByTestId('predictions-recovery-scan-more'));
+    await screen.findByTestId('predictions-recovered-burner-5');
+  });
 });

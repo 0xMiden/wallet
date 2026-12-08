@@ -289,7 +289,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           type="button"
           data-testid="predictions-detail-buy-yes"
           onClick={() => goTrade(0)}
-          className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-predictions-yes-bg px-4 text-cta font-semibold text-predictions-yes-on transition-opacity hover:opacity-90"
+          className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-predictions-yes-bg px-4 text-cta font-semibold text-predictions-yes-on transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
         >
           <span className="truncate">{`${t('predictionsBuy')} ${outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}`}</span>
           <span className="tabular-nums">{formatOutcomeCents(yesPriceStr, locale)}</span>
@@ -298,7 +298,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           type="button"
           data-testid="predictions-detail-buy-no"
           onClick={() => goTrade(1)}
-          className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-predictions-no-bg px-4 text-cta font-semibold text-predictions-no-on transition-opacity hover:opacity-90"
+          className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-predictions-no-bg px-4 text-cta font-semibold text-predictions-no-on transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
         >
           <span className="truncate">{`${t('predictionsBuy')} ${outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}`}</span>
           <span className="tabular-nums">{formatOutcomeCents(noPriceStr, locale)}</span>
@@ -462,12 +462,29 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           />
         </div>
 
+        {outcome.scalarBounds?.isScalar && (
+          <div className="text-badge text-muted tabular-nums">
+            {t('predictionsScalarChartUnitHint', {
+              low: formatScalarValue(outcome.scalarBounds.low, outcome.scalarBounds.unit),
+              high: formatScalarValue(outcome.scalarBounds.high, outcome.scalarBounds.unit)
+            })}
+          </div>
+        )}
+
         {showChartSkeleton ? (
-          <Skeleton className="h-[200px] w-full rounded-xl" />
+          <Skeleton
+            className={
+              command
+                ? 'h-[210px] w-full rounded-xl'
+                : outcome.scalarBounds?.isScalar
+                  ? 'h-[148px] w-full rounded-xl'
+                  : 'h-[184px] w-full rounded-xl'
+            }
+          />
         ) : (
           <CandlestickChart
             candles={candles}
-            height={200}
+            height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
             priceFormat={CANDLE_PRICE_FORMAT}
             emptyLabel={t('predictionsChartEmpty')}
             emptyMessage={t('predictionsChartInsufficientHistory')}
@@ -524,6 +541,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           <OrderBook
             book={l2Snapshot}
             szDecimals={0}
+            levelsCount={command ? 6 : outcome.scalarBounds?.isScalar ? 3 : 4}
             priceLabel={t('predictionsBookPrice')}
             sizeLabel={t('predictionsBookShares')}
             spreadLabel={t('predictionsBookSpread')}

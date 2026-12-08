@@ -24,6 +24,7 @@ export interface PredictionsPersistedPrefs {
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress?: Record<string, number>;
   acceptedTermsVersion?: string;
   hasRestoredBurners?: boolean;
   watchlist?: number[];
@@ -55,6 +56,34 @@ function hasExposureInSnapshot(snap: PredictionBurnerAccountSnapshot): boolean {
   return snap.holdings.some(h => Number(h.shares) > 0);
 }
 
+export interface PredictionsPrefsScope {
+  accountPublicKey?: string | null;
+  networkScope?: string | null;
+}
+
+export function buildPredictionsPrefsStorageKey(
+  accountPublicKey?: string | null,
+  networkScope?: string | null
+): string {
+  const acct = accountPublicKey?.trim().toLowerCase();
+  if (!acct) return PREDICTIONS_PREFS_STORAGE_KEY;
+  const net = networkScope?.trim().toLowerCase() || 'default';
+  return `${PREDICTIONS_PREFS_STORAGE_KEY}:${acct}:${net}`;
+}
+
+export function computePredictionBurnerEquityUsd(
+  snap: Pick<PredictionBurnerAccountSnapshot, 'spotUsdcUsd' | 'perpAccountValueUsd' | 'outcomeSharesValueUsd'>
+): number {
+  const spotUsd = Number(snap.spotUsdcUsd);
+  const perpEq = Number(snap.perpAccountValueUsd);
+  const sharesUsd = Number(snap.outcomeSharesValueUsd);
+  return (
+    (Number.isFinite(spotUsd) ? spotUsd : 0) +
+    (Number.isFinite(perpEq) ? perpEq : 0) +
+    (Number.isFinite(sharesUsd) ? sharesUsd : 0)
+  );
+}
+
 function rollupExposure(snapshots: Record<number, PredictionBurnerAccountSnapshot>): {
   hasAnyExposure: boolean;
   totalExposureUsd: number;
@@ -63,29 +92,82 @@ function rollupExposure(snapshots: Record<number, PredictionBurnerAccountSnapsho
   let total = 0;
   for (const snap of Object.values(snapshots)) {
     if (hasExposureInSnapshot(snap)) hasAny = true;
-    const spotUsd = Number(snap.spotUsdcUsd);
-    const perpEq = Number(snap.perpAccountValueUsd);
-    const sharesUsd = Number(snap.outcomeSharesValueUsd);
-    if (Number.isFinite(spotUsd)) total += spotUsd;
-    if (Number.isFinite(perpEq)) total += perpEq;
-    if (Number.isFinite(sharesUsd)) total += sharesUsd;
+    total += computePredictionBurnerEquityUsd(snap);
   }
   return { hasAnyExposure: hasAny, totalExposureUsd: total };
 }
 
-async function persistPrefs(prefs: PredictionsPersistedPrefs): Promise<void> {
+function remarkBurnerSnapshots(
+  snapshots: Record<number, PredictionBurnerAccountSnapshot>,
+  markets: PredictionOutcomeMarket[],
+  settledOutcomes: Record<number, PredictionSettledOutcome>
+): { nextSnapshots: Record<number, PredictionBurnerAccountSnapshot>; changed: boolean } {
+  const marketByOutcome = new Map(markets.map(m => [m.outcomeId, m]));
+  let changed = false;
+  const nextSnapshots: Record<number, PredictionBurnerAccountSnapshot> = { ...snapshots };
+
+  for (const [idxKey, snap] of Object.entries(snapshots)) {
+    if (snap.holdings.length === 0) continue;
+    let sharesValueUsd = 0;
+    let snapDirty = false;
+    const nextHoldings = snap.holdings.map(h => {
+      const settled = settledOutcomes[h.outcomeId] ?? h.settled;
+      if (settled) {
+        const effPx = settled.settledPxBySide[h.side];
+        const val = Number(h.shares) * Number(effPx);
+        const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
+        if (Number.isFinite(val)) sharesValueUsd += val;
+        if (effPx !== h.markPx || nextValStr !== h.marketValueUsd || h.settled !== settled) {
+          snapDirty = true;
+          return { ...h, markPx: effPx, marketValueUsd: nextValStr, settled };
+        }
+        return h;
+      }
+      const market = marketByOutcome.get(h.outcomeId);
+      if (!market) {
+        const val = Number(h.marketValueUsd);
+        if (Number.isFinite(val)) sharesValueUsd += val;
+        return h;
+      }
+      const livePx = h.side === 0 ? market.yesPx : market.noPx;
+      const val = Number(h.shares) * Number(livePx);
+      const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
+      if (Number.isFinite(val)) sharesValueUsd += val;
+      if (livePx !== h.markPx || nextValStr !== h.marketValueUsd) {
+        snapDirty = true;
+        return { ...h, markPx: livePx, marketValueUsd: nextValStr };
+      }
+      return h;
+    });
+    const nextSharesTotalStr = sharesValueUsd.toFixed(4);
+    if (snapDirty || nextSharesTotalStr !== snap.outcomeSharesValueUsd) {
+      changed = true;
+      nextSnapshots[Number(idxKey)] = {
+        ...snap,
+        holdings: nextHoldings,
+        outcomeSharesValueUsd: nextSharesTotalStr
+      };
+    }
+  }
+
+  return { nextSnapshots, changed };
+}
+
+async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<void> {
   try {
-    await getStorageProvider().set({ [PREDICTIONS_PREFS_STORAGE_KEY]: prefs });
+    await getStorageProvider().set({ [storageKey]: prefs });
   } catch {
     // Ignore storage failure in restricted environments
   }
 }
 
 function persistCurrentPrefs(state: PredictionsStoreState): void {
-  void persistPrefs({
+  const storageKey = state.prefsScopeKey ?? PREDICTIONS_PREFS_STORAGE_KEY;
+  void persistPrefs(storageKey, {
     proMode: state.proMode,
     slippageBps: state.slippageBps,
     builderFeeConsentedBps: state.builderFeeConsentedBps,
+    builderFeeConsentedByAddress: state.builderFeeConsentedByAddress,
     acceptedTermsVersion: state.acceptedTermsVersion,
     hasRestoredBurners: state.hasRestoredBurners,
     watchlist: state.watchlist
@@ -100,6 +182,8 @@ export interface PredictionsStoreState {
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
   hydratedApiUrl: string | null;
+  prefsScopeKey: string | null;
+  prefsHydratedScopeKey: string | null;
   burners: PredictionsBurnerMetadata[];
   activeBurnerIndex: number;
   burnerSnapshots: Record<number, PredictionBurnerAccountSnapshot>;
@@ -115,6 +199,7 @@ export interface PredictionsStoreState {
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress: Record<string, number>;
   acceptedTermsVersion?: string;
   hasRestoredBurners: boolean;
   wsStatus: 'disconnected' | 'connecting' | 'connected';
@@ -123,7 +208,7 @@ export interface PredictionsStoreState {
   closeOnly: boolean;
   exposureChecking: boolean;
 
-  hydratePrefs: () => Promise<void>;
+  hydratePrefs: (scope?: PredictionsPrefsScope) => Promise<void>;
   setHydratedAccountPublicKey: (publicKey: string | null, apiUrl?: string | null) => void;
   setExposureHydrated: (hydrated: boolean) => void;
   hydrateBurners: (burners: PredictionsBurnerMetadata[]) => void;
@@ -136,7 +221,7 @@ export interface PredictionsStoreState {
   toggleWatchlist: (outcomeId: number) => void;
   setProMode: (proMode: boolean) => void;
   setSlippageBps: (slippageBps: number) => void;
-  setBuilderFeeConsent: (bps: number) => void;
+  setBuilderFeeConsent: (bps: number, burnerAddress?: string) => void;
   acceptTerms: (version: string) => void;
   setHasRestoredBurners: (hasRestoredBurners: boolean) => void;
   setWsStatus: (status: 'disconnected' | 'connecting' | 'connected') => void;
@@ -155,6 +240,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
     hydratedApiUrl: null,
+    prefsScopeKey: null,
+    prefsHydratedScopeKey: null,
     burners: [],
     activeBurnerIndex: 0,
     burnerSnapshots: {},
@@ -170,6 +257,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     proMode: false,
     slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
     builderFeeConsentedBps: 0,
+    builderFeeConsentedByAddress: {},
     acceptedTermsVersion: undefined,
     hasRestoredBurners: false,
     wsStatus: 'disconnected',
@@ -178,16 +266,42 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     closeOnly: false,
     exposureChecking: true,
 
-    async hydratePrefs() {
-      try {
-        const res = await getStorageProvider().get([PREDICTIONS_PREFS_STORAGE_KEY]);
-        const prefs = res?.[PREDICTIONS_PREFS_STORAGE_KEY] as Partial<PredictionsPersistedPrefs> | undefined;
-        if (!prefs) return;
+    async hydratePrefs(scope) {
+      const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
+      const state = get();
+      if (state.prefsHydratedScopeKey === scopeKey) return;
+      if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
         set({
+          prefsScopeKey: scopeKey,
+          prefsHydratedScopeKey: null,
+          watchlist: [],
+          proMode: false,
+          slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+          builderFeeConsentedBps: 0,
+          builderFeeConsentedByAddress: {},
+          acceptedTermsVersion: undefined,
+          hasRestoredBurners: false
+        });
+      } else if (state.prefsScopeKey === null) {
+        set({ prefsScopeKey: scopeKey });
+      }
+      try {
+        const res = await getStorageProvider().get([scopeKey]);
+        if (get().prefsScopeKey !== scopeKey) return;
+        const prefs = res?.[scopeKey] as Partial<PredictionsPersistedPrefs> | undefined;
+        if (!prefs) {
+          set({ prefsHydratedScopeKey: scopeKey });
+          return;
+        }
+        set({
+          prefsHydratedScopeKey: scopeKey,
           ...(typeof prefs.proMode === 'boolean' ? { proMode: prefs.proMode } : {}),
           ...(typeof prefs.slippageBps === 'number' ? { slippageBps: prefs.slippageBps } : {}),
           ...(typeof prefs.builderFeeConsentedBps === 'number'
             ? { builderFeeConsentedBps: prefs.builderFeeConsentedBps }
+            : {}),
+          ...(prefs.builderFeeConsentedByAddress && typeof prefs.builderFeeConsentedByAddress === 'object'
+            ? { builderFeeConsentedByAddress: prefs.builderFeeConsentedByAddress }
             : {}),
           ...(typeof prefs.acceptedTermsVersion === 'string'
             ? { acceptedTermsVersion: prefs.acceptedTermsVersion }
@@ -262,49 +376,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyMarkets(markets, questionGroups) {
       set(state => {
-        const marketByOutcome = new Map(markets.map(m => [m.outcomeId, m]));
-        let snapshotsChanged = false;
-        const nextSnapshots: Record<number, PredictionBurnerAccountSnapshot> = { ...state.burnerSnapshots };
-
-        for (const [idxKey, snap] of Object.entries(state.burnerSnapshots)) {
-          if (snap.holdings.length === 0) continue;
-          let sharesValueUsd = 0;
-          let snapDirty = false;
-          const nextHoldings = snap.holdings.map(h => {
-            const settled = h.settled ?? state.settledOutcomes[h.outcomeId];
-            if (settled) {
-              const effPx = settled.settledPxBySide[h.side];
-              const val = Number(h.shares) * Number(effPx);
-              if (Number.isFinite(val)) sharesValueUsd += val;
-              return h;
-            }
-            const market = marketByOutcome.get(h.outcomeId);
-            if (!market) {
-              const val = Number(h.marketValueUsd);
-              if (Number.isFinite(val)) sharesValueUsd += val;
-              return h;
-            }
-            const livePx = h.side === 0 ? market.yesPx : market.noPx;
-            const val = Number(h.shares) * Number(livePx);
-            const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
-            if (Number.isFinite(val)) sharesValueUsd += val;
-            if (livePx !== h.markPx || nextValStr !== h.marketValueUsd) {
-              snapDirty = true;
-              return { ...h, markPx: livePx, marketValueUsd: nextValStr };
-            }
-            return h;
-          });
-          if (snapDirty) {
-            snapshotsChanged = true;
-            nextSnapshots[Number(idxKey)] = {
-              ...snap,
-              holdings: nextHoldings,
-              outcomeSharesValueUsd: sharesValueUsd.toFixed(4)
-            };
-          }
-        }
-
-        if (!snapshotsChanged) {
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
+        if (!changed) {
           return {
             markets,
             questionGroups: questionGroups ?? state.questionGroups
@@ -324,9 +397,20 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applySettledOutcomes(settled) {
       if (Object.keys(settled).length === 0) return;
-      set(state => ({
-        settledOutcomes: { ...state.settledOutcomes, ...settled }
-      }));
+      set(state => {
+        const settledOutcomes = { ...state.settledOutcomes, ...settled };
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, state.markets, settledOutcomes);
+        if (!changed) {
+          return { settledOutcomes };
+        }
+        const rollup = rollupExposure(nextSnapshots);
+        return {
+          settledOutcomes,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd
+        };
+      });
     },
 
     applyOrderBook(book) {
@@ -362,8 +446,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       persistCurrentPrefs(get());
     },
 
-    setBuilderFeeConsent(builderFeeConsentedBps) {
-      set({ builderFeeConsentedBps });
+    setBuilderFeeConsent(builderFeeConsentedBps, burnerAddress) {
+      set(state => ({
+        builderFeeConsentedBps,
+        builderFeeConsentedByAddress: burnerAddress
+          ? { ...state.builderFeeConsentedByAddress, [burnerAddress.toLowerCase()]: builderFeeConsentedBps }
+          : state.builderFeeConsentedByAddress
+      }));
       persistCurrentPrefs(get());
     },
 
@@ -429,6 +518,15 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         settledOutcomes: {},
         orderBooks: {},
         candles: {},
+        watchlist: [],
+        proMode: false,
+        slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {},
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false,
+        prefsScopeKey: null,
+        prefsHydratedScopeKey: null,
         wsStatus: 'disconnected',
         lastMidUpdateAt: null,
         feedStale: false,

@@ -4,7 +4,6 @@ import type { HyperliquidNetwork, HyperliquidWireSignature } from 'lib/miden/per
 import {
   buildApproveBuilderFeeAction,
   buildCancelAction,
-  buildCancelByCloidAction,
   buildOrderAction,
   buildOrderWire,
   buildSpotSendAction,
@@ -42,6 +41,18 @@ interface RawExchangeEnvelope {
 
 function wireSignatureToHexJson(sig: HyperliquidWireSignature) {
   return { r: sig.r, s: sig.s, v: sig.v };
+}
+
+function extractExchangeErrorDetail(response: unknown, fallback: string): string {
+  if (typeof response === 'string' && response.trim().length > 0) return response;
+  if (response && typeof response === 'object') {
+    try {
+      return JSON.stringify(response);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
 }
 
 function isAgentMissingError(message: string): boolean {
@@ -95,12 +106,6 @@ export interface Hip4ExchangeClient {
   ) => Promise<Address>;
   placeOrder: (input: PlacePredictionOrderInput) => Promise<ExchangeOrderResult>;
   cancelOrders: (input: CancelPredictionOrderInput) => Promise<ExchangeOrderStatusItem[]>;
-  cancelByCloid: (
-    accountPublicKey: string,
-    burnerIndex: number,
-    burnerAddress: Address,
-    cancels: Array<{ outcomeId: number; side: 0 | 1; cloid: Hex }>
-  ) => Promise<ExchangeOrderStatusItem[]>;
   usdClassTransfer: (
     network: HyperliquidNetwork,
     accountPublicKey: string,
@@ -139,6 +144,7 @@ export interface Hip4ExchangeClient {
     feeBps: number,
     signal?: AbortSignal
   ) => Promise<void>;
+  reconcilePendingOrders?: (user: Address) => Promise<{ matched: Hex[]; remaining: number }>;
   clearCache: () => void;
 }
 
@@ -154,43 +160,70 @@ export function buildHip4ExchangeClient(opts: {
   const storage = opts.storage ?? getStorageProvider();
   const getNow = opts.now ?? (() => Date.now());
   const approvedAgentCache = new Map<string, Address>();
+  const inFlightReconcileOrders = new Map<string, Promise<{ matched: Hex[]; remaining: number }>>();
 
-  const postExchange = (
+  const postExchange = async (
     body: unknown,
     signal?: AbortSignal,
     onBeforeFetch?: () => void
-  ): Promise<RawExchangeEnvelope> =>
-    postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
+  ): Promise<RawExchangeEnvelope> => {
+    const env = await postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
       retryable: false,
       signal,
       onBeforeFetch,
       fetchImpl: opts.fetchImpl
     });
+    if (!env || typeof env !== 'object') {
+      throw new Error('Invalid Hyperliquid exchange response');
+    }
+    return env;
+  };
 
-  async function recordPendingCloids(entries: PendingCloidEntry[]): Promise<void> {
+  async function readPendingJournal(): Promise<PendingCloidEntry[]> {
     try {
       const existingMap = await storage.get([PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]);
-      const existing = (existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY] ?? []) as PendingCloidEntry[];
-      const now = getNow();
-      const kept = existing.filter(e => now - e.submittedAt < PREDICTIONS_PENDING_CLOID_TTL_MS);
-      await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: [...kept, ...entries] });
+      const raw = existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY];
+      return Array.isArray(raw) ? (raw as PendingCloidEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function writePendingJournal(entries: PendingCloidEntry[]): Promise<void> {
+    try {
+      await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: entries });
     } catch {
       // Best-effort journaling
     }
   }
 
+  async function recordPendingCloids(entries: PendingCloidEntry[]): Promise<void> {
+    await withPerpsMutex('predictions-cloid-journal', async () => {
+      const existing = await readPendingJournal();
+      const now = getNow();
+      const byCloid = new Map(
+        existing
+          .filter(e => now - e.submittedAt < PREDICTIONS_PENDING_CLOID_TTL_MS)
+          .map(e => [e.cloid.toLowerCase(), e] as const)
+      );
+      for (const entry of entries) {
+        byCloid.set(entry.cloid.toLowerCase(), entry);
+      }
+      await writePendingJournal(Array.from(byCloid.values()));
+    });
+  }
+
+  async function clearPendingCloidsInner(cloids: Hex[]): Promise<number> {
+    const removeSet = new Set(cloids.map(c => c.toLowerCase()));
+    const existing = await readPendingJournal();
+    const kept = existing.filter(e => !removeSet.has(e.cloid.toLowerCase()));
+    await writePendingJournal(kept);
+    return kept.length;
+  }
+
   async function clearPendingCloids(cloids: Hex[]): Promise<void> {
     if (cloids.length === 0) return;
-    try {
-      const removeSet = new Set(cloids.map(c => c.toLowerCase()));
-      const existingMap = await storage.get([PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]);
-      const existing = (existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY] ?? []) as PendingCloidEntry[];
-      await storage.set({
-        [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: existing.filter(e => !removeSet.has(e.cloid.toLowerCase()))
-      });
-    } catch {
-      // Ignore cleanup failure
-    }
+    await withPerpsMutex('predictions-cloid-journal', () => clearPendingCloidsInner(cloids));
   }
 
   async function ensureAgentApprovedInternal(
@@ -201,7 +234,9 @@ export function buildHip4ExchangeClient(opts: {
   ): Promise<Address> {
     return withPerpsMutex(`predictions-agent:${accountPublicKey.toLowerCase()}:${burnerIndex}`, async lockSignal =>
       withLinkedSignal(signal, lockSignal, async effSignal => {
-        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
+        const preDispatchAbort = (msg: string) =>
+          new PredictionsError('UNKNOWN', 'predictionsOrderSubmitFailed', msg, false, msg);
+        throwIfAborted(effSignal, preDispatchAbort);
         const cacheKey = `${accountPublicKey.toLowerCase()}:${burnerIndex}`;
         if (!forceRotate) {
           const cached = approvedAgentCache.get(cacheKey);
@@ -211,7 +246,7 @@ export function buildHip4ExchangeClient(opts: {
         const ensured = await opts.signer.predictionsEnsureAgent(accountPublicKey, burnerIndex, {
           forceRotate
         });
-        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
+        throwIfAborted(effSignal, preDispatchAbort);
         if (ensured.alreadyApproved && !forceRotate) {
           approvedAgentCache.set(cacheKey, ensured.agentAddress);
           return ensured.agentAddress;
@@ -227,7 +262,7 @@ export function buildHip4ExchangeClient(opts: {
         );
         if (env.status !== 'ok') {
           throw classifyPredictionsError(
-            typeof env.response === 'string' ? env.response : 'Agent approval rejected',
+            extractExchangeErrorDetail(env.response, 'Agent approval rejected'),
             'predictionsOrderSubmitFailed'
           );
         }
@@ -246,48 +281,67 @@ export function buildHip4ExchangeClient(opts: {
     fallbackErrKey: 'predictionsOrderSubmitFailed' | 'predictionsCancelOrderFailed',
     signal?: AbortSignal
   ): Promise<ExchangeOrderStatusItem[]> {
-    return withPerpsMutex(`predictions-tx:${burnerAddress.toLowerCase()}`, async lockSignal => {
-      return withLinkedSignal(signal, lockSignal, async effSignal => {
-        const executeOnce = async (forceRotateAgent: boolean): Promise<ExchangeOrderStatusItem[]> => {
-          throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
-          await ensureAgentApprovedInternal(accountPublicKey, burnerIndex, forceRotateAgent, effSignal);
-          const signed = await opts.signer.predictionsSignL1Action(accountPublicKey, burnerIndex, action);
-          throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
-          const env = await postExchange(
-            {
-              action,
-              nonce: signed.nonce,
-              signature: wireSignatureToHexJson(signed.signature)
-            },
-            effSignal
-          );
-          if (env.status !== 'ok') {
-            throw classifyPredictionsError(
-              typeof env.response === 'string' ? env.response : 'Hyperliquid action failed',
-              fallbackErrKey
-            );
-          }
-          if (typeof env.response === 'object' && env.response?.data?.statuses) {
-            return env.response.data.statuses;
-          }
-          return [];
-        };
+    const preDispatchAbort = (msg: string) => new PredictionsError('UNKNOWN', fallbackErrKey, msg, false, msg);
+    let dispatched = false;
+    const normalizeError = (err: unknown): PredictionsError => {
+      const classified = classifyPredictionsError(err, fallbackErrKey);
+      if (!dispatched && (classified.code === 'NETWORK' || isAmbiguousHyperliquidError(err))) {
+        const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
+        return new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
+      }
+      return classified;
+    };
 
-        try {
-          return await executeOnce(false);
-        } catch (err) {
-          const classified = classifyPredictionsError(err, fallbackErrKey);
-          if (
-            !effSignal.aborted &&
-            (classified.code === 'AGENT_UNAPPROVED' || isAgentMissingError(classified.message))
-          ) {
-            approvedAgentCache.delete(`${accountPublicKey.toLowerCase()}:${burnerIndex}`);
-            return executeOnce(true);
+    try {
+      return await withPerpsMutex(`predictions-tx:${burnerAddress.toLowerCase()}`, async lockSignal => {
+        return withLinkedSignal(signal, lockSignal, async effSignal => {
+          const executeOnce = async (forceRotateAgent: boolean): Promise<ExchangeOrderStatusItem[]> => {
+            dispatched = false;
+            throwIfAborted(effSignal, preDispatchAbort);
+            await ensureAgentApprovedInternal(accountPublicKey, burnerIndex, forceRotateAgent, effSignal);
+            const signed = await opts.signer.predictionsSignL1Action(accountPublicKey, burnerIndex, action);
+            throwIfAborted(effSignal, preDispatchAbort);
+            const env = await postExchange(
+              {
+                action,
+                nonce: signed.nonce,
+                signature: wireSignatureToHexJson(signed.signature)
+              },
+              effSignal,
+              () => {
+                dispatched = true;
+              }
+            );
+            if (env.status !== 'ok') {
+              throw classifyPredictionsError(
+                extractExchangeErrorDetail(env.response, 'Hyperliquid action failed'),
+                fallbackErrKey
+              );
+            }
+            if (typeof env.response === 'object' && env.response?.data?.statuses) {
+              return env.response.data.statuses;
+            }
+            return [];
+          };
+
+          try {
+            return await executeOnce(false);
+          } catch (err) {
+            const normalized = normalizeError(err);
+            if (
+              !effSignal.aborted &&
+              (normalized.code === 'AGENT_UNAPPROVED' || isAgentMissingError(normalized.message))
+            ) {
+              approvedAgentCache.delete(`${accountPublicKey.toLowerCase()}:${burnerIndex}`);
+              return executeOnce(true);
+            }
+            throw normalized;
           }
-          throw classified;
-        }
+        });
       });
-    });
+    } catch (err) {
+      throw normalizeError(err);
+    }
   }
 
   async function runLockedUserAction(
@@ -303,17 +357,18 @@ export function buildHip4ExchangeClient(opts: {
       credential === undefined && (draftAction.type === 'withdraw3' || draftAction.type === 'spotSend')
         ? 90_000
         : 15_000;
-    await withPerpsMutex(
-      `predictions-tx:${burnerAddress.toLowerCase()}`,
-      async lockSignal => {
-        await withLinkedSignal(signal, lockSignal, async effSignal => {
-          let dispatched = false;
-          try {
-            throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
+    const preDispatchAbort = (msg: string) => new PredictionsError('UNKNOWN', fallbackErrKey, msg, false, msg);
+    let dispatched = false;
+    try {
+      await withPerpsMutex(
+        `predictions-tx:${burnerAddress.toLowerCase()}`,
+        async lockSignal => {
+          await withLinkedSignal(signal, lockSignal, async effSignal => {
+            throwIfAborted(effSignal, preDispatchAbort);
             const signed = await opts.signer.predictionsSignUserAction(accountPublicKey, burnerIndex, draftAction, {
               credential
             });
-            throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
+            throwIfAborted(effSignal, preDispatchAbort);
             const env = await postExchange(
               {
                 action: signed.action,
@@ -327,21 +382,22 @@ export function buildHip4ExchangeClient(opts: {
             );
             if (env.status !== 'ok') {
               throw classifyPredictionsError(
-                typeof env.response === 'string' ? env.response : 'Hyperliquid transfer rejected',
+                extractExchangeErrorDetail(env.response, 'Hyperliquid transfer rejected'),
                 fallbackErrKey
               );
             }
-          } catch (err) {
-            if (!dispatched && isAmbiguousHyperliquidError(err)) {
-              const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
-              throw new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
-            }
-            throw err;
-          }
-        });
-      },
-      lockTimeoutMs
-    );
+          });
+        },
+        lockTimeoutMs
+      );
+    } catch (err) {
+      const classified = classifyPredictionsError(err, fallbackErrKey);
+      if (!dispatched && (classified.code === 'NETWORK' || isAmbiguousHyperliquidError(err))) {
+        const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
+        throw new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
+      }
+      throw classified;
+    }
   }
 
   return {
@@ -427,9 +483,8 @@ export function buildHip4ExchangeClient(opts: {
               ];
               return { ok: true, reconciled: true, statuses };
             }
-            keepCloidInJournal = false;
           } catch {
-            // Keep cloid in journal when reconciliation query fails
+            // Keep cloid in journal when reconciliation query fails or lags indexing
           }
         }
         reportOperation({
@@ -455,20 +510,6 @@ export function buildHip4ExchangeClient(opts: {
         input.burnerIndex,
         input.burnerAddress,
         buildCancelAction(cancels),
-        'predictionsCancelOrderFailed'
-      );
-    },
-
-    cancelByCloid(accountPublicKey, burnerIndex, burnerAddress, cancels) {
-      const wired = cancels.map(c => ({
-        asset: outcomeAssetId(encodeOutcome(c.outcomeId, c.side)),
-        cloid: c.cloid
-      }));
-      return runLockedL1(
-        accountPublicKey,
-        burnerIndex,
-        burnerAddress,
-        buildCancelByCloidAction(wired),
         'predictionsCancelOrderFailed'
       );
     },
@@ -527,6 +568,52 @@ export function buildHip4ExchangeClient(opts: {
 
     clearCache() {
       approvedAgentCache.clear();
+    },
+
+    reconcilePendingOrders(user) {
+      const targetUser = user.toLowerCase() as Address;
+      const existing = inFlightReconcileOrders.get(targetUser);
+      if (existing) return existing;
+
+      const promise = (async () => {
+        const snapshot = await withPerpsMutex('predictions-cloid-journal', async () => {
+          const all = await readPendingJournal();
+          const mine = all.filter(e => e.user.toLowerCase() === targetUser);
+          return { mine, totalCount: all.length };
+        });
+        if (snapshot.mine.length === 0) {
+          return { matched: [], remaining: snapshot.totalCount };
+        }
+        const earliest = snapshot.mine.reduce((min, e) => Math.min(min, e.submittedAt), snapshot.mine[0]!.submittedAt);
+        const [openOrders, recentFills] = await Promise.all([
+          opts.infoClient.fetchFrontendOpenOrders(targetUser),
+          opts.infoClient.fetchUserFillsByTime(targetUser, Math.max(0, earliest - 5_000))
+        ]);
+        const openCloids = new Set(openOrders.map(o => o.cloid?.toLowerCase()).filter(Boolean));
+        const fillCloids = new Set(recentFills.map(f => f.cloid?.toLowerCase()).filter(Boolean));
+        const matched = snapshot.mine
+          .filter(e => openCloids.has(e.cloid.toLowerCase()) || fillCloids.has(e.cloid.toLowerCase()))
+          .map(e => e.cloid);
+        const matchedSet = new Set(matched.map(c => c.toLowerCase()));
+        const pollAt = getNow();
+        const expired = snapshot.mine
+          .filter(
+            e => !matchedSet.has(e.cloid.toLowerCase()) && pollAt - e.submittedAt >= PREDICTIONS_PENDING_CLOID_TTL_MS
+          )
+          .map(e => e.cloid);
+        const toPrune = [...matched, ...expired];
+        const remaining = await withPerpsMutex('predictions-cloid-journal', async () =>
+          toPrune.length > 0 ? clearPendingCloidsInner(toPrune) : (await readPendingJournal()).length
+        );
+        return { matched, remaining };
+      })().finally(() => {
+        if (inFlightReconcileOrders.get(targetUser) === promise) {
+          inFlightReconcileOrders.delete(targetUser);
+        }
+      });
+
+      inFlightReconcileOrders.set(targetUser, promise);
+      return promise;
     }
   };
 }

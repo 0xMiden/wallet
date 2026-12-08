@@ -77,7 +77,14 @@ export function classifyPredictionsError(
   if (lc.includes('429') || lc.includes('rate limit') || lc.includes('too many requests')) {
     return new PredictionsError('RATE_LIMITED', fallbackId, text, true, text);
   }
-  if (lc.includes('user rejected') || lc.includes('cancelled') || lc.includes('canceled') || lc.includes('declined')) {
+  if (
+    lc.includes('user rejected') ||
+    lc.includes('user denied') ||
+    lc.includes('user cancelled') ||
+    lc.includes('user canceled') ||
+    lc.includes('request rejected') ||
+    lc.includes('declined')
+  ) {
     return new PredictionsError('USER_REJECTED', fallbackId, text, false, text);
   }
   if (

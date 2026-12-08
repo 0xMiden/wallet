@@ -3,11 +3,12 @@ import React, { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { AlertSheet, Button, ButtonVariant, Notice, Pill } from 'components/ui';
+import { AlertSheet, Button, ButtonVariant, ErrorLine, Notice, Pill } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/predictions/config';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { classifyPredictionsError } from 'lib/predictions/errors';
+import { computePredictionBurnerEquityUsd, usePredictionsStore } from 'lib/predictions/store';
 import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
@@ -27,6 +28,7 @@ function trailingUnfundedCount(
     {
       activated: boolean;
       spotUsdcUsd: string;
+      perpAccountValueUsd: string;
       perpWithdrawableUsd: string;
       outcomeSharesValueUsd: string;
       holdings: unknown[];
@@ -40,6 +42,7 @@ function trailingUnfundedCount(
     const hasFunds = snap
       ? snap.activated ||
         Number(snap.spotUsdcUsd) > 0 ||
+        Number(snap.perpAccountValueUsd) > 0 ||
         Number(snap.perpWithdrawableUsd) > 0 ||
         Number(snap.outcomeSharesValueUsd) > 0 ||
         snap.holdings.length > 0
@@ -73,6 +76,8 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
   const [aliasInput, setAliasInput] = useState('');
   const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [savingRename, setSavingRename] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const unfundedStreak = trailingUnfundedCount(burners, burnerSnapshots);
   const maxIndexReached = burners.some(b => b.index >= MAX_PREDICTIONS_BURNER_INDEX);
@@ -84,20 +89,39 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
       setEditingIndex(null);
       return;
     }
-    const updated = await predictionsRenameBurner(accountPublicKey, index, trimmed);
-    hydrateBurners(updated);
-    setEditingIndex(null);
+    if (savingRename) return;
+    setSavingRename(true);
+    setActionError(null);
+    try {
+      const updated = await predictionsRenameBurner(accountPublicKey, index, trimmed);
+      hydrateBurners(updated);
+      setEditingIndex(null);
+    } catch (err) {
+      const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
+      setActionError(t(classified.userErrorId));
+    } finally {
+      setSavingRename(false);
+    }
   };
 
   const handleConfirmCreate = async () => {
     if (creating || !accountPublicKey || capReached || closeOnly) return;
     setCreating(true);
+    setActionError(null);
     try {
       const created = await predictionsCreateBurner(accountPublicKey);
-      hydrateBurners([...burners, created]);
+      const latestBurners = usePredictionsStore.getState?.()?.burners ?? burners;
+      const merged = latestBurners.some(b => b.index === created.index)
+        ? latestBurners.map(b => (b.index === created.index ? created : b))
+        : [...latestBurners, created];
+      hydrateBurners(merged);
       setActiveBurner(created.index);
       setConfirmCreateOpen(false);
       onOpenChange(false);
+    } catch (err) {
+      const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
+      setActionError(t(classified.userErrorId));
+      setConfirmCreateOpen(false);
     } finally {
       setCreating(false);
     }
@@ -105,21 +129,28 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
 
   return (
     <>
-      <Drawer open={open} onOpenChange={onOpenChange} screenKey="predictions-trading-addresses">
+      <Drawer
+        open={open}
+        onOpenChange={nextOpen => {
+          if (!nextOpen) {
+            setActionError(null);
+            setEditingIndex(null);
+          }
+          onOpenChange(nextOpen);
+        }}
+        screenKey="predictions-trading-addresses"
+      >
         <DrawerContent data-testid="predictions-trading-address-switcher">
           <DrawerHeader>
             <DrawerTitle>{t('predictionsTradingAddressTitle')}</DrawerTitle>
           </DrawerHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-6">
+            <ErrorLine errorId="predictionsPositionActionFailed">{actionError}</ErrorLine>
             {burners.map(burner => {
               const snap = burnerSnapshots[burner.index];
               const isSelected = burner.index === activeBurnerIndex;
               const displayName = burner.alias || t('predictionsDefaultAddressName', { num: burner.index + 1 });
-              const equity = snap
-                ? (Number(snap.spotUsdcUsd) || 0) +
-                  (Number(snap.perpWithdrawableUsd) || 0) +
-                  (Number(snap.outcomeSharesValueUsd) || 0)
-                : 0;
+              const equity = snap ? computePredictionBurnerEquityUsd(snap) : 0;
               const positionsCount = snap?.holdings.length ?? 0;
 
               return (

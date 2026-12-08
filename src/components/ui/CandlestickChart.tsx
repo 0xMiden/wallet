@@ -139,7 +139,8 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
           timeScale: {
             borderColor: palette.hairlineColor,
             timeVisible: true,
-            secondsVisible: false
+            secondsVisible: false,
+            rightOffset: 2
           }
         });
 
@@ -149,6 +150,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
           wickUpColor: palette.upColor,
           wickDownColor: palette.downColor,
           borderVisible: false,
+          lastValueVisible: false,
           ...(priceFormatRef.current ? { priceFormat: priceFormatRef.current } : {})
         });
 

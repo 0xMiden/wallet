@@ -9,11 +9,18 @@ import type {
   PredictionsTransferSubstage
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
-import { isAmbiguousHyperliquidError } from 'lib/perps/funding/adapter';
+import { isAmbiguousHyperliquidError as isAmbiguousPerpsHyperliquidError } from 'lib/perps/funding/adapter';
+import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-export { isAmbiguousHyperliquidError };
+export function isAmbiguousHyperliquidError(err: unknown): boolean {
+  if (err instanceof PredictionsError) {
+    return err.code === 'NETWORK' || err.code === 'RATE_LIMITED';
+  }
+  const classified = classifyPredictionsError(err);
+  return classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED' || isAmbiguousPerpsHyperliquidError(err);
+}
 
 export interface PredictionsFundingQuote {
   rail: PredictionsTransferRail;

@@ -145,6 +145,7 @@ export interface PredictionVenueClient {
     feeBps: number,
     signal?: AbortSignal
   ) => Promise<void>;
+  reconcilePendingOrders?: (user: Address) => Promise<{ matched: Hex[]; remaining: number }>;
   getWsConnection: () => PredictionWsConnection;
   dispose?: () => void;
 }

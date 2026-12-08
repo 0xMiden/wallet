@@ -1,9 +1,10 @@
 import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { ErrorLine, Notice, Pill, StatusBadge, SwipeToConfirm } from 'components/ui';
+import { Button, ButtonVariant, ErrorLine, Notice, Pill, StatusBadge, SwipeToConfirm } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
@@ -11,6 +12,8 @@ import * as Repo from 'lib/miden/repo';
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { selectPredictionsConfig } from 'lib/remote-config/values';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
@@ -37,6 +40,25 @@ export const PredictionsDeposit: FC = () => {
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const slippageBps = usePredictionsStore(s => s.slippageBps);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const walletBalances = useWalletStore(s => (accountPublicKey ? s.balances?.[accountPublicKey] : undefined));
+
+  const walletUsdcBalance = useMemo(() => {
+    if (!walletBalances) return null;
+    if (walletBalances.length === 0) return 0;
+    const remoteCfg = selectPredictionsConfig(snapshot);
+    const configuredFaucets = new Set(
+      (remoteCfg?.funding?.nearIntents?.midenAssets ?? []).map(a => a.faucetId.toLowerCase())
+    );
+    const match =
+      walletBalances.find(item => configuredFaucets.has(item.tokenId.toLowerCase())) ??
+      walletBalances.find(item => {
+        const sym = item.metadata?.symbol?.toUpperCase() ?? '';
+        return sym === 'USDCX' || sym === 'USDC';
+      });
+    if (!match) return 0;
+    if (!Number.isFinite(match.balance)) return null;
+    return Math.max(0, match.balance);
+  }, [snapshot, walletBalances]);
 
   const availableAdapters = useMemo<PredictionsFundingAdapter[]>(
     () => fundingAdapters.filter(a => a.isAvailable(snapshot, 'deposit')),
@@ -58,11 +80,19 @@ export const PredictionsDeposit: FC = () => {
     () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
     [availableAdapters, selectedRail]
   );
+  const adapterRef = useRef(adapter);
+  adapterRef.current = adapter;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const adapterRail = adapter?.rail ?? null;
+  const snapshotKey = `${snapshot.status}:${snapshot.network}:${Boolean(snapshot.config)}`;
 
   const selectedBurner = useMemo(
     () => burners.find(b => b.index === selectedBurnerIdx) ?? burners[0],
     [burners, selectedBurnerIdx]
   );
+  const selectedBurnerIndex = selectedBurner?.index ?? null;
+  const selectedBurnerAddress = selectedBurner?.address;
   const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
   const activated = selectedSnap?.activated ?? false;
 
@@ -98,9 +128,8 @@ export const PredictionsDeposit: FC = () => {
             rows.filter(
               r =>
                 r.direction === 'deposit' &&
-                r.status !== 'completed' &&
-                r.status !== 'failed' &&
-                r.status !== 'refunded'
+                !r.restoredFromBackup &&
+                (r.status === 'pending' || r.status === 'submitted' || r.status === 'settling')
             )
           );
         }
@@ -112,22 +141,23 @@ export const PredictionsDeposit: FC = () => {
   }, [accountPublicKey]);
 
   useEffect(() => {
-    if (!adapter || !selectedBurner || !accountPublicKey) return undefined;
+    setQuote(null);
+    const activeAdapter = adapterRef.current;
+    if (!activeAdapter || selectedBurnerIndex === null || !selectedBurnerAddress || !accountPublicKey) return undefined;
     const numeric = Number(amountUsd);
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      setQuote(null);
       return undefined;
     }
 
     let cancelled = false;
     setErrorId(null);
     setErrorMsg(null);
-    void adapter
+    void activeAdapter
       .quoteDeposit({
-        snapshot,
+        snapshot: snapshotRef.current,
         accountPublicKey,
-        burnerIndex: selectedBurner.index,
-        burnerAddress: selectedBurner.address,
+        burnerIndex: selectedBurnerIndex,
+        burnerAddress: selectedBurnerAddress,
         burnerActivated: activated,
         amountUsd: amountUsd.trim(),
         slippageBps
@@ -146,7 +176,16 @@ export const PredictionsDeposit: FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, activated, adapter, amountUsd, selectedBurner, slippageBps, snapshot]);
+  }, [
+    accountPublicKey,
+    activated,
+    adapterRail,
+    amountUsd,
+    selectedBurnerAddress,
+    selectedBurnerIndex,
+    slippageBps,
+    snapshotKey
+  ]);
 
   const handleSubmit = async () => {
     if (needsOnboarding && termsVersion) {
@@ -181,7 +220,13 @@ export const PredictionsDeposit: FC = () => {
   const railLabelFor = (rail: 'near-intents' | 'usdcx-cctp') =>
     rail === 'near-intents' ? t('predictionsFundingRailNear') : t('predictionsFundingRailCctp');
 
-  const canSubmit = Boolean(adapter && selectedBurner && quote && !submitting && !closeOnly && !needsOnboarding);
+  const numericAmount = Number(amountUsd);
+  const exceedsWalletUsdc =
+    walletUsdcBalance !== null &&
+    amountUsd.trim() !== '' &&
+    Number.isFinite(numericAmount) &&
+    new BigNumber(amountUsd).gt(walletUsdcBalance);
+  const canSubmit = Boolean(adapter && selectedBurner && quote && !exceedsWalletUsdc && !submitting && !closeOnly);
 
   return (
     <SubPageLayout
@@ -240,17 +285,42 @@ export const PredictionsDeposit: FC = () => {
         </div>
       )}
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-caption text-muted">{t('predictionsDepositAmountLabel')}</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={amountUsd}
-          data-testid="predictions-deposit-amount"
-          onChange={e => setAmountUsd(e.target.value)}
-          className="h-12 w-full rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
-        />
-      </label>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between text-caption text-muted">
+          <span>{t('predictionsDepositAmountLabel')}</span>
+          {walletUsdcBalance !== null && (
+            <span data-testid="predictions-deposit-available" className="tabular-nums">
+              {t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(walletUsdcBalance.toFixed(2)) })}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            inputMode="decimal"
+            value={amountUsd}
+            data-testid="predictions-deposit-amount"
+            onChange={e => setAmountUsd(e.target.value)}
+            className="h-12 w-full min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+          />
+          {walletUsdcBalance !== null && walletUsdcBalance > 0 && (
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
+              data-testid="predictions-deposit-max"
+              title={t('max')}
+              onClick={() =>
+                setAmountUsd(new BigNumber(walletUsdcBalance).decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))
+              }
+            />
+          )}
+        </div>
+      </div>
+
+      {exceedsWalletUsdc && (
+        <ErrorLine errorId="predictionsFundingSubmitFailed">{t('predictionsInsufficientWalletUsdc')}</ErrorLine>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
         {DEPOSIT_PRESETS.map(preset => (

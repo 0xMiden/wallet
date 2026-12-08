@@ -1,4 +1,4 @@
-import React, { FC, useState } from 'react';
+import React, { FC, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -7,6 +7,7 @@ import { Button, Card, Notice } from 'components/ui';
 import { CheckboxConsent } from 'components/ui/Checkbox';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { cn } from 'lib/ui/util';
 
 export interface PredictionsOnboardingProps {
   open: boolean;
@@ -28,6 +29,7 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
   const { t } = useTranslation();
   const acceptTerms = usePredictionsStore(state => state.acceptTerms);
   const [accepted, setAccepted] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   const handleConfirm = () => {
     if (!accepted) return;
@@ -38,11 +40,19 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} screenKey="predictions-onboarding">
-      <DrawerContent data-testid="predictions-onboarding">
+      <DrawerContent
+        data-testid="predictions-onboarding"
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          titleRef.current?.focus();
+        }}
+      >
         <DrawerHeader>
-          <DrawerTitle className="flex items-center gap-2 text-accent-predictions">
-            <Icon name={IconName.Predictions} size="md" className="shrink-0" />
-            <span>{t('predictionsOnboardingTitle')}</span>
+          <DrawerTitle className="flex items-center gap-2 text-ink">
+            <span ref={titleRef} tabIndex={-1} className="inline-flex min-w-0 items-center gap-2 outline-none">
+              <Icon name={IconName.Predictions} size="md" className="shrink-0 text-accent-predictions" />
+              <span className="min-w-0">{t('predictionsOnboardingTitle')}</span>
+            </span>
           </DrawerTitle>
         </DrawerHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
@@ -97,6 +107,7 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
             accent="predictions"
             title={t('predictionsOnboardingContinue')}
             disabled={!accepted}
+            className={cn(!accepted && '!bg-fill-pressed !text-muted')}
             data-testid="predictions-onboarding-continue"
             onClick={handleConfirm}
           />

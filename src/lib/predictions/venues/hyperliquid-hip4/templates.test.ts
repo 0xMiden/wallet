@@ -1,8 +1,11 @@
 import {
+  buildOutcomeTitleCacheKey,
   classifyPredictionCategory,
   parsePipeVariables,
+  readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
-  sanitizePredictionDisplayText
+  sanitizePredictionDisplayText,
+  writeCachedOutcomeTitles
 } from './templates';
 
 describe('HIP-4 template resolution and zero-leak sanitizer', () => {
@@ -102,5 +105,132 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
     expect(resolved.category).toBe('macro');
     expect(resolved.description).toBe('FOMC policy rate resolution for Cut 25bps.');
     expect(JSON.stringify(resolved)).not.toMatch(/fed_decision|category:|label:/);
+  });
+
+  it('handles edge cases across pipe vars, sanitization, categories, scalar bounds, and templates', () => {
+    expect(parsePipeVariables(undefined).size).toBe(0);
+    expect(
+      parsePipeVariables('no-colon|:emptyKey|shortTitle:Fed Cut|option:Alt|details:Detail text').get('option')
+    ).toBe('Alt');
+    expect(sanitizePredictionDisplayText(undefined, 'Fallback')).toBe('Fallback');
+    expect(sanitizePredictionDisplayText('category:crypto|template:foo', 'Fallback')).toBe('Fallback');
+    expect(classifyPredictionCategory('Unrecognized niche topic')).toBe('other');
+    expect(classifyPredictionCategory('Anything', new Map([['cat', 'sports']]))).toBe('sports');
+
+    const questionTemplate = resolveHip4OutcomeCopy(
+      {
+        outcome: 201,
+        name: 'template:Election2028',
+        description: 'shortTitle:Winner|details:Resolves at certification|cat:macro',
+        sideSpecs: [{ name: 'Candidate A' }, { name: 'Candidate B' }]
+      },
+      [{ name: 'election2028', question: 'Who wins 2028?' }]
+    );
+    expect(questionTemplate.title).toBe('Who wins 2028?');
+    expect(questionTemplate.shortLabel).toBe('Winner');
+    expect(questionTemplate.description).toBe('Resolves at certification');
+    expect(questionTemplate.sideLabels).toEqual(['Candidate A', 'Candidate B']);
+    expect(questionTemplate.category).toBe('macro');
+
+    const nonScalar = resolveHip4OutcomeCopy({
+      outcome: 202,
+      name: 'CPI print',
+      description: 'class:binary|floor:5|cap:2|question:Will CPI fall?'
+    });
+    expect(nonScalar.title).toBe('Will CPI fall?');
+    expect(nonScalar.scalarBounds).toBeUndefined();
+  });
+
+  it('scopes persisted outcome title cache keys, trims beyond 400 entries, and ignores storage errors', async () => {
+    expect(buildOutcomeTitleCacheKey()).toBe('predictions_title_cache_v1');
+    expect(buildOutcomeTitleCacheKey(' HTTPS://API.HYPERLIQUID.XYZ ')).toBe(
+      'predictions_title_cache_v1:https://api.hyperliquid.xyz'
+    );
+
+    const backing: Record<string, unknown> = {};
+    const storage = {
+      get: jest.fn(async (keys: string[]) => Object.fromEntries(keys.map(k => [k, backing[k]]))),
+      set: jest.fn(async (items: Record<string, unknown>) => {
+        Object.assign(backing, items);
+      })
+    };
+
+    expect(await readCachedOutcomeTitles(storage as never, 'testnet')).toEqual({});
+    await writeCachedOutcomeTitles({}, storage as never, 'testnet');
+    expect(storage.set).not.toHaveBeenCalled();
+
+    const bulk: Record<
+      string,
+      { title: string; shortLabel: string; category: 'crypto'; sideLabels: [string, string]; updatedAt: number }
+    > = {};
+    for (let i = 0; i < 405; i += 1) {
+      bulk[String(i)] = {
+        title: `Market ${i}`,
+        shortLabel: `M${i}`,
+        category: 'crypto',
+        sideLabels: ['Yes', 'No'],
+        updatedAt: i + 1
+      };
+    }
+    await writeCachedOutcomeTitles(bulk, storage as never, 'testnet');
+    const saved = await readCachedOutcomeTitles(storage as never, 'testnet');
+    expect(Object.keys(saved)).toHaveLength(400);
+    expect(saved['0']).toBeUndefined();
+    expect(saved['404']?.title).toBe('Market 404');
+
+    // Array payloads or storage errors fail safely
+    backing[buildOutcomeTitleCacheKey('testnet')] = ['invalid-array'];
+    expect(await readCachedOutcomeTitles(storage as never, 'testnet')).toEqual({});
+
+    const brokenStorage = {
+      get: jest.fn(async () => {
+        throw new Error('storage read failed');
+      }),
+      set: jest.fn(async () => {
+        throw new Error('storage write failed');
+      })
+    };
+    expect(await readCachedOutcomeTitles(brokenStorage as never, 'testnet')).toEqual({});
+    await expect(
+      writeCachedOutcomeTitles(
+        { '1': { title: 'T', shortLabel: 'T', category: 'other', sideLabels: ['Yes', 'No'], updatedAt: 10 } },
+        brokenStorage as never,
+        'testnet'
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it('resolves live Hyperliquid Mainnet id-based templates, strips metadata= suffixes, and extracts participant shortLabel', () => {
+    const priceTouch = resolveHip4OutcomeCopy(
+      {
+        outcome: 53892,
+        name: 'template:priceTouch',
+        description: 'perp:HYPE|priceDescription:HYPE-USDC perp mark|seconds:3|target:80|time:20270101-0000',
+        sideSpecs: [{ name: 'template:Yes' }, { name: 'template:No' }],
+        quoteToken: 'USDC'
+      },
+      [
+        {
+          id: 'priceTouch',
+          role: { standaloneOutcome: { sideNames: ['Yes', 'No'] } },
+          name: '{perp} touches {target} by {time}',
+          description:
+            'The market resolves to Yes if the {perp} price touches {target}. metadata=category:price|subCategory:N/A|semanticRestriction:This market must refer to the price of a Hyperliquid perp.'
+        }
+      ]
+    );
+    expect(priceTouch.title).toBe('HYPE touches 80 by 20270101-0000');
+    expect(priceTouch.description).toBe('The market resolves to Yes if the HYPE price touches 80.');
+    expect(priceTouch.description).not.toContain('metadata=');
+    expect(priceTouch.category).toBe('crypto');
+    expect(priceTouch.sideLabels).toEqual(['Yes', 'No']);
+
+    const participant = resolveHip4OutcomeCopy({
+      outcome: 1480,
+      name: 'template:sportsTournamentParticipant',
+      description: 'participant:Barcelona',
+      sideSpecs: [{ name: 'Yes' }, { name: 'No' }]
+    });
+    expect(participant.shortLabel).toBe('Barcelona');
   });
 });

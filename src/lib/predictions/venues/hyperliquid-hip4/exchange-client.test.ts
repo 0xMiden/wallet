@@ -321,4 +321,130 @@ describe('HIP-4 exchange client and order action construction', () => {
 
     await expect(exchange.withdraw3('mainnet', 'pk1', 0, BURNER, '25')).rejects.toThrow('User rejected request');
   });
+
+  it('rejects null/primitive envelopes, preserves object error details, rotates expired agent, and reconciles pending CLOIDs', async () => {
+    const signer: PredictionsSignerPort = {
+      predictionsListBurners: jest.fn(async () => []),
+      predictionsCreateBurner: jest.fn(),
+      predictionsRenameBurner: jest.fn(),
+      predictionsRestoreBurners: jest.fn(),
+      predictionsPreviewBurnerAddresses: jest.fn(),
+      predictionsEnsureAgent: jest.fn(async () => ({
+        agentAddress: AGENT,
+        approveAgentAction: {
+          type: 'approveAgent' as const,
+          hyperliquidChain: 'Mainnet' as const,
+          signatureChainId: '0x66eee' as const,
+          agentAddress: AGENT,
+          agentName: 'Bread',
+          nonce: 1
+        },
+        signature: {
+          r: `0x${'11'.repeat(32)}` as `0x${string}`,
+          s: `0x${'22'.repeat(32)}` as `0x${string}`,
+          v: 27 as const
+        },
+        nonce: 1,
+        alreadyApproved: false
+      })),
+      predictionsMarkAgentApproved: jest.fn(async () => {}),
+      predictionsSignL1Action: jest.fn(async () => ({
+        signature: {
+          r: `0x${'33'.repeat(32)}` as `0x${string}`,
+          s: `0x${'44'.repeat(32)}` as `0x${string}`,
+          v: 28 as const
+        },
+        nonce: 2,
+        rawHex: '0x01' as const,
+        agentAddress: AGENT
+      })),
+      predictionsSignUserAction: jest.fn(),
+      predictionsSignBurnerEvmOp: jest.fn()
+    };
+
+    const pendingCloid = `0x${'cd'.repeat(16)}` as const;
+    const staleCloid = `0x${'ef'.repeat(16)}` as const;
+    const storageData: Record<string, unknown> = {
+      predictions_pending_cloids_v1: [
+        { coin: '#50', asset: 100_000_050, user: BURNER.toLowerCase(), cloid: pendingCloid, submittedAt: 86_399_000 },
+        { coin: '#50', asset: 100_000_050, user: BURNER.toLowerCase(), cloid: staleCloid, submittedAt: 0 }
+      ]
+    };
+    const storage = {
+      get: async (keys: string[]) =>
+        Object.fromEntries(keys.filter(k => k in storageData).map(k => [k, storageData[k]])),
+      set: async (items: Record<string, unknown>) => {
+        Object.assign(storageData, items);
+      },
+      remove: async () => {}
+    };
+
+    const infoClient = {
+      fetchMaxBuilderFee: jest.fn(async () => 0),
+      fetchFrontendOpenOrders: jest.fn(async () => [
+        { coin: '#50', side: 'B', limitPx: '0.5', sz: '10', origSz: '10', oid: 5, timestamp: 1, cloid: pendingCloid }
+      ]),
+      fetchUserFillsByTime: jest.fn(async () => [])
+    } as unknown as Hip4InfoClient;
+
+    let callNum = 0;
+    const fetchImpl = jest.fn(async () => {
+      callNum += 1;
+      if (callNum === 1) {
+        // Non-object envelope from approveAgent
+        return { ok: true, status: 200, text: async () => 'null' } as Response;
+      }
+      if (callNum === 2) {
+        // Approve agent succeeds on second try
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: 'ok', response: { type: 'default' } })
+        } as Response;
+      }
+      if (callNum === 3) {
+        // L1 action fails with object response specifying expired API wallet -> triggers agent rotation retry
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: 'err', response: { error: 'User or API Wallet does not exist' } })
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ resting: { oid: 9 } }] } } })
+      } as Response;
+    }) as unknown as typeof fetch;
+
+    const exchange = buildHip4ExchangeClient({
+      apiUrl: 'https://api.example',
+      signer,
+      infoClient,
+      fetchImpl,
+      storage,
+      now: () => 86_400_000
+    });
+
+    await expect(exchange.ensureAgentApproved('pk1', 0)).rejects.toThrow('Invalid Hyperliquid exchange response');
+    const orderRes = await exchange.placeOrder({
+      accountPublicKey: 'pk1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      outcomeId: 5,
+      side: 0,
+      isBuy: true,
+      price: '0.5',
+      shares: '10',
+      tif: 'Gtc',
+      closeOnly: false
+    });
+    expect(orderRes).toMatchObject({ ok: true, statuses: [{ resting: { oid: 9 } }] });
+    expect(signer.predictionsEnsureAgent).toHaveBeenCalledWith('pk1', 0, { forceRotate: true });
+
+    const rec = await exchange.reconcilePendingOrders!(BURNER);
+    expect(rec.matched).toContain(pendingCloid);
+    expect(rec.remaining).toBe(0);
+  });
 });

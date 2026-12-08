@@ -9,6 +9,8 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
 import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
@@ -18,6 +20,11 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 import { navigate } from 'lib/woozie';
 
 import { usePredictionsRuntime } from './usePredictionsRuntime';
+
+const isActiveWithdrawTransfer = (r: IPredictionsTransfer): boolean =>
+  r.direction === 'withdraw' &&
+  !r.restoredFromBackup &&
+  (r.status === 'pending' || r.status === 'submitted' || r.status === 'settling');
 
 /**
  * Spot-first Predictions USDC withdrawal screen accessible in BOTH normal and Close-Only Safe Mode,
@@ -60,6 +67,26 @@ export const PredictionsWithdraw: FC = () => {
   const [sweepingPerp, setSweepingPerp] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [activeWithdraws, setActiveWithdraws] = useState<IPredictionsTransfer[]>([]);
+
+  useEffect(() => {
+    if (!accountPublicKey) return undefined;
+    let cancelled = false;
+    void Repo.predictionsTransfers
+      .where('accountId')
+      .equals(accountPublicKey)
+      .reverse()
+      .sortBy('createdAt')
+      .then(rows => {
+        if (!cancelled) {
+          setActiveWithdraws(rows.filter(isActiveWithdrawTransfer));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [accountPublicKey]);
 
   useEffect(() => {
     setQuote(null);
@@ -70,6 +97,14 @@ export const PredictionsWithdraw: FC = () => {
     () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
     [availableAdapters, selectedRail]
   );
+  const adapterRef = useRef(adapter);
+  adapterRef.current = adapter;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const adapterRail = adapter?.rail ?? null;
+  const snapshotKey = `${snapshot.status}:${snapshot.network}:${Boolean(snapshot.config)}`;
+  const activeBurnerIndexVal = activeBurner?.index ?? null;
+  const activeBurnerAddress = activeBurner?.address;
 
   const minWithdrawUsd = adapter?.getMinWithdrawUsd?.(snapshot) ?? PREDICTIONS_WITHDRAW3_MIN_USD;
   const amountNum = Number(amountUsd);
@@ -78,19 +113,28 @@ export const PredictionsWithdraw: FC = () => {
     amountUsd.trim() !== '' && Number.isFinite(amountNum) && new BigNumber(amountUsd).gt(combinedUsd);
 
   useEffect(() => {
-    if (!adapter || !activeBurner || !accountPublicKey || belowMin || exceedsAvailable || amountUsd.trim() === '') {
-      setQuote(null);
+    setQuote(null);
+    const activeAdapter = adapterRef.current;
+    if (
+      !activeAdapter ||
+      activeBurnerIndexVal === null ||
+      !activeBurnerAddress ||
+      !accountPublicKey ||
+      belowMin ||
+      exceedsAvailable ||
+      amountUsd.trim() === ''
+    ) {
       return undefined;
     }
 
     let cancelled = false;
     setErrorMsg(null);
-    void adapter
+    void activeAdapter
       .quoteWithdraw({
-        snapshot,
+        snapshot: snapshotRef.current,
         accountPublicKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
+        burnerIndex: activeBurnerIndexVal,
+        burnerAddress: activeBurnerAddress,
         amountUsd: amountUsd.trim(),
         slippageBps
       })
@@ -107,7 +151,17 @@ export const PredictionsWithdraw: FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, activeBurner, adapter, amountUsd, belowMin, exceedsAvailable, slippageBps, snapshot]);
+  }, [
+    accountPublicKey,
+    activeBurnerAddress,
+    activeBurnerIndexVal,
+    adapterRail,
+    amountUsd,
+    belowMin,
+    exceedsAvailable,
+    slippageBps,
+    snapshotKey
+  ]);
 
   const executeWithdrawWithCredential = async (credential?: string) => {
     if (!adapter || !activeBurner || !quote || belowMin || exceedsAvailable || submitting) return;
@@ -132,6 +186,20 @@ export const PredictionsWithdraw: FC = () => {
       setPassword('');
       const classified =
         err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
+      if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
+        await syncActivePredictionsTransfers(accountPublicKey);
+        const rows = await Repo.predictionsTransfers
+          .where('accountId')
+          .equals(accountPublicKey)
+          .reverse()
+          .sortBy('createdAt')
+          .catch(() => [] as IPredictionsTransfer[]);
+        const activeRows = rows.filter(isActiveWithdrawTransfer);
+        setActiveWithdraws(activeRows);
+        if (activeBurner && activeRows.some(r => r.burnerIndex === activeBurner.index)) {
+          setAuthOpen(false);
+        }
+      }
       setErrorMsg(t(classified.userErrorId));
     } finally {
       setSubmitting(false);
@@ -182,10 +250,15 @@ export const PredictionsWithdraw: FC = () => {
     }
   };
 
+  const hasActiveBurnerWithdraw = activeBurner
+    ? activeWithdraws.some(r => r.burnerIndex === activeBurner.index)
+    : false;
+
   const canSubmit =
     Boolean(adapter && activeBurner && quote) &&
     !belowMin &&
     !exceedsAvailable &&
+    !hasActiveBurnerWithdraw &&
     !submitting &&
     hasHardwareProtector !== null;
 
@@ -209,6 +282,12 @@ export const PredictionsWithdraw: FC = () => {
       <Notice tone="neutral" icon={<Icon name={IconName.Information} size="xs" fill="currentColor" />}>
         {t('predictionsWithdrawFeeNotice', { min: minWithdrawUsd })}
       </Notice>
+
+      {hasActiveBurnerWithdraw && (
+        <Notice tone="warning" title={t('predictionsWithdrawInFlightTitle')}>
+          {t('predictionsWithdrawInFlightBody')}
+        </Notice>
+      )}
 
       {availableAdapters.length > 1 && (
         <div className="flex flex-wrap gap-2">
@@ -245,6 +324,8 @@ export const PredictionsWithdraw: FC = () => {
           <Button
             size="sm"
             variant={ButtonVariant.Secondary}
+            className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
+            data-testid="predictions-withdraw-max"
             title={t('max')}
             onClick={() => setAmountUsd(combinedUsd.decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))}
           />

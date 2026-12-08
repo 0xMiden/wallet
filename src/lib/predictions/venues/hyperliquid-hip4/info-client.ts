@@ -27,16 +27,25 @@ import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin, parseOu
 import {
   readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
-  sanitizePredictionDisplayText,
   writeCachedOutcomeTitles,
   type CachedOutcomeTitleEntry,
   type RawHip4OutcomeMetaEntry,
   type RawHip4OutcomeTemplate
 } from './templates';
 
+export interface RawHip4QuestionMeta {
+  question: number;
+  name?: string;
+  description?: string;
+  outcomes?: number[];
+  fallbackOutcome?: number;
+  namedOutcomes?: number[];
+  settledNamedOutcomes?: number[];
+}
+
 export interface RawOutcomeMetaResponse {
   outcomes?: RawHip4OutcomeMetaEntry[];
-  questions?: Array<{ question: number; name?: string; description?: string; outcomes?: number[] }>;
+  questions?: RawHip4QuestionMeta[];
 }
 
 export interface RawSpotMetaToken {
@@ -110,10 +119,6 @@ export interface Hip4InfoClient {
   ) => Promise<PerpsNonFundingLedgerUpdate[]>;
   fetchUserRole: (user: Address, signal?: AbortSignal) => Promise<PerpsUserRole>;
   fetchMaxBuilderFee: (user: Address, builder: Address, signal?: AbortSignal) => Promise<number>;
-  fetchExtraAgents: (
-    user: Address,
-    signal?: AbortSignal
-  ) => Promise<Array<{ name: string; address: Address; validUntil: number }>>;
   fetchSettledOutcome: (
     outcomeId: number,
     signal?: AbortSignal,
@@ -137,15 +142,20 @@ function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<st
     tokenByIndex.set(token.index, token);
   }
 
-  // Track which coins/universe names are genuinely USDC-quoted.
+  // Track which coins/universe names are genuinely USDC-quoted vs explicitly listed with another quote asset.
   const usdcPairCoins = new Set<string>();
+  const allUniverseBaseCoins = new Set<string>();
   const universeNameByIndex = new Map<number, string>();
   const coinFromUniverseName = new Map<string, string>();
   for (const pair of universe) {
+    const pairBase = pair.name.split('/')[0] ?? pair.name;
+    allUniverseBaseCoins.add(pair.name);
+    allUniverseBaseCoins.add(pairBase);
     const baseToken = tokenByIndex.get(pair.tokens[0]);
     const quoteToken = tokenByIndex.get(pair.tokens[1]);
     if (!quoteToken || quoteToken.name.toUpperCase() !== 'USDC') continue;
     usdcPairCoins.add(pair.name);
+    usdcPairCoins.add(pairBase);
     universeNameByIndex.set(pair.index, pair.name);
     if (baseToken?.name && /^[+#]\d+$/.test(baseToken.name)) {
       coinFromUniverseName.set(
@@ -161,11 +171,17 @@ function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<st
     const rawCoin = ctx.coin ?? universeNameByIndex.get(i);
     if (!rawCoin) continue;
 
-    // Accept when quote is USDC (or when universe lookup identifies it as a USDC-quoted outcome coin).
+    // Accept when quote is USDC (or when universe lookup identifies it as a USDC-quoted outcome coin,
+    // or when Hyperliquid appends live bare `#<enc>` outcome ctx entries beyond spotMeta.universe).
     const pairKey = rawCoin.split('/')[0] ?? rawCoin;
     const resolvedBase = coinFromUniverseName.get(rawCoin) ?? (parseOutcomeCoin(pairKey) ? pairKey : undefined);
-    const isUsdcPair =
-      usdcPairCoins.size === 0 ? Boolean(resolvedBase) : usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
+    const listedInUniverse = allUniverseBaseCoins.has(rawCoin) || allUniverseBaseCoins.has(pairKey);
+    const explicitNonUsdcPair = rawCoin.includes('/') && !rawCoin.toUpperCase().endsWith('/USDC');
+    const isUsdcPair = explicitNonUsdcPair
+      ? usdcPairCoins.has(rawCoin)
+      : universe.length === 0 || !listedInUniverse
+        ? Boolean(resolvedBase)
+        : usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
     if (!isUsdcPair || !resolvedBase) continue;
     map.set(resolvedBase, ctx);
   }
@@ -206,22 +222,37 @@ export function normalizeHip4Markets(
 } {
   const ctxByCoin = buildUsdcSpotCtxMap(spotTuple);
   const rawOutcomes = Array.isArray(outcomeMeta.outcomes) ? outcomeMeta.outcomes : [];
+  const rawQuestions = Array.isArray(outcomeMeta.questions) ? outcomeMeta.questions : [];
+  const questionIdByOutcomeId = new Map<number, number>();
+  const settledOutcomeIds = new Set<number>();
+  for (const q of rawQuestions) {
+    if (typeof q?.question !== 'number' || !Number.isSafeInteger(q.question)) continue;
+    for (const oid of q.namedOutcomes ?? []) questionIdByOutcomeId.set(oid, q.question);
+    for (const oid of q.outcomes ?? []) questionIdByOutcomeId.set(oid, q.question);
+    if (typeof q.fallbackOutcome === 'number' && Number.isSafeInteger(q.fallbackOutcome)) {
+      questionIdByOutcomeId.set(q.fallbackOutcome, q.question);
+    }
+    for (const oid of q.settledNamedOutcomes ?? []) settledOutcomeIds.add(oid);
+  }
   const outcomes: PredictionOutcomeMarket[] = [];
   const titleUpdates: Record<string, CachedOutcomeTitleEntry> = {};
 
   for (const raw of rawOutcomes) {
     if (typeof raw?.outcome !== 'number' || !Number.isSafeInteger(raw.outcome) || raw.outcome < 0) continue;
+    if (raw.quoteToken && raw.quoteToken.toUpperCase() !== 'USDC') continue;
+    const settled = raw.settled === true || settledOutcomeIds.has(raw.outcome);
     const yesEnc = encodeOutcome(raw.outcome, 0);
     const noEnc = encodeOutcome(raw.outcome, 1);
     const yesCoin = outcomeCoin(yesEnc);
     const noCoin = outcomeCoin(noEnc);
     const ctx = ctxByCoin.get(yesCoin);
-    if (!ctx && !raw.settled) {
+    if (!ctx && !settled) {
       // Skip non-USDC-quoted or unquoted live outcomes.
       if (spotTuple[1].length > 0) continue;
     }
 
     const copy = resolveHip4OutcomeCopy(raw, templates, cachedTitles);
+    const resolvedQuestionId = raw.question ?? questionIdByOutcomeId.get(raw.outcome);
     const yesPx = safeProbabilityString(ctx?.midPx ?? ctx?.markPx, '0.5');
     const noPx = complementPrice(yesPx) ?? '0.5';
     const prevRaw = Number(ctx?.prevDayPx);
@@ -241,7 +272,7 @@ export function normalizeHip4Markets(
     outcomes.push({
       venue: 'hyperliquid-hip4',
       outcomeId: raw.outcome,
-      questionId: raw.question,
+      questionId: resolvedQuestionId,
       title: copy.title,
       shortLabel: copy.shortLabel,
       description: copy.description,
@@ -274,14 +305,14 @@ export function normalizeHip4Markets(
       dayNtlVlm: ctx?.dayNtlVlm ?? '0',
       midPx: ctx?.midPx ?? yesPx,
       markPx: ctx?.markPx ?? yesPx,
-      settled: raw.settled === true,
+      settled,
       closeTime: raw.closeTime
     });
   }
 
   // Group outcomes sharing the same `questionId` into PredictionQuestionGroup buckets.
   const groupsByKey = new Map<string, PredictionQuestionGroup>();
-  const questionMetaById = new Map((outcomeMeta.questions ?? []).map(q => [q.question, q]));
+  const questionMetaById = new Map(rawQuestions.map(q => [q.question, q]));
 
   for (const outcome of outcomes) {
     const key = outcome.questionId !== undefined ? `q:${outcome.questionId}` : `o:${outcome.outcomeId}`;
@@ -294,10 +325,17 @@ export function normalizeHip4Markets(
       existing.settled = existing.settled && outcome.settled;
     } else {
       const qMeta = outcome.questionId !== undefined ? questionMetaById.get(outcome.questionId) : undefined;
+      const groupTitle = qMeta?.name
+        ? resolveHip4OutcomeCopy(
+            { outcome: qMeta.question, name: qMeta.name, description: qMeta.description },
+            templates,
+            cachedTitles
+          ).title
+        : outcome.title;
       groupsByKey.set(key, {
         groupKey: key,
         questionId: outcome.questionId,
-        title: qMeta?.name ? sanitizePredictionDisplayText(qMeta.name, outcome.title) : outcome.title,
+        title: groupTitle || outcome.title,
         category: outcome.category,
         outcomes: [outcome],
         totalDayNtlVlm: addVlm,
@@ -359,6 +397,7 @@ export function buildHip4InfoClient(opts: {
   fetchImpl?: typeof fetch;
   storage?: StorageProvider;
 }): Hip4InfoClient {
+  const titleCacheScope = opts.apiUrl.replace(/\/$/, '').toLowerCase();
   const infoUrl = `${opts.apiUrl.replace(/\/$/, '')}/info`;
   const storage = opts.storage ?? getStorageProvider();
   const postInfo = <T>(body: unknown, signal?: AbortSignal): Promise<T> =>
@@ -387,14 +426,14 @@ export function buildHip4InfoClient(opts: {
         this.fetchOutcomeMeta(signal),
         this.fetchOutcomeTemplates(signal).catch(() => []),
         this.fetchSpotMetaAndAssetCtxs(signal),
-        readCachedOutcomeTitles(storage)
+        readCachedOutcomeTitles(storage, titleCacheScope)
       ]);
 
       const normalized = normalizeHip4Markets(outcomeMeta, templates, spotTuple, cachedTitles);
       for (const m of normalized.outcomes) {
         if (m.scalarBounds) scalarBoundsByOutcome.set(m.outcomeId, m.scalarBounds);
       }
-      void writeCachedOutcomeTitles(normalized.titleUpdates, storage);
+      void writeCachedOutcomeTitles(normalized.titleUpdates, storage, titleCacheScope);
       return {
         outcomes: normalized.outcomes,
         groups: normalized.groups
@@ -478,13 +517,6 @@ export function buildHip4InfoClient(opts: {
     fetchMaxBuilderFee(user, builder, signal) {
       return postInfo<number>(
         { type: 'maxBuilderFee', user: user.toLowerCase(), builder: builder.toLowerCase() },
-        signal
-      );
-    },
-
-    fetchExtraAgents(user, signal) {
-      return postInfo<Array<{ name: string; address: Address; validUntil: number }>>(
-        { type: 'extraAgents', user: user.toLowerCase() },
         signal
       );
     },

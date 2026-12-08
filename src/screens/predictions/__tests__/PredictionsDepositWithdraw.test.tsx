@@ -22,31 +22,59 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticMedium: jest.fn(),
   hapticSelection: jest.fn()
 }));
+let mockHasHardwareProtector: boolean | null = true;
 jest.mock('app/hooks/useHardwareProtector', () => ({
-  useHardwareProtector: () => ({ hasHardwareProtector: true })
+  useHardwareProtector: () => ({ hasHardwareProtector: mockHasHardwareProtector })
 }));
+
+let mockTransferRows: Array<Record<string, unknown>> = [];
 jest.mock('lib/miden/repo', () => ({
   predictionsTransfers: {
     where: () => ({
       equals: () => ({
         reverse: () => ({
-          sortBy: async () => []
+          sortBy: async () => mockTransferRows
         })
       })
     })
   }
 }));
-jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
-  syncActivePredictionsTransfers: jest.fn().mockResolvedValue(false)
+
+let mockWalletBalances: Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined;
+jest.mock('lib/store', () => ({
+  useWalletStore: (selector: (s: { balances?: Record<string, typeof mockWalletBalances> }) => unknown) =>
+    selector({
+      balances: mockWalletBalances !== undefined ? { mid1acct: mockWalletBalances } : undefined
+    })
 }));
+
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open: boolean;
+    onOpenChange?: (next: boolean) => void;
+    children: React.ReactNode;
+  }) =>
+    open ? (
+      <div>
+        <button type="button" data-testid="drawer-dismiss-trigger" onClick={() => onOpenChange?.(false)} />
+        {children}
+      </div>
+    ) : null,
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
   DrawerFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
+}));
+
+const mockSyncTransfers = jest.fn().mockResolvedValue(false);
+jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
+  syncActivePredictionsTransfers: (...args: unknown[]) => mockSyncTransfers(...args)
 }));
 
 const mockQuoteDeposit = jest.fn().mockResolvedValue({
@@ -81,14 +109,17 @@ const mockAdapter = {
   pollTransferStatus: jest.fn()
 };
 
+const mockUsdClassTransfer = jest.fn().mockResolvedValue(undefined);
+let mockAdapters: Array<Omit<typeof mockAdapter, 'rail'> & { rail: 'near-intents' | 'usdcx-cctp' }> = [mockAdapter];
+let mockCloseOnly = false;
 jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => ({
-    closeOnly: false,
+    closeOnly: mockCloseOnly,
     snapshot: { status: 'ready', network: 'testnet', config: null, derived: null, lastFetch: null },
     predictionsConfig: { termsVersion: '1', isTestnet: true },
     accountPublicKey: 'mid1acct',
-    venueClient: { usdClassTransfer: jest.fn().mockResolvedValue(undefined) },
-    fundingAdapters: [mockAdapter],
+    venueClient: { usdClassTransfer: mockUsdClassTransfer },
+    fundingAdapters: mockAdapters,
     refreshSnapshot: jest.fn().mockResolvedValue(undefined)
   })
 }));
@@ -96,6 +127,11 @@ jest.mock('../usePredictionsRuntime', () => ({
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockHasHardwareProtector = true;
+    mockTransferRows = [];
+    mockWalletBalances = undefined;
+    mockAdapters = [mockAdapter];
+    mockCloseOnly = false;
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
@@ -153,5 +189,118 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
 
     await waitFor(() => expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1));
     expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  it('keeps deposit slider interactive after dismissing terms and reopens onboarding on swipe', async () => {
+    act(() => {
+      usePredictionsStore.setState({ acceptedTermsVersion: undefined });
+    });
+    render(<PredictionsDeposit />);
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
+
+    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
+    const submit = screen.getByTestId('predictions-deposit-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('caps deposit against Miden USDC balance including empty-match 0 balance and supports Max + rail switch', async () => {
+    // Loaded wallet with only MIDEN -> returns 0 available and blocks $50 deposit
+    mockWalletBalances = [{ tokenId: 'miden-native', balance: 100, metadata: { symbol: 'MIDEN' } }];
+    const { rerender } = render(<PredictionsDeposit />);
+    expect(screen.getByTestId('predictions-deposit-available')).toBeInTheDocument();
+    expect(screen.getByText('predictionsInsufficientWalletUsdc')).toBeInTheDocument();
+    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeDisabled();
+
+    // Update to $75.432 USDCx and test Max button + alternate rail pill
+    const mockCctpAdapter = {
+      ...mockAdapter,
+      rail: 'usdcx-cctp' as const,
+      quoteDeposit: jest.fn().mockResolvedValue({
+        rail: 'usdcx-cctp' as const,
+        direction: 'deposit' as const,
+        inputAmountUsd: '75.43',
+        feeUsd: '0.025',
+        activationFeeUsd: '1',
+        estimatedNetUsd: '74.405',
+        estimatedSeconds: 90
+      })
+    };
+    mockWalletBalances = [{ tokenId: 'usdcx-faucet', balance: 75.439, metadata: { symbol: 'USDCx' } }];
+    mockAdapters = [mockAdapter, mockCctpAdapter];
+    rerender(<PredictionsDeposit />);
+
+    const maxBtn = screen.getByTestId('predictions-deposit-max');
+    fireEvent.click(maxBtn);
+    expect(screen.getByTestId('predictions-deposit-amount')).toHaveValue('75.43');
+    fireEvent.click(screen.getByText('predictionsFundingRailCctp'));
+    await waitFor(() => expect(mockCctpAdapter.quoteDeposit).toHaveBeenCalled());
+  });
+
+  it('handles software password withdrawal drawer, failure clearing, Perp sweep, and 429 transfer sync recovery', async () => {
+    const { PredictionsError } = await import('lib/predictions/errors');
+    mockHasHardwareProtector = false;
+    mockTransferRows = [
+      {
+        id: 'wd-1',
+        accountId: 'mid1acct',
+        burnerIndex: 0,
+        rail: 'near-intents',
+        direction: 'withdraw',
+        status: 'submitted',
+        amountUsd: '25',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    ];
+
+    // Pre-existing submitted withdraw is returned, wait: start empty so swipe is enabled!
+    const activeRow = mockTransferRows[0];
+    mockTransferRows = [];
+    render(<PredictionsWithdraw />);
+
+    const input = screen.getByTestId('predictions-withdraw-amount');
+    fireEvent.change(input, { target: { value: '25' } });
+    await waitFor(() => expect(mockQuoteWithdraw).toHaveBeenCalled());
+
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+
+    // Opens software password drawer
+    const pwInput = screen.getByTestId('predictions-withdraw-password');
+    expect(pwInput).toBeInTheDocument();
+    const confirmBtn = screen.getByTestId('predictions-withdraw-auth-confirm');
+    expect(confirmBtn).toBeDisabled();
+
+    // Wrong password rejects -> clears password & shows error inside drawer
+    mockExecuteWithdraw.mockRejectedValueOnce(new Error('Invalid password'));
+    fireEvent.change(pwInput, { target: { value: 'bad-pass' } });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pwInput).toHaveValue(''));
+
+    // 429 RATE_LIMITED error -> syncs transfers, loads active withdraw row, closes auth drawer
+    mockTransferRows = [activeRow!];
+    mockExecuteWithdraw.mockRejectedValueOnce(new PredictionsError('RATE_LIMITED', 'predictionsWithdrawFailed', '429'));
+    fireEvent.change(pwInput, { target: { value: 'good-pass' } });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(mockSyncTransfers).toHaveBeenCalledWith('mid1acct'));
+    await waitFor(() => expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument());
+    expect(screen.getByText('predictionsWithdrawInFlightTitle')).toBeInTheDocument();
+
+    // Perp -> Spot manual sweep CTA works
+    fireEvent.click(screen.getByText('predictionsSweepPerpCta'));
+    await waitFor(() =>
+      expect(mockUsdClassTransfer).toHaveBeenCalledWith('testnet', 'mid1acct', 0, expect.any(String), '15', false)
+    );
   });
 });

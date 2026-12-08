@@ -79,6 +79,8 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
       ),
     approveBuilderFee: (network, accountPublicKey, burnerIndex, burnerAddress, builder, feeBps, signal) =>
       exchange.approveBuilderFee(network, accountPublicKey, burnerIndex, burnerAddress, builder, feeBps, signal),
+    reconcilePendingOrders: user =>
+      exchange.reconcilePendingOrders?.(user) ?? Promise.resolve({ matched: [], remaining: 0 }),
     getWsConnection() {
       if (!wsConn) {
         const created = buildHip4WsConnection({

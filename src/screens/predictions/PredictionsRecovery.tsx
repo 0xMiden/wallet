@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Pill } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PREDICTIONS_RECOVERY_BATCH_SIZE } from 'lib/predictions/config';
@@ -31,6 +31,7 @@ export const PredictionsRecovery: FC = () => {
   const handleBack = useBackWithFallback('/settings/advanced');
 
   const { accountPublicKey, venueClient, canOpenPredictions, refreshSnapshot } = usePredictionsRuntime();
+  const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const hydrateBurners = usePredictionsStore(s => s.hydrateBurners);
   const setActiveBurner = usePredictionsStore(s => s.setActiveBurner);
   const setHasRestoredBurners = usePredictionsStore(s => s.setHasRestoredBurners);
@@ -83,11 +84,13 @@ export const PredictionsRecovery: FC = () => {
 
   const hydrateRecovered = async (
     signer: ReturnType<typeof buildWalletPredictionsSigner>,
-    items: DiscoveredPredictionBurnerDetail[]
+    items: DiscoveredPredictionBurnerDetail[],
+    signal: AbortSignal
   ) => {
-    if (items.length === 0) return;
+    if (items.length === 0 || signal.aborted) return;
     setHasRestoredBurners(true);
     const latest = await signer.predictionsListBurners(accountPublicKey).catch(() => null);
+    if (signal.aborted) return;
     if (latest) hydrateBurners(latest);
     await Promise.allSettled(items.map(item => refreshSnapshot(item.index)));
   };
@@ -114,14 +117,14 @@ export const PredictionsRecovery: FC = () => {
             .predictionsRestoreBurners(accountPublicKey, [
               { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
             ])
-            .then(() => hydrateRecovered(signer, [detail]))
+            .then(() => hydrateRecovered(signer, [detail], controller.signal))
             .catch(() => undefined);
         }
       });
       if (!controller.signal.aborted) {
         appendDiscovered(result.discovered);
         setHighestScanned(result.highestScannedIndex);
-        await hydrateRecovered(signer, result.discovered);
+        await hydrateRecovered(signer, result.discovered, controller.signal);
       }
     } catch {
       if (!controller.signal.aborted) {
@@ -159,14 +162,14 @@ export const PredictionsRecovery: FC = () => {
             .predictionsRestoreBurners(accountPublicKey, [
               { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
             ])
-            .then(() => hydrateRecovered(signer, [detail]))
+            .then(() => hydrateRecovered(signer, [detail], controller.signal))
             .catch(() => undefined);
         }
       });
       if (!controller.signal.aborted) {
         appendDiscovered(result.discovered);
         setHighestScanned(result.highestScannedIndex);
-        await hydrateRecovered(signer, result.discovered);
+        await hydrateRecovered(signer, result.discovered, controller.signal);
       }
     } catch {
       if (!controller.signal.aborted) {
@@ -212,6 +215,12 @@ export const PredictionsRecovery: FC = () => {
 
       <ErrorLine errorId="predictionsRecoveryFailed">{errorMsg}</ErrorLine>
 
+      {highestScanned !== null && (
+        <div className="text-caption text-muted tabular-nums">
+          {t('predictionsRecoveryScannedRange', { count: highestScanned + 1 })}
+        </div>
+      )}
+
       {highestScanned !== null && discovered.length === 0 && !scanning && (
         <Card surface="fill" className="p-5 text-center text-body-sm text-muted">
           {t('predictionsRecoveryNoneFound')}
@@ -229,8 +238,15 @@ export const PredictionsRecovery: FC = () => {
               className="flex items-center justify-between gap-3 border border-hairline"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-row-title font-semibold text-ink">
-                  {t('predictionsDefaultAddressName', { num: item.index + 1 })}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-row-title font-semibold text-ink">
+                    {t('predictionsDefaultAddressName', { num: item.index + 1 })}
+                  </span>
+                  {item.index === activeBurnerIndex && (
+                    <Pill size="tag" tone="selected" accent="predictions">
+                      {t('predictionsActiveAddressBadge')}
+                    </Pill>
+                  )}
                 </div>
                 <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
                 <div className="mt-0.5 text-caption text-muted tabular-nums">
@@ -241,6 +257,7 @@ export const PredictionsRecovery: FC = () => {
                 <Button
                   size="sm"
                   variant={ButtonVariant.Secondary}
+                  className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
                   title={t('predictionsOpenBurnerCta')}
                   onClick={() => {
                     setActiveBurner(item.index);

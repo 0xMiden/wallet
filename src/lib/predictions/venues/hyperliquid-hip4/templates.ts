@@ -11,6 +11,7 @@ export interface RawHip4OutcomeMetaEntry {
   name: string;
   description?: string;
   sideSpecs?: RawHip4SideSpec[];
+  quoteToken?: string;
   question?: number;
   settled?: boolean;
   settledNamedOutcome?: string;
@@ -18,11 +19,18 @@ export interface RawHip4OutcomeMetaEntry {
 }
 
 export interface RawHip4OutcomeTemplate {
+  id?: string;
   name?: string;
   title?: string;
   question?: string;
   description?: string;
   category?: string;
+  role?: {
+    standaloneOutcome?: {
+      sideNames?: [string, string];
+    };
+    question?: unknown;
+  };
 }
 
 export interface ResolvedOutcomeCopy {
@@ -72,8 +80,9 @@ export function parsePipeVariables(description: string | undefined): Map<string,
  */
 export function sanitizePredictionDisplayText(raw: string | undefined, fallback: string): string {
   if (!raw || typeof raw !== 'string') return fallback;
+  const withoutMetadataSuffix = raw.replace(/\s*metadata=.*$/i, '');
   const keptSegments: string[] = [];
-  for (const seg of raw.split('|')) {
+  for (const seg of withoutMetadataSuffix.split('|')) {
     const trimmed = seg.trim();
     if (!trimmed) continue;
     if (RAW_PIPE_SEGMENT_REGEX.test(trimmed)) continue;
@@ -162,14 +171,16 @@ export function resolveHip4OutcomeCopy(
   const vars = parsePipeVariables(raw.description);
   const nameTemplateMatch = raw.name.match(/^template:([^\s|]+)/i);
   const templateName = vars.get('template') ?? nameTemplateMatch?.[1];
-  const matchedTemplate = templateName
-    ? templates.find(t => t.name?.toLowerCase() === templateName.toLowerCase())
+  const templateLc = templateName?.toLowerCase();
+  const matchedTemplate = templateLc
+    ? templates.find(t => t.id?.toLowerCase() === templateLc || t.name?.toLowerCase() === templateLc)
     : undefined;
 
   const fallbackTitle = `Market #${raw.outcome}`;
   const rawCandidate =
     (matchedTemplate?.title && interpolateTemplateVars(matchedTemplate.title, vars)) ||
     (matchedTemplate?.question && interpolateTemplateVars(matchedTemplate.question, vars)) ||
+    (matchedTemplate?.id && matchedTemplate?.name && interpolateTemplateVars(matchedTemplate.name, vars)) ||
     vars.get('question') ||
     vars.get('title') ||
     interpolateTemplateVars(raw.name, vars);
@@ -189,6 +200,7 @@ export function resolveHip4OutcomeCopy(
     vars.get('shortTitle') ??
     vars.get('label') ??
     vars.get('option') ??
+    vars.get('participant') ??
     (/^template:/i.test(raw.name) || (templateName && raw.name.trim().toLowerCase() === templateName.toLowerCase())
       ? undefined
       : raw.name);
@@ -203,10 +215,20 @@ export function resolveHip4OutcomeCopy(
     raw.description;
   const description = sanitizePredictionDisplayText(rawDesc, title);
 
-  const sideA = normalizeSingleSideSpec(raw.sideSpecs?.[0]?.name, 'Yes', vars);
-  const sideB = normalizeSingleSideSpec(raw.sideSpecs?.[1]?.name, 'No', vars);
+  const sideA = normalizeSingleSideSpec(
+    raw.sideSpecs?.[0]?.name ?? matchedTemplate?.role?.standaloneOutcome?.sideNames?.[0],
+    'Yes',
+    vars
+  );
+  const sideB = normalizeSingleSideSpec(
+    raw.sideSpecs?.[1]?.name ?? matchedTemplate?.role?.standaloneOutcome?.sideNames?.[1],
+    'No',
+    vars
+  );
   const scalarBounds = extractScalarBounds(vars) ?? cached?.scalarBounds;
-  const category = classifyPredictionCategory(`${title} ${description} ${raw.name}`, vars);
+  const metaSuffixMatch = matchedTemplate?.description?.match(/metadata=(.+)$/i);
+  const categoryVars = metaSuffixMatch ? new Map([...parsePipeVariables(metaSuffixMatch[1]), ...vars]) : vars;
+  const category = classifyPredictionCategory(`${title} ${description} ${raw.name}`, categoryVars);
 
   return {
     outcomeId: raw.outcome,
@@ -220,12 +242,19 @@ export function resolveHip4OutcomeCopy(
   };
 }
 
+export function buildOutcomeTitleCacheKey(scope?: string): string {
+  const normalized = scope?.trim().toLowerCase();
+  return normalized ? `${PREDICTIONS_TITLE_CACHE_STORAGE_KEY}:${normalized}` : PREDICTIONS_TITLE_CACHE_STORAGE_KEY;
+}
+
 export async function readCachedOutcomeTitles(
-  storage: StorageProvider = getStorageProvider()
+  storage: StorageProvider = getStorageProvider(),
+  scope?: string
 ): Promise<Record<string, CachedOutcomeTitleEntry>> {
+  const cacheKey = buildOutcomeTitleCacheKey(scope);
   try {
-    const res = await storage.get([PREDICTIONS_TITLE_CACHE_STORAGE_KEY]);
-    const data = res?.[PREDICTIONS_TITLE_CACHE_STORAGE_KEY];
+    const res = await storage.get([cacheKey]);
+    const data = res?.[cacheKey];
     if (data && typeof data === 'object' && !Array.isArray(data)) {
       return data as Record<string, CachedOutcomeTitleEntry>;
     }
@@ -237,11 +266,13 @@ export async function readCachedOutcomeTitles(
 
 export async function writeCachedOutcomeTitles(
   updates: Record<string, CachedOutcomeTitleEntry>,
-  storage: StorageProvider = getStorageProvider()
+  storage: StorageProvider = getStorageProvider(),
+  scope?: string
 ): Promise<void> {
   if (Object.keys(updates).length === 0) return;
+  const cacheKey = buildOutcomeTitleCacheKey(scope);
   try {
-    const existing = await readCachedOutcomeTitles(storage);
+    const existing = await readCachedOutcomeTitles(storage, scope);
     const merged: Record<string, CachedOutcomeTitleEntry> = { ...existing, ...updates };
     // Cap persisted title cache to newest 400 entries to bound storage size.
     const keys = Object.keys(merged);
@@ -251,10 +282,10 @@ export async function writeCachedOutcomeTitles(
       for (const k of keys.slice(0, 400)) {
         trimmed[k] = merged[k]!;
       }
-      await storage.set({ [PREDICTIONS_TITLE_CACHE_STORAGE_KEY]: trimmed });
+      await storage.set({ [cacheKey]: trimmed });
       return;
     }
-    await storage.set({ [PREDICTIONS_TITLE_CACHE_STORAGE_KEY]: merged });
+    await storage.set({ [cacheKey]: merged });
   } catch {
     // Ignore storage write failure in restricted contexts
   }

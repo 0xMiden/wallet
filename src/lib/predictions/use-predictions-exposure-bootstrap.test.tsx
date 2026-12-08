@@ -121,4 +121,42 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     expect(emptyClient.fetchUserRole).toHaveBeenCalledTimes(2);
     expect(third.snapshot?.userRole).toBe('missing');
   });
+
+  it('requires allOk on cold start while preserving prevSnapshot on warm partial failures', async () => {
+    const partialFailClient = {
+      fetchClearinghouseState: jest.fn(async () => {
+        throw new Error('HTTP 500');
+      }),
+      fetchSpotClearinghouseState: jest.fn(async () => ({
+        balances: [{ coin: 'USDC', token: 0, total: '5', hold: '0' }]
+      })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'user' as const),
+      fetchSettledOutcomesForHoldings: jest.fn(async () => ({}))
+    } as unknown as PredictionVenueClient;
+
+    const cold = await fetchPredictionBurnerAccountSnapshot(partialFailClient, BURNER, []);
+    expect(cold.ok).toBe(false);
+    expect(cold.snapshot).toBeNull();
+
+    const prevSnap = {
+      burnerIndex: 0,
+      address: BURNER.address,
+      userRole: 'user' as const,
+      activated: true,
+      spotUsdcUsd: '5',
+      perpWithdrawableUsd: '12',
+      perpAccountValueUsd: '12',
+      outcomeSharesValueUsd: '0',
+      clearinghouse: null,
+      spotBalances: [],
+      holdings: [],
+      openOrders: [],
+      updatedAt: 1
+    };
+    const warm = await fetchPredictionBurnerAccountSnapshot(partialFailClient, BURNER, [], prevSnap);
+    expect(warm.ok).toBe(false);
+    expect(warm.snapshot?.perpAccountValueUsd).toBe('12');
+    expect(warm.snapshot?.spotUsdcUsd).toBe('5');
+  });
 });

@@ -8,14 +8,14 @@ import { navigate } from 'lib/woozie';
 
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
 
-let mockSearch = '?side=0&action=buy';
+let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn(),
-  useLocation: () => ({ pathname: '/predictions/trade/101', search: mockSearch })
+  useLocation: () => ({ pathname: '/predictions/trade/101', search: mockOrderSearch })
 }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('components/flow/FlowPresentation', () => ({
@@ -40,38 +40,42 @@ jest.mock('lib/ui/drawer', () => ({
 }));
 
 const mockPlaceOrder = jest.fn().mockResolvedValue({ status: 'ok' });
+const mockApproveBuilderFee = jest.fn().mockResolvedValue(undefined);
+const mockFetchMergedOrderBook = jest.fn().mockResolvedValue({
+  outcomeId: 101,
+  yesCoin: '#1010',
+  time: 1,
+  yesBids: [{ px: '0.58', sz: '50', n: 1 }],
+  yesAsks: [{ px: '0.6', sz: '200', n: 2 }],
+  noBids: [{ px: '0.4', sz: '200', n: 2 }],
+  noAsks: [{ px: '0.42', sz: '50', n: 1 }]
+});
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 const mockVenueClient = {
-  fetchMergedOrderBook: jest.fn().mockResolvedValue({
-    outcomeId: 101,
-    yesCoin: '#1010',
-    time: 1,
-    yesBids: [{ px: '0.58', sz: '50', n: 1 }],
-    yesAsks: [{ px: '0.6', sz: '200', n: 2 }],
-    noBids: [{ px: '0.4', sz: '200', n: 2 }],
-    noAsks: [{ px: '0.42', sz: '50', n: 1 }]
-  }),
+  fetchMergedOrderBook: mockFetchMergedOrderBook,
   placeOrder: mockPlaceOrder,
-  approveBuilderFee: jest.fn().mockResolvedValue(undefined),
+  approveBuilderFee: mockApproveBuilderFee,
   getWsConnection: () => ({
     subscribeOutcomeBook: () => () => {},
     reset: jest.fn()
   })
 };
 
+const BASE_RUNTIME_CONFIG = {
+  venue: 'hyperliquid-hip4' as const,
+  apiUrl: 'https://api.example',
+  wsBaseUrl: 'wss://ws.example',
+  isTestnet: true,
+  platforms: { ios: true, android: true, extension: true, desktop: true },
+  maxBuilderFeeBps: 10,
+  builderAddress: '0x2222222222222222222222222222222222222222' as const,
+  minOrderNotionalUsd: 10,
+  termsVersion: '1'
+};
+
 let mockRuntime = {
   closeOnly: false,
-  predictionsConfig: {
-    venue: 'hyperliquid-hip4' as const,
-    apiUrl: 'https://api.example',
-    wsBaseUrl: 'wss://ws.example',
-    isTestnet: true,
-    platforms: { ios: true, android: true, extension: true, desktop: true },
-    maxBuilderFeeBps: 10,
-    builderAddress: '0x2222222222222222222222222222222222222222' as const,
-    minOrderNotionalUsd: 1,
-    termsVersion: '1'
-  },
+  predictionsConfig: BASE_RUNTIME_CONFIG,
   accountPublicKey: 'mid1acct',
   venueClient: mockVenueClient,
   refreshSnapshot: mockRefreshSnapshot
@@ -83,8 +87,17 @@ jest.mock('../usePredictionsRuntime', () => ({
 describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSearch = '?side=0&action=buy';
-    mockRuntime = { ...mockRuntime, closeOnly: false };
+    mockOrderSearch = '?side=0&action=buy';
+    mockRuntime = { ...mockRuntime, closeOnly: false, predictionsConfig: BASE_RUNTIME_CONFIG };
+    mockFetchMergedOrderBook.mockResolvedValue({
+      outcomeId: 101,
+      yesCoin: '#1010',
+      time: 1,
+      yesBids: [{ px: '0.58', sz: '50', n: 1 }],
+      yesAsks: [{ px: '0.6', sz: '200', n: 2 }],
+      noBids: [{ px: '0.4', sz: '200', n: 2 }],
+      noAsks: [{ px: '0.42', sz: '50', n: 1 }]
+    });
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
@@ -193,22 +206,77 @@ describe('PredictionsOrderEntry', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
 
-  it('locks Close-Only mode to Sell with null builder fee even for buy query', async () => {
+  it('locks Close-Only mode to Sell with null builder fee even for sub-$10 exits', async () => {
     mockRuntime = { ...mockRuntime, closeOnly: true };
     render(<PredictionsOrderEntry outcomeId={101} />);
 
-    fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
-    expect(screen.getByTestId('predictions-shares-input')).toHaveValue(30);
+    fireEvent.click(screen.getByText('25%'));
+    expect(screen.getByTestId('predictions-shares-input')).toHaveValue(7);
 
+    // 7 shares * $0.58 = $4.06 < $10 minNotionalUsd, yet Close-Only sell MUST stay enabled!
+    expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
     fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
     await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
     expect(mockPlaceOrder).toHaveBeenCalledWith(
       expect.objectContaining({
         isBuy: false,
-        shares: '30',
+        shares: '7',
         closeOnly: true,
         builder: null
       })
     );
+  });
+
+  it('enforces $10 min notional on buys, restores initialPx across side toggles, approves builder fee, and localizes errors', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.64';
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    render(<PredictionsOrderEntry outcomeId={101} />);
+
+    // 10 * $0.60 = $6 < $10 -> blocks buy with min notional error
+    expect(screen.getByText('predictionsBelowMinNotionalError')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+
+    // Limit mode starts at initialPx 64¢, switches to No (40¢), and restores 64¢ on Yes toggle back
+    const priceInput = screen.getByTestId('predictions-limit-price-input');
+    expect(priceInput).toHaveValue(64);
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    await waitFor(() => expect(priceInput).toHaveValue(40));
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    await waitFor(() => expect(priceInput).toHaveValue(64));
+
+    // Manual edit persists across side toggles
+    fireEvent.change(priceInput, { target: { value: '67' } });
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    await waitFor(() => expect(priceInput).toHaveValue(40));
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    await waitFor(() => expect(priceInput).toHaveValue(67));
+
+    // Select 25 shares * 67¢ = $16.75 -> approves builder fee first, then places order & localizes error on rejection
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+    mockPlaceOrder.mockRejectedValueOnce(new Error('HTTP 504 gateway timeout (raw English failure)'));
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText('predictionsOrderSubmitFailed')).toBeInTheDocument());
+    expect(screen.queryByText(/raw English failure/)).not.toBeInTheDocument();
+  });
+
+  it('blocks market order when order book is empty', async () => {
+    mockFetchMergedOrderBook.mockResolvedValueOnce({
+      outcomeId: 101,
+      yesCoin: '#1010',
+      time: 1,
+      yesBids: [],
+      yesAsks: [],
+      noBids: [],
+      noAsks: []
+    });
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    await waitFor(() => expect(screen.getByText('predictionsEmptyBookTitle')).toBeInTheDocument());
+    expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
   });
 });

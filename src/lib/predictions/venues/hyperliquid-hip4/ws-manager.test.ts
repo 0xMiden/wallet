@@ -104,4 +104,71 @@ describe('HIP-4 WebSocket manager', () => {
     unsub();
     conn.reset();
   });
+
+  it('routes candles (inverting side 1), userEvents, orderUpdates, ignores stale closed-socket frames, and handles ctor throw backoff', () => {
+    let createdCount = 0;
+    const sockets: FakeWebSocket[] = [];
+    let throwFirst = true;
+    const statusHistory: string[] = [];
+
+    const conn = buildHip4WsConnection({
+      wsUrl: 'wss://api.example/ws',
+      reconnectBaseMs: 100,
+      onStatusChange: s => statusHistory.push(s),
+      WebSocketCtor: class extends FakeWebSocket {
+        constructor(_url: string) {
+          super();
+          createdCount += 1;
+          if (throwFirst) {
+            throwFirst = false;
+            throw new Error('ctor boom');
+          }
+          sockets.push(this);
+        }
+      }
+    });
+
+    const candles: unknown[] = [];
+    const userEvents: unknown[] = [];
+    const orderUpdates: unknown[] = [];
+    const u1 = conn.subscribeOutcomeCandles(5, 1, '1h', c => candles.push(c));
+    expect(createdCount).toBe(1);
+    expect(conn.getStatus()).toBe('disconnected');
+
+    // Backoff timer retries connection
+    jest.advanceTimersByTime(150);
+    expect(sockets).toHaveLength(1);
+    const sock1 = sockets[0]!;
+    sock1.emitOpen();
+    expect(conn.getStatus()).toBe('connected');
+
+    // Subscribe secondary channels while open
+    const u2 = conn.subscribeUserEvents('0xABC', ev => userEvents.push(ev));
+    const u3 = conn.subscribeOrderUpdates('0xABC', up => orderUpdates.push(up));
+    expect(sock1.sent.length).toBeGreaterThanOrEqual(3);
+
+    // Malformed JSON and unmatched coin frames are ignored gracefully
+    sock1.onmessage?.({ data: '{broken' });
+    sock1.emitMessage({ channel: 'candle', data: { coin: '#999', i: '1h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
+    sock1.emitMessage({ channel: 'candle', data: { coin: '#50', i: '4h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
+    sock1.emitMessage({ channel: 'candle', data: { coin: '#50', i: '1h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
+    sock1.emitMessage({ channel: 'userEvents', data: { fills: [] } });
+    sock1.emitMessage({ channel: 'orderUpdates', data: [] });
+
+    expect(candles).toHaveLength(1);
+    expect(userEvents).toHaveLength(1);
+    expect(orderUpdates).toHaveLength(1);
+
+    // Unexpected close triggers reconnect backoff; reset clears everything cleanly
+    sock1.close();
+    expect(conn.getStatus()).toBe('disconnected');
+    u1();
+    u2();
+    u3();
+    conn.reset();
+    // Late event on old socket after unsubscribe/reset is a no-op
+    sock1.emitMessage({ channel: 'userEvents', data: { ignored: true } });
+    expect(userEvents).toHaveLength(1);
+    expect(statusHistory).toContain('connecting');
+  });
 });

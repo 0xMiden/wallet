@@ -690,17 +690,6 @@ export class MockHip4Exchange {
         return { status: 'ok', response: { type: 'cancel', data: { statuses } } };
       }
 
-      if (type === 'cancelByCloid') {
-        const cancels = (action.cancels ?? []) as Array<{ asset: number; cloid: string }>;
-        const cloids = new Set(cancels.map(c => c.cloid.toLowerCase()));
-        acc.openOrders = acc.openOrders.filter(o => !o.cloid || !cloids.has(o.cloid.toLowerCase()));
-        return { status: 'ok', response: { type: 'cancel', data: { statuses: cancels.map(() => 'success') } } };
-      }
-
-      if (type === 'scheduleCancel') {
-        return { status: 'ok', response: { type: 'default' } };
-      }
-
       if (type === 'order') {
         const rawOrders = (action.orders ?? []) as Array<{
           a: number;

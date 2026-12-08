@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import type { HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
+import { createSharedTransferReconciler } from 'lib/perps/transfer-reconciler-core';
 import { perpsTradeAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPerpsConfig } from 'lib/remote-config/values';
@@ -16,8 +17,6 @@ import { syncActivePerpsTransfers } from './use-perps-exposure-bootstrap';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
-const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
-
 export interface SharedPerpsTransferReconcileInput {
   accountId: string;
   network: HyperliquidNetwork;
@@ -28,56 +27,16 @@ export interface SharedPerpsTransferReconcileInput {
   snapshot?: BridgeConfigSnapshot;
 }
 
-function hasCompleteTradeAvailabilityInputs(snapshot?: BridgeConfigSnapshot): snapshot is BridgeConfigSnapshot {
-  return Boolean(
-    snapshot &&
-    snapshot.status === 'ready' &&
-    snapshot.config?.features &&
-    snapshot.config.perps?.platforms &&
-    snapshot.geo
-  );
-}
-
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.
  */
-export function runSharedPerpsTransferReconcile(
-  input: SharedPerpsTransferReconcileInput
-): Promise<{ checked: number; updated: number }> {
-  const effectiveCloseOnly =
-    input.closeOnly ||
-    (hasCompleteTradeAvailabilityInputs(input.snapshot) &&
-      perpsTradeAvailability(input.snapshot).state !== 'available');
-  const key = `${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
-  const oppositeKey = `${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
-  const existing = inFlightReconcileByAccount.get(key);
-  if (existing) return existing;
-
-  const oppositeInFlight = inFlightReconcileByAccount.get(oppositeKey);
-  const effectiveInput = effectiveCloseOnly === input.closeOnly ? input : { ...input, closeOnly: effectiveCloseOnly };
-
-  let task!: Promise<{ checked: number; updated: number }>;
-  task = (async () => {
-    try {
-      if (oppositeInFlight) {
-        await oppositeInFlight.catch(() => undefined);
-      }
-      return await reconcilePerpsTransfers(effectiveInput);
-    } finally {
-      try {
-        await syncActivePerpsTransfers(input.accountId);
-      } finally {
-        if (inFlightReconcileByAccount.get(key) === task) {
-          inFlightReconcileByAccount.delete(key);
-        }
-      }
-    }
-  })();
-
-  inFlightReconcileByAccount.set(key, task);
-  return task;
-}
+export const runSharedPerpsTransferReconcile = createSharedTransferReconciler<SharedPerpsTransferReconcileInput>({
+  featureSection: 'perps',
+  isCloseOnlyFromSnapshot: snapshot => perpsTradeAvailability(snapshot).state !== 'available',
+  reconcile: reconcilePerpsTransfers,
+  syncActiveTransfers: syncActivePerpsTransfers
+});
 
 /**
  * Runs background transfer reconciliation at router root while unlocked so active

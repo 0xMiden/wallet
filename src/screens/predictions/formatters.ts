@@ -10,14 +10,11 @@ export function formatOutcomeCents(px: string | number | undefined, locale?: str
 }
 
 /** Formats an outcome price (`0..1`) as a rounded percentage string (`64%`). */
-export function formatProbabilityPct(px: string | number | undefined, precise = false): string {
+export function formatProbabilityPct(px: string | number | undefined): string {
   const num = Number(px);
   if (!Number.isFinite(num)) return '—';
   const pct = Math.min(100, Math.max(0, num * 100));
-  if (!precise || Math.abs(pct - Math.round(pct)) < 0.05) {
-    return `${Math.round(pct)}%`;
-  }
-  return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
 }
 
 /** Formats a signed USD amount (`+$12.50` / `-$4.20`). */

@@ -100,19 +100,23 @@ const mockFetchCh = jest.fn().mockResolvedValue({
 });
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 
+const mockCreateVenueClient = jest.fn();
 jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
-  createPredictionVenueClient: () => ({
-    venueId: 'hyperliquid-hip4',
-    fetchMarkets: mockFetchMarkets,
-    fetchSpotClearinghouseState: mockFetchSpot,
-    fetchClearinghouseState: mockFetchCh,
-    fetchFrontendOpenOrders: mockFetchOpenOrders,
-    fetchUserRole: jest.fn().mockResolvedValue('user'),
-    fetchSettledOutcomesForHoldings: jest.fn().mockResolvedValue({}),
-    fetchUserFillsByTime: jest.fn().mockResolvedValue([]),
-    getWsConnection: () => ({ reset: mockResetWs }),
-    ...(mockDispose ? { dispose: mockDispose } : {})
-  })
+  createPredictionVenueClient: (...args: unknown[]) => {
+    mockCreateVenueClient(...args);
+    return {
+      venueId: 'hyperliquid-hip4',
+      fetchMarkets: mockFetchMarkets,
+      fetchSpotClearinghouseState: mockFetchSpot,
+      fetchClearinghouseState: mockFetchCh,
+      fetchFrontendOpenOrders: mockFetchOpenOrders,
+      fetchUserRole: jest.fn().mockResolvedValue('user'),
+      fetchSettledOutcomesForHoldings: jest.fn().mockResolvedValue({}),
+      fetchUserFillsByTime: jest.fn().mockResolvedValue([]),
+      getWsConnection: () => ({ reset: mockResetWs }),
+      ...(mockDispose ? { dispose: mockDispose } : {})
+    };
+  }
 }));
 
 describe('usePredictionsRuntime', () => {
@@ -150,5 +154,22 @@ describe('usePredictionsRuntime', () => {
     unmount();
     expect(mockDispose).toHaveBeenCalled();
     expect(mockResetWs).not.toHaveBeenCalled();
+  });
+
+  it('shares one client and poller across stacked screens and keeps WS alive on child unmount', async () => {
+    mockDispose = jest.fn();
+    const first = renderHook(() => usePredictionsRuntime());
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+
+    const second = renderHook(() => usePredictionsRuntime());
+    expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+    expect(mockFetchMarkets).toHaveBeenCalledTimes(1);
+    expect(second.result.current.venueClient).toBe(first.result.current.venueClient);
+
+    second.unmount();
+    expect(mockDispose).not.toHaveBeenCalled();
+
+    first.unmount();
+    expect(mockDispose).toHaveBeenCalledTimes(1);
   });
 });

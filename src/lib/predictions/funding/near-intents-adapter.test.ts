@@ -192,4 +192,49 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
     expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', 'acc', 0, BURNER, '8', false, expect.any(AbortSignal));
     expect([...rows.values()].some(r => r.status === 'failed')).toBe(true);
   });
+
+  it('marks INCOMPLETE_DEPOSIT failed and expires PENDING_DEPOSIT or 404 past the 20m quote window', async () => {
+    let now = 5_000;
+    const fetchStatus = jest.fn(async () => ({ status: 'INCOMPLETE_DEPOSIT', quoteResponse: { quote: {} } }));
+    const venueClient: Pick<
+      PredictionVenueClient,
+      'fetchSpotClearinghouseState' | 'fetchClearinghouseState' | 'usdClassTransfer' | 'spotSend'
+    > = {
+      fetchSpotClearinghouseState: jest.fn(),
+      fetchClearinghouseState: jest.fn(),
+      usdClassTransfer: jest.fn(),
+      spotSend: jest.fn()
+    };
+    const adapter = buildNearIntentsPredictionsFundingAdapter({
+      getConfig: () => NEAR_CFG,
+      fetchStatus: fetchStatus as unknown as typeof import('lib/one-click/client').fetchOneClickStatus,
+      venueClient,
+      getNow: () => now
+    });
+    const baseRow = {
+      id: 'w1',
+      accountId: 'acc',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'withdraw' as const,
+      rail: 'near-intents' as const,
+      status: 'pending' as const,
+      amountUsd: '10',
+      depositAddress: DEPOSIT_ADDR,
+      createdAt: 5_000,
+      updatedAt: 5_000
+    };
+
+    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+
+    fetchStatus.mockResolvedValueOnce({ status: 'PENDING_DEPOSIT', quoteResponse: { quote: {} } });
+    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'submitted' });
+
+    now = 5_000 + 20 * 60_000;
+    fetchStatus.mockResolvedValueOnce({ status: 'PENDING_DEPOSIT', quoteResponse: { quote: {} } });
+    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+
+    fetchStatus.mockRejectedValueOnce(new Error('HTTP 404 Not Found'));
+    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+  });
 });

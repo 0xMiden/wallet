@@ -40,7 +40,7 @@ export const PredictionsExploreCard: FC<PredictionsExploreCardProps> = ({ closeO
               {closeOnly ? t('predictionsCloseOnlyBadge') : t('predictionsExploreLiveBadge')}
             </Pill>
           </div>
-          <p className="mt-0.5 truncate text-caption text-muted">
+          <p className="mt-0.5 line-clamp-2 text-caption text-muted">
             {marketsCount > 0
               ? t('predictionsExploreLiveMarketsSubtitle', { count: marketsCount })
               : t('predictionsExploreSubtitleShort')}

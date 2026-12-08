@@ -9,6 +9,7 @@ import {
   Button,
   ButtonVariant,
   Card,
+  ErrorLine,
   Notice,
   Pill,
   SearchInput,
@@ -18,8 +19,9 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { classifyPredictionsError } from 'lib/predictions/errors';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { computePredictionBurnerEquityUsd, usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionCategory, PredictionOutcomeMarket, PredictionQuestionGroup } from 'lib/predictions/types';
 import { parseOutcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 import { beginFlow, type FlowHandle } from 'lib/telemetry';
@@ -88,6 +90,7 @@ export const PredictionsRoot: FC = () => {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [cancelingOid, setCancelingOid] = useState<number | null>(null);
+  const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const pendingActionRouteRef = useRef<string | null>(null);
   const flowRef = useRef<FlowHandle | null>(null);
@@ -115,14 +118,8 @@ export const PredictionsRoot: FC = () => {
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const holdings = snapshot?.holdings ?? [];
   const openOrders = snapshot?.openOrders ?? [];
-  const spotUsdcUsd = snapshot ? Number(snapshot.spotUsdcUsd) : 0;
   const spotUsdcAvailableUsd = snapshot ? Number(snapshot.spotUsdcAvailableUsd ?? snapshot.spotUsdcUsd) : 0;
-  const perpWithdrawableUsd = snapshot ? Number(snapshot.perpWithdrawableUsd) : 0;
-  const sharesValueUsd = snapshot ? Number(snapshot.outcomeSharesValueUsd) : 0;
-  const totalEquityUsd =
-    (Number.isFinite(spotUsdcUsd) ? spotUsdcUsd : 0) +
-    (Number.isFinite(perpWithdrawableUsd) ? perpWithdrawableUsd : 0) +
-    (Number.isFinite(sharesValueUsd) ? sharesValueUsd : 0);
+  const totalEquityUsd = snapshot ? computePredictionBurnerEquityUsd(snapshot) : 0;
 
   const marketById = useMemo(() => new Map(markets.map(m => [m.outcomeId, m])), [markets]);
 
@@ -146,8 +143,7 @@ export const PredictionsRoot: FC = () => {
       { id: 'crypto' as const, label: t('predictionsCategoryCrypto'), 'data-testid': 'predictions-cat-crypto' },
       { id: 'macro' as const, label: t('predictionsCategoryMacro'), 'data-testid': 'predictions-cat-macro' },
       { id: 'sports' as const, label: t('predictionsCategorySports'), 'data-testid': 'predictions-cat-sports' },
-      { id: 'other' as const, label: t('predictionsCategoryOther'), 'data-testid': 'predictions-cat-other' },
-      { id: 'watchlist' as const, label: t('predictionsCategoryWatchlist'), 'data-testid': 'predictions-cat-watchlist' }
+      { id: 'other' as const, label: t('predictionsCategoryOther'), 'data-testid': 'predictions-cat-other' }
     ],
     [t]
   );
@@ -188,6 +184,7 @@ export const PredictionsRoot: FC = () => {
     const parsed = parseOutcomeCoin(coin);
     if (!parsed) return;
     setCancelingOid(oid);
+    setCancelOrderError(null);
     try {
       await venueClient.cancelOrders({
         accountPublicKey,
@@ -196,6 +193,9 @@ export const PredictionsRoot: FC = () => {
         cancels: [{ outcomeId: parsed.outcomeId, side: parsed.side, oid }]
       });
       await refreshSnapshot(activeBurner.index);
+    } catch (err) {
+      const classified = classifyPredictionsError(err, 'predictionsCancelOrderFailed');
+      setCancelOrderError(t(classified.userErrorId));
     } finally {
       setCancelingOid(null);
     }
@@ -214,12 +214,24 @@ export const PredictionsRoot: FC = () => {
           {t('predictionsOpenOrdersChip', { count: openOrders.length })}
         </Pill>
       )}
-      <TabHeaderAction
-        label={t('predictionsHistoryTitle')}
-        icon={IconName.Time}
-        onClick={() => navigate('/predictions/history')}
-        data-testid="predictions-history-btn"
-      />
+      {command ? (
+        <button
+          type="button"
+          aria-label={t('predictionsHistoryTitle')}
+          data-testid="predictions-history-btn"
+          onClick={() => navigate('/predictions/history')}
+          className="flex size-8 items-center justify-center rounded-full border border-hairline bg-page text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+        >
+          <Icon name={IconName.Time} size="xs" />
+        </button>
+      ) : (
+        <TabHeaderAction
+          label={t('predictionsHistoryTitle')}
+          icon={IconName.Time}
+          onClick={() => navigate('/predictions/history')}
+          data-testid="predictions-history-btn"
+        />
+      )}
     </div>
   );
 
@@ -234,7 +246,7 @@ export const PredictionsRoot: FC = () => {
       <div
         key={`outcome-${outcome.outcomeId}`}
         data-testid={`predictions-market-card-${outcome.outcomeId}`}
-        className="flex flex-col gap-3 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
+        className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -305,7 +317,10 @@ export const PredictionsRoot: FC = () => {
                 ? navigate(`/predictions/event/${outcome.outcomeId}`)
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=0&action=buy`)
             }
-            className="flex items-center justify-between rounded-xl bg-predictions-yes-bg px-3 py-2 text-body-sm font-semibold text-predictions-yes-on transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            className={cn(
+              'flex items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-yes-bg text-predictions-yes-on'
+            )}
           >
             <span className="truncate">{outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}</span>
             <span className="tabular-nums">{formatOutcomeCents(outcome.yesPx, locale)}</span>
@@ -320,7 +335,10 @@ export const PredictionsRoot: FC = () => {
                 ? navigate(`/predictions/event/${outcome.outcomeId}`)
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=1&action=buy`)
             }
-            className="flex items-center justify-between rounded-xl bg-predictions-no-bg px-3 py-2 text-body-sm font-semibold text-predictions-no-on transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            className={cn(
+              'flex items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-no-bg text-predictions-no-on'
+            )}
           >
             <span className="truncate">{outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}</span>
             <span className="tabular-nums">{formatOutcomeCents(outcome.noPx, locale)}</span>
@@ -345,7 +363,7 @@ export const PredictionsRoot: FC = () => {
       <div
         key={group.groupKey}
         data-testid={`predictions-group-card-${primary.outcomeId}`}
-        className="flex flex-col gap-2.5 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
+        className="flex h-full flex-col justify-between gap-2.5 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -372,8 +390,16 @@ export const PredictionsRoot: FC = () => {
             type="button"
             aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
             aria-pressed={isStarred}
-            onClick={() => toggleWatchlist(primary.outcomeId)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed"
+            onClick={() => {
+              if (isStarred) {
+                for (const o of group.outcomes) {
+                  if (watchlist.includes(o.outcomeId)) toggleWatchlist(o.outcomeId);
+                }
+              } else {
+                toggleWatchlist(primary.outcomeId);
+              }
+            }}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
             <WatchlistStarIcon filled={isStarred} />
           </button>
@@ -397,7 +423,7 @@ export const PredictionsRoot: FC = () => {
             <button
               type="button"
               onClick={() => navigate(`/predictions/event/${primary.outcomeId}`)}
-              className="text-left text-caption font-semibold text-accent-predictions-ink hover:underline"
+              className="text-left text-caption font-semibold text-accent-predictions-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
             >
               {remainingCount === 1
                 ? t('predictionsMoreOutcomesOne')
@@ -472,7 +498,7 @@ export const PredictionsRoot: FC = () => {
                 data-testid="predictions-burner-address"
                 data-address={activeBurner.address}
                 onClick={() => setSwitcherOpen(true)}
-                className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted hover:text-ink"
+                className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
               >
                 <span>{truncateAddress(activeBurner.address, false, 4)}</span>
                 <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
@@ -482,37 +508,40 @@ export const PredictionsRoot: FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
-          <span>
-            {t('predictionsCashAvailableWithAmount', {
-              amount: formatUsdDisplay((Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0).toFixed(2))
-            })}
-          </span>
-          <span>
-            {holdings.length === 1
-              ? t('predictionsPositionsCountOne')
-              : t('predictionsPositionsCount', { count: holdings.length })}
-          </span>
-        </div>
+        <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
+            <span>
+              {t('predictionsCashAvailableWithAmount', {
+                amount: formatUsdDisplay((Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0).toFixed(2))
+              })}
+            </span>
+            <span>
+              {holdings.length === 1
+                ? t('predictionsPositionsCountOne')
+                : t('predictionsPositionsCount', { count: holdings.length })}
+            </span>
+          </div>
 
-        <div className={cn('grid gap-2', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
-          {!closeOnly && (
+          <div className={cn('grid gap-2 md:flex md:items-center', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
+            {!closeOnly && (
+              <Button
+                accent="predictions"
+                size="sm"
+                className="md:min-w-[128px]"
+                data-testid="predictions-deposit-btn"
+                title={t('predictionsDeposit')}
+                onClick={() => openGatedRoute('/predictions/deposit')}
+              />
+            )}
             <Button
-              accent="predictions"
+              variant={ButtonVariant.Secondary}
               size="sm"
-              data-testid="predictions-deposit-btn"
-              title={t('predictionsDeposit')}
-              onClick={() => openGatedRoute('/predictions/deposit')}
+              className="border border-hairline bg-page text-ink hover:bg-fill-pressed md:min-w-[128px]"
+              data-testid="predictions-withdraw-btn"
+              title={t('predictionsWithdraw')}
+              onClick={() => navigate('/predictions/withdraw')}
             />
-          )}
-          <Button
-            variant={ButtonVariant.Secondary}
-            size="sm"
-            data-testid="predictions-withdraw-btn"
-            className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
-            title={t('predictionsWithdraw')}
-            onClick={() => navigate('/predictions/withdraw')}
-          />
+          </div>
         </div>
       </Card>
 
@@ -520,7 +549,7 @@ export const PredictionsRoot: FC = () => {
       {holdings.length > 0 && (
         <section className="flex flex-col gap-2" data-testid="predictions-positions-section">
           <div className="text-title-section font-bold text-ink">{t('predictionsYourPositions')}</div>
-          <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {holdings.map(h => {
               const market = marketById.get(h.outcomeId);
               const settled = h.settled ?? settledOutcomes[h.outcomeId];
@@ -608,14 +637,25 @@ export const PredictionsRoot: FC = () => {
           layout="scroll"
           size="sm"
           accent="predictions"
+          className="gap-1.5 [&_button]:px-2.5"
           aria-label={t('predictionsCategoriesAria')}
         />
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-title-section font-bold text-ink">
             {t('predictionsMarketsHeading', { count: filteredGroups.length })}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Pill
+              size="sm"
+              tone={category === 'watchlist' ? 'selected' : 'neutral'}
+              accent="predictions"
+              icon={<WatchlistStarIcon filled={category === 'watchlist'} />}
+              data-testid="predictions-cat-watchlist"
+              onClick={() => setCategory(cur => (cur === 'watchlist' ? 'all' : 'watchlist'))}
+            >
+              {t('predictionsCategoryWatchlist')}
+            </Pill>
             <Pill
               size="sm"
               tone={sortBy === 'volume' ? 'selected' : 'neutral'}
@@ -642,7 +682,7 @@ export const PredictionsRoot: FC = () => {
             <Button size="sm" accent="predictions" title={t('retry')} onClick={() => void refreshMarkets()} />
           </Card>
         ) : marketsLoading && filteredGroups.length === 0 ? (
-          <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Skeleton className="h-32 w-full rounded-2xl" />
             <Skeleton className="h-32 w-full rounded-2xl" />
           </div>
@@ -651,7 +691,7 @@ export const PredictionsRoot: FC = () => {
             {category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
           </Card>
         ) : (
-          <div className="flex flex-col gap-3">{filteredGroups.map(renderGroupCard)}</div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredGroups.map(renderGroupCard)}</div>
         )}
       </section>
 
@@ -677,12 +717,20 @@ export const PredictionsRoot: FC = () => {
         />
       )}
 
-      <Drawer open={ordersOpen} onOpenChange={setOrdersOpen} screenKey="predictions-open-orders">
+      <Drawer
+        open={ordersOpen}
+        onOpenChange={nextOpen => {
+          if (!nextOpen) setCancelOrderError(null);
+          setOrdersOpen(nextOpen);
+        }}
+        screenKey="predictions-open-orders"
+      >
         <DrawerContent data-testid="predictions-open-orders-drawer">
           <DrawerHeader>
             <DrawerTitle>{t('predictionsOpenOrdersTitle')}</DrawerTitle>
           </DrawerHeader>
           <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-4 pb-6">
+            <ErrorLine errorId="predictionsCancelOrderFailed">{cancelOrderError}</ErrorLine>
             {openOrders.length === 0 ? (
               <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
                 {t('predictionsNoOpenOrders')}
@@ -712,6 +760,7 @@ export const PredictionsRoot: FC = () => {
                     <Button
                       variant={ButtonVariant.Destructive}
                       size="sm"
+                      className="border border-hairline bg-page hover:bg-fill-pressed"
                       isLoading={cancelingOid === order.oid}
                       title={t('predictionsCancelOrder')}
                       onClick={() => void handleCancelOrder(order.coin, order.oid)}

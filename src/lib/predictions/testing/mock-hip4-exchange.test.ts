@@ -7,8 +7,11 @@ import {
   type HyperliquidUserActionPayload
 } from 'lib/miden/perps-key/hyperliquid-digest';
 import {
+  buildApproveBuilderFeeAction,
+  buildCancelAction,
   buildOrderAction,
   buildOrderWire,
+  buildSpotSendAction,
   buildUsdClassTransferAction,
   buildWithdraw3Action
 } from 'lib/perps/canonicalize';
@@ -151,5 +154,241 @@ describe('MockHip4Exchange', () => {
     expect(wdRes.status).toBe('ok');
     expect(exchange.withdrawals).toHaveLength(1);
     expect(exchange.withdrawals[0]?.grossAmount).toBe('10');
+
+    // Exercises Perp -> Spot transfer, spotSend, builder fee approval, resting buy & cancel holding release
+    const toSpot = buildUsdClassTransferAction('testnet', '5', false, 1003);
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: toSpot as unknown as Record<string, unknown>,
+          nonce: 1003,
+          signature: await signUser(exchange, toSpot)
+        })) as { status: string }
+      ).status
+    ).toBe('ok');
+
+    const destAddr = '0x3333333333333333333333333333333333333333' as const;
+    const spotSendAction = buildSpotSendAction('testnet', destAddr, 'USDC:0x6d1e', '5', 1004);
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: spotSendAction as unknown as Record<string, unknown>,
+          nonce: 1004,
+          signature: await signUser(exchange, spotSendAction)
+        })) as { status: string }
+      ).status
+    ).toBe('ok');
+
+    const builderAct = buildApproveBuilderFeeAction('testnet', destAddr, 1, 1005);
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: builderAct as unknown as Record<string, unknown>,
+          nonce: 1005,
+          signature: await signUser(exchange, builderAct)
+        })) as { status: string }
+      ).status
+    ).toBe('ok');
+
+    const maxFee = await exchange.handleInfo({
+      type: 'maxBuilderFee',
+      user: masterAccount.address,
+      builder: destAddr
+    });
+    expect(maxFee).toBe(10);
+
+    // Resting buy + resting sell + cancel both + unknown oid error
+    const restingBuy = buildOrderAction({
+      orders: [
+        buildOrderWire({
+          asset: outcomeAssetId(enc),
+          isBuy: true,
+          price: '0.4',
+          size: '30',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Gtc' } },
+          cloid: `0x${'ab'.repeat(16)}`
+        }),
+        buildOrderWire({
+          asset: outcomeAssetId(enc),
+          isBuy: false,
+          price: '0.9',
+          size: '10',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Gtc' } }
+        })
+      ],
+      grouping: 'na'
+    });
+    const restRes = (await exchange.handleExchange({
+      action: restingBuy as unknown as Record<string, unknown>,
+      nonce: 3,
+      signature: await signL1(exchange, restingBuy, 3)
+    })) as { response: { data: { statuses: Array<{ resting?: { oid: number } }> } } };
+    const oidBuy = restRes.response.data.statuses[0]!.resting!.oid;
+    const oidSell = restRes.response.data.statuses[1]!.resting!.oid;
+
+    const open = (await exchange.handleInfo({
+      type: 'frontendOpenOrders',
+      user: masterAccount.address
+    })) as Array<{ oid: number }>;
+    expect(open).toHaveLength(2);
+
+    const cancelAct = buildCancelAction([
+      { asset: outcomeAssetId(enc), oid: oidBuy },
+      { asset: outcomeAssetId(enc), oid: oidSell },
+      { asset: outcomeAssetId(enc), oid: 999999 }
+    ]);
+    const cancelRes = (await exchange.handleExchange({
+      action: cancelAct as unknown as Record<string, unknown>,
+      nonce: 4,
+      signature: await signL1(exchange, cancelAct, 4)
+    })) as { response: { data: { statuses: Array<unknown> } } };
+    expect(cancelRes.response.data.statuses[0]).toBe('success');
+    expect(cancelRes.response.data.statuses[2]).toEqual({
+      error: 'Order was never placed, already canceled, or filled'
+    });
+  });
+
+  it('exercises mock info routes, order/transfer validation failures, and fault injection', async () => {
+    const exchange = new MockHip4Exchange('testnet');
+    expect(await exchange.handleInfo({ type: 'outcomeTemplates' })).toBeInstanceOf(Array);
+    expect(await exchange.handleInfo({ type: 'l2Book', coin: '#1011' })).toHaveProperty('levels');
+    expect(await exchange.handleInfo({ type: 'l2Book', coin: '#99990' })).toHaveProperty('levels');
+    expect(await exchange.handleInfo({ type: 'candleSnapshot', coin: '#1010', interval: '1h' })).toBeInstanceOf(Array);
+    expect(await exchange.handleInfo({ type: 'candleSnapshot', coin: '#99990', interval: '1h' })).toBeInstanceOf(Array);
+    expect(await exchange.handleInfo({ type: 'clearinghouseState', user: masterAccount.address })).toHaveProperty(
+      'withdrawable',
+      '0'
+    );
+    expect(await exchange.handleInfo({ type: 'userFillsByTime', user: masterAccount.address })).toEqual([]);
+    expect(await exchange.handleInfo({ type: 'userNonFundingLedgerUpdates', user: masterAccount.address })).toEqual([]);
+    expect(await exchange.handleInfo({ type: 'userRole', user: masterAccount.address })).toEqual({ role: 'missing' });
+    expect(await exchange.handleInfo({ type: 'unknownType' })).toEqual({});
+
+    // rejectNextWith fault injection
+    exchange.faults.rejectNextWith = 'rate limited';
+    expect(
+      await exchange.handleExchange({
+        action: { type: 'noop' },
+        nonce: 1,
+        signature: wireSigZeros()
+      })
+    ).toEqual({ status: 'err', response: 'rate limited' });
+
+    // Unactivated account error on approveAgent & user action
+    const approveAction = {
+      type: 'approveAgent' as const,
+      hyperliquidChain: 'Testnet' as const,
+      signatureChainId: '0x66eee' as const,
+      agentAddress: agentAccount.address,
+      agentName: 'Bread',
+      nonce: 2000
+    };
+    const approveFail = (await exchange.handleExchange({
+      action: approveAction as unknown as Record<string, unknown>,
+      nonce: 2000,
+      signature: await signUser(exchange, approveAction)
+    })) as { status: string; response: string };
+    expect(approveFail.status).toBe('err');
+
+    const badTransfer = buildUsdClassTransferAction('testnet', '10', true, 2001);
+    const badTransferRes = (await exchange.handleExchange({
+      action: badTransfer as unknown as Record<string, unknown>,
+      nonce: 2001,
+      signature: await signUser(exchange, badTransfer)
+    })) as { status: string };
+    expect(badTransferRes.status).toBe('err');
+
+    // Activate & test insufficient errors + expireAgentsOnce + insufficient IOC/shares
+    exchange.creditSpotUsdc(masterAccount.address, '25');
+    expect(await exchange.handleInfo({ type: 'userRole', user: masterAccount.address })).toEqual({ role: 'user' });
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: approveAction as unknown as Record<string, unknown>,
+          nonce: 2002,
+          signature: await signUser(exchange, approveAction)
+        })) as { status: string }
+      ).status
+    ).toBe('ok');
+
+    const tooMuchTransfer = buildUsdClassTransferAction('testnet', '500', true, 2003);
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: tooMuchTransfer as unknown as Record<string, unknown>,
+          nonce: 2003,
+          signature: await signUser(exchange, tooMuchTransfer)
+        })) as { status: string }
+      ).status
+    ).toBe('err');
+
+    const tooSmallWd = buildWithdraw3Action('testnet', masterAccount.address, '1', 2004);
+    expect(
+      (
+        (await exchange.handleExchange({
+          action: tooSmallWd as unknown as Record<string, unknown>,
+          nonce: 2004,
+          signature: await signUser(exchange, tooSmallWd)
+        })) as { status: string }
+      ).status
+    ).toBe('err');
+
+    const enc = encodeOutcome(101, 0);
+    // Insufficient shares sell + IOC unmatched + expireAgentsOnce
+    const errOrder = buildOrderAction({
+      orders: [
+        buildOrderWire({
+          asset: outcomeAssetId(enc),
+          isBuy: false,
+          price: '0.5',
+          size: '50',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Ioc' } }
+        }),
+        buildOrderWire({
+          asset: outcomeAssetId(enc),
+          isBuy: true,
+          price: '0.9',
+          size: '100',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Ioc' } }
+        }),
+        buildOrderWire({
+          asset: outcomeAssetId(encodeOutcome(102, 0)),
+          isBuy: false,
+          price: '0.5',
+          size: '10',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Gtc' } }
+        })
+      ],
+      grouping: 'na'
+    });
+    const errOrderRes = (await exchange.handleExchange({
+      action: errOrder as unknown as Record<string, unknown>,
+      nonce: 1,
+      signature: await signL1(exchange, errOrder, 1)
+    })) as { response: { data: { statuses: Array<{ error?: string }> } } };
+    expect(errOrderRes.response.data.statuses).toHaveLength(3);
+    expect(errOrderRes.response.data.statuses).toEqual([
+      { error: expect.any(String) },
+      { error: expect.any(String) },
+      { error: expect.any(String) }
+    ]);
+
+    exchange.faults.expireAgentsOnce = true;
+    const expRes = (await exchange.handleExchange({
+      action: errOrder as unknown as Record<string, unknown>,
+      nonce: 2,
+      signature: await signL1(exchange, errOrder, 2)
+    })) as { status: string; response: string };
+    expect(expRes.status).toBe('err');
+    expect(expRes.response).toContain('API Wallet');
   });
 });
+
+function wireSigZeros() {
+  return { r: `0x${'00'.repeat(32)}` as `0x${string}`, s: `0x${'00'.repeat(32)}` as `0x${string}`, v: 27 };
+}

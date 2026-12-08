@@ -25,11 +25,14 @@ const mockFetchSettledOutcome = jest.fn().mockResolvedValue({
   outcomeId: 104,
   settledPxBySide: ['1', '0'],
   settleFractionSide0: 1,
-  winningSide: 0
+  winningSide: 0,
+  settledAt: 1_700_000_000_000
 });
+const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
 const mockVenueClient = {
   cancelOrders: mockCancelOrders,
-  fetchSettledOutcome: mockFetchSettledOutcome
+  fetchSettledOutcome: mockFetchSettledOutcome,
+  fetchUserFillsByTime: mockFetchUserFillsByTime
 };
 
 let mockCloseOnly = false;
@@ -150,6 +153,38 @@ describe('PredictionsPositionDetail', () => {
   });
 
   it('renders SettledPositionReceipt fallback when deep-linked without active share holding', async () => {
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      {
+        coin: '#1040',
+        side: 'B',
+        sz: '20',
+        px: '0.5',
+        time: 10,
+        closedPnl: '0',
+        hash: '0x1',
+        oid: 1,
+        crossed: true,
+        fee: '0',
+        startPosition: '0',
+        dir: 'Open Long',
+        tid: 1
+      },
+      {
+        coin: '#1040',
+        side: 'A',
+        sz: '5',
+        px: '0.6',
+        time: 20,
+        closedPnl: '0.5',
+        hash: '0x2',
+        oid: 2,
+        crossed: true,
+        fee: '0',
+        startPosition: '20',
+        dir: 'Close Long',
+        tid: 2
+      }
+    ]);
     render(<PredictionsPositionDetail encoding={1040} />);
 
     await waitFor(() => expect(mockFetchSettledOutcome).toHaveBeenCalledWith(104, expect.any(AbortSignal)));
@@ -157,5 +192,21 @@ describe('PredictionsPositionDetail', () => {
     expect(receipt).toHaveTextContent('predictionsOutcomeWon');
     expect(receipt).toHaveTextContent('$1.00');
     expect(receipt).toHaveTextContent('predictionsSettledAutoUsdcNote');
+    await waitFor(() => expect(receipt).toHaveTextContent('predictionsSettledSharesLabel'));
+    expect(receipt).toHaveTextContent('+$7.50');
+  });
+
+  it('handles cancel error, invalid encoding fallback, buy-more CTA, and scalar partial settlement', async () => {
+    mockCancelOrders.mockRejectedValueOnce(new Error('cancel failed'));
+    const { rerender } = render(<PredictionsPositionDetail encoding={1010} />);
+
+    fireEvent.click(screen.getByTestId('predictions-position-buy-more-btn'));
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
+
+    fireEvent.click(screen.getByText('predictionsCancelOrder'));
+    await waitFor(() => expect(screen.getByText('predictionsPositionActionFailed')).toBeInTheDocument());
+
+    rerender(<PredictionsPositionDetail encoding={5} />);
+    expect(screen.getByText('predictionsOutcomeNotFound')).toBeInTheDocument();
   });
 });

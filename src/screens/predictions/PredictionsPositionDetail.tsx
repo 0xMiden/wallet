@@ -46,6 +46,11 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
 
   const [cancelingOid, setCancelingOid] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [settledFillSummary, setSettledFillSummary] = useState<{
+    encoding: number;
+    shares: number;
+    costBasisUsd: number;
+  } | null>(null);
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
@@ -77,6 +82,40 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
     return () => controller.abort();
   }, [applySettledOutcomes, decoded, settled, venueClient]);
 
+  const matchingCoin = outcomeCoin(encoding);
+
+  // Hydrate settled position fill summary (shares, cost basis, payout, net P&L)
+  useEffect(() => {
+    if (holding || !decoded || !activeBurner || typeof venueClient?.fetchUserFillsByTime !== 'function') {
+      return undefined;
+    }
+    const controller = new AbortController();
+    void venueClient
+      .fetchUserFillsByTime(activeBurner.address, 0, undefined, controller.signal)
+      .then(fills => {
+        if (controller.signal.aborted) return;
+        const coinFills = fills.filter(f => f.coin === matchingCoin).sort((a, b) => a.time - b.time);
+        let qty = 0;
+        let cost = 0;
+        for (const f of coinFills) {
+          const sz = Number(f.sz);
+          const px = Number(f.px);
+          if (!Number.isFinite(sz) || !Number.isFinite(px) || sz <= 0) continue;
+          if (f.side === 'B') {
+            qty += sz;
+            cost += sz * px;
+          } else if (qty > 0) {
+            const sold = Math.min(qty, sz);
+            cost -= cost * (sold / qty);
+            qty -= sold;
+          }
+        }
+        setSettledFillSummary(qty > 0 ? { encoding, shares: qty, costBasisUsd: cost } : null);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [activeBurner, decoded, encoding, holding, matchingCoin, venueClient]);
+
   if (!decoded) {
     return (
       <SubPageLayout
@@ -94,7 +133,6 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
 
   const side = decoded.side;
   const sideLabel = market?.sideSpecs[side]?.shortLabel || (side === 0 ? t('predictionsYes') : t('predictionsNo'));
-  const matchingCoin = outcomeCoin(encoding);
   const openOrders = (snapshot?.openOrders ?? []).filter(o => o.coin === matchingCoin);
 
   const handleCancelOrder = async (oid: number) => {
@@ -175,6 +213,48 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
           <div className="text-row-title font-bold text-ink">
             {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: decoded.outcomeId })}
           </div>
+
+          {settledFillSummary?.encoding === encoding && settledFillSummary.shares > 0 && (
+            <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3 text-body-sm tabular-nums">
+              <div className="flex flex-col">
+                <span className="text-caption text-muted">{t('predictionsSettledSharesLabel')}</span>
+                <span className="font-semibold text-ink">{formatSharesCount(settledFillSummary.shares)}</span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-caption text-muted">{t('predictionsCostBasisLabel')}</span>
+                <span className="font-semibold text-ink">
+                  {formatUsdDisplay(settledFillSummary.costBasisUsd.toFixed(2))}
+                </span>
+              </div>
+              {(() => {
+                const payoutUsd = settledFillSummary.shares * Number(settledPx);
+                const netPnlUsd = payoutUsd - settledFillSummary.costBasisUsd;
+                return (
+                  <>
+                    <div className="flex flex-col">
+                      <span className="text-caption text-muted">{t('predictionsSettledPayoutLabel')}</span>
+                      <span className="font-bold text-ink">{formatUsdDisplay(payoutUsd.toFixed(2))}</span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-caption text-muted">{t('predictionsRealizedPnlLabel')}</span>
+                      <span
+                        className={cn(
+                          'font-bold',
+                          netPnlUsd > 0
+                            ? 'text-positive-tint-ink'
+                            : netPnlUsd < 0
+                              ? 'text-negative-tint-ink'
+                              : 'text-muted'
+                        )}
+                      >
+                        {formatSignedUsd(netPnlUsd)}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
 
           {settled && (
             <div className="flex flex-col gap-2 border-t border-hairline pt-3 text-body-sm tabular-nums">
@@ -353,6 +433,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
               <Button
                 variant={ButtonVariant.Destructive}
                 size="sm"
+                className="border border-hairline bg-page hover:bg-fill-pressed"
                 isLoading={cancelingOid === order.oid}
                 title={t('predictionsCancelOrder')}
                 onClick={() => void handleCancelOrder(order.oid)}

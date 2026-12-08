@@ -117,4 +117,86 @@ describe('PredictionsHomeStrip', () => {
     const { container } = render(<PredictionsHomeStrip variant="discovery" />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('handles closeOnly badge, plural positions, zero positions, negative PnL, and active transfers before load', () => {
+    // Active transfers while !loaded triggers skeleton even without exposure
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: false,
+        exposureChecking: false,
+        hasAnyExposure: false,
+        hasActiveTransfers: true
+      });
+    });
+    const { rerender } = render(<PredictionsHomeStrip variant="portfolio" />);
+    expect(screen.getByTestId('predictions-home-strip-skeleton')).toBeInTheDocument();
+
+    // Unavailable & no transfers/exposure returns null
+    mockAvail = { ...mockAvail, canOpenPredictions: false };
+    act(() => {
+      usePredictionsStore.setState({ hasActiveTransfers: false });
+    });
+    rerender(<PredictionsHomeStrip variant="portfolio" />);
+    expect(screen.queryByTestId('predictions-home-strip-skeleton')).not.toBeInTheDocument();
+
+    // CloseOnly + 2 holdings + net negative PnL
+    mockAvail = { configResolved: true, tradeAvailable: false, closeOnly: true, canOpenPredictions: true };
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: true,
+        hasAnyExposure: true,
+        totalExposureUsd: 80,
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '50',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '30',
+            clearinghouse: null,
+            spotBalances: [],
+            openOrders: [],
+            updatedAt: 1,
+            holdings: [
+              {
+                outcomeId: 101,
+                side: 0,
+                encoding: 1010,
+                balanceCoin: '+1010',
+                coin: '#1010',
+                assetId: 100_001_010,
+                shares: '50',
+                holdShares: '0',
+                availableShares: '50',
+                markPx: '0.4',
+                entryNtlUsd: '35',
+                marketValueUsd: '20'
+              },
+              {
+                outcomeId: 102,
+                side: 1,
+                encoding: 1021,
+                balanceCoin: '+1021',
+                coin: '#1021',
+                assetId: 100_001_021,
+                shares: '25',
+                holdShares: '0',
+                availableShares: '25',
+                markPx: '0.4',
+                entryNtlUsd: '15',
+                marketValueUsd: '10'
+              }
+            ]
+          }
+        }
+      });
+    });
+    rerender(<PredictionsHomeStrip variant="portfolio" reveal />);
+    expect(screen.getByText('predictionsCloseOnlyBadge')).toBeInTheDocument();
+    expect(screen.getByText('predictionsPositionsCount')).toBeInTheDocument();
+    expect(screen.getByText('-$20.00')).toBeInTheDocument();
+  });
 });

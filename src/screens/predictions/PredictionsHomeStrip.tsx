@@ -137,7 +137,9 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ variant = 
             </div>
             <div className="text-caption text-muted">
               {positionCount > 0
-                ? t('predictionsPositionsCount', { count: positionCount })
+                ? positionCount === 1
+                  ? t('predictionsPositionsCountOne')
+                  : t('predictionsPositionsCount', { count: positionCount })
                 : t('predictionsCashAvailableLabel')}
             </div>
           </div>

@@ -169,4 +169,43 @@ describe('perps ws-manager', () => {
     unsubAfterReset();
     mgr.reset();
   });
+
+  it('reconnects with backoff on close/error, ignores malformed JSON frames, and handles queued unsubscribes', () => {
+    const staleEvents: boolean[] = [];
+    const subHandler = jest.fn();
+    const mgr = buildPerpsWsManager({
+      wsUrl: 'wss://hl.test/ws',
+      WebSocketCtor: FakeSocket as unknown as new (url: string) => PerpsWebSocketLike,
+      staleThresholdMs: 5_000,
+      reconnectBaseMs: 1_000,
+      onStaleChange: stale => staleEvents.push(stale)
+    });
+
+    const unsubBeforeOpen = mgr.subscribe({ type: 'l2Book', coin: 'ETH' }, jest.fn());
+    const unsubMain = mgr.subscribe({ type: 'allMids' }, subHandler);
+    unsubBeforeOpen(); // unsubscribed while socket is still CONNECTING (readyState 0)
+
+    const s0 = FakeSocket.instances[0]!;
+    s0.onmessage?.({ data: 'not-valid-json{{{' });
+    s0.onmessage?.({ data: JSON.stringify({ channel: 'pong' }) });
+    s0.emitOpen();
+    expect(s0.sent).toEqual([{ method: 'subscribe', subscription: { type: 'allMids' } }]);
+
+    // Socket error triggers close + reconnect timer
+    s0.onerror?.(new Error('ws hiccup'));
+    s0.close();
+    jest.advanceTimersByTime(2_500);
+    expect(FakeSocket.instances.length).toBeGreaterThanOrEqual(2);
+    const s1 = FakeSocket.instances[1]!;
+    s1.emitOpen();
+    expect(s1.sent).toContainEqual({ method: 'subscribe', subscription: { type: 'allMids' } });
+
+    // Pausing when already paused and resuming when not paused are safe no-ops
+    mgr.pause();
+    mgr.pause();
+    mgr.resume();
+    mgr.resume();
+    unsubMain();
+    mgr.reset();
+  });
 });
