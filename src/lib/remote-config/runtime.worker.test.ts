@@ -35,6 +35,7 @@ jest.mock('lib/miden/front/storage', () => ({
 
 const mockFetch = jest.fn<Promise<StoredBridgeConfig>, [string]>();
 jest.mock('./source', () => ({
+  BRIDGE_CONFIG_CACHE_SCOPE: '',
   bridgeConfigCacheKey: (network: string) => `bridge_config_v1:${network}`,
   readStoredBridgeConfig: async (network: string) => mockStorage.get(`bridge_config_v1:${network}`) ?? null,
   fetchAndStoreBridgeConfig: (network: string) => mockFetch(network)
