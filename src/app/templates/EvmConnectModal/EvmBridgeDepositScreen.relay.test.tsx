@@ -605,9 +605,9 @@ beforeEach(() => {
   const get = Repo.transactions.get.bind(Repo.transactions);
   const lookup = jest.spyOn(Repo.transactions, 'get').mockImplementation(key => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
-    if (typeof key === 'string' && key === 'bridge-tx' && args)
-      return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
-    return get(key);
+    if (typeof key !== 'string') return get(key);
+    if (key === 'bridge-tx' && args) return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
+    return Dexie.Promise.resolve(mockRow?.id === key ? mockRow : undefined);
   });
   restoreLookup = () => lookup.mockRestore();
 });
@@ -853,12 +853,34 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
       },
       pending.id
     );
-    const lookup = jest.mocked(Repo.transactions.get);
-    lookup.mockImplementationOnce(() => Dexie.Promise.resolve(mockRow));
 
     await renderRelay(pending.id);
 
     expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+  });
+
+  it('clears a stale pending record when its tracked deposit is settled', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+    mockRow.extraInputs.phase = 'received';
+
+    await renderRelay(pending.id);
+
+    expect(mockPending).toEqual([]);
     expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
   });
 
