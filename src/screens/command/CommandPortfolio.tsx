@@ -344,8 +344,12 @@ export function CommandPortfolio({
             </p>
           )}
         </section>
+        <div className="flex flex-col gap-3 border-t border-hairline px-5 py-3.5 empty:hidden sm:px-8 lg:col-span-12 lg:row-start-2">
+          <PerpsHomeStrip />
+          <PredictionsHomeStrip variant="portfolio" />
+        </div>
         <section
-          className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-2"
+          className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"
           aria-label={t('commandObservedHistory')}
           aria-busy={history?.key !== key || activityRows?.key !== key}
           data-testid="command-history"
@@ -556,10 +560,6 @@ export function CommandPortfolio({
         )}
       </div>
       {prompts && <div className="lg:col-span-12">{prompts}</div>}
-      <div className="empty:hidden lg:col-span-12">
-        <PerpsHomeStrip />
-        <PredictionsHomeStrip variant="portfolio" />
-      </div>
       <div className={recentActions ? 'min-w-0 lg:col-span-7' : 'min-w-0 lg:col-span-12'}>
         <CommandAssets
           assets={portfolio.assets}

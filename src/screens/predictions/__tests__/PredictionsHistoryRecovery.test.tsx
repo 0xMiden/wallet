@@ -17,7 +17,9 @@ jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
-  useRegisterCommandFlowBack: jest.fn()
+  useRegisterCommandFlowBack: jest.fn(),
+  useRegisterCommandFlowTitle: jest.fn(),
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 

@@ -2940,5 +2940,17 @@
   "predictionsAlertSettledTitle": "Tahmin piyasası sonuçlandı",
   "predictionsAlertSettledBody": "Sonucu kontrol etmek için Miden Wallet’ı açın.",
   "predictionsNotificationChannelName": "Tahmin Bildirimleri",
-  "predictionsNotificationChannelDescription": "Gizlilik odaklı emir ve uzlaşma bildirimleri"
+  "predictionsNotificationChannelDescription": "Gizlilik odaklı emir ve uzlaşma bildirimleri",
+  "predictionsBelowMinNotionalError": "Minimum emir tutarı $min$.",
+  "predictionsExploreLiveBadge": "Canlı",
+  "predictionsExploreSubtitleShort": "Canlı etkinlik oranlarını al-sat yap",
+  "predictionsInsufficientSharesError": "Mevcut payları aşıyor.",
+  "predictionsInvalidLimitPrice": "1¢ ile 99¢ arasında bir limit fiyat girin.",
+  "predictionsMoreOutcomesOne": "+1 sonuç daha",
+  "predictionsOutcomesCountOne": "1 sonuç",
+  "predictionsPositionsCountOne": "1 pozisyon",
+  "predictionsScalarRangeSubtitle": "Aralık $low$ – $high$ · aralığın $pct$ oranı",
+  "predictionsSettledAtLabel": "Sonuçlandı",
+  "predictionsSettledAutoUsdcNote": "Kazanan paylar otomatik olarak Spot USDC bakiyenize aktarılır.",
+  "predictionsSharesAvailableLabelOne": "1 pay mevcut"
 }

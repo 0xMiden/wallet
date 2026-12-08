@@ -6,7 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, Card, Notice } from 'components/ui';
 import { CheckboxConsent } from 'components/ui/Checkbox';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 export interface PredictionsOnboardingProps {
   open: boolean;
@@ -40,45 +40,51 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
     <Drawer open={open} onOpenChange={onOpenChange} screenKey="predictions-onboarding">
       <DrawerContent data-testid="predictions-onboarding">
         <DrawerHeader>
-          <div className="flex items-center gap-2 text-accent-predictions">
-            <Icon name={IconName.Predictions} size="md" />
-            <DrawerTitle>{t('predictionsOnboardingTitle')}</DrawerTitle>
-          </div>
+          <DrawerTitle className="flex items-center gap-2 text-accent-predictions">
+            <Icon name={IconName.Predictions} size="md" className="shrink-0" />
+            <span>{t('predictionsOnboardingTitle')}</span>
+          </DrawerTitle>
         </DrawerHeader>
-        <div className="flex max-h-[75vh] flex-col gap-3 overflow-y-auto px-4 pb-6">
-          <p className="text-body-sm text-muted">{t('predictionsOnboardingSubtitle')}</p>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+          <div className="flex flex-col gap-3">
+            <p className="text-body-sm text-muted">{t('predictionsOnboardingSubtitle')}</p>
 
-          <Card surface="fill" padding="none" className="flex flex-col gap-3 p-3.5">
-            <div className="flex items-start gap-3">
-              <Icon
-                name={IconName.ShieldCheck}
-                size="sm"
-                fill="currentColor"
-                className="mt-0.5 shrink-0 text-accent-predictions"
-              />
-              <div className="min-w-0">
-                <div className="text-row-title font-semibold text-ink">{t('predictionsOnboardingIsolatedTitle')}</div>
-                <p className="mt-0.5 text-caption text-muted">{t('predictionsOnboardingIsolatedBody')}</p>
+            <Card surface="fill" padding="none" className="flex flex-col gap-3 p-3.5">
+              <div className="flex items-start gap-3">
+                <Icon
+                  name={IconName.ShieldCheck}
+                  size="sm"
+                  fill="currentColor"
+                  className="mt-0.5 shrink-0 text-accent-predictions"
+                />
+                <div className="min-w-0">
+                  <div className="text-row-title font-semibold text-ink">{t('predictionsOnboardingIsolatedTitle')}</div>
+                  <p className="mt-0.5 text-caption text-muted">{t('predictionsOnboardingIsolatedBody')}</p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-3 border-t border-hairline pt-3">
-              <Icon name={IconName.Coins} size="sm" className="mt-0.5 shrink-0 text-accent-predictions-ink" />
-              <div className="min-w-0">
-                <div className="text-row-title font-semibold text-ink">{t('predictionsOnboardingSettlementTitle')}</div>
-                <p className="mt-0.5 text-caption text-muted">{t('predictionsOnboardingSettlementBody')}</p>
+              <div className="flex items-start gap-3 border-t border-hairline pt-3">
+                <Icon name={IconName.Coins} size="sm" className="mt-0.5 shrink-0 text-accent-predictions-ink" />
+                <div className="min-w-0">
+                  <div className="text-row-title font-semibold text-ink">
+                    {t('predictionsOnboardingSettlementTitle')}
+                  </div>
+                  <p className="mt-0.5 text-caption text-muted">{t('predictionsOnboardingSettlementBody')}</p>
+                </div>
               </div>
-            </div>
-          </Card>
+            </Card>
 
-          <Notice
-            tone="warning"
-            icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
-            title={t('predictionsOnboardingRiskTitle')}
-            className="py-2.5"
-          >
-            {t('predictionsOnboardingRiskBody')}
-          </Notice>
+            <Notice
+              tone="warning"
+              icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
+              title={t('predictionsOnboardingRiskTitle')}
+              className="py-2.5"
+            >
+              {t('predictionsOnboardingRiskBody')}
+            </Notice>
+          </div>
+        </div>
 
+        <DrawerFooter className="shrink-0 flex-col gap-3 border-t border-hairline px-4 pt-3 pb-5">
           <CheckboxConsent
             checked={accepted}
             onCheckedChange={setAccepted}
@@ -94,7 +100,7 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
             data-testid="predictions-onboarding-continue"
             onClick={handleConfirm}
           />
-        </div>
+        </DrawerFooter>
       </DrawerContent>
     </Drawer>
   );

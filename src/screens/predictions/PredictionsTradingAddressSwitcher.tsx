@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { AlertSheet, Button, ButtonVariant, Notice, Pill } from 'components/ui';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/predictions/config';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -23,7 +24,13 @@ function trailingUnfundedCount(
   burners: ReadonlyArray<{ index: number }>,
   snapshots: Record<
     number,
-    { activated: boolean; spotUsdcUsd: string; outcomeSharesValueUsd: string; holdings: unknown[] }
+    {
+      activated: boolean;
+      spotUsdcUsd: string;
+      perpWithdrawableUsd: string;
+      outcomeSharesValueUsd: string;
+      holdings: unknown[];
+    }
   >
 ): number {
   const ordered = [...burners].sort((a, b) => a.index - b.index);
@@ -33,6 +40,7 @@ function trailingUnfundedCount(
     const hasFunds = snap
       ? snap.activated ||
         Number(snap.spotUsdcUsd) > 0 ||
+        Number(snap.perpWithdrawableUsd) > 0 ||
         Number(snap.outcomeSharesValueUsd) > 0 ||
         snap.holdings.length > 0
       : false;
@@ -102,19 +110,23 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
           <DrawerHeader>
             <DrawerTitle>{t('predictionsTradingAddressTitle')}</DrawerTitle>
           </DrawerHeader>
-          <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-4 pb-6">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-6">
             {burners.map(burner => {
               const snap = burnerSnapshots[burner.index];
               const isSelected = burner.index === activeBurnerIndex;
               const displayName = burner.alias || t('predictionsDefaultAddressName', { num: burner.index + 1 });
-              const equity = snap ? Number(snap.spotUsdcUsd) + Number(snap.outcomeSharesValueUsd) : 0;
+              const equity = snap
+                ? (Number(snap.spotUsdcUsd) || 0) +
+                  (Number(snap.perpWithdrawableUsd) || 0) +
+                  (Number(snap.outcomeSharesValueUsd) || 0)
+                : 0;
               const positionsCount = snap?.holdings.length ?? 0;
 
               return (
                 <div
                   key={burner.index}
                   className={cn(
-                    'flex flex-col gap-2 rounded-2xl border p-3 transition-colors',
+                    'flex flex-col gap-2 rounded-2xl border p-3 transition-[border-color]',
                     isSelected ? 'border-accent-predictions bg-accent-predictions-tint' : 'border-hairline bg-fill'
                   )}
                 >
@@ -132,13 +144,21 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                       <span className="truncate text-row-title font-semibold text-ink">{displayName}</span>
                       <span className="text-caption text-muted tabular-nums">
                         {truncateAddress(burner.address, false, 6)}
-                        {positionsCount > 0 ? ` · ${t('predictionsPositionsCount', { count: positionsCount })}` : ''}
+                        {positionsCount > 0
+                          ? ` · ${
+                              positionsCount === 1
+                                ? t('predictionsPositionsCountOne')
+                                : t('predictionsPositionsCount', { count: positionsCount })
+                            }`
+                          : ''}
                       </span>
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-body-sm font-semibold text-ink tabular-nums">{`$${equity.toFixed(2)}`}</span>
-                      <Pill size="xs" tone={snap?.activated ? 'positive' : 'neutral'}>
+                      <span className="text-body-sm font-semibold text-ink tabular-nums">
+                        {formatUsdDisplay(equity.toFixed(2))}
+                      </span>
+                      <Pill size="xs" tone={snap?.activated ? 'positive' : 'page'}>
                         {snap?.activated ? t('predictionsActivatedBadge') : t('predictionsUnactivatedBadge')}
                       </Pill>
                       <button

@@ -261,10 +261,65 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     applyMarkets(markets, questionGroups) {
-      set(state => ({
-        markets,
-        questionGroups: questionGroups ?? state.questionGroups
-      }));
+      set(state => {
+        const marketByOutcome = new Map(markets.map(m => [m.outcomeId, m]));
+        let snapshotsChanged = false;
+        const nextSnapshots: Record<number, PredictionBurnerAccountSnapshot> = { ...state.burnerSnapshots };
+
+        for (const [idxKey, snap] of Object.entries(state.burnerSnapshots)) {
+          if (snap.holdings.length === 0) continue;
+          let sharesValueUsd = 0;
+          let snapDirty = false;
+          const nextHoldings = snap.holdings.map(h => {
+            const settled = h.settled ?? state.settledOutcomes[h.outcomeId];
+            if (settled) {
+              const effPx = settled.settledPxBySide[h.side];
+              const val = Number(h.shares) * Number(effPx);
+              if (Number.isFinite(val)) sharesValueUsd += val;
+              return h;
+            }
+            const market = marketByOutcome.get(h.outcomeId);
+            if (!market) {
+              const val = Number(h.marketValueUsd);
+              if (Number.isFinite(val)) sharesValueUsd += val;
+              return h;
+            }
+            const livePx = h.side === 0 ? market.yesPx : market.noPx;
+            const val = Number(h.shares) * Number(livePx);
+            const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
+            if (Number.isFinite(val)) sharesValueUsd += val;
+            if (livePx !== h.markPx || nextValStr !== h.marketValueUsd) {
+              snapDirty = true;
+              return { ...h, markPx: livePx, marketValueUsd: nextValStr };
+            }
+            return h;
+          });
+          if (snapDirty) {
+            snapshotsChanged = true;
+            nextSnapshots[Number(idxKey)] = {
+              ...snap,
+              holdings: nextHoldings,
+              outcomeSharesValueUsd: sharesValueUsd.toFixed(4)
+            };
+          }
+        }
+
+        if (!snapshotsChanged) {
+          return {
+            markets,
+            questionGroups: questionGroups ?? state.questionGroups
+          };
+        }
+
+        const rollup = rollupExposure(nextSnapshots);
+        return {
+          markets,
+          questionGroups: questionGroups ?? state.questionGroups,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd
+        };
+      });
     },
 
     applySettledOutcomes(settled) {
@@ -366,6 +421,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         burners: [],
         activeBurnerIndex: 0,
         burnerSnapshots: {},
+        markets: [],
+        questionGroups: [],
         hasActiveTransfers: false,
         hasAnyExposure: false,
         totalExposureUsd: 0,

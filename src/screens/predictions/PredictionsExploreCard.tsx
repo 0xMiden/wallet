@@ -27,7 +27,7 @@ export const PredictionsExploreCard: FC<PredictionsExploreCardProps> = ({ closeO
         hapticLight();
         navigate('/predictions');
       }}
-      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-4 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-4 text-left transition-[background-color,border-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
     >
       <div className="flex min-w-0 items-center gap-3">
         <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-accent-predictions-tint text-accent-predictions-ink">
@@ -36,14 +36,14 @@ export const PredictionsExploreCard: FC<PredictionsExploreCardProps> = ({ closeO
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-row-title font-bold text-ink">{t('predictions')}</span>
-            <Pill size="tag" tone={closeOnly ? 'warning' : 'neutral'}>
-              {closeOnly ? t('predictionsCloseOnlyBadge') : t('predictionsExploreBadge')}
+            <Pill size="tag" tone={closeOnly ? 'warning' : 'page'}>
+              {closeOnly ? t('predictionsCloseOnlyBadge') : t('predictionsExploreLiveBadge')}
             </Pill>
           </div>
           <p className="mt-0.5 truncate text-caption text-muted">
             {marketsCount > 0
               ? t('predictionsExploreLiveMarketsSubtitle', { count: marketsCount })
-              : t('predictionsExploreSubtitle')}
+              : t('predictionsExploreSubtitleShort')}
           </p>
         </div>
       </div>

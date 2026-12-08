@@ -2936,5 +2936,17 @@
   "predictionsAlertSettledTitle": "Рынок прогнозов рассчитан",
   "predictionsAlertSettledBody": "Откройте Miden Wallet, чтобы узнать итог.",
   "predictionsNotificationChannelName": "Уведомления о прогнозах",
-  "predictionsNotificationChannelDescription": "Приватные уведомления об ордерах и расчётах"
+  "predictionsNotificationChannelDescription": "Приватные уведомления об ордерах и расчётах",
+  "predictionsBelowMinNotionalError": "Минимальная сумма ордера — $min$.",
+  "predictionsExploreLiveBadge": "Live",
+  "predictionsExploreSubtitleShort": "Торгуйте шансами событий",
+  "predictionsInsufficientSharesError": "Превышает доступное число долей.",
+  "predictionsInvalidLimitPrice": "Введите лимитную цену от 1¢ до 99¢.",
+  "predictionsMoreOutcomesOne": "Ещё 1 исход",
+  "predictionsOutcomesCountOne": "1 исход",
+  "predictionsPositionsCountOne": "1 позиция",
+  "predictionsScalarRangeSubtitle": "Диапазон $low$ – $high$ · $pct$ шкалы",
+  "predictionsSettledAtLabel": "Исполнено",
+  "predictionsSettledAutoUsdcNote": "Выигрышные доли автоматически зачисляются на баланс Spot USDC.",
+  "predictionsSharesAvailableLabelOne": "1 доля"
 }

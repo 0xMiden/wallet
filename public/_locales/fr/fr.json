@@ -2937,5 +2937,17 @@
   "predictionsAlertSettledTitle": "Marché de prédiction réglé",
   "predictionsAlertSettledBody": "Ouvrez Miden Wallet pour voir votre résultat.",
   "predictionsNotificationChannelName": "Alertes prédictions",
-  "predictionsNotificationChannelDescription": "Alertes confidentielles sur vos ordres et règlements"
+  "predictionsNotificationChannelDescription": "Alertes confidentielles sur vos ordres et règlements",
+  "predictionsBelowMinNotionalError": "La valeur minimale de l'ordre est de $min$.",
+  "predictionsExploreLiveBadge": "En direct",
+  "predictionsExploreSubtitleShort": "Tradez les cotes en direct",
+  "predictionsInsufficientSharesError": "Dépasse les parts disponibles.",
+  "predictionsInvalidLimitPrice": "Saisissez un prix limite entre 1¢ et 99¢.",
+  "predictionsMoreOutcomesOne": "+1 autre issue",
+  "predictionsOutcomesCountOne": "1 issue",
+  "predictionsPositionsCountOne": "1 position",
+  "predictionsScalarRangeSubtitle": "Plage $low$ – $high$ · $pct$ de la plage",
+  "predictionsSettledAtLabel": "Réglé",
+  "predictionsSettledAutoUsdcNote": "Les parts gagnantes sont réglées automatiquement en USDC Spot.",
+  "predictionsSharesAvailableLabelOne": "1 part détenue"
 }

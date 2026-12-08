@@ -78,4 +78,29 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
     );
     expect(expired.title).toBe('Solana ETF approved in 2026');
   });
+
+  it('extracts template:<name> from raw.name and strips spaced category:/label: pipe segments cleanly', () => {
+    expect(sanitizePredictionDisplayText('category:macro|label:Cut 25bps|FOMC decision', 'Fallback')).toBe(
+      'FOMC decision'
+    );
+    const resolved = resolveHip4OutcomeCopy(
+      {
+        outcome: 102,
+        name: 'template:fed_decision',
+        description: 'category:macro|label:Cut 25bps|FOMC cuts target range by 25 bps.'
+      },
+      [
+        {
+          name: 'fed_decision',
+          title: 'Fed Decision: {label}',
+          description: 'category:macro|FOMC policy rate resolution for {label}.'
+        }
+      ]
+    );
+    expect(resolved.title).toBe('Fed Decision: Cut 25bps');
+    expect(resolved.shortLabel).toBe('Cut 25bps');
+    expect(resolved.category).toBe('macro');
+    expect(resolved.description).toBe('FOMC policy rate resolution for Cut 25bps.');
+    expect(JSON.stringify(resolved)).not.toMatch(/fed_decision|category:|label:/);
+  });
 });

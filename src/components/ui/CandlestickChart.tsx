@@ -5,6 +5,8 @@ import type { CandlestickData, IChartApi, IPriceLine, ISeriesApi, UTCTimestamp }
 import type { CandleBar } from 'lib/perps/types';
 import { cn } from 'lib/ui/util';
 
+import { Skeleton } from './Skeleton';
+
 export type CandlestickPriceFormat =
   | { type: 'price'; precision?: number; minMove?: number }
   | { type: 'percent'; precision?: number; minMove?: number }
@@ -284,8 +286,9 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     >
       <div ref={containerRef} className="h-full w-full" />
       {!ready && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-caption text-muted">
-          {loadingLabel}
+        <div className="pointer-events-none absolute inset-0" aria-busy="true">
+          <Skeleton className="h-full w-full rounded-xl" />
+          <span className="sr-only">{loadingLabel}</span>
         </div>
       )}
     </div>

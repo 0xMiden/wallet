@@ -112,6 +112,7 @@ export interface PredictionBurnerAccountSnapshot {
   userRole: PerpsUserRole;
   activated: boolean;
   spotUsdcUsd: string;
+  spotUsdcAvailableUsd?: string;
   perpWithdrawableUsd: string;
   perpAccountValueUsd: string;
   outcomeSharesValueUsd: string;

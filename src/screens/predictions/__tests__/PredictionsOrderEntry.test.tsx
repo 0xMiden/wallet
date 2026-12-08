@@ -20,7 +20,9 @@ jest.mock('lib/woozie', () => ({
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
-  useRegisterCommandFlowBack: jest.fn()
+  useRegisterCommandFlowBack: jest.fn(),
+  useRegisterCommandFlowTitle: jest.fn(),
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
@@ -32,6 +34,7 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
+  DrawerFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));

@@ -13785,5 +13785,69 @@
   "predictionsNotificationChannelDescription": {
     "message": "Alertas privadas sobre órdenes y liquidaciones",
     "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "El valor mínimo de la orden es $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "En vivo",
+    "englishSource": "Live"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "Opera cuotas en vivo",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "Supera las participaciones disponibles.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Ingresa un precio límite entre 1¢ y 99¢.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 resultado más",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 resultado",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 posición",
+    "englishSource": "1 position"
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Rango $low$ – $high$ · $pct$ del rango",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "Liquidado",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Las participaciones ganadoras se liquidan automáticamente en tu saldo Spot USDC.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 participación",
+    "englishSource": "1 share held"
   }
 }

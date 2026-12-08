@@ -61,17 +61,17 @@ export function classifyPredictionsError(
       lc.includes('minimum') || lc.includes('min notional') ? 'MIN_NOTIONAL' : 'VALIDATION';
     return new PredictionsError(code, 'predictionsOrderValidationError', text, false, text);
   }
-  if (lc.includes('insufficient balance') || lc.includes('insufficient spot')) {
+  if (
+    lc.includes('insufficient balance') ||
+    lc.includes('insufficient spot') ||
+    lc.includes('must deposit before performing actions')
+  ) {
     return new PredictionsError('INSUFFICIENT_BALANCE', 'predictionsOrderValidationError', text, false, text);
   }
   if (lc.includes('stale')) {
     return new PredictionsError('STALE_PRICE', 'predictionsOrderSubmitFailed', text, true, text);
   }
-  if (
-    lc.includes('user or api wallet does not exist') ||
-    lc.includes('agent_not_initialized') ||
-    lc.includes('must deposit before performing actions')
-  ) {
+  if (lc.includes('user or api wallet does not exist') || lc.includes('agent_not_initialized')) {
     return new PredictionsError('AGENT_UNAPPROVED', 'predictionsOrderSubmitFailed', text, false, text);
   }
   if (lc.includes('429') || lc.includes('rate limit') || lc.includes('too many requests')) {

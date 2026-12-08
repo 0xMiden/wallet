@@ -127,4 +127,46 @@ describe('HIP-4 info client', () => {
     const scalar = await info.fetchSettledOutcome(9, undefined, { isScalar: true, low: 2000, high: 6000 });
     expect(scalar).toMatchObject({ outcomeId: 9, settleFractionSide0: 0.5, settledPxBySide: ['0.5', '0.5'] });
   });
+
+  it('supports +<enc> base spot tokens and sanitizes pipe metadata in question titles', async () => {
+    const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type: string };
+      if (body.type === 'outcomeMeta') {
+        return jsonRes({
+          outcomes: [
+            {
+              outcome: 5,
+              question: 10,
+              name: 'template:fed_decision',
+              description: 'category:macro|label:Cut 25bps|FOMC cut by 25 bps',
+              sideSpecs: [{ name: 'Yes' }, { name: 'No' }]
+            }
+          ],
+          questions: [{ question: 10, name: 'category:macro|Federal Reserve Decision', settledNamedOutcomes: [] }]
+        });
+      }
+      if (body.type === 'outcomeTemplates') {
+        return jsonRes([{ name: 'fed_decision', title: 'Fed Decision: {label}', description: '' }]);
+      }
+      if (body.type === 'spotMetaAndAssetCtxs') {
+        return jsonRes([
+          {
+            tokens: [
+              { name: 'USDC', index: 0 },
+              { name: '+50', index: 1 }
+            ],
+            universe: [{ name: '+50/USDC', tokens: [1, 0], index: 0 }]
+          },
+          [{ coin: '+50/USDC', midPx: '0.58', markPx: '0.58', prevDayPx: '0.52', dayNtlVlm: '780000' }]
+        ]);
+      }
+      return jsonRes([]);
+    }) as unknown as typeof fetch;
+
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+    const { outcomes, groups } = await info.fetchMarkets();
+    expect(outcomes[0]!.yesPx).toBe('0.58');
+    expect(groups[0]!.title).toBe('Federal Reserve Decision');
+    expect(groups[0]!.title).not.toContain('category:');
+  });
 });

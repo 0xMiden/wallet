@@ -14,6 +14,7 @@ import type { PredictionsNearIntentsFundingConfig } from 'lib/remote-config/sche
 
 import {
   buildDexiePredictionsTransferStore,
+  isAmbiguousHyperliquidError,
   markPredictionsTransferFailedBestEffort,
   sumAvailableFundingUsd,
   type PredictionsFundingAdapter,
@@ -306,6 +307,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
           await transferStore.add(pendingRow);
 
           const deficit = requested.minus(spotAvailable);
+          let spotSendStarted = false;
           try {
             if (deficit.gt(0)) {
               throwIfAborted(signal);
@@ -321,6 +323,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
             }
 
             throwIfAborted(signal);
+            spotSendStarted = true;
             await deps.venueClient.spotSend(
               network,
               input.accountPublicKey,
@@ -333,8 +336,10 @@ export function buildNearIntentsPredictionsFundingAdapter(
               signal
             );
           } catch (err) {
-            // Never roll Spot back into Perp on failure; keep Spot-first liquidity cleanly in Spot.
-            await markPredictionsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+            // Never roll Spot back into Perp on failure; preserve ambiguous post-dispatch settlements.
+            if (!spotSendStarted || !isAmbiguousHyperliquidError(err)) {
+              await markPredictionsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+            }
             throw err;
           }
 

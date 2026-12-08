@@ -15,6 +15,7 @@ import {
   type HyperliquidWireOrder
 } from 'lib/perps/canonicalize';
 import type { ExchangeOrderResult, ExchangeOrderStatusItem, PendingCloidEntry } from 'lib/perps/exchange-client';
+import { isAmbiguousHyperliquidError } from 'lib/perps/funding/adapter';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { postPerpsJson } from 'lib/perps/transport';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
@@ -138,6 +139,7 @@ export interface Hip4ExchangeClient {
     feeBps: number,
     signal?: AbortSignal
   ) => Promise<void>;
+  clearCache: () => void;
 }
 
 export function buildHip4ExchangeClient(opts: {
@@ -153,8 +155,17 @@ export function buildHip4ExchangeClient(opts: {
   const getNow = opts.now ?? (() => Date.now());
   const approvedAgentCache = new Map<string, Address>();
 
-  const postExchange = (body: unknown, signal?: AbortSignal): Promise<RawExchangeEnvelope> =>
-    postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, { retryable: false, signal, fetchImpl: opts.fetchImpl });
+  const postExchange = (
+    body: unknown,
+    signal?: AbortSignal,
+    onBeforeFetch?: () => void
+  ): Promise<RawExchangeEnvelope> =>
+    postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
+      retryable: false,
+      signal,
+      onBeforeFetch,
+      fetchImpl: opts.fetchImpl
+    });
 
   async function recordPendingCloids(entries: PendingCloidEntry[]): Promise<void> {
     try {
@@ -188,39 +199,43 @@ export function buildHip4ExchangeClient(opts: {
     forceRotate = false,
     signal?: AbortSignal
   ): Promise<Address> {
-    throwIfAborted(signal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
-    const cacheKey = `${accountPublicKey.toLowerCase()}:${burnerIndex}`;
-    if (!forceRotate) {
-      const cached = approvedAgentCache.get(cacheKey);
-      if (cached) return cached;
-    }
+    return withPerpsMutex(`predictions-agent:${accountPublicKey.toLowerCase()}:${burnerIndex}`, async lockSignal =>
+      withLinkedSignal(signal, lockSignal, async effSignal => {
+        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
+        const cacheKey = `${accountPublicKey.toLowerCase()}:${burnerIndex}`;
+        if (!forceRotate) {
+          const cached = approvedAgentCache.get(cacheKey);
+          if (cached) return cached;
+        }
 
-    const ensured = await opts.signer.predictionsEnsureAgent(accountPublicKey, burnerIndex, {
-      forceRotate
-    });
-    throwIfAborted(signal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
-    if (ensured.alreadyApproved && !forceRotate) {
-      approvedAgentCache.set(cacheKey, ensured.agentAddress);
-      return ensured.agentAddress;
-    }
+        const ensured = await opts.signer.predictionsEnsureAgent(accountPublicKey, burnerIndex, {
+          forceRotate
+        });
+        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', 'predictionsOrderSubmitFailed', msg, true));
+        if (ensured.alreadyApproved && !forceRotate) {
+          approvedAgentCache.set(cacheKey, ensured.agentAddress);
+          return ensured.agentAddress;
+        }
 
-    const env = await postExchange(
-      {
-        action: ensured.approveAgentAction,
-        nonce: ensured.nonce,
-        signature: wireSignatureToHexJson(ensured.signature)
-      },
-      signal
+        const env = await postExchange(
+          {
+            action: ensured.approveAgentAction,
+            nonce: ensured.nonce,
+            signature: wireSignatureToHexJson(ensured.signature)
+          },
+          effSignal
+        );
+        if (env.status !== 'ok') {
+          throw classifyPredictionsError(
+            typeof env.response === 'string' ? env.response : 'Agent approval rejected',
+            'predictionsOrderSubmitFailed'
+          );
+        }
+        await opts.signer.predictionsMarkAgentApproved(accountPublicKey, burnerIndex, ensured.agentAddress);
+        approvedAgentCache.set(cacheKey, ensured.agentAddress);
+        return ensured.agentAddress;
+      })
     );
-    if (env.status !== 'ok') {
-      throw classifyPredictionsError(
-        typeof env.response === 'string' ? env.response : 'Agent approval rejected',
-        'predictionsOrderSubmitFailed'
-      );
-    }
-    await opts.signer.predictionsMarkAgentApproved(accountPublicKey, burnerIndex, ensured.agentAddress);
-    approvedAgentCache.set(cacheKey, ensured.agentAddress);
-    return ensured.agentAddress;
   }
 
   async function runLockedL1(
@@ -284,29 +299,49 @@ export function buildHip4ExchangeClient(opts: {
     fallbackErrKey: 'predictionsPositionActionFailed' | 'predictionsWithdrawFailed' | 'predictionsOrderSubmitFailed',
     signal?: AbortSignal
   ): Promise<void> {
-    await withPerpsMutex(`predictions-tx:${burnerAddress.toLowerCase()}`, async lockSignal => {
-      await withLinkedSignal(signal, lockSignal, async effSignal => {
-        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
-        const signed = await opts.signer.predictionsSignUserAction(accountPublicKey, burnerIndex, draftAction, {
-          credential
+    const lockTimeoutMs =
+      credential === undefined && (draftAction.type === 'withdraw3' || draftAction.type === 'spotSend')
+        ? 90_000
+        : 15_000;
+    await withPerpsMutex(
+      `predictions-tx:${burnerAddress.toLowerCase()}`,
+      async lockSignal => {
+        await withLinkedSignal(signal, lockSignal, async effSignal => {
+          let dispatched = false;
+          try {
+            throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
+            const signed = await opts.signer.predictionsSignUserAction(accountPublicKey, burnerIndex, draftAction, {
+              credential
+            });
+            throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
+            const env = await postExchange(
+              {
+                action: signed.action,
+                nonce: signed.nonce,
+                signature: wireSignatureToHexJson(signed.signature)
+              },
+              effSignal,
+              () => {
+                dispatched = true;
+              }
+            );
+            if (env.status !== 'ok') {
+              throw classifyPredictionsError(
+                typeof env.response === 'string' ? env.response : 'Hyperliquid transfer rejected',
+                fallbackErrKey
+              );
+            }
+          } catch (err) {
+            if (!dispatched && isAmbiguousHyperliquidError(err)) {
+              const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
+              throw new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
+            }
+            throw err;
+          }
         });
-        throwIfAborted(effSignal, msg => new PredictionsError('NETWORK', fallbackErrKey, msg, true));
-        const env = await postExchange(
-          {
-            action: signed.action,
-            nonce: signed.nonce,
-            signature: wireSignatureToHexJson(signed.signature)
-          },
-          effSignal
-        );
-        if (env.status !== 'ok') {
-          throw classifyPredictionsError(
-            typeof env.response === 'string' ? env.response : 'Hyperliquid transfer rejected',
-            fallbackErrKey
-          );
-        }
-      });
-    });
+      },
+      lockTimeoutMs
+    );
   }
 
   return {
@@ -320,7 +355,21 @@ export function buildHip4ExchangeClient(opts: {
       const enc = encodeOutcome(input.outcomeId, input.side);
       const coin = outcomeCoin(enc);
       const asset = outcomeAssetId(enc);
-      const action = buildPredictionsOrderAction({ ...input, cloid });
+      let effectiveBuilder = input.builder;
+      if (
+        effectiveBuilder &&
+        !input.closeOnly &&
+        input.isBuy &&
+        typeof opts.infoClient.fetchMaxBuilderFee === 'function'
+      ) {
+        const approvedTenths = await opts.infoClient
+          .fetchMaxBuilderFee(input.burnerAddress, effectiveBuilder.address)
+          .catch(() => 0);
+        if (!Number.isFinite(approvedTenths) || approvedTenths < Math.round(effectiveBuilder.feeBps * 10)) {
+          effectiveBuilder = null;
+        }
+      }
+      const action = buildPredictionsOrderAction({ ...input, builder: effectiveBuilder, cloid });
 
       const journal: PendingCloidEntry = {
         cloid,
@@ -353,7 +402,8 @@ export function buildHip4ExchangeClient(opts: {
         return { ok: true, reconciled: false, statuses };
       } catch (err) {
         const classified = classifyPredictionsError(err, 'predictionsOrderSubmitFailed');
-        if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
+        let keepCloidInJournal = classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED';
+        if (keepCloidInJournal) {
           try {
             const [openOrders, recentFills] = await Promise.all([
               opts.infoClient.fetchFrontendOpenOrders(input.burnerAddress),
@@ -377,8 +427,9 @@ export function buildHip4ExchangeClient(opts: {
               ];
               return { ok: true, reconciled: true, statuses };
             }
+            keepCloidInJournal = false;
           } catch {
-            // Fall through to report errored telemetry below
+            // Keep cloid in journal when reconciliation query fails
           }
         }
         reportOperation({
@@ -387,7 +438,9 @@ export function buildHip4ExchangeClient(opts: {
           errorKind: classifyError(classified),
           durationMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt)
         });
-        await clearPendingCloids([cloid]);
+        if (!keepCloidInJournal) {
+          await clearPendingCloids([cloid]);
+        }
         throw classified;
       }
     },
@@ -470,6 +523,10 @@ export function buildHip4ExchangeClient(opts: {
         'predictionsOrderSubmitFailed',
         signal
       );
+    },
+
+    clearCache() {
+      approvedAgentCache.clear();
     }
   };
 }

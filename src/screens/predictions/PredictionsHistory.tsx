@@ -67,12 +67,14 @@ export const PredictionsHistory: FC = () => {
     };
   }, [accountPublicKey]);
 
+  const burnerAddress = activeBurner?.address;
   useEffect(() => {
-    if (!venueClient || !activeBurner) return undefined;
+    setFills([]);
+    if (!venueClient || !burnerAddress) return undefined;
     const controller = new AbortController();
     const startMs = Math.max(0, Date.now() - 30 * 24 * 60 * 60 * 1000);
     void venueClient
-      .fetchUserFillsByTime(activeBurner.address, startMs, undefined, controller.signal)
+      .fetchUserFillsByTime(burnerAddress, startMs, undefined, controller.signal)
       .then(list => {
         if (!controller.signal.aborted) {
           setFills(list.filter(f => parseOutcomeCoin(f.coin) !== null));
@@ -80,7 +82,7 @@ export const PredictionsHistory: FC = () => {
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [activeBurner, venueClient]);
+  }, [burnerAddress, venueClient]);
 
   const tabItems = useMemo(
     () => [
@@ -91,7 +93,12 @@ export const PredictionsHistory: FC = () => {
   );
 
   return (
-    <SubPageLayout data-testid="predictions-history" title={t('predictionsHistoryTitle')} onBack={handleBack}>
+    <SubPageLayout
+      data-testid="predictions-history"
+      title={t('predictionsHistoryTitle')}
+      commandTitle={t('predictionsHistoryTitle')}
+      onBack={handleBack}
+    >
       <SegmentedControl items={tabItems} value={tab} onChange={setTab} layout="fill" size="sm" accent="predictions" />
 
       {tab === 'trades' &&
@@ -104,7 +111,9 @@ export const PredictionsHistory: FC = () => {
             {fills.map(fill => {
               const parsed = parseOutcomeCoin(fill.coin);
               const market = parsed ? marketById.get(parsed.outcomeId) : undefined;
-              const sideLabel = parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo');
+              const sideLabel =
+                market?.sideSpecs[parsed?.side ?? 0]?.shortLabel ||
+                (parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo'));
               const pnl = Number(fill.closedPnl);
 
               return (

@@ -2937,5 +2937,17 @@
   "predictionsAlertSettledTitle": "Rynek prognoz rozliczony",
   "predictionsAlertSettledBody": "Otwórz Miden Wallet, aby sprawdzić rozliczenie.",
   "predictionsNotificationChannelName": "Alerty prognoz",
-  "predictionsNotificationChannelDescription": "Prywatne powiadomienia o zleceniach i rozliczeniach"
+  "predictionsNotificationChannelDescription": "Prywatne powiadomienia o zleceniach i rozliczeniach",
+  "predictionsBelowMinNotionalError": "Minimalna wartość zlecenia to $min$.",
+  "predictionsExploreLiveBadge": "Na żywo",
+  "predictionsExploreSubtitleShort": "Handluj kursami na żywo",
+  "predictionsInsufficientSharesError": "Przekracza dostępne udziały.",
+  "predictionsInvalidLimitPrice": "Podaj cenę limit od 1¢ do 99¢.",
+  "predictionsMoreOutcomesOne": "+1 kolejny wynik",
+  "predictionsOutcomesCountOne": "1 wynik",
+  "predictionsPositionsCountOne": "1 pozycja",
+  "predictionsScalarRangeSubtitle": "Zakres $low$ – $high$ · $pct$ zakresu",
+  "predictionsSettledAtLabel": "Rozliczono",
+  "predictionsSettledAutoUsdcNote": "Zwycięskie udziały są automatycznie rozliczane do salda Spot USDC.",
+  "predictionsSharesAvailableLabelOne": "1 udział"
 }

@@ -2932,5 +2932,17 @@
   "predictionsAlertSettledTitle": "Prognosemarkt abgerechnet",
   "predictionsAlertSettledBody": "Öffnen Sie Miden Wallet, um die Abrechnung zu prüfen.",
   "predictionsNotificationChannelName": "Prognose-Hinweise",
-  "predictionsNotificationChannelDescription": "Datenschutzfreundliche Benachrichtigungen zu Prognosen"
+  "predictionsNotificationChannelDescription": "Datenschutzfreundliche Benachrichtigungen zu Prognosen",
+  "predictionsBelowMinNotionalError": "Mindestorderwert ist $min$.",
+  "predictionsExploreLiveBadge": "Live",
+  "predictionsExploreSubtitleShort": "Live-Ereignisquoten handeln",
+  "predictionsInsufficientSharesError": "Übersteigt verfügbare Anteile.",
+  "predictionsInvalidLimitPrice": "Limitpreis zwischen 1¢ und 99¢ eingeben.",
+  "predictionsMoreOutcomesOne": "+1 weiteres Ergebnis",
+  "predictionsOutcomesCountOne": "1 Ergebnis",
+  "predictionsPositionsCountOne": "1 Position",
+  "predictionsScalarRangeSubtitle": "Bereich $low$ – $high$ · $pct$ des Bereichs",
+  "predictionsSettledAtLabel": "Abgerechnet",
+  "predictionsSettledAutoUsdcNote": "Gewinnanteile werden automatisch als Spot-USDC gutgeschrieben.",
+  "predictionsSharesAvailableLabelOne": "1 Anteil gehalten"
 }

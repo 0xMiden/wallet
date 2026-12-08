@@ -13785,5 +13785,69 @@
   "predictionsNotificationChannelDescription": {
     "message": "Alertas privados de ordens e liquidações",
     "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "O valor mínimo da ordem é $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "Ao vivo",
+    "englishSource": "Live"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "Negocie probabilidades ao vivo",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "Excede as cotas disponíveis.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Insira um preço limite entre 1¢ e 99¢.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 outro resultado",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 resultado",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 posição",
+    "englishSource": "1 position"
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Faixa $low$ – $high$ · $pct$ da faixa",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "Liquidado",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Cotas vencedoras são liquidadas automaticamente no seu saldo Spot USDC.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 cota em carteira",
+    "englishSource": "1 share held"
   }
 }

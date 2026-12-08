@@ -27,6 +27,7 @@ import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin, parseOu
 import {
   readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
+  sanitizePredictionDisplayText,
   writeCachedOutcomeTitles,
   type CachedOutcomeTitleEntry,
   type RawHip4OutcomeMetaEntry,
@@ -146,8 +147,11 @@ function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<st
     if (!quoteToken || quoteToken.name.toUpperCase() !== 'USDC') continue;
     usdcPairCoins.add(pair.name);
     universeNameByIndex.set(pair.index, pair.name);
-    if (baseToken?.name && /^#\d+$/.test(baseToken.name)) {
-      coinFromUniverseName.set(pair.name, baseToken.name);
+    if (baseToken?.name && /^[+#]\d+$/.test(baseToken.name)) {
+      coinFromUniverseName.set(
+        pair.name,
+        baseToken.name.startsWith('+') ? `#${baseToken.name.slice(1)}` : baseToken.name
+      );
     }
   }
 
@@ -293,7 +297,7 @@ export function normalizeHip4Markets(
       groupsByKey.set(key, {
         groupKey: key,
         questionId: outcome.questionId,
-        title: qMeta?.name ? qMeta.name : outcome.title,
+        title: qMeta?.name ? sanitizePredictionDisplayText(qMeta.name, outcome.title) : outcome.title,
         category: outcome.category,
         outcomes: [outcome],
         totalDayNtlVlm: addVlm,

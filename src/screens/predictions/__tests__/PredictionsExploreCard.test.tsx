@@ -23,7 +23,8 @@ describe('PredictionsExploreCard', () => {
     render(<PredictionsExploreCard closeOnly={false} />);
     const card = screen.getByTestId('predictions-explore-card');
     expect(card).toHaveTextContent('predictions');
-    expect(card).toHaveTextContent('predictionsExploreBadge');
+    expect(card).toHaveTextContent('predictionsExploreLiveBadge');
+    expect(card).toHaveTextContent('predictionsExploreSubtitleShort');
     fireEvent.click(card);
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });

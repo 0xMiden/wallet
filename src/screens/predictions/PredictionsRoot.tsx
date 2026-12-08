@@ -28,6 +28,7 @@ import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
+import { getPredictionCategoryLabel } from './category-label';
 import {
   formatCompactVolume,
   formatExpiryCountdown,
@@ -40,6 +41,7 @@ import {
 import { PredictionsOnboarding } from './PredictionsOnboarding';
 import { PredictionsTradingAddressSwitcher } from './PredictionsTradingAddressSwitcher';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
+import { WatchlistStarIcon } from './WatchlistStarIcon';
 
 type CategoryFilter = 'all' | PredictionCategory | 'watchlist';
 type MarketSort = 'volume' | 'ending';
@@ -114,6 +116,7 @@ export const PredictionsRoot: FC = () => {
   const holdings = snapshot?.holdings ?? [];
   const openOrders = snapshot?.openOrders ?? [];
   const spotUsdcUsd = snapshot ? Number(snapshot.spotUsdcUsd) : 0;
+  const spotUsdcAvailableUsd = snapshot ? Number(snapshot.spotUsdcAvailableUsd ?? snapshot.spotUsdcUsd) : 0;
   const perpWithdrawableUsd = snapshot ? Number(snapshot.perpWithdrawableUsd) : 0;
   const sharesValueUsd = snapshot ? Number(snapshot.outcomeSharesValueUsd) : 0;
   const totalEquityUsd =
@@ -198,38 +201,18 @@ export const PredictionsRoot: FC = () => {
     }
   };
 
-  const categoryLabelFor = (cat: PredictionCategory): string => {
-    switch (cat) {
-      case 'crypto':
-        return t('predictionsCategoryCrypto');
-      case 'sports':
-        return t('predictionsCategorySports');
-      case 'macro':
-        return t('predictionsCategoryMacro');
-      default:
-        return t('predictionsCategoryOther');
-    }
-  };
-
   const toolbarActions = (
     <div className="flex items-center gap-1.5">
       {openOrders.length > 0 && (
         <Pill
           size="sm"
           tone="selected"
+          accent="predictions"
           onClick={() => setOrdersOpen(true)}
           data-testid="predictions-open-orders-trigger"
         >
           {t('predictionsOpenOrdersChip', { count: openOrders.length })}
         </Pill>
-      )}
-      {activeBurner && (
-        <TabHeaderAction
-          label={t('predictionsTradingAddressTitle')}
-          icon={IconName.Wallet}
-          onClick={() => setSwitcherOpen(true)}
-          data-testid="predictions-address-switcher-btn"
-        />
       )}
       <TabHeaderAction
         label={t('predictionsHistoryTitle')}
@@ -251,7 +234,7 @@ export const PredictionsRoot: FC = () => {
       <div
         key={`outcome-${outcome.outcomeId}`}
         data-testid={`predictions-market-card-${outcome.outcomeId}`}
-        className="flex flex-col gap-3 rounded-2xl border border-hairline bg-fill p-3.5 transition-colors hover:border-rule-strong"
+        className="flex flex-col gap-3 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -260,8 +243,8 @@ export const PredictionsRoot: FC = () => {
             className="flex min-w-0 flex-1 flex-col gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
             <div className="flex flex-wrap items-center gap-1.5 text-badge text-muted">
-              <Pill size="tag" tone="neutral">
-                {categoryLabelFor(outcome.category)}
+              <Pill size="tag" tone="page">
+                {getPredictionCategoryLabel(outcome.category, t)}
               </Pill>
               <span className="tabular-nums">{formatCompactVolume(outcome.dayNtlVlm)}</span>
               {expiry && (
@@ -280,24 +263,9 @@ export const PredictionsRoot: FC = () => {
             aria-pressed={isStarred}
             data-testid={`predictions-watchlist-toggle-${outcome.outcomeId}`}
             onClick={() => toggleWatchlist(outcome.outcomeId)}
-            className={cn(
-              'flex size-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
-              isStarred ? 'text-accent-predictions-ink' : 'text-muted'
-            )}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill={isStarred ? 'currentColor' : 'none'}
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path
-                d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14 2 9.27l6.91-1.01L12 2z"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <WatchlistStarIcon filled={isStarred} />
           </button>
         </div>
 
@@ -377,7 +345,7 @@ export const PredictionsRoot: FC = () => {
       <div
         key={group.groupKey}
         data-testid={`predictions-group-card-${primary.outcomeId}`}
-        className="flex flex-col gap-2.5 rounded-2xl border border-hairline bg-fill p-3.5 transition-colors hover:border-rule-strong"
+        className="flex flex-col gap-2.5 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -386,12 +354,16 @@ export const PredictionsRoot: FC = () => {
             className="flex min-w-0 flex-1 flex-col gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
             <div className="flex flex-wrap items-center gap-1.5 text-badge text-muted">
-              <Pill size="tag" tone="neutral">
-                {categoryLabelFor(group.category)}
+              <Pill size="tag" tone="page">
+                {getPredictionCategoryLabel(group.category, t)}
               </Pill>
               <span className="tabular-nums">{formatCompactVolume(group.totalDayNtlVlm)}</span>
               <span aria-hidden="true">·</span>
-              <span>{t('predictionsOutcomesCount', { count: group.outcomes.length })}</span>
+              <span>
+                {group.outcomes.length === 1
+                  ? t('predictionsOutcomesCountOne')
+                  : t('predictionsOutcomesCount', { count: group.outcomes.length })}
+              </span>
             </div>
             <div className="text-row-title font-bold text-ink">{group.title}</div>
           </button>
@@ -401,24 +373,9 @@ export const PredictionsRoot: FC = () => {
             aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
             aria-pressed={isStarred}
             onClick={() => toggleWatchlist(primary.outcomeId)}
-            className={cn(
-              'flex size-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-fill-pressed',
-              isStarred ? 'text-accent-predictions-ink' : 'text-muted'
-            )}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill={isStarred ? 'currentColor' : 'none'}
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path
-                d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14 2 9.27l6.91-1.01L12 2z"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <WatchlistStarIcon filled={isStarred} />
           </button>
         </div>
 
@@ -428,7 +385,7 @@ export const PredictionsRoot: FC = () => {
               key={item.outcomeId}
               type="button"
               onClick={() => navigate(`/predictions/event/${item.outcomeId}`)}
-              className="flex items-center justify-between gap-2 rounded-xl bg-page px-3 py-2 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+              className="flex items-center justify-between gap-2 rounded-xl bg-page px-3 py-2 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
             >
               <span className="truncate text-body-sm font-medium text-ink">{item.shortLabel || item.title}</span>
               <span className="shrink-0 rounded-full bg-accent-predictions-tint px-2 py-0.5 text-badge font-semibold text-accent-predictions-ink tabular-nums">
@@ -442,7 +399,9 @@ export const PredictionsRoot: FC = () => {
               onClick={() => navigate(`/predictions/event/${primary.outcomeId}`)}
               className="text-left text-caption font-semibold text-accent-predictions-ink hover:underline"
             >
-              {t('predictionsMoreOutcomes', { count: remainingCount })}
+              {remainingCount === 1
+                ? t('predictionsMoreOutcomesOne')
+                : t('predictionsMoreOutcomes', { count: remainingCount })}
             </button>
           )}
         </div>
@@ -457,15 +416,7 @@ export const PredictionsRoot: FC = () => {
       onBack={handleBack}
       headerActions={!command ? toolbarActions : undefined}
     >
-      {command && (
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <div className="flex items-center gap-2 text-accent-predictions">
-            <Icon name={IconName.Predictions} size="sm" />
-            <span className="text-title-section font-bold text-ink">{t('predictions')}</span>
-          </div>
-          {toolbarActions}
-        </div>
-      )}
+      {command && <div className="flex items-center justify-end gap-1.5">{toolbarActions}</div>}
 
       {burnerLoadError && (
         <Notice
@@ -500,7 +451,11 @@ export const PredictionsRoot: FC = () => {
       )}
 
       {/* Portfolio Hero */}
-      <Card surface="fill" padding="none" className="flex flex-col gap-3 border border-hairline p-4">
+      <Card
+        surface="fill"
+        padding="none"
+        className="flex flex-col gap-2.5 border border-hairline p-4 sm:gap-2 sm:p-3.5"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-col gap-0.5">
             <span className="text-caption text-muted">{t('predictionsPortfolioValue')}</span>
@@ -508,7 +463,7 @@ export const PredictionsRoot: FC = () => {
               <Skeleton className="mt-1 h-8 w-28 rounded-lg" />
             ) : (
               <span data-testid="predictions-portfolio-equity" className="text-display font-bold text-ink tabular-nums">
-                {formatUsdDisplay(totalEquityUsd.toFixed(2))}
+                {formatUsdDisplay((Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0).toFixed(2))}
               </span>
             )}
           </div>
@@ -527,8 +482,16 @@ export const PredictionsRoot: FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
-          <span>{t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(spotUsdcUsd.toFixed(2)) })}</span>
-          <span>{t('predictionsPositionsCount', { count: holdings.length })}</span>
+          <span>
+            {t('predictionsCashAvailableWithAmount', {
+              amount: formatUsdDisplay((Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0).toFixed(2))
+            })}
+          </span>
+          <span>
+            {holdings.length === 1
+              ? t('predictionsPositionsCountOne')
+              : t('predictionsPositionsCount', { count: holdings.length })}
+          </span>
         </div>
 
         <div className={cn('grid gap-2', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
@@ -545,6 +508,7 @@ export const PredictionsRoot: FC = () => {
             variant={ButtonVariant.Secondary}
             size="sm"
             data-testid="predictions-withdraw-btn"
+            className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
             title={t('predictionsWithdraw')}
             onClick={() => navigate('/predictions/withdraw')}
           />
@@ -561,7 +525,15 @@ export const PredictionsRoot: FC = () => {
               const settled = h.settled ?? settledOutcomes[h.outcomeId];
               const sideLabel =
                 market?.sideSpecs[h.side]?.shortLabel || (h.side === 0 ? t('predictionsYes') : t('predictionsNo'));
-              const valNum = Number(h.marketValueUsd);
+              const markPxStr = settled
+                ? settled.settledPxBySide[h.side]
+                : market
+                  ? h.side === 0
+                    ? market.yesPx
+                    : market.noPx
+                  : h.markPx;
+              const computedVal = Number(h.shares) * Number(markPxStr);
+              const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
               const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
               const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
               const pnl = hasPnl ? valNum - entryNum : 0;
@@ -572,7 +544,7 @@ export const PredictionsRoot: FC = () => {
                   type="button"
                   data-testid={`predictions-position-row-${h.encoding}`}
                   onClick={() => navigate(`/predictions/position/${h.encoding}`)}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -596,7 +568,7 @@ export const PredictionsRoot: FC = () => {
                       {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
                     </div>
                     <div className="mt-0.5 text-caption text-muted tabular-nums">
-                      {`${formatSharesCount(h.shares)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(h.markPx, locale)}`}
+                      {`${formatSharesCount(h.shares)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
@@ -605,7 +577,7 @@ export const PredictionsRoot: FC = () => {
                       <span
                         className={cn(
                           'text-badge font-semibold',
-                          pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+                          pnl > 0 ? 'text-positive-tint-ink' : pnl < 0 ? 'text-negative-tint-ink' : 'text-muted'
                         )}
                       >
                         {formatSignedUsd(pnl)}
@@ -620,7 +592,7 @@ export const PredictionsRoot: FC = () => {
       )}
 
       {/* Discovery Search, Category Pills & Sort */}
-      <section className="flex flex-col gap-3">
+      <section className="flex min-w-0 flex-col gap-3">
         <SearchInput
           value={search}
           onChange={setSearch}
@@ -643,10 +615,20 @@ export const PredictionsRoot: FC = () => {
             {t('predictionsMarketsHeading', { count: filteredGroups.length })}
           </span>
           <div className="flex items-center gap-1.5">
-            <Pill size="sm" tone={sortBy === 'volume' ? 'selected' : 'neutral'} onClick={() => setSortBy('volume')}>
+            <Pill
+              size="sm"
+              tone={sortBy === 'volume' ? 'selected' : 'neutral'}
+              accent="predictions"
+              onClick={() => setSortBy('volume')}
+            >
               {t('predictionsSortVolume')}
             </Pill>
-            <Pill size="sm" tone={sortBy === 'ending' ? 'selected' : 'neutral'} onClick={() => setSortBy('ending')}>
+            <Pill
+              size="sm"
+              tone={sortBy === 'ending' ? 'selected' : 'neutral'}
+              accent="predictions"
+              onClick={() => setSortBy('ending')}
+            >
               {t('predictionsSortEndingSoon')}
             </Pill>
           </div>
@@ -708,6 +690,9 @@ export const PredictionsRoot: FC = () => {
               openOrders.map(order => {
                 const parsed = parseOutcomeCoin(order.coin);
                 const market = parsed ? marketById.get(parsed.outcomeId) : undefined;
+                const sideLabel =
+                  market?.sideSpecs[parsed?.side ?? 0]?.shortLabel ||
+                  (parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo'));
                 return (
                   <Card
                     key={order.oid}
@@ -720,7 +705,7 @@ export const PredictionsRoot: FC = () => {
                         {market?.title ?? order.coin}
                       </div>
                       <div className="mt-0.5 text-caption text-muted tabular-nums">
-                        {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo')} · ${order.sz} @ ${formatOutcomeCents(order.limitPx, locale)}`}
+                        {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${sideLabel} · ${order.sz} @ ${formatOutcomeCents(order.limitPx, locale)}`}
                       </div>
                     </div>
                     <Button

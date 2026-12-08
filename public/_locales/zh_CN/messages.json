@@ -13777,5 +13777,69 @@
   "predictionsNotificationChannelDescription": {
     "message": "保护隐私的订单更新与结算通知",
     "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "最低下单金额为 $min$。",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "实时",
+    "englishSource": "Live"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "交易实时事件赔率",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "超过可用份额。",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "请输入 1¢ 至 99¢ 之间的限价。",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "另有 1 个结果",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 个结果",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 个持仓",
+    "englishSource": "1 position"
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "区间 $low$ – $high$ · 处于 $pct$",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "结算时间",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "获胜份额将自动结算至您的 Spot USDC 余额。",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "持有 1 份",
+    "englishSource": "1 share held"
   }
 }

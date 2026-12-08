@@ -146,4 +146,5 @@ export interface PredictionVenueClient {
     signal?: AbortSignal
   ) => Promise<void>;
   getWsConnection: () => PredictionWsConnection;
+  dispose?: () => void;
 }

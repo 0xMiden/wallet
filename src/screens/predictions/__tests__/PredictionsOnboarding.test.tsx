@@ -12,6 +12,7 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
+  DrawerFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));

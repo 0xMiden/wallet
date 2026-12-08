@@ -45,8 +45,8 @@ export interface CachedOutcomeTitleEntry {
   updatedAt: number;
 }
 
-const RAW_PIPE_PAIR_REGEX = /\b[a-zA-Z][a-zA-Z0-9_]*:[^|\s]+(?:\|[a-zA-Z][a-zA-Z0-9_]*:[^|\s]+)+/g;
-const RAW_TEMPLATE_PREFIX_REGEX = /\btemplate:\s*/gi;
+const RAW_PIPE_SEGMENT_REGEX = /^[a-z][a-zA-Z0-9_]*:(?!\s*\/\/)\S*.*$/;
+const RAW_TEMPLATE_TOKEN_REGEX = /\btemplate:[a-zA-Z0-9_-]+/gi;
 const RAW_COIN_TOKEN_REGEX = /(?:^|\s)[#+]\d+\b/g;
 
 /** Parses pipe-delimited `k:v|...` HIP-4 description strings into a lookup map. */
@@ -72,13 +72,19 @@ export function parsePipeVariables(description: string | undefined): Map<string,
  */
 export function sanitizePredictionDisplayText(raw: string | undefined, fallback: string): string {
   if (!raw || typeof raw !== 'string') return fallback;
-  let cleaned = raw
-    .replace(RAW_TEMPLATE_PREFIX_REGEX, '')
-    .replace(RAW_PIPE_PAIR_REGEX, '')
+  const keptSegments: string[] = [];
+  for (const seg of raw.split('|')) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    if (RAW_PIPE_SEGMENT_REGEX.test(trimmed)) continue;
+    keptSegments.push(trimmed);
+  }
+  let cleaned = keptSegments
+    .join(' · ')
+    .replace(RAW_TEMPLATE_TOKEN_REGEX, '')
     .replace(RAW_COIN_TOKEN_REGEX, ' ')
     .replace(/\$\{[^}]+\}/g, '')
     .replace(/\{[^}]+\}/g, '')
-    .replace(/\s*\|\s*/g, ' · ')
     .replace(/\s+/g, ' ')
     .trim();
   // Trim orphaned leading/trailing separators created when stripping pipe pairs
@@ -154,7 +160,8 @@ export function resolveHip4OutcomeCopy(
   cachedTitles?: Record<string, CachedOutcomeTitleEntry>
 ): ResolvedOutcomeCopy {
   const vars = parsePipeVariables(raw.description);
-  const templateName = vars.get('template');
+  const nameTemplateMatch = raw.name.match(/^template:([^\s|]+)/i);
+  const templateName = vars.get('template') ?? nameTemplateMatch?.[1];
   const matchedTemplate = templateName
     ? templates.find(t => t.name?.toLowerCase() === templateName.toLowerCase())
     : undefined;
@@ -168,16 +175,26 @@ export function resolveHip4OutcomeCopy(
     interpolateTemplateVars(raw.name, vars);
 
   const cached = cachedTitles?.[String(raw.outcome)];
-  const rawLooksOpaque = !rawCandidate || /^template:/i.test(rawCandidate) || /^#\d+$/.test(rawCandidate.trim());
-  const title =
-    rawLooksOpaque && cached?.title
-      ? cached.title
-      : sanitizePredictionDisplayText(rawCandidate, cached?.title ?? fallbackTitle);
+  const rawLooksOpaque =
+    !rawCandidate ||
+    /^template:/i.test(rawCandidate) ||
+    /^#\d+$/.test(rawCandidate.trim()) ||
+    Boolean(templateName && rawCandidate.trim().toLowerCase() === templateName.toLowerCase());
+  const title = rawLooksOpaque
+    ? (cached?.title ?? fallbackTitle)
+    : sanitizePredictionDisplayText(rawCandidate, cached?.title ?? fallbackTitle);
 
-  const shortLabel = sanitizePredictionDisplayText(
-    vars.get('shortName') ?? vars.get('shortTitle') ?? raw.name,
-    cached?.shortLabel ?? title
-  );
+  const shortCandidate =
+    vars.get('shortName') ??
+    vars.get('shortTitle') ??
+    vars.get('label') ??
+    vars.get('option') ??
+    (/^template:/i.test(raw.name) || (templateName && raw.name.trim().toLowerCase() === templateName.toLowerCase())
+      ? undefined
+      : raw.name);
+  const shortLabel = shortCandidate
+    ? sanitizePredictionDisplayText(shortCandidate, cached?.shortLabel ?? title)
+    : (cached?.shortLabel ?? title);
 
   const rawDesc =
     (matchedTemplate?.description && interpolateTemplateVars(matchedTemplate.description, vars)) ||

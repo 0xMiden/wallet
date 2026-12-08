@@ -13777,5 +13777,69 @@
   "predictionsNotificationChannelDescription": {
     "message": "프라이버시를 보호하는 주문 및 정산 알림",
     "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "최소 주문 금액은 $min$입니다.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "실시간",
+    "englishSource": "Live"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "실시간 이벤트 배당률 거래",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "보유 수량을 초과했습니다.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "지정가는 1¢에서 99¢ 사이로 입력하세요.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1개 결과 더 보기",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1개 결과",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1개 포지션",
+    "englishSource": "1 position"
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "범위 $low$ – $high$ · 구간의 $pct$",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "정산일",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "승리한 결과 지분은 Spot USDC 잔액으로 자동 정산됩니다.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1주 보유",
+    "englishSource": "1 share held"
   }
 }

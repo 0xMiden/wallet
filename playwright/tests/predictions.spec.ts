@@ -40,6 +40,49 @@ async function snap(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(VISUAL_DIR, name), fullPage: false });
 }
 
+async function assertNoHorizontalOverflow(page: Page): Promise<void> {
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth
+  }));
+  expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1);
+}
+
+async function waitForChartCanvas(page: Page): Promise<void> {
+  const chart = page.getByTestId('predictions-candlestick-chart');
+  await expect(chart).toBeVisible({ timeout: 15_000 });
+  const canvas = chart.locator('canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="predictions-candlestick-chart"] canvas');
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width >= 100 && rect.height >= 100;
+  });
+}
+
+async function waitForDarkSurface(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    if (!document.documentElement.classList.contains('dark')) return false;
+    const root = document.querySelector('[data-testid="predictions-root"]');
+    if (!root) return false;
+    const bg = getComputedStyle(root).backgroundColor;
+    const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!match) return false;
+    const [, r, g, b] = match;
+    return Number(r) + Number(g) + Number(b) < 240;
+  });
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(anim => anim instanceof CSSTransition)
+        .map(anim => anim.finished.catch(() => undefined))
+    )
+  );
+  await flushPaint(page);
+}
+
 async function buildPredictionsTestnetConfig(server: FakePredictionsServer): Promise<TestnetConfigDoc> {
   const res = await fetch(`${eligibilityFixtureUrl()}/testnet.json`);
   if (!res.ok) {
@@ -180,7 +223,9 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   // 1. Command shell Home shows unexposed compact discovery strip below Assets + widened 7-item Dock
   const page = await openExtensionPage(extensionContext, extensionId, '/');
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('predictions-discovery-strip')).toBeVisible({ timeout: 15_000 });
+  const discoveryStrip = page.getByTestId('predictions-discovery-strip');
+  await expect(discoveryStrip).toBeVisible({ timeout: 15_000 });
+  await discoveryStrip.scrollIntoViewIfNeeded();
 
   const dockNav = page.getByRole('navigation', { name: /actions/i });
   await expect(dockNav.getByRole('button', { name: 'Predict' })).toBeVisible({ timeout: 15_000 });
@@ -194,6 +239,7 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await expect(sidepanel.getByTestId('predictions-explore-card')).toBeVisible({ timeout: 20_000 });
   const navButtons = sidepanel.getByRole('navigation').getByRole('button');
   expect(await navButtons.count()).toBe(5);
+  await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '02-explore-card-mobile.png');
 
   // Explore search suppresses empty state and navigates on Enter
@@ -204,89 +250,129 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await expect(sidepanel.getByTestId('explore-empty')).toHaveCount(0);
   await exploreInput.press('Enter');
   await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  await sidepanel.close();
 
-  // 2. Browse-first: inspect binary + scalar event details without onboarding gate blocking
+  // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible({ timeout: 15_000 });
+  const groupCard = page.getByTestId('predictions-group-card-102');
+  await expect(groupCard).toContainText('Cut 25bps', { timeout: 15_000 });
+  await expect(groupCard).toContainText('Hold Steady');
+  await expect(page.getByTestId('predictions-root')).not.toContainText('fed_decision');
+  await expect(page.getByTestId('predictions-root')).not.toContainText('category:macro|');
 
   const burnerChip = page.getByTestId('predictions-burner-address');
   await expect(burnerChip).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
   const burnerAddress = (await burnerChip.getAttribute('data-address'))!;
   await snap(page, '03-markets-root-desktop-light.png');
+  await groupCard.scrollIntoViewIfNeeded();
+  await snap(page, '03b-markets-root-desktop-groups.png');
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await snap(page, '04-markets-root-mobile-light.png');
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await snap(page, '05-markets-root-mobile-dark.png');
-  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  // Mobile markets root light + dark via real sidepanel shell (390x844)
+  await expect(sidepanel.getByTestId('predictions-market-card-101')).toBeVisible({ timeout: 15_000 });
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '04-markets-root-mobile-light.png');
+  await sidepanel.evaluate(() => document.documentElement.classList.add('dark'));
+  await waitForDarkSurface(sidepanel);
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '05-markets-root-mobile-dark.png');
+  await sidepanel.evaluate(() => document.documentElement.classList.remove('dark'));
 
-  // Inspect scalar event implied value & chart/book cleanly
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/event/103`, {
+  // Inspect scalar event implied value & chart/book cleanly on mobile sidepanel
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/event/103`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-scalar-implied-card')).toContainText('$98,400', { timeout: 15_000 });
-  await expect(page.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
-  await snap(page, '07-event-detail-scalar-mobile.png');
+  await expect(sidepanel.getByTestId('predictions-detail-probability')).toContainText('$98,400', { timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-scalar-implied-card')).toContainText('$80,000');
+  await expect(sidepanel.getByTestId('predictions-scalar-implied-card')).toContainText('$120,000');
+  await expect(sidepanel.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
+  await waitForChartCanvas(sidepanel);
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '07-event-detail-scalar-mobile.png');
 
   // Switch back to binary BTC outcome 101, credit Spot USDC, and complete browse-first onboarding on Buy Yes
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/event/101`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/event/101`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-detail-buy-yes')).toBeVisible({ timeout: 15_000 });
-  await snap(page, '06-event-detail-binary-mobile.png');
+  await expect(sidepanel.getByTestId('predictions-detail-buy-yes')).toBeVisible({ timeout: 15_000 });
+  await waitForChartCanvas(sidepanel);
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '06-event-detail-binary-mobile.png');
 
   // 3. First Buy click opens Onboarding; credit Spot USDC -> accept terms -> place Max/shares Buy order
   await postControl('/_control/credit', { address: burnerAddress, amount: '100' });
-  await page.getByTestId('predictions-detail-buy-yes').click();
-  await expect(page.getByTestId('predictions-onboarding')).toBeVisible({ timeout: 10_000 });
-  await snap(page, '08-onboarding-drawer-mobile.png');
-  await page.getByTestId('predictions-onboarding-consent').click();
-  await page.getByTestId('predictions-onboarding-continue').click();
+  await sidepanel.getByTestId('predictions-detail-buy-yes').click();
+  await expect(sidepanel.getByTestId('predictions-onboarding')).toBeVisible({ timeout: 10_000 });
+  const onboardingCta = sidepanel.getByTestId('predictions-onboarding-continue');
+  await expect
+    .poll(
+      async () => {
+        const box = await onboardingCta.boundingBox();
+        return box ? box.y + box.height : 9999;
+      },
+      { timeout: 5_000 }
+    )
+    .toBeLessThanOrEqual(844);
+  await sidepanel.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(anim => anim instanceof CSSTransition)
+        .map(anim => anim.finished.catch(() => undefined))
+    )
+  );
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '08-onboarding-drawer-mobile.png');
+  await sidepanel.getByTestId('predictions-onboarding-consent').click();
+  await onboardingCta.click();
 
-  await expect(page.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('predictions-shares-input').fill('50');
-  await snap(page, '09-order-entry-buy-mobile.png');
-  await confirmSwipe(page, 'predictions-order-submit');
+  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  await sidepanel.getByTestId('predictions-shares-input').fill('50');
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '09-order-entry-buy-mobile.png');
+  await confirmSwipe(sidepanel, 'predictions-order-submit');
 
-  // Position appears on Portfolio, Position Detail, and Home Strip (with no $0.00 flash)
-  await expect(page.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  const positionRow = page.getByTestId('predictions-position-row-1010');
+  // Position appears on Portfolio, Position Detail, and Desktop Home Strip
+  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  const positionRow = sidepanel.getByTestId('predictions-position-row-1010');
   await expect(positionRow).toBeVisible({ timeout: 15_000 });
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('predictions-home-strip')).toBeVisible({ timeout: 15_000 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const homeStrip = page.getByTestId('predictions-home-strip');
+  await expect(homeStrip).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('predictions-discovery-strip')).toHaveCount(0);
+  await homeStrip.scrollIntoViewIfNeeded();
   await snap(page, '10-home-active-portfolio-desktop.png');
 
-  // 4. Position detail -> Sell partial shares -> confirm fill in History
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/position/1010`, {
+  // 4. Position detail -> Sell partial shares -> confirm fill in History (mobile sidepanel)
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/position/1010`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 15_000 });
-  await snap(page, '11-position-detail-live-mobile.png');
-  await page.getByTestId('predictions-position-sell-btn').click();
-  await expect(page.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('predictions-shares-input').fill('20');
-  await confirmSwipe(page, 'predictions-order-submit');
+  await expect(sidepanel.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 15_000 });
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '11-position-detail-live-mobile.png');
+  await sidepanel.getByTestId('predictions-position-sell-btn').click();
+  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  await sidepanel.getByTestId('predictions-shares-input').fill('20');
+  await confirmSwipe(sidepanel, 'predictions-order-submit');
 
-  await expect(page.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/history`, {
+  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/history`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-history')).toContainText('BTC', { timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-history')).toContainText('BTC', { timeout: 15_000 });
 
   // 5. SettledPositionReceipt deep-link fallback on settled outcome 104
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/position/1040`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/position/1040`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-settled-receipt')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('predictions-settled-receipt')).toContainText('$1.00');
-  await snap(page, '12-settled-receipt-mobile.png');
+  await expect(sidepanel.getByTestId('predictions-settled-receipt')).toBeVisible({ timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-settled-receipt')).toContainText('$1.00');
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '12-settled-receipt-mobile.png');
 
   // 6. Close-Only Safe Mode: flip eligibility off -> deposit/buy redirect while sell & withdraw work
   await setEligibilityFixtureState('allowed', {
@@ -296,39 +382,43 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
     perps: true,
     predictions: false
   });
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions`, { waitUntil: 'domcontentloaded' });
-  await forgetFixtureConfig(page, 'testnet');
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('predictions-close-only-banner')).toBeVisible({ timeout: 20_000 });
-  await snap(page, '13-close-only-mobile.png');
-
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/deposit`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await forgetFixtureConfig(sidepanel, 'testnet');
+  await sidepanel.reload({ waitUntil: 'domcontentloaded' });
+  await expect(sidepanel.getByTestId('predictions-close-only-banner')).toBeVisible({ timeout: 20_000 });
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '13-close-only-mobile.png');
 
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/trade/101`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/deposit`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
 
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/trade/101?side=0&action=sell`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/trade/101`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
 
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/withdraw`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/trade/101?side=0&action=sell`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-withdraw')).toBeVisible({ timeout: 15_000 });
+  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/withdraw`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await expect(sidepanel.getByTestId('predictions-withdraw')).toBeVisible({ timeout: 15_000 });
 
   // 7. Recovery scanner finds funded burner
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/predictions/recovery`, {
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/recovery`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(page.getByTestId('predictions-recovery')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('predictions-recovery-scan').click();
-  await expect(page.getByTestId('predictions-recovered-burner-0')).toBeVisible({ timeout: 15_000 });
-  await snap(page, '14-recovery-mobile.png');
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(sidepanel.getByTestId('predictions-recovery')).toBeVisible({ timeout: 15_000 });
+  await sidepanel.getByTestId('predictions-recovery-scan').click();
+  await expect(sidepanel.getByTestId('predictions-recovered-burner-0')).toBeVisible({ timeout: 65_000 });
+  await assertNoHorizontalOverflow(sidepanel);
+  await snap(sidepanel, '14-recovery-mobile.png');
+  await sidepanel.close();
 });

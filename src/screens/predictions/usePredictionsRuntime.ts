@@ -239,13 +239,13 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     };
   }, [accountPublicKey]);
 
-  // Initial markets load + websocket reset cleanup
+  // Initial markets load + websocket / hook disposal cleanup
   useEffect(() => {
     if (!venueClient || !accountPublicKey) return undefined;
     void refreshMarkets();
     return () => {
       try {
-        venueClient.getWsConnection().reset();
+        venueClient.dispose?.();
       } catch {
         // Ignore teardown error
       }

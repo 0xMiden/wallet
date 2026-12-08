@@ -13777,5 +13777,69 @@
   "predictionsNotificationChannelDescription": {
     "message": "Privacy-preserving outcome settlement and order alerts",
     "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "Minimum order value is $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "Live",
+    "englishSource": "Live"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "Trade live event odds",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "Exceeds available shares.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Enter a limit price between 1¢ and 99¢.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 more outcome",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 outcome",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 position",
+    "englishSource": "1 position"
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Range $low$ – $high$ · $pct$ of range",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "Settled",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Winning outcome shares automatically settle into your Spot USDC balance.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 share held",
+    "englishSource": "1 share held"
   }
 }

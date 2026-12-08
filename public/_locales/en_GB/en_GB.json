@@ -2942,5 +2942,17 @@
   "predictionsAlertSettledTitle": "Prediction market settled",
   "predictionsAlertSettledBody": "Open Miden Wallet to check your settled outcome.",
   "predictionsNotificationChannelName": "Prediction Alerts",
-  "predictionsNotificationChannelDescription": "Privacy-preserving outcome settlement and order alerts"
+  "predictionsNotificationChannelDescription": "Privacy-preserving outcome settlement and order alerts",
+  "predictionsBelowMinNotionalError": "Minimum order value is $min$.",
+  "predictionsExploreLiveBadge": "Live",
+  "predictionsExploreSubtitleShort": "Trade live event odds",
+  "predictionsInsufficientSharesError": "Exceeds available shares.",
+  "predictionsInvalidLimitPrice": "Enter a limit price between 1¢ and 99¢.",
+  "predictionsMoreOutcomesOne": "+1 more outcome",
+  "predictionsOutcomesCountOne": "1 outcome",
+  "predictionsPositionsCountOne": "1 position",
+  "predictionsScalarRangeSubtitle": "Range $low$ – $high$ · $pct$ of range",
+  "predictionsSettledAtLabel": "Settled",
+  "predictionsSettledAutoUsdcNote": "Winning outcome shares automatically settle into your Spot USDC balance.",
+  "predictionsSharesAvailableLabelOne": "1 share held"
 }

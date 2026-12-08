@@ -2942,5 +2942,17 @@
   "predictionsAlertSettledTitle": "予測市場が決済されました",
   "predictionsAlertSettledBody": "Miden Walletを開いて決済結果をご確認ください。",
   "predictionsNotificationChannelName": "予測アラート",
-  "predictionsNotificationChannelDescription": "プライバシーを保護した約定・決済通知"
+  "predictionsNotificationChannelDescription": "プライバシーを保護した約定・決済通知",
+  "predictionsBelowMinNotionalError": "最小注文金額は $min$ です。",
+  "predictionsExploreLiveBadge": "ライブ",
+  "predictionsExploreSubtitleShort": "イベントオッズを取引",
+  "predictionsInsufficientSharesError": "保有シェア数を超えています。",
+  "predictionsInvalidLimitPrice": "指値価格は 1¢ ～ 99¢ の間で入力してください。",
+  "predictionsMoreOutcomesOne": "他 1 件の結果",
+  "predictionsOutcomesCountOne": "1 件の結果",
+  "predictionsPositionsCountOne": "1 ポジション",
+  "predictionsScalarRangeSubtitle": "範囲 $low$ – $high$ · 範囲の $pct$",
+  "predictionsSettledAtLabel": "決済日時",
+  "predictionsSettledAutoUsdcNote": "的中したシェアは Spot USDC 残高へ自動的に決済されます。",
+  "predictionsSharesAvailableLabelOne": "1 シェア保有"
 }

@@ -2934,5 +2934,17 @@
   "predictionsAlertSettledTitle": "Mercado de predicción liquidado",
   "predictionsAlertSettledBody": "Abre Miden Wallet para ver tu resultado final.",
   "predictionsNotificationChannelName": "Alertas de predicciones",
-  "predictionsNotificationChannelDescription": "Alertas privadas sobre órdenes y liquidaciones"
+  "predictionsNotificationChannelDescription": "Alertas privadas sobre órdenes y liquidaciones",
+  "predictionsBelowMinNotionalError": "El valor mínimo de la orden es $min$.",
+  "predictionsExploreLiveBadge": "En vivo",
+  "predictionsExploreSubtitleShort": "Opera cuotas en vivo",
+  "predictionsInsufficientSharesError": "Supera las participaciones disponibles.",
+  "predictionsInvalidLimitPrice": "Ingresa un precio límite entre 1¢ y 99¢.",
+  "predictionsMoreOutcomesOne": "+1 resultado más",
+  "predictionsOutcomesCountOne": "1 resultado",
+  "predictionsPositionsCountOne": "1 posición",
+  "predictionsScalarRangeSubtitle": "Rango $low$ – $high$ · $pct$ del rango",
+  "predictionsSettledAtLabel": "Liquidado",
+  "predictionsSettledAutoUsdcNote": "Las participaciones ganadoras se liquidan automáticamente en tu saldo Spot USDC.",
+  "predictionsSharesAvailableLabelOne": "1 participación"
 }

@@ -137,14 +137,17 @@ export function validatePredictionsL1Action(
       if (opts.closeOnly) {
         return { ok: false, reason: 'Builder fee is forbidden in Close-Only mode' };
       }
+      const hasSellOrder = action.orders.some(o => isPlainRecord(o) && o.b === false);
+      if (hasSellOrder) {
+        return { ok: false, reason: 'Builder fee is forbidden on outcome sell orders' };
+      }
       if (!isPlainRecord(action.builder) || typeof action.builder.b !== 'string' || !isAddress(action.builder.b)) {
         return { ok: false, reason: 'Invalid order builder specification' };
       }
       if (!opts.allowedBuilder || action.builder.b.toLowerCase() !== opts.allowedBuilder.toLowerCase()) {
         return { ok: false, reason: 'Builder address does not match approved configuration' };
       }
-      const maxTenths =
-        opts.maxBuilderFeeBps !== undefined ? Math.floor(opts.maxBuilderFeeBps * 10) : Number.POSITIVE_INFINITY;
+      const maxTenths = opts.maxBuilderFeeBps !== undefined ? Math.floor(opts.maxBuilderFeeBps * 10) : 0;
       if (
         typeof action.builder.f !== 'number' ||
         !Number.isSafeInteger(action.builder.f) ||

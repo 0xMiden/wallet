@@ -144,7 +144,7 @@ function defaultOutcomes(nowMs: number): MockOutcomeDefinition[] {
       name: 'BTC Settlement Price Index',
       description:
         'category:macro|class:scalarPrice|low:80000|high:120000|unit:USD|Linear payout across $80,000-$120,000 index range.',
-      sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+      sideSpecs: [{ name: 'Long' }, { name: 'Short' }],
       yesPx: '0.46',
       prevYesPx: '0.42',
       dayNtlVlm: '620000',
@@ -407,9 +407,12 @@ export class MockHip4Exchange {
       const t = Math.max(startTime, endTime - (count - i) * stepMs);
       const wave = Math.sin(i * 0.6) * 0.03;
       const o = Math.min(0.95, Math.max(0.05, mid - 0.02 + wave));
-      const c = Math.min(0.96, Math.max(0.04, o + (i % 2 === 0 ? 0.015 : -0.01)));
-      const h = Math.min(0.98, Math.max(o, c) + 0.015);
-      const l = Math.max(0.02, Math.min(o, c) - 0.015);
+      const c =
+        i === count - 1
+          ? Math.min(0.99, Math.max(0.01, mid))
+          : Math.min(0.96, Math.max(0.04, o + (i % 2 === 0 ? 0.015 : -0.01)));
+      const h = Math.min(0.99, Math.max(o, c) + 0.015);
+      const l = Math.max(0.01, Math.min(o, c) - 0.015);
       bars.push({
         t,
         T: t + stepMs - 1,

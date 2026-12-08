@@ -71,6 +71,16 @@ export const PredictionsDeposit: FC = () => {
   const [onboardingOpen, setOnboardingOpen] = useState(needsOnboarding);
 
   useEffect(() => {
+    setSelectedBurnerIdx(activeBurnerIndex);
+  }, [activeBurnerIndex]);
+
+  useEffect(() => {
+    setQuote(null);
+    setErrorId(null);
+    setErrorMsg(null);
+  }, [selectedBurnerIdx, selectedRail]);
+
+  useEffect(() => {
     if (needsOnboarding) setOnboardingOpen(true);
   }, [needsOnboarding]);
 
@@ -177,6 +187,7 @@ export const PredictionsDeposit: FC = () => {
     <SubPageLayout
       data-testid="predictions-deposit"
       title={t('predictionsDepositTitle')}
+      commandTitle={t('predictionsDepositTitle')}
       onBack={handleBack}
       footer={
         <SwipeToConfirm
@@ -200,6 +211,7 @@ export const PredictionsDeposit: FC = () => {
                 key={item.rail}
                 size="sm"
                 tone={adapter?.rail === item.rail ? 'selected' : 'neutral'}
+                accent="predictions"
                 onClick={() => setSelectedRail(item.rail)}
               >
                 {railLabelFor(item.rail)}
@@ -218,6 +230,7 @@ export const PredictionsDeposit: FC = () => {
                 key={burner.index}
                 size="sm"
                 tone={selectedBurner?.index === burner.index ? 'selected' : 'neutral'}
+                accent="predictions"
                 onClick={() => setSelectedBurnerIdx(burner.index)}
               >
                 {truncateAddress(burner.address, false, 4)}
@@ -235,7 +248,7 @@ export const PredictionsDeposit: FC = () => {
           value={amountUsd}
           data-testid="predictions-deposit-amount"
           onChange={e => setAmountUsd(e.target.value)}
-          className="h-12 rounded-2xl border border-hairline bg-fill px-4 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+          className="h-12 w-full rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
         />
       </label>
 
@@ -245,6 +258,7 @@ export const PredictionsDeposit: FC = () => {
             key={preset}
             size="sm"
             tone={amountUsd === preset ? 'selected' : 'neutral'}
+            accent="predictions"
             onClick={() => setAmountUsd(preset)}
           >
             {`$${preset}`}

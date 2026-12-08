@@ -14,7 +14,7 @@ import {
   OrderBook,
   Pill,
   SegmentedControl,
-  TabHeaderAction
+  Skeleton
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -24,6 +24,7 @@ import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/pr
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
+import { getPredictionCategoryLabel } from './category-label';
 import {
   formatCompactVolume,
   formatExpiryCountdown,
@@ -35,8 +36,15 @@ import {
 } from './formatters';
 import { PredictionsOnboarding } from './PredictionsOnboarding';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
+import { WatchlistStarIcon } from './WatchlistStarIcon';
 
 type DetailTab = 'book' | 'rules';
+
+const CANDLE_PRICE_FORMAT = {
+  type: 'custom' as const,
+  minMove: 0.01,
+  formatter: (price: number) => `${Math.round(price * 100)}¢`
+};
 
 const INTERVAL_LOOKBACK_MS: Record<'1h' | '4h' | '1d', number> = {
   '1h': 48 * 60 * 60 * 1000,
@@ -71,6 +79,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const toggleWatchlist = usePredictionsStore(s => s.toggleWatchlist);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
+  const feedStale = usePredictionsStore(s => s.feedStale);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
 
   const [selectedOutcomeId, setSelectedOutcomeId] = useState(eventId);
@@ -95,20 +104,24 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   }, [outcome, questionGroups]);
 
   const currentOutcomeId = outcome?.outcomeId ?? eventId;
+  const resolvedOutcomeId = outcome?.outcomeId;
   const candleKey = `${currentOutcomeId}:${activeSide}:${interval}`;
   const candles = candlesMap[candleKey] ?? [];
   const mergedBook = orderBooks[currentOutcomeId];
+  const [candlesLoaded, setCandlesLoaded] = useState(candles.length > 0);
+  const showChartSkeleton = !candlesLoaded && candles.length === 0;
 
   // Fetch initial candles + subscribe WS updates
   useEffect(() => {
-    if (!venueClient || !outcome) return undefined;
+    if (!venueClient || resolvedOutcomeId === undefined) return undefined;
     const controller = new AbortController();
+    setCandlesLoaded((usePredictionsStore.getState().candles[candleKey]?.length ?? 0) > 0);
     const endTime = Date.now();
     const startTime = endTime - INTERVAL_LOOKBACK_MS[interval];
 
     void venueClient
       .fetchOutcomeCandles(
-        outcome.outcomeId,
+        resolvedOutcomeId,
         activeSide,
         interval as CandleInterval,
         startTime,
@@ -118,10 +131,13 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       .then(bars => {
         if (!controller.signal.aborted) applyCandles(candleKey, bars);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) setCandlesLoaded(true);
+      });
 
     const ws = venueClient.getWsConnection();
-    const unsubCandle = ws.subscribeOutcomeCandles(outcome.outcomeId, activeSide, interval as CandleInterval, bar => {
+    const unsubCandle = ws.subscribeOutcomeCandles(resolvedOutcomeId, activeSide, interval as CandleInterval, bar => {
       const prev = usePredictionsStore.getState().candles[candleKey] ?? [];
       const filtered = prev.filter(item => item.t !== bar.t);
       filtered.push(bar);
@@ -133,22 +149,22 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       controller.abort();
       unsubCandle();
     };
-  }, [activeSide, applyCandles, candleKey, interval, outcome, venueClient]);
+  }, [activeSide, applyCandles, candleKey, interval, resolvedOutcomeId, venueClient]);
 
   // Fetch initial merged L2 book + subscribe WS updates
   useEffect(() => {
-    if (!venueClient || !outcome) return undefined;
+    if (!venueClient || resolvedOutcomeId === undefined) return undefined;
     const controller = new AbortController();
 
     void venueClient
-      .fetchMergedOrderBook(outcome.outcomeId, controller.signal)
+      .fetchMergedOrderBook(resolvedOutcomeId, controller.signal)
       .then(book => {
         if (!controller.signal.aborted) applyOrderBook(book);
       })
       .catch(() => undefined);
 
     const ws = venueClient.getWsConnection();
-    const unsubBook = ws.subscribeOutcomeBook(outcome.outcomeId, book => {
+    const unsubBook = ws.subscribeOutcomeBook(resolvedOutcomeId, book => {
       applyOrderBook(book);
     });
 
@@ -156,7 +172,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       controller.abort();
       unsubBook();
     };
-  }, [applyOrderBook, outcome, venueClient]);
+  }, [applyOrderBook, resolvedOutcomeId, venueClient]);
 
   const l2Snapshot = useMemo<L2BookSnapshot | null>(() => {
     if (!mergedBook || !outcome) return null;
@@ -220,13 +236,16 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   );
 
   const headerWatchAction = (
-    <TabHeaderAction
-      label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
-      icon={isStarred ? IconName.FactCheck : IconName.FactAlert}
-      active={isStarred}
-      onClick={() => toggleWatchlist(currentOutcomeId)}
+    <button
+      type="button"
+      aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
+      aria-pressed={isStarred}
       data-testid="predictions-detail-watchlist-btn"
-    />
+      onClick={() => toggleWatchlist(currentOutcomeId)}
+      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-fill transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+    >
+      <WatchlistStarIcon filled={isStarred} />
+    </button>
   );
 
   if (!outcome) {
@@ -234,6 +253,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       <SubPageLayout
         data-testid="predictions-event-detail"
         title={t('predictionsEventDetailTitle')}
+        commandTitle={t('predictionsEventDetailTitle')}
         onBack={handleBack}
       >
         <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
@@ -244,6 +264,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   }
 
   const expiry = outcome.settled ? t('predictionsSettledBadge') : formatExpiryCountdown(outcome.closeTime);
+  const displayedChange24h = activeSide === 1 ? -outcome.change24hPct : outcome.change24hPct;
 
   const footer =
     closeOnly || outcome.settled ? (
@@ -289,51 +310,69 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     <SubPageLayout
       data-testid="predictions-event-detail"
       title={t('predictionsEventDetailTitle')}
+      commandTitle={t('predictionsEventDetailTitle')}
       onBack={handleBack}
       headerActions={!command ? headerWatchAction : undefined}
       footer={footer}
     >
-      {command && (
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <span className="text-title-section font-bold text-ink">{t('predictionsEventDetailTitle')}</span>
-          {headerWatchAction}
-        </div>
-      )}
-
       {closeOnly && (
         <Notice tone="warning" title={t('predictionsCloseOnlyBannerTitle')}>
           {t('predictionsCloseOnlyBannerBody')}
         </Notice>
       )}
 
+      {feedStale && (
+        <Notice tone="warning" data-testid="predictions-stale-feed-banner" title={t('predictionsFeedStaleTitle')}>
+          {t('predictionsFeedStaleBody')}
+        </Notice>
+      )}
+
       {/* Event Hero */}
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-badge text-muted">
-          <Pill size="tag" tone="neutral">
-            {outcome.category.toUpperCase()}
-          </Pill>
-          <span className="tabular-nums">{`${t('predictionsVolume24h')} ${formatCompactVolume(outcome.dayNtlVlm)}`}</span>
-          {expiry && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{expiry}</span>
-            </>
-          )}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-badge text-muted">
+            <Pill size="tag" tone="page">
+              {getPredictionCategoryLabel(outcome.category, t)}
+            </Pill>
+            <span className="tabular-nums">{`${t('predictionsVolume24h')} ${formatCompactVolume(outcome.dayNtlVlm)}`}</span>
+            {expiry && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{expiry}</span>
+              </>
+            )}
+          </div>
+          {command && headerWatchAction}
         </div>
 
         <h1 className="text-title-section font-bold text-ink">{outcome.title}</h1>
 
         <div className="flex items-baseline justify-between gap-3">
-          <div className="flex items-baseline gap-2">
-            <span data-testid="predictions-detail-probability" className="text-display font-bold text-ink tabular-nums">
-              {formatProbabilityPct(displayedPxStr)}
-            </span>
-            <span className="text-caption text-muted">
-              {activeSide === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel}
-            </span>
-          </div>
-          <Pill size="sm" tone={outcome.change24hPct >= 0 ? 'positive' : 'negative'}>
-            {formatSignedPct(outcome.change24hPct)}
+          {outcome.scalarBounds?.isScalar && impliedScalar !== null ? (
+            <div className="flex items-baseline gap-2">
+              <span
+                data-testid="predictions-detail-probability"
+                className="text-display font-bold text-ink tabular-nums"
+              >
+                {formatScalarValue(impliedScalar, outcome.scalarBounds.unit)}
+              </span>
+              <span className="text-caption text-muted">{t('predictionsImpliedValue')}</span>
+            </div>
+          ) : (
+            <div className="flex items-baseline gap-2">
+              <span
+                data-testid="predictions-detail-probability"
+                className="text-display font-bold text-ink tabular-nums"
+              >
+                {formatProbabilityPct(displayedPxStr)}
+              </span>
+              <span className="text-caption text-muted">
+                {activeSide === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel}
+              </span>
+            </div>
+          )}
+          <Pill size="sm" tone={displayedChange24h >= 0 ? 'positive' : 'negative'}>
+            {formatSignedPct(displayedChange24h)}
           </Pill>
         </div>
 
@@ -344,11 +383,12 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
             data-testid="predictions-scalar-implied-card"
             className="flex flex-col gap-2 border border-hairline p-3.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-muted">{t('predictionsImpliedValue')}</span>
-              <span className="text-value font-bold text-ink tabular-nums">
-                {formatScalarValue(impliedScalar, outcome.scalarBounds.unit)}
-              </span>
+            <div className="text-caption text-muted tabular-nums">
+              {t('predictionsScalarRangeSubtitle', {
+                low: formatScalarValue(outcome.scalarBounds.low, outcome.scalarBounds.unit),
+                high: formatScalarValue(outcome.scalarBounds.high, outcome.scalarBounds.unit),
+                pct: formatProbabilityPct(outcome.yesPx)
+              })}
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-fill-pressed">
               <div
@@ -372,7 +412,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               key={h.encoding}
               type="button"
               onClick={() => navigate(`/predictions/position/${h.encoding}`)}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-accent-predictions bg-accent-predictions-tint p-3.5 text-left transition-colors hover:bg-fill-pressed"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-accent-predictions bg-accent-predictions-tint p-3.5 text-left transition-[background-color] hover:bg-fill-pressed"
             >
               <div className="min-w-0">
                 <div className="text-row-title font-semibold text-accent-predictions-ink">
@@ -395,10 +435,20 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Pill size="sm" tone={activeSide === 0 ? 'selected' : 'neutral'} onClick={() => setActiveSide(0)}>
+            <Pill
+              size="sm"
+              tone={activeSide === 0 ? 'selected' : 'page'}
+              accent="predictions"
+              onClick={() => setActiveSide(0)}
+            >
               {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
             </Pill>
-            <Pill size="sm" tone={activeSide === 1 ? 'selected' : 'neutral'} onClick={() => setActiveSide(1)}>
+            <Pill
+              size="sm"
+              tone={activeSide === 1 ? 'selected' : 'page'}
+              accent="predictions"
+              onClick={() => setActiveSide(1)}
+            >
               {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
             </Pill>
           </div>
@@ -412,15 +462,19 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           />
         </div>
 
-        <CandlestickChart
-          candles={candles}
-          height={200}
-          priceFormat={{ type: 'price', precision: 2, minMove: 0.01 }}
-          emptyLabel={t('predictionsChartEmpty')}
-          emptyMessage={t('predictionsChartInsufficientHistory')}
-          loadingLabel={t('predictionsChartLoading')}
-          data-testid="predictions-candlestick-chart"
-        />
+        {showChartSkeleton ? (
+          <Skeleton className="h-[200px] w-full rounded-xl" />
+        ) : (
+          <CandlestickChart
+            candles={candles}
+            height={200}
+            priceFormat={CANDLE_PRICE_FORMAT}
+            emptyLabel={t('predictionsChartEmpty')}
+            emptyMessage={t('predictionsChartInsufficientHistory')}
+            loadingLabel={t('predictionsChartLoading')}
+            data-testid="predictions-candlestick-chart"
+          />
+        )}
       </Card>
 
       {/* Multi-Outcome Breakdown when group has sibling contracts */}
@@ -436,7 +490,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                   type="button"
                   onClick={() => setSelectedOutcomeId(item.outcomeId)}
                   className={cn(
-                    'flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-colors',
+                    'flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-[background-color,border-color]',
                     selected
                       ? 'border-accent-predictions bg-accent-predictions-tint'
                       : 'border-hairline bg-fill hover:bg-fill-pressed'

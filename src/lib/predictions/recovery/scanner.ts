@@ -113,6 +113,7 @@ export async function scanPredictionsBurners(opts: {
   gapLimit?: number;
   maxIndex?: number;
   signal?: AbortSignal;
+  onDiscovered?: (detail: DiscoveredPredictionBurnerDetail) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<ScanPredictionBurnersResult> {
@@ -132,6 +133,7 @@ export async function scanPredictionsBurners(opts: {
     const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle);
     if (detail.activatedOnHyperCore) {
       discovered.push(detail);
+      opts.onDiscovered?.(detail);
       consecutiveEmpty = 0;
     } else {
       consecutiveEmpty += 1;
@@ -160,6 +162,7 @@ export async function scanNextPredictionsBurnerBatch(opts: {
   >;
   signer?: Pick<PredictionsSignerPort, 'predictionsRestoreBurners'>;
   signal?: AbortSignal;
+  onDiscovered?: (detail: DiscoveredPredictionBurnerDetail) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<ScanPredictionBurnersResult> {
@@ -176,6 +179,7 @@ export async function scanNextPredictionsBurnerBatch(opts: {
     const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle);
     if (detail.activatedOnHyperCore) {
       discovered.push(detail);
+      opts.onDiscovered?.(detail);
     }
   }
 

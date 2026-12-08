@@ -52,7 +52,7 @@ export function CommandDock({ activeAction }: { activeAction?: CommandAction }):
     <nav
       aria-label={t('commandActions')}
       className={cn(
-        'pointer-events-auto absolute inset-x-0 bottom-4 z-20 mx-auto flex w-[calc(100%-1.5rem)] items-stretch gap-1 rounded-[1.625rem] border border-ink/25 bg-fill bg-linear-to-b from-ink/10 to-transparent p-2 shadow-2xl ring-1 ring-inset ring-ink/5 supports-backdrop-filter:bg-fill/85 [backdrop-filter:blur(24px)_saturate(1.4)] [-webkit-backdrop-filter:blur(24px)_saturate(1.4)] sm:bottom-6 sm:gap-2 sm:p-2.5',
+        'pointer-events-auto absolute inset-x-0 bottom-4 z-20 mx-auto flex w-[calc(100%-1.5rem)] items-stretch gap-0.5 rounded-[1.625rem] border border-ink/25 bg-fill bg-linear-to-b from-ink/10 to-transparent px-1.5 py-1.5 shadow-2xl ring-1 ring-inset ring-ink/5 supports-backdrop-filter:bg-fill/85 [backdrop-filter:blur(24px)_saturate(1.4)] [-webkit-backdrop-filter:blur(24px)_saturate(1.4)] sm:bottom-6 sm:gap-2 sm:p-2.5',
         widened ? 'max-w-[44rem]' : 'max-w-[34rem]'
       )}
     >
@@ -62,7 +62,11 @@ export function CommandDock({ activeAction }: { activeAction?: CommandAction }):
           size="sm"
           variant={ButtonVariant.CommandShortcut}
           aria-current={activeAction === action ? 'page' : undefined}
-          className="isolate h-auto min-h-14 gap-1.5 rounded-2xl px-1 py-2 text-caption hover:bg-fill-pressed hover:text-accent-tint-ink focus-visible:ring-accent-tint-ink focus-visible:ring-offset-0 dark:focus-visible:ring-accent-primary aria-[current=page]:text-accent-tint-ink sm:px-2"
+          className={cn(
+            'isolate h-auto min-h-14 gap-1.5 rounded-2xl px-0.5 py-1.5 text-[10px] leading-tight tracking-tight hover:bg-fill-pressed hover:text-accent-tint-ink focus-visible:ring-accent-tint-ink focus-visible:ring-offset-0 dark:focus-visible:ring-accent-primary aria-[current=page]:text-accent-tint-ink sm:px-2 sm:py-2 sm:text-caption',
+            action === 'predictions' &&
+              'hover:text-accent-predictions-ink focus-visible:ring-accent-predictions aria-[current=page]:text-accent-predictions-ink'
+          )}
           onClick={() => navigate(COMMAND_DESTINATIONS[action])}
         >
           {activeAction === action && (
@@ -73,11 +77,16 @@ export function CommandDock({ activeAction }: { activeAction?: CommandAction }):
               initial={false}
               transition={highlight}
               style={{ borderRadius: '1rem' }}
-              className="pointer-events-none absolute inset-0 -z-10 bg-accent-tint ring-1 ring-inset ring-accent-tint-ink dark:ring-accent-primary/30"
+              className={cn(
+                'pointer-events-none absolute inset-0 -z-10 ring-1 ring-inset',
+                action === 'predictions'
+                  ? 'bg-accent-predictions-tint ring-accent-predictions-ink/45 dark:ring-accent-predictions/40'
+                  : 'bg-accent-tint ring-accent-tint-ink dark:ring-accent-primary/30'
+              )}
             />
           )}
           <Icon name={icon} aria-hidden="true" className="h-5 w-5 shrink-0" />
-          <span className="w-full wrap-anywhere text-center leading-tight">
+          <span className="w-full truncate whitespace-nowrap text-center leading-tight">
             {t(action === 'bridge' ? 'commandBridge' : action === 'predictions' ? 'commandPredictions' : action)}
           </span>
         </Button>

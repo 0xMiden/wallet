@@ -10,6 +10,7 @@ import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm } 
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
+import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
@@ -39,7 +40,7 @@ export const PredictionsWithdraw: FC = () => {
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const burnerSnap = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
-  const spotUsdcStr = burnerSnap?.spotUsdcUsd ?? '0';
+  const spotUsdcStr = burnerSnap?.spotUsdcAvailableUsd ?? burnerSnap?.spotUsdcUsd ?? '0';
   const perpWithdrawableStr = burnerSnap?.perpWithdrawableUsd ?? '0';
   const combinedUsd = useMemo(
     () => BigNumber.max(0, new BigNumber(spotUsdcStr)).plus(BigNumber.max(0, new BigNumber(perpWithdrawableStr))),
@@ -59,6 +60,11 @@ export const PredictionsWithdraw: FC = () => {
   const [sweepingPerp, setSweepingPerp] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [password, setPassword] = useState('');
+
+  useEffect(() => {
+    setQuote(null);
+    setErrorMsg(null);
+  }, [activeBurnerIndex, selectedRail]);
 
   const adapter = useMemo(
     () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
@@ -122,9 +128,11 @@ export const PredictionsWithdraw: FC = () => {
       await syncActivePredictionsTransfers(accountPublicKey);
       await refreshSnapshot(activeBurner.index);
       navigate('/predictions');
-    } catch {
+    } catch (err) {
       setPassword('');
-      setErrorMsg(t('predictionsWithdrawFailed'));
+      const classified =
+        err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
+      setErrorMsg(t(classified.userErrorId));
     } finally {
       setSubmitting(false);
     }
@@ -165,8 +173,10 @@ export const PredictionsWithdraw: FC = () => {
         false
       );
       await refreshSnapshot(activeBurner.index);
-    } catch {
-      setErrorMsg(t('predictionsWithdrawFailed'));
+    } catch (err) {
+      const classified =
+        err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
+      setErrorMsg(t(classified.userErrorId));
     } finally {
       setSweepingPerp(false);
     }
@@ -183,6 +193,7 @@ export const PredictionsWithdraw: FC = () => {
     <SubPageLayout
       data-testid="predictions-withdraw"
       title={t('predictionsWithdrawTitle')}
+      commandTitle={t('predictionsWithdrawTitle')}
       onBack={handleBack}
       footer={
         <SwipeToConfirm
@@ -206,6 +217,7 @@ export const PredictionsWithdraw: FC = () => {
               key={item.rail}
               size="sm"
               tone={adapter?.rail === item.rail ? 'selected' : 'neutral'}
+              accent="predictions"
               onClick={() => setSelectedRail(item.rail)}
             >
               {item.rail === 'near-intents' ? t('predictionsFundingRailNear') : t('predictionsFundingRailCctp')}
@@ -228,7 +240,7 @@ export const PredictionsWithdraw: FC = () => {
             value={amountUsd}
             data-testid="predictions-withdraw-amount"
             onChange={e => setAmountUsd(e.target.value)}
-            className="h-12 min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+            className="h-12 w-full min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
           />
           <Button
             size="sm"

@@ -97,6 +97,11 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
 
   useEffect(() => {
+    setErrorId(null);
+    setErrorMsg(null);
+  }, [activeBurnerIndex]);
+
+  useEffect(() => {
     if (closeOnly) setAction('sell');
   }, [closeOnly]);
 
@@ -129,6 +134,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   }, [initialPx, outcome, side]);
 
   const spotUsdcBalance = useMemo(() => {
+    if (snapshot?.spotUsdcAvailableUsd !== undefined) {
+      return BigNumber.max(0, new BigNumber(snapshot.spotUsdcAvailableUsd));
+    }
     const usdcRow = snapshot?.spotBalances.find(b => b.coin.toUpperCase() === 'USDC');
     const total = new BigNumber(usdcRow?.total ?? snapshot?.spotUsdcUsd ?? '0');
     const hold = new BigNumber(usdcRow?.hold ?? '0');
@@ -155,6 +163,10 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     const num = Number(raw);
     return Number.isFinite(num) && num > 0 && num < 1 ? raw! : '0.5';
   }, [outcome, side]);
+
+  const limitCentsNum = Number(limitCentsInput);
+  const invalidLimitPrice =
+    orderType === 'limit' && (!Number.isFinite(limitCentsNum) || limitCentsNum < 1 || limitCentsNum > 99);
 
   const parsedLimitPx = useMemo(() => {
     const cents = Number(limitCentsInput);
@@ -214,6 +226,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const canSubmit =
     Boolean(venueClient && activeBurner && outcome) &&
     !outcome?.settled &&
+    !invalidLimitPrice &&
     sharesInt >= 1 &&
     !belowMinNotional &&
     !insufficientSpotUsdc &&
@@ -319,15 +332,18 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         ? computeImpliedScalarValue(1 - Number(execPxStr), outcome.scalarBounds.low, outcome.scalarBounds.high)
         : null;
 
+  const activeSideLabel =
+    outcome?.sideSpecs[side]?.shortLabel || (side === 0 ? t('predictionsYes') : t('predictionsNo'));
   const confirmLabel =
     action === 'buy'
-      ? t('predictionsSwipeToBuy', { side: side === 0 ? t('predictionsYes') : t('predictionsNo') })
-      : t('predictionsSwipeToSell', { side: side === 0 ? t('predictionsYes') : t('predictionsNo') });
+      ? t('predictionsSwipeToBuy', { side: activeSideLabel })
+      : t('predictionsSwipeToSell', { side: activeSideLabel });
 
   return (
     <SubPageLayout
       data-testid="predictions-order-entry"
       title={t('predictionsOrderTitle')}
+      commandTitle={t('predictionsOrderTitle')}
       onBack={handleBack}
       footer={
         <SwipeToConfirm
@@ -478,7 +494,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
               ? t('predictionsCashAvailableWithAmount', {
                   amount: formatUsdDisplay(spotUsdcBalance.toFixed(2))
                 })
-              : t('predictionsSharesAvailableLabel', { count: availableShares })}
+              : availableShares === 1
+                ? t('predictionsSharesAvailableLabelOne')
+                : t('predictionsSharesAvailableLabel', { count: availableShares })}
           </span>
         </div>
 
@@ -494,7 +512,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
               setErrorMsg(null);
             }}
             data-testid="predictions-shares-input"
-            className="min-w-0 flex-1 rounded-xl border border-hairline bg-page px-3 py-2 text-display font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
+            className="w-full min-w-0 flex-1 rounded-xl border border-hairline bg-page px-3 py-2 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
           />
           <Button
             size="sm"
@@ -511,17 +529,29 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         <div className="flex flex-wrap gap-1.5">
           {action === 'buy'
             ? [5, 25, 50, 100].map(usd => (
-                <Pill key={usd} size="sm" tone="neutral" onClick={() => handleUsdPreset(usd)}>
+                <Pill key={usd} size="sm" tone="page" accent="predictions" onClick={() => handleUsdPreset(usd)}>
                   {`$${usd}`}
                 </Pill>
               ))
             : [25, 50, 75, 100].map(pct => (
-                <Pill key={pct} size="sm" tone="neutral" onClick={() => handleSellPct(pct)}>
+                <Pill key={pct} size="sm" tone="page" accent="predictions" onClick={() => handleSellPct(pct)}>
                   {`${pct}%`}
                 </Pill>
               ))}
         </div>
       </Card>
+
+      {invalidLimitPrice && (
+        <ErrorLine errorId="predictionsOrderValidationError">{t('predictionsInvalidLimitPrice')}</ErrorLine>
+      )}
+      {!invalidLimitPrice && insufficientShares && (
+        <ErrorLine errorId="predictionsOrderValidationError">{t('predictionsInsufficientSharesError')}</ErrorLine>
+      )}
+      {!invalidLimitPrice && !insufficientShares && belowMinNotional && (
+        <ErrorLine errorId="predictionsOrderValidationError">
+          {t('predictionsBelowMinNotionalError', { min: formatUsdDisplay(minNotionalUsd.toFixed(2)) })}
+        </ErrorLine>
+      )}
 
       {/* Depth / Insufficient Funds Warnings */}
       {insufficientSpotUsdc && (

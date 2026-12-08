@@ -175,4 +175,150 @@ describe('HIP-4 exchange client and order action construction', () => {
       cancels: [{ a: 100_000_050, o: 99 }]
     });
   });
+
+  it('omits builder when burner lacks onchain builder approval and preserves CLOID when reconciliation fails', async () => {
+    const signedActions: Array<Record<string, unknown>> = [];
+    const signer: PredictionsSignerPort = {
+      predictionsListBurners: jest.fn(async () => []),
+      predictionsCreateBurner: jest.fn(),
+      predictionsRenameBurner: jest.fn(),
+      predictionsRestoreBurners: jest.fn(),
+      predictionsPreviewBurnerAddresses: jest.fn(),
+      predictionsEnsureAgent: jest.fn(async () => ({
+        agentAddress: AGENT,
+        approveAgentAction: {
+          type: 'approveAgent' as const,
+          hyperliquidChain: 'Mainnet' as const,
+          signatureChainId: '0x66eee' as const,
+          agentAddress: AGENT,
+          agentName: 'Bread',
+          nonce: 1
+        },
+        signature: {
+          r: `0x${'11'.repeat(32)}` as `0x${string}`,
+          s: `0x${'22'.repeat(32)}` as `0x${string}`,
+          v: 27 as const
+        },
+        nonce: 1,
+        alreadyApproved: true
+      })),
+      predictionsMarkAgentApproved: jest.fn(async () => {}),
+      predictionsSignL1Action: jest.fn(async (_pk, _idx, action) => {
+        signedActions.push(action);
+        return {
+          signature: {
+            r: `0x${'33'.repeat(32)}` as `0x${string}`,
+            s: `0x${'44'.repeat(32)}` as `0x${string}`,
+            v: 28 as const
+          },
+          nonce: 2,
+          rawHex: '0x01' as const,
+          agentAddress: AGENT
+        };
+      }),
+      predictionsSignUserAction: jest.fn(),
+      predictionsSignBurnerEvmOp: jest.fn()
+    };
+
+    const storageData: Record<string, unknown> = {};
+    const storage = {
+      get: async (keys: string[]) =>
+        Object.fromEntries(keys.filter(k => k in storageData).map(k => [k, storageData[k]])),
+      set: async (items: Record<string, unknown>) => {
+        Object.assign(storageData, items);
+      },
+      remove: async (keys: string[]) => {
+        for (const k of keys) delete storageData[k];
+      }
+    };
+
+    const fetchMaxBuilderFee = jest.fn(async () => 0);
+    const infoClient = {
+      fetchMaxBuilderFee,
+      fetchFrontendOpenOrders: jest.fn(async () => {
+        throw new Error('HTTP 503');
+      }),
+      fetchUserFillsByTime: jest.fn(async () => [])
+    } as unknown as Hip4InfoClient;
+
+    let failOrder = false;
+    const fetchImpl = jest.fn(async () => {
+      if (failOrder) throw new Error('network timeout');
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ resting: { oid: 1 } }] } } })
+      } as Response;
+    }) as unknown as typeof fetch;
+
+    const exchange = buildHip4ExchangeClient({
+      apiUrl: 'https://api.example',
+      signer,
+      infoClient,
+      fetchImpl,
+      storage
+    });
+
+    await exchange.placeOrder({
+      accountPublicKey: 'pk1',
+      burnerIndex: 1,
+      burnerAddress: BURNER,
+      outcomeId: 5,
+      side: 0,
+      isBuy: true,
+      price: '0.62',
+      shares: '10',
+      tif: 'Gtc',
+      closeOnly: false,
+      builder: { address: BUILDER, feeBps: 5 }
+    });
+    expect(fetchMaxBuilderFee).toHaveBeenCalledWith(BURNER, BUILDER);
+    expect(signedActions[0]?.builder).toBeUndefined();
+
+    failOrder = true;
+    const cloid = `0x${'ab'.repeat(16)}` as const;
+    await expect(
+      exchange.placeOrder({
+        accountPublicKey: 'pk1',
+        burnerIndex: 1,
+        burnerAddress: BURNER,
+        outcomeId: 5,
+        side: 0,
+        isBuy: true,
+        price: '0.62',
+        shares: '10',
+        tif: 'Gtc',
+        closeOnly: false,
+        cloid
+      })
+    ).rejects.toMatchObject({ code: 'NETWORK' });
+    const journal = (storageData['predictions_pending_cloids_v1'] as Array<{ cloid: string }>) ?? [];
+    expect(journal.some(entry => entry.cloid === cloid)).toBe(true);
+  });
+
+  it('preserves explicit pre-dispatch errors on user actions without flattening to UNKNOWN', async () => {
+    const signer: PredictionsSignerPort = {
+      predictionsListBurners: jest.fn(async () => []),
+      predictionsCreateBurner: jest.fn(),
+      predictionsRenameBurner: jest.fn(),
+      predictionsRestoreBurners: jest.fn(),
+      predictionsPreviewBurnerAddresses: jest.fn(),
+      predictionsEnsureAgent: jest.fn(),
+      predictionsMarkAgentApproved: jest.fn(),
+      predictionsSignL1Action: jest.fn(),
+      predictionsSignUserAction: jest.fn(async () => {
+        throw new Error('User rejected request');
+      }),
+      predictionsSignBurnerEvmOp: jest.fn()
+    };
+
+    const exchange = buildHip4ExchangeClient({
+      apiUrl: 'https://api.example',
+      signer,
+      infoClient: {} as Hip4InfoClient
+    });
+
+    await expect(exchange.withdraw3('mainnet', 'pk1', 0, BURNER, '25')).rejects.toThrow('User rejected request');
+  });
 });

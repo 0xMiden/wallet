@@ -130,6 +130,19 @@ describe('validatePredictionsL1Action', () => {
         { closeOnly: true, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
+    expect(
+      validatePredictionsL1Action(
+        { ...validSellOrder, builder: { b: BUILDER, f: 10 } },
+        { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsL1Action(validBuyOrder, {
+        closeOnly: false,
+        allowedBuilder: BUILDER,
+        maxBuilderFeeBps: undefined
+      }).ok
+    ).toBe(false);
     expect(validatePredictionsL1Action(validSellOrder, { closeOnly: true }).ok).toBe(true);
   });
 });

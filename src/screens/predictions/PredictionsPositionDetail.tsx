@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -11,7 +12,13 @@ import { decodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-h
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
-import { formatOutcomeCents, formatScalarValue, formatSharesCount, formatSignedUsd } from './formatters';
+import {
+  formatOutcomeCents,
+  formatScalarValue,
+  formatSharesCount,
+  formatSignedPct,
+  formatSignedUsd
+} from './formatters';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
 
 export interface PredictionsPositionDetailProps {
@@ -75,6 +82,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
       <SubPageLayout
         data-testid="predictions-position-detail"
         title={t('predictionsPositionDetailTitle')}
+        commandTitle={t('predictionsPositionDetailTitle')}
         onBack={handleBack}
       >
         <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
@@ -124,6 +132,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
       <SubPageLayout
         data-testid="predictions-settled-receipt"
         title={t('predictionsSettledReceiptTitle')}
+        commandTitle={t('predictionsSettledReceiptTitle')}
         onBack={handleBack}
         footer={
           <div className="grid w-full grid-cols-2 gap-2">
@@ -173,12 +182,21 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
                 <span className="text-muted">{t('predictionsFinalSettlementPrice')}</span>
                 <span className="font-bold text-ink">{formatUsdDisplay(Number(settledPx).toFixed(2))}</span>
               </div>
+              {typeof settled.settledAt === 'number' && Number.isFinite(settled.settledAt) && (
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">{t('predictionsSettledAtLabel')}</span>
+                  <span className="font-semibold text-ink">
+                    {new Date(settled.settledAt).toLocaleDateString(locale)}
+                  </span>
+                </div>
+              )}
               {typeof scalarFraction === 'number' && market?.scalarBounds?.isScalar && (
                 <div className="flex items-center justify-between">
                   <span className="text-muted">{t('predictionsScalarSettleSplit')}</span>
                   <span className="font-semibold text-ink">{`${Math.round(scalarFraction * 100)}%`}</span>
                 </div>
               )}
+              <p className="text-caption text-muted">{t('predictionsSettledAutoUsdcNote')}</p>
             </div>
           )}
         </Card>
@@ -186,17 +204,27 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
     );
   }
 
+  const markPxStr = settled
+    ? settled.settledPxBySide[side]
+    : market
+      ? side === 0
+        ? market.yesPx
+        : market.noPx
+      : holding.markPx;
   const sharesNum = Number(holding.shares);
-  const valNum = Number(holding.marketValueUsd);
+  const computedVal = sharesNum * Number(markPxStr);
+  const valNum = Number.isFinite(computedVal) ? computedVal : Number(holding.marketValueUsd);
   const entryNum = holding.entryNtlUsd !== undefined ? Number(holding.entryNtlUsd) : NaN;
   const hasEntry = Number.isFinite(entryNum) && entryNum > 0;
   const avgEntryPx = hasEntry && sharesNum > 0 ? entryNum / sharesNum : null;
   const unrealizedPnl = hasEntry && Number.isFinite(valNum) ? valNum - entryNum : 0;
+  const roiPct = hasEntry && entryNum > 0 ? (unrealizedPnl / entryNum) * 100 : null;
 
   return (
     <SubPageLayout
       data-testid="predictions-position-detail"
       title={t('predictionsPositionDetailTitle')}
+      commandTitle={t('predictionsPositionDetailTitle')}
       onBack={handleBack}
       footer={
         <div className={cn('grid w-full gap-2', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
@@ -247,9 +275,12 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
         <button
           type="button"
           onClick={() => navigate(`/predictions/event/${decoded.outcomeId}`)}
-          className="text-left text-title-section font-bold text-ink hover:underline"
+          className="flex w-full items-center justify-between gap-2 text-left text-title-section font-bold text-ink hover:underline"
         >
-          {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: decoded.outcomeId })}
+          <span className="min-w-0 flex-1">
+            {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: decoded.outcomeId })}
+          </span>
+          <Icon name={IconName.ChevronRight} size="xs" className="shrink-0 text-muted" />
         </button>
 
         <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3 tabular-nums">
@@ -263,7 +294,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
           </div>
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsMarkPrice')}</span>
-            <span className="text-body-sm font-semibold text-ink">{formatOutcomeCents(holding.markPx, locale)}</span>
+            <span className="text-body-sm font-semibold text-ink">{formatOutcomeCents(markPxStr, locale)}</span>
           </div>
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsMaxPayout')}</span>
@@ -280,10 +311,16 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
                 <span
                   className={cn(
                     'text-body-sm font-bold',
-                    unrealizedPnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+                    unrealizedPnl > 0
+                      ? 'text-positive-tint-ink'
+                      : unrealizedPnl < 0
+                        ? 'text-negative-tint-ink'
+                        : 'text-muted'
                   )}
                 >
-                  {formatSignedUsd(unrealizedPnl)}
+                  {roiPct !== null && unrealizedPnl !== 0
+                    ? `${formatSignedUsd(unrealizedPnl)} (${formatSignedPct(roiPct)})`
+                    : formatSignedUsd(unrealizedPnl)}
                 </span>
               </div>
             </>

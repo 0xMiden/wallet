@@ -98,9 +98,19 @@ export async function fetchPredictionBurnerAccountSnapshot(
   const openOrders = ordersOk ? ordersRes.value : (prevSnapshot?.openOrders ?? []);
 
   const marketByOutcome = new Map(markets.map(m => [m.outcomeId, m]));
-  const spotUsdcUsd = spotOk
-    ? (spotBalances.find(b => b.coin.toUpperCase() === 'USDC')?.total ?? '0')
-    : (prevSnapshot?.spotUsdcUsd ?? '0');
+  const spotUsdcEntry = spotOk ? spotBalances.find(b => b.coin.toUpperCase() === 'USDC') : undefined;
+  const spotUsdcUsd = spotOk ? (spotUsdcEntry?.total ?? '0') : (prevSnapshot?.spotUsdcUsd ?? '0');
+  const spotUsdcHoldNum = spotOk ? Number(spotUsdcEntry?.hold ?? '0') : Number.NaN;
+  const spotUsdcTotalNum = Number(spotUsdcUsd);
+  const spotUsdcAvailableUsd = spotOk
+    ? String(
+        Math.max(
+          0,
+          (Number.isFinite(spotUsdcTotalNum) ? spotUsdcTotalNum : 0) -
+            (Number.isFinite(spotUsdcHoldNum) ? spotUsdcHoldNum : 0)
+        )
+      )
+    : (prevSnapshot?.spotUsdcAvailableUsd ?? spotUsdcUsd);
 
   const rawHoldings: PredictionHoldingPosition[] = [];
   const heldOutcomeIds: number[] = [];
@@ -186,6 +196,7 @@ export async function fetchPredictionBurnerAccountSnapshot(
     userRole,
     activated: userRole !== 'missing',
     spotUsdcUsd,
+    spotUsdcAvailableUsd,
     perpWithdrawableUsd,
     perpAccountValueUsd,
     outcomeSharesValueUsd: sharesValueUsd.toFixed(4),
@@ -270,14 +281,8 @@ export function usePredictionsExposureBootstrap(
         const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey);
         if (cancelled) return;
 
-        const {
-          acceptedTermsVersion,
-          hasRestoredBurners,
-          exposureHydrated,
-          hydratedAccountPublicKey,
-          hydratedApiUrl,
-          markets
-        } = usePredictionsStore.getState();
+        const { acceptedTermsVersion, hasRestoredBurners, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
+          usePredictionsStore.getState();
         if (cancelled) return;
         if (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) {
           usePredictionsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
@@ -308,40 +313,72 @@ export function usePredictionsExposureBootstrap(
         predStore.hydrateBurners(list);
 
         const client = createPredictionVenueClient(venueId, { apiUrl, wsUrl, signer });
-        const results = await Promise.allSettled(
-          list.map(async burner => {
-            const existingSnap = usePredictionsStore.getState().burnerSnapshots[burner.index];
-            const prevSnapshot =
-              existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
-                ? existingSnap
-                : undefined;
+        try {
+          const results = await Promise.allSettled(
+            list.map(async burner => {
+              const existingSnap = usePredictionsStore.getState().burnerSnapshots[burner.index];
+              const prevSnapshot =
+                existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
+                  ? existingSnap
+                  : undefined;
 
-            const res = await fetchPredictionBurnerAccountSnapshot(client, burner, markets, prevSnapshot);
-            const latest = usePredictionsStore.getState();
-            if (cancelled || latest.hydratedAccountPublicKey !== accountPublicKey || latest.hydratedApiUrl !== apiUrl) {
-              return false;
-            }
-            if (res.snapshot && res.snapshot !== prevSnapshot) {
-              latest.applyBurnerSnapshot(res.snapshot);
-            }
-            if (Object.keys(res.settledOutcomes).length > 0) {
-              latest.applySettledOutcomes(res.settledOutcomes);
-            }
-            return res.ok;
-          })
-        );
+              const res = await fetchPredictionBurnerAccountSnapshot(
+                client,
+                burner,
+                usePredictionsStore.getState().markets,
+                prevSnapshot
+              );
+              const latest = usePredictionsStore.getState();
+              if (
+                cancelled ||
+                latest.hydratedAccountPublicKey !== accountPublicKey ||
+                latest.hydratedApiUrl !== apiUrl
+              ) {
+                return false;
+              }
+              if (res.snapshot && res.snapshot !== prevSnapshot) {
+                latest.applyBurnerSnapshot(res.snapshot);
+              }
+              if (Object.keys(res.settledOutcomes).length > 0) {
+                latest.applySettledOutcomes(res.settledOutcomes);
+              }
+              return res.ok;
+            })
+          );
 
-        if (cancelled) return;
-        const latestState = usePredictionsStore.getState();
-        if (latestState.hydratedAccountPublicKey !== accountPublicKey || latestState.hydratedApiUrl !== apiUrl) {
-          return;
-        }
+          if (cancelled) return;
+          const postState = usePredictionsStore.getState();
+          const hasHoldingsNeedingMarks = Object.values(postState.burnerSnapshots).some(s => s.holdings.length > 0);
+          if (postState.markets.length === 0 && hasHoldingsNeedingMarks) {
+            try {
+              const marketSnapshot = await client.fetchMarkets();
+              const latestPost = usePredictionsStore.getState();
+              if (
+                !cancelled &&
+                latestPost.hydratedAccountPublicKey === accountPublicKey &&
+                latestPost.hydratedApiUrl === apiUrl
+              ) {
+                latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+              }
+            } catch {
+              // Non-fatal: Holdings still show conservative mark fallback until Predictions opens
+            }
+          }
 
-        const allOk = results.every(r => r.status === 'fulfilled' && r.value === true);
-        if (allOk) {
-          latestState.setExposureHydrated(true);
-        } else {
-          shouldRetry = true;
+          if (cancelled) return;
+          const latestState = usePredictionsStore.getState();
+          if (latestState.hydratedAccountPublicKey !== accountPublicKey || latestState.hydratedApiUrl !== apiUrl) {
+            return;
+          }
+
+          const allOk = results.every(r => r.status === 'fulfilled' && r.value === true);
+          if (allOk) {
+            latestState.setExposureHydrated(true);
+          } else {
+            shouldRetry = true;
+          }
+        } finally {
+          client.dispose?.();
         }
       } catch {
         shouldRetry = !cancelled;

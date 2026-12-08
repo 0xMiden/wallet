@@ -2940,5 +2940,17 @@
   "predictionsAlertSettledTitle": "Ринок прогнозів розраховано",
   "predictionsAlertSettledBody": "Відкрийте Miden Wallet, щоб перевірити результат.",
   "predictionsNotificationChannelName": "Сповіщення прогнозів",
-  "predictionsNotificationChannelDescription": "Приватні сповіщення про ордери та розрахунки"
+  "predictionsNotificationChannelDescription": "Приватні сповіщення про ордери та розрахунки",
+  "predictionsBelowMinNotionalError": "Мінімальна сума ордера — $min$.",
+  "predictionsExploreLiveBadge": "Наживо",
+  "predictionsExploreSubtitleShort": "Торгуйте подіями наживо",
+  "predictionsInsufficientSharesError": "Перевищує доступні частки.",
+  "predictionsInvalidLimitPrice": "Введіть лімітну ціну від 1¢ до 99¢.",
+  "predictionsMoreOutcomesOne": "Ще 1 результат",
+  "predictionsOutcomesCountOne": "1 результат",
+  "predictionsPositionsCountOne": "1 позиція",
+  "predictionsScalarRangeSubtitle": "Діапазон $low$ – $high$ · $pct$ шкали",
+  "predictionsSettledAtLabel": "Розраховано",
+  "predictionsSettledAutoUsdcNote": "Виграшні частки автоматично зараховуються на баланс Spot USDC.",
+  "predictionsSharesAvailableLabelOne": "1 частка"
 }

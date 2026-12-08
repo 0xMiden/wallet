@@ -2942,5 +2942,17 @@
   "predictionsAlertSettledTitle": "預測市場已結算",
   "predictionsAlertSettledBody": "開啟 Miden 錢包查看最終結算結果。",
   "predictionsNotificationChannelName": "預測市場通知",
-  "predictionsNotificationChannelDescription": "保護隱私的訂單更新與結算通知"
+  "predictionsNotificationChannelDescription": "保護隱私的訂單更新與結算通知",
+  "predictionsBelowMinNotionalError": "最低下單金額為 $min$。",
+  "predictionsExploreLiveBadge": "即時",
+  "predictionsExploreSubtitleShort": "交易即時事件賠率",
+  "predictionsInsufficientSharesError": "超過可用份額。",
+  "predictionsInvalidLimitPrice": "請輸入 1¢ 至 99¢ 之間的限價。",
+  "predictionsMoreOutcomesOne": "另有 1 個結果",
+  "predictionsOutcomesCountOne": "1 個結果",
+  "predictionsPositionsCountOne": "1 個持倉",
+  "predictionsScalarRangeSubtitle": "區間 $low$ – $high$ · 位於 $pct$",
+  "predictionsSettledAtLabel": "結算時間",
+  "predictionsSettledAutoUsdcNote": "獲勝份額將自動結算至您的 Spot USDC 餘額。",
+  "predictionsSharesAvailableLabelOne": "持有 1 份"
 }

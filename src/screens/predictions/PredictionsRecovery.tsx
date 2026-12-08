@@ -40,13 +40,27 @@ export const PredictionsRecovery: FC = () => {
   const [highestScanned, setHighestScanned] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const addressCacheRef = useRef<Map<number, Address>>(new Map());
+  const scanAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    scanAbortRef.current?.abort();
     addressCacheRef.current.clear();
     setDiscovered([]);
     setHighestScanned(null);
     setErrorMsg(null);
+    return () => {
+      scanAbortRef.current?.abort();
+    };
   }, [accountPublicKey]);
+
+  const appendDiscovered = useCallback((items: DiscoveredPredictionBurnerDetail[]) => {
+    if (items.length === 0) return;
+    setDiscovered(prev => {
+      const byIndex = new Map(prev.map(item => [item.index, item]));
+      for (const item of items) byIndex.set(item.index, item);
+      return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+    });
+  }, []);
 
   const deriveAddress = useCallback(
     async (index: number): Promise<Address> => {
@@ -80,6 +94,9 @@ export const PredictionsRecovery: FC = () => {
 
   const runGapScan = async () => {
     if (!venueClient || !accountPublicKey || scanning) return;
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
     setScanning(true);
     setErrorMsg(null);
     const signer = buildWalletPredictionsSigner();
@@ -88,20 +105,40 @@ export const PredictionsRecovery: FC = () => {
         accountPublicKey,
         deriveAddress,
         venueClient,
-        signer
+        signer,
+        signal: controller.signal,
+        onDiscovered: detail => {
+          if (controller.signal.aborted) return;
+          appendDiscovered([detail]);
+          void signer
+            .predictionsRestoreBurners(accountPublicKey, [
+              { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
+            ])
+            .then(() => hydrateRecovered(signer, [detail]))
+            .catch(() => undefined);
+        }
       });
-      setDiscovered(result.discovered);
-      setHighestScanned(result.highestScannedIndex);
-      await hydrateRecovered(signer, result.discovered);
+      if (!controller.signal.aborted) {
+        appendDiscovered(result.discovered);
+        setHighestScanned(result.highestScannedIndex);
+        await hydrateRecovered(signer, result.discovered);
+      }
     } catch {
-      setErrorMsg(t('predictionsRecoveryFailed'));
+      if (!controller.signal.aborted) {
+        setErrorMsg(t('predictionsRecoveryFailed'));
+      }
     } finally {
-      setScanning(false);
+      if (scanAbortRef.current === controller) {
+        setScanning(false);
+      }
     }
   };
 
   const scanNextBatch = async () => {
     if (!venueClient || !accountPublicKey || scanning) return;
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
     setScanning(true);
     setErrorMsg(null);
     const signer = buildWalletPredictionsSigner();
@@ -113,24 +150,42 @@ export const PredictionsRecovery: FC = () => {
         batchSize: PREDICTIONS_RECOVERY_BATCH_SIZE,
         deriveAddress,
         venueClient,
-        signer
+        signer,
+        signal: controller.signal,
+        onDiscovered: detail => {
+          if (controller.signal.aborted) return;
+          appendDiscovered([detail]);
+          void signer
+            .predictionsRestoreBurners(accountPublicKey, [
+              { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
+            ])
+            .then(() => hydrateRecovered(signer, [detail]))
+            .catch(() => undefined);
+        }
       });
-      setDiscovered(prev => {
-        const byIndex = new Map(prev.map(item => [item.index, item]));
-        for (const item of result.discovered) byIndex.set(item.index, item);
-        return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
-      });
-      setHighestScanned(result.highestScannedIndex);
-      await hydrateRecovered(signer, result.discovered);
+      if (!controller.signal.aborted) {
+        appendDiscovered(result.discovered);
+        setHighestScanned(result.highestScannedIndex);
+        await hydrateRecovered(signer, result.discovered);
+      }
     } catch {
-      setErrorMsg(t('predictionsRecoveryFailed'));
+      if (!controller.signal.aborted) {
+        setErrorMsg(t('predictionsRecoveryFailed'));
+      }
     } finally {
-      setScanning(false);
+      if (scanAbortRef.current === controller) {
+        setScanning(false);
+      }
     }
   };
 
   return (
-    <SubPageLayout data-testid="predictions-recovery" title={t('predictionsRecoveryTitle')} onBack={handleBack}>
+    <SubPageLayout
+      data-testid="predictions-recovery"
+      title={t('predictionsRecoveryTitle')}
+      commandTitle={t('predictionsRecoveryTitle')}
+      onBack={handleBack}
+    >
       <p className="text-body-sm text-muted">{t('predictionsRecoveryDescription')}</p>
 
       <div className="flex flex-wrap gap-2">

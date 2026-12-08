@@ -46,12 +46,16 @@ describe('Predictions gap-limit recovery scanner', () => {
       })
     } as unknown as PredictionVenueClient;
 
+    const discoveredStream: number[] = [];
     const predictionsRestoreBurners = jest.fn(async () => []);
     const res = await scanPredictionsBurners({
       accountPublicKey: ACC_PUB,
       deriveAddress: idx => derivePredictionsBurnerKey(ROOT_KEY, idx).address,
       venueClient,
       signer: { predictionsRestoreBurners } as unknown as PredictionsSignerPort,
+      onDiscovered: detail => {
+        discoveredStream.push(detail.index);
+      },
       now: () => currentTimeMs,
       sleep: async ms => {
         sleepCalls.push(ms);
@@ -59,6 +63,7 @@ describe('Predictions gap-limit recovery scanner', () => {
       }
     });
 
+    expect(discoveredStream).toEqual([0, 2, 6]);
     expect(res.discovered.map(d => d.index)).toEqual([0, 2, 6]);
     expect(res.highestScannedIndex).toBe(11);
     expect(roleCalls).not.toContain(addr0);

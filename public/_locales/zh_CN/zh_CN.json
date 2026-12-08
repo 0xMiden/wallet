@@ -2942,5 +2942,17 @@
   "predictionsAlertSettledTitle": "预测市场已结算",
   "predictionsAlertSettledBody": "打开 Miden 钱包查看最终结算结果。",
   "predictionsNotificationChannelName": "预测市场通知",
-  "predictionsNotificationChannelDescription": "保护隐私的订单更新与结算通知"
+  "predictionsNotificationChannelDescription": "保护隐私的订单更新与结算通知",
+  "predictionsBelowMinNotionalError": "最低下单金额为 $min$。",
+  "predictionsExploreLiveBadge": "实时",
+  "predictionsExploreSubtitleShort": "交易实时事件赔率",
+  "predictionsInsufficientSharesError": "超过可用份额。",
+  "predictionsInvalidLimitPrice": "请输入 1¢ 至 99¢ 之间的限价。",
+  "predictionsMoreOutcomesOne": "另有 1 个结果",
+  "predictionsOutcomesCountOne": "1 个结果",
+  "predictionsPositionsCountOne": "1 个持仓",
+  "predictionsScalarRangeSubtitle": "区间 $low$ – $high$ · 处于 $pct$",
+  "predictionsSettledAtLabel": "结算时间",
+  "predictionsSettledAutoUsdcNote": "获胜份额将自动结算至您的 Spot USDC 余额。",
+  "predictionsSharesAvailableLabelOne": "持有 1 份"
 }

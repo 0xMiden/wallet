@@ -258,11 +258,17 @@ export function buildHip4WsConnection(opts: {
         if (socket?.readyState === 1) {
           sendFrame({ method: 'unsubscribe', subscription: sub });
         }
-        if (entries.size === 0) {
+        if (!hasPriceSub()) {
           lastPriceUpdateAt = null;
           subscribedAt = null;
           hasPriceFrameOnConnection = false;
           setStale(false);
+          if (staleTimer !== null) {
+            clearInterval(staleTimer);
+            staleTimer = null;
+          }
+        }
+        if (entries.size === 0) {
           clearTimers();
           if (socket) {
             socket.close();

@@ -90,8 +90,14 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
         wsConn = created;
         unsubWsReset = registerPredictionsWsResetHook(() => created.reset());
       }
-      void unsubWsReset;
       return wsConn;
+    },
+    dispose() {
+      exchange.clearCache();
+      unsubWsReset?.();
+      unsubWsReset = null;
+      wsConn?.reset();
+      wsConn = null;
     }
   };
 }

@@ -14,7 +14,9 @@ jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
-  useRegisterCommandFlowBack: jest.fn()
+  useRegisterCommandFlowBack: jest.fn(),
+  useRegisterCommandFlowTitle: jest.fn(),
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 jest.mock(
@@ -40,6 +42,7 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
+  DrawerFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));
@@ -129,10 +132,11 @@ describe('PredictionsEventDetail', () => {
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {
     render(<PredictionsEventDetail eventId={103} />);
     await screen.findByText('45¢');
-    expect(screen.getByTestId('predictions-scalar-implied-card')).toHaveTextContent('$98,400');
-    expect(screen.getByTestId('predictions-candlestick-chart')).toHaveTextContent(
-      'predictionsChartInsufficientHistory'
-    );
+    expect(screen.getByTestId('predictions-detail-probability')).toHaveTextContent('$98,400');
+    expect(screen.getByTestId('predictions-scalar-implied-card')).toHaveTextContent('$80,000');
+    expect(screen.getByTestId('predictions-scalar-implied-card')).toHaveTextContent('$120,000');
+    const chart = await screen.findByTestId('predictions-candlestick-chart');
+    expect(chart).toHaveTextContent('predictionsChartInsufficientHistory');
 
     const buyYes = screen.getByTestId('predictions-detail-buy-yes');
     fireEvent.click(buyYes);
