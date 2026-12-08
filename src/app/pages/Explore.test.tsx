@@ -12,11 +12,12 @@ import {
 import { deferred } from 'lib/epoch/testing/earn-locks';
 import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
-import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
+import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
+import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
@@ -36,14 +37,17 @@ afterAll(() => _setSwapTokensForTest(undefined));
 jest.mock('lib/miden/swap/bridge-price-allowlist');
 // Set verified price assets directly. Swap metadata does not set price assets.
 const mockVerifiedPriceAssets = new Map<string, string>();
+let mockTokenBaskets: Map<string, string[]> | undefined;
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
-  peekTokenPriceAssets: () => mockVerifiedPriceAssets
+  peekTokenPriceAssets: () => mockVerifiedPriceAssets,
+  peekTokenBaskets: () => mockTokenBaskets
 }));
 beforeEach(() => {
   mockVerifiedPriceAssets.clear();
   mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
+  mockTokenBaskets = undefined;
   mockNumberSymbols = { group: ',', decimal: '.' };
 });
 
@@ -210,6 +214,7 @@ jest.mock('components/ui', () => ({
   BalanceCard: ({
     accountNumber,
     accountId,
+    accountAlias,
     amount,
     onMore,
     state,
@@ -217,16 +222,24 @@ jest.mock('components/ui', () => ({
   }: {
     accountNumber: string;
     accountId: string;
+    accountAlias?: string;
     amount: React.ReactNode;
     onMore: () => void;
     state?: string;
     // Surfaced so a test can see what Home passes: a stub that drops it makes the call site
     // unobservable, which is how a fabricated change pill shipped.
-    delta?: unknown;
+    delta?: { absolute: string; percentage: string };
   }) => (
-    <div data-testid="balance-card" data-state={state} data-delta={delta === undefined ? 'none' : 'passed'}>
+    <div
+      data-testid="balance-card"
+      data-state={state}
+      data-delta={delta === undefined ? 'none' : 'passed'}
+      data-delta-absolute={delta?.absolute}
+      data-delta-percentage={delta?.percentage}
+    >
       <span data-testid="balance-account-number">{accountNumber}</span>
       <span data-testid="balance-account-id">{accountId}</span>
+      <span data-testid="balance-account-alias">{accountAlias ?? 'none'}</span>
       <span data-testid="balance-amount">{amount}</span>
       <button data-testid="balance-more" onClick={onMore}>
         more
@@ -313,6 +326,12 @@ jest.mock('lib/miden/front/guardian-sync', () => ({
   zustandProvider: { name: 'zustand-provider' }
 }));
 
+// The owned Miden Name reads Dexie; a test sets the label directly.
+let mockOwnedMidenName: string | undefined;
+jest.mock('lib/miden/name/registrations', () => ({
+  useOwnedMidenName: () => mockOwnedMidenName
+}));
+
 // `lib/settings/helpers` is mocked without the haptic setting, so the real haptics would throw.
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 const mockHapticLight = jest.mocked(hapticLight);
@@ -346,7 +365,12 @@ jest.mock('lib/settings/helpers', () => ({
 let mockWalletReady = true;
 jest.mock('lib/store', () => ({
   isWalletReadyNow: () => mockWalletReady,
-  useWalletStore: (selector: (s: any) => unknown) => selector({ tokenPrices: mockTokenPrices })
+  // The feed reports 'ready' in the commit that lands its quotes, and 'loading' until then.
+  useWalletStore: (selector: (s: any) => unknown) =>
+    selector({
+      tokenPrices: mockTokenPrices,
+      tokenPricesStatus: Object.keys(mockTokenPrices).length > 0 ? 'ready' : 'loading'
+    })
 }));
 
 jest.mock('lib/woozie', () => ({
@@ -392,6 +416,7 @@ describe('Explore', () => {
     document.documentElement.classList.remove('dark');
     mockFaucetId = 'faucet-native';
     mockAccount = { publicKey: 'mtst1account' };
+    mockOwnedMidenName = undefined;
     mockAllBalances = [];
     mockPortfolioTotal = new BigNumber(0);
     mockBalanceChange = null;
@@ -429,6 +454,123 @@ describe('Explore', () => {
 
   afterEach(() => {
     consoleErrorSpy.mockRestore();
+  });
+
+  describe('sidebar Home publisher', () => {
+    const extensionOrigin = 'chrome-extension://wallet/';
+    const postMessage = jest.fn();
+    let receive!: (message: unknown) => void;
+    let root: HTMLDivElement;
+    let view: HTMLDivElement;
+    let amount: HTMLSpanElement;
+    let mount: HTMLDivElement;
+    let unmount: (() => void) | undefined;
+    let originalPath: string;
+    let originalChrome: typeof chrome;
+    let visibility: PropertyDescriptor | undefined;
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(async () => {
+      jest.useFakeTimers();
+      mockPlatform.isMobile = false;
+      originalPath = window.location.href;
+      window.history.replaceState(null, '', '/sidepanel.html');
+      originalChrome = globalThis.chrome;
+      globalThis.chrome = {
+        runtime: {
+          id: 'wallet',
+          getURL: () => extensionOrigin,
+          connect: () => ({
+            postMessage,
+            disconnect: jest.fn(),
+            onDisconnect: { addListener: jest.fn() },
+            onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+          })
+        }
+      } as unknown as typeof chrome;
+      visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
+      Object.defineProperty(Element.prototype, 'checkVisibility', { value: () => true, configurable: true });
+
+      root = document.createElement('div');
+      root.id = 'root';
+      view = document.createElement('div');
+      view.dataset.sidebarHomeView = '';
+      const home = document.createElement('div');
+      home.dataset.pageLayer = '/';
+      const ready = document.createElement('span');
+      ready.dataset.sidebarHomePromptsReady = '';
+      ready.hidden = true;
+      amount = document.createElement('span');
+      amount.textContent = '100 USD';
+      mount = document.createElement('div');
+      home.append(ready, amount, mount);
+      view.appendChild(home);
+      root.appendChild(view);
+      document.body.appendChild(root);
+      await act(async () => {
+        ({ unmount } = render(<Explore />, { container: mount }));
+      });
+      await advance(200);
+    });
+
+    afterEach(() => {
+      unmount?.();
+      unmount = undefined;
+      root.remove();
+      if (visibility) Object.defineProperty(Element.prototype, 'checkVisibility', visibility);
+      else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+      globalThis.chrome = originalChrome;
+      window.history.replaceState(null, '', originalPath);
+      jest.useRealTimers();
+    });
+
+    it('publishes only after the departing slide is gone from the Home capture', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const slide = document.createElement('section');
+      slide.dataset.pageLayer = '/activity/group/category';
+      slide.textContent = 'Outgoing route';
+      act(() => {
+        delete view.dataset.sidebarHomeView;
+        view.appendChild(slide);
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => {
+        view.dataset.sidebarHomeView = '';
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => slide.remove());
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).not.toContain('Outgoing route');
+    });
+
+    it('publishes the settled amount once instead of publishing each animated text update', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const balance = amount;
+      for (const text of ['101 USD', '102 USD', '103 USD']) {
+        act(() => {
+          balance.textContent = text;
+        });
+        await advance(17);
+      }
+
+      expect(postMessage).not.toHaveBeenCalled();
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
   });
 
   describe('dust tokens', () => {
@@ -494,6 +636,45 @@ describe('Explore', () => {
       }
     });
 
+    // A source failed without ruling ETH out: the run reports ready, but IETH's quote can still change the total.
+    it('keeps the dash when the feed is ready and a held market is still pending', async () => {
+      _resetDisplayFeedForTest();
+      mockAllBalances = [
+        makeToken('faucet-native', 'MIDEN', 'Miden', 1),
+        makeToken(TEST_TOKEN_IETH.faucetId, TEST_TOKEN_IETH.symbol, 'Ether', 1)
+      ];
+      mockTokenPrices = { MIDEN: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(100);
+      mockBalanceChange = { absolute: 1, percentage: 1 };
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+    });
+
+    it('shows the total when the feed is ready while an unmapped holding still waits on bridge config', async () => {
+      _resetDisplayFeedForTest();
+      mockVerifiedPriceAssets.set('faucet-usdcx', 'USDCX');
+      mockAllBalances = [
+        makeToken('faucet-mico', 'MICO', 'Mico', 1),
+        makeToken('faucet-usdcx', 'USDCX', 'USD Coin', 1)
+      ];
+      mockTokenPrices = { USDCX: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(7.25);
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+    });
+
+    it('shows the total when the feed is ready while a basket value is still absent', async () => {
+      _resetDisplayFeedForTest();
+      mockTokenBaskets = new Map([['mtst1basket', ['BLUEDW']]]);
+      mockVerifiedPriceAssets.set('mtst1basket', 'BLUEDW');
+      mockAllBalances = [makeToken('mtst1basket', 'BASKET', 'Basket', 1)];
+      mockTokenPrices = { ETH: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(100);
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^100\.00$/);
+    });
+
     it('updates price readiness on a verified price asset change with an unchanged empty feed', async () => {
       _setSwapTokensForTest(undefined);
       mockedHasUnquotedDefaultPrice.mockReturnValue(true);
@@ -539,6 +720,17 @@ describe('Explore', () => {
       const rows = screen.getAllByTestId('asset-row');
       expect(rows).toHaveLength(3);
       expect(rows[0]).toHaveAttribute('data-token', 'faucet-native');
+      // No owned Miden Name: the card shows the address alone.
+      expect(screen.getByTestId('balance-account-alias')).toHaveTextContent('none');
+    });
+
+    it('passes the owned Miden Name to the balance card as the account alias', async () => {
+      mockOwnedMidenName = 'alice';
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-account-alias')).toHaveTextContent('alice.miden');
+      // The copy target stays the full address.
+      expect(screen.getByTestId('balance-account-id')).toHaveTextContent('mtst1account');
     });
 
     it('puts the pending deposit row of the account under the Deposit and Withdraw tiles, above Assets', async () => {
@@ -668,7 +860,7 @@ describe('Explore', () => {
       );
     };
 
-    it('shows the cached total when live prices have not loaded and the balance snapshot is in scope', async () => {
+    it('shows the cached total and movement when live prices have not loaded and the balance snapshot is in scope', async () => {
       mockRealBalance = true;
       mockCachedQuotes = cachedEth(0.5);
       mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
@@ -688,11 +880,61 @@ describe('Explore', () => {
       scopeSnapshot('https://other.example/rpc');
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       scopeSnapshot();
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$3.63');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+33.33%');
+    });
+
+    it('keeps the movement when a browser resume clears live quotes until refresh succeeds', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(-0.5);
+      mockTokenPrices = mockCachedQuotes;
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 8)];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+      const card = screen.getByTestId('balance-card');
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = {};
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = cachedEth(0.25);
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '+$2.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '+14.29%');
+    });
+
+    it('keeps the cached total but waits for a pending holding before showing its movement', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(0.5);
+      mockTokenPrices = {};
+      mockAllBalances = [
+        makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'Ether', 8),
+        makeToken(TEST_TOKEN_IBTC.faucetId, 'IBTC', 'Bitcoin', 1)
+      ];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^16\.00$/);
       expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+
+      mockTokenPrices = {
+        ...mockCachedQuotes,
+        BTC: { kind: 'market', price: 8, change24h: 0, percentageChange24h: 0, observedAt: Date.now() }
+      };
+      rerender(<Explore />);
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^24\.00$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$4.00');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+20.00%');
     });
 
     it('keeps a cache-only total as a dash until hidden tokens have loaded', async () => {
@@ -709,12 +951,13 @@ describe('Explore', () => {
 
       await renderExplore();
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       await act(async () => {
         resolveHidden(null);
       });
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
-      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'passed');
     });
 
     it('keeps the dash when a cached quote still cannot value the holding', async () => {
@@ -759,6 +1002,44 @@ describe('Explore', () => {
       expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
     });
 
+    it('shows a cached total from a quote and a balance proof older than the spend windows', async () => {
+      mockRealBalance = true;
+      const hourAgo = Date.now() - 60 * 60_000;
+      mockCachedQuotes = {
+        ETH: { price: 2, observedAt: hourAgo, kind: 'market', change24h: Number.NaN, percentageChange24h: Number.NaN }
+      };
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
+      mockTokenPrices = {};
+      tagBalanceSnapshot(
+        mockAllBalances,
+        {
+          network: getEffectiveNetworkName(),
+          effectiveNetwork: getEffectiveNetworkName(),
+          rpcUrl: getEffectiveRpcUrl(),
+          accountNonce: '1',
+          capturedAt: Date.now() - 2 * 60 * 60_000
+        },
+        mockAccount.publicKey
+      );
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+    });
+
+    it('keeps the dash once a cached quote is more than a day old', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = { ETH: { ...cachedEth(0).ETH!, observedAt: Date.now() - 25 * 60 * 60_000 } };
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
+      mockTokenPrices = {};
+      scopeSnapshot();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
     it('shows the dash placeholder when the account holds tokens and none of them has a price', async () => {
       mockTokenPrices = { ETH: { price: 3000, change24h: 0, percentageChange24h: 0 } };
       mockPortfolioTotal = null;
@@ -766,6 +1047,73 @@ describe('Explore', () => {
       await renderExplore();
 
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
+    // The installed 1.18.2 wallet: USDCx (fixed $1) beside a token no list prices (MICO on mainnet).
+    const holdUsdcxAndUnlisted = () => {
+      mockRealBalance = true;
+      mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
+      mockAllBalances = [
+        makeToken('mtst1unlisted', 'MICO', 'Mico', 12.5),
+        makeToken(TEST_TOKEN_IUSDT.faucetId, 'USDCX', 'USDCx', 7.25)
+      ];
+      mockTokenPrices = {};
+    };
+
+    it('shows the total before any price loads when a held token has no price asset to wait for', async () => {
+      mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
+      holdUsdcxAndUnlisted();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+    });
+
+    it('keeps the dash while the bridge config that could still price that token is loading', async () => {
+      holdUsdcxAndUnlisted();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
+    // Gamecoin on mainnet: listed, but no exchange quotes it. A fresh document cannot know that until its own feed run.
+    it('waits for a listed token until the feed rules it out, then waits again if the verdict is deleted', async () => {
+      mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
+      mockRealBalance = true;
+      mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
+      mockVerifiedPriceAssets.set('mtst1gamecoin', 'GC');
+      mockAllBalances = [
+        makeToken('mtst1gamecoin', 'GC', 'Gamecoin', 40),
+        makeToken(TEST_TOKEN_IUSDT.faucetId, 'USDCX', 'USDCx', 7.25)
+      ];
+      mockTokenPrices = {};
+      const view = await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+
+      const network = getEffectiveNetworkName();
+      await writeDisplayFeed(network, {}, ['GC']);
+      try {
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+
+        mockReadStorage.mockResolvedValueOnce(null);
+        await readDisplayFeed(network, Date.now(), '');
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+      } finally {
+        _resetDisplayFeedForTest();
+      }
+    });
+
+    it('shows an empty wallet as 0.00 before any price loads', async () => {
+      mockRealBalance = true;
+      mockAllBalances = [];
+      mockTokenPrices = {};
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^0\.00$/);
     });
 
     it('shows the total off mainnet before any price has loaded when no held token is one the feed lists', async () => {

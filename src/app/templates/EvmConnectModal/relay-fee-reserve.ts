@@ -336,8 +336,6 @@ export interface RelayFeeHooksInput {
    * (`RelayArrivalFees.fee`). The route amount was made from this fee, so the send must pay exactly this fee or less.
    */
   prepared?: RelayReviewedFee;
-  /** The message to show when a new lower fee changes the prepared burn budget. */
-  preparedAmountChangedText?: string;
   /** Tests replace the quote and the clock (ms). */
   quote?: typeof quoteRelayFee;
   now?: () => number;
@@ -386,9 +384,6 @@ function preparedFeeFor(input: RelayFeeHooksInput, address: `0x${string}`, prepa
     }
     const checked = await checkedQuoteOf(input, address, calls);
     if (checked.fee > prepared.amount) throw refused();
-    if (checked.fee < prepared.amount && input.preparedAmountChangedText !== undefined) {
-      throw new Error(input.preparedAmountChangedText);
-    }
     used = true;
     return relayQuoteFee(checked);
   };

@@ -43,7 +43,7 @@ import {
   type RelayReviewedFee
 } from './guards';
 import { reportOpenRelayJob } from './open-jobs';
-import { lowerAddress, lowerHash } from './parse';
+import { lowerAddress, lowerHash, sameHex } from './parse';
 import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission } from './types';
 
 export type { RelayJobRef, RelayResult } from './types';
@@ -74,8 +74,9 @@ const UINT256_LIMIT = 1n << 256n;
 
 export interface RelaySubmitOptions {
   /**
-   * Runs before EACH signature request: the first one and each one after a retry. It checks that the user's review
-   * (account, route, quote) still holds. A throw ends the submit; nothing new is signed.
+   * Runs immediately before EACH signature request: before the authorization when an attempt signs one, again before
+   * its batch signature, and so in each retry. It checks that the user's review (account, route, quote) still holds.
+   * A throw ends the submit; nothing new is signed.
    */
   beforeSign?: () => Promise<void>;
   /**
@@ -142,10 +143,6 @@ class RefusedPost extends Error {
     this.name = 'RefusedPost';
     this.refusal = refusal;
   }
-}
-
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 function sleepFor(ms: number): Promise<void> {
@@ -246,7 +243,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   /**
    * Reads the job until it is final. Resolves with the final hash of a succeeded job. Throws `RelayRevertedError`,
    * `RelayExpiredError`, `RelayStillPendingError` after the wait limit, and `RelayUnknownOutcomeError` when the relay
-   * no longer knows the job.
+   * no longer knows the job or a read fails other than in passing.
    */
   async function followJob(ref: RelayJobRef, first: RelayJob): Promise<RelayResult> {
     const started = now();
@@ -263,15 +260,18 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
         case 'pending':
           break;
       }
-      if (now() - started >= RELAY_WAIT_MS) throw new RelayStillPendingError(ref, current.txHash);
-      await sleep(delay);
+      const left = RELAY_WAIT_MS - (now() - started);
+      if (left <= 0) throw new RelayStillPendingError(ref, current.txHash);
+      // A retryAfter of the service never stretches the wait past its limit.
+      await sleep(Math.min(delay, left));
       try {
         current = await readJob(ref);
         delay = RELAY_POLL_MS;
       } catch (error) {
-        // The job is stored: a passing failure of a read does not end the wait.
-        if (isNotFound(error)) throw new RelayUnknownOutcomeError(ref, error);
-        if (relayErrorAction(error) !== 'wait') throw error;
+        // The job is stored, so a failed read never ends as a refusal: a passing failure does not end the wait, and
+        // any other (not_found included) leaves the outcome unknown. A refusal code here would say that no batch can
+        // execute, which is not known.
+        if (relayErrorAction(error) !== 'wait') throw new RelayUnknownOutcomeError(ref, error);
         delay = Math.max(RELAY_POLL_MS, retryAfterMs(error));
       }
     }
@@ -279,19 +279,19 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
 
   /**
    * Waits until the open job of `busy` is final or gone. Then the address takes a new batch. When the job is still
-   * pending after the wait limit, it throws the `busy` error: no batch of this submit was stored.
+   * pending after the wait limit, or a read of it fails other than with not_found, it throws the `busy` error: no
+   * batch of this submit was stored, and the open job can still execute.
    */
   async function waitForOpenJob(id: Hex, busy: RelayApiError): Promise<void> {
     try {
       await followJob({ chainId, id, deadline: 0 }, { id, state: 'pending', txHash: zeroHash });
     } catch (error) {
       if (error instanceof RelayStillPendingError) throw busy;
-      if (
-        error instanceof RelayRevertedError ||
-        error instanceof RelayExpiredError ||
-        error instanceof RelayUnknownOutcomeError
-      ) {
-        return;
+      if (error instanceof RelayRevertedError || error instanceof RelayExpiredError) return;
+      if (error instanceof RelayUnknownOutcomeError) {
+        // Gone only when the relay no longer knows the job.
+        if (isNotFound(error.cause)) return;
+        throw busy;
       }
       throw error;
     }
@@ -327,6 +327,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       throw new RelayRefusedError('quote-expired');
     }
     const authorization = account.needsAuthorization ? await signAuthorization(account.authorizationNonce) : undefined;
+    // The authorization signature is a round trip, so the review is checked again right before the batch signature.
+    if (authorization !== undefined && submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
     const deadline = Math.floor(now() / 1000) + RELAY_DEADLINE_SECONDS;
     const envelope: BatchEnvelope = {
       chainId,
@@ -437,7 +439,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       return relay(checked, { ...submitOptions, fee: reviewed });
     };
     const result = queue.then(run, run).catch((error: unknown) => {
-      // A flow that cannot read the typed error (a library that drops the cause) reads the open job from a watch.
+      // A flow that loses the typed cause reads this broadcast from its watch, filtered to ids its onJob recorded.
       const open = openRelayJobError(error);
       if (open !== undefined) reportOpenRelayJob(address, open.job);
       throw error;

@@ -132,6 +132,18 @@
     "message": "无法启用密钥解锁。请检查您的钱包密码，并使用支持此功能的提供商。",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "无法启用密钥解锁。您稍后可在“设置”中进行配置。",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "启用通行密钥",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "使用设备登录解锁您的钱包。",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "无法移除密钥解锁。请重试。您的钱包密码仍然有效。",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "仅限销毁",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "“销毁已确认”表示USDCx已在Miden上被销毁。“已确认”意味着目标地址的USDC余额增加了。用于销毁USDCx的note以及目标地址均为公开信息。已发布的note无法被撤回。",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "“销毁已确认”指 USDCx 已在 Miden 上被销毁。“已确认”指 Circle 报告该提现已确认。用于销毁 USDCx 的交易note及目标地址均为公开信息。已发布的交易note无法撤回。",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "此测试 faucet 在 Miden 上销毁 USDCx，且无支付目的地。销毁记录 note 及目标地址均为公开信息。已发布的销毁记录 notes 无法被追回。",
@@ -448,6 +460,14 @@
     "message": "请输入正数的USDCx金额，小数部分最多保留六位。",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "无法验证 USDCx faucet 的最低金额。请重试。",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "无法核查本次提现将收到多少USDC。请重试。",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "发送至少 $amount$ USDCx。",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +501,13 @@
     "message": "支付延迟",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle 尚未支付这笔提现。系统会自动重试；若手续费超过服务限额，可能会导致延迟。",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "支付失败",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "钱包仍在等待 USDC 的支付。",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "已收到",
@@ -824,6 +848,163 @@
       }
     }
   },
+  "seeAll": {
+    "message": "查看全部",
+    "englishSource": "See all"
+  },
+  "tokenDetailToClaim": {
+    "message": "+$amount$ $symbol$ 以进行申领",
+    "englishSource": "+$amount$ $symbol$ to claim",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailClaiming": {
+    "message": "+$amount$ $symbol$ 申领",
+    "englishSource": "+$amount$ $symbol$ claiming",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailBalanceUpdating": {
+    "message": "更新余额",
+    "englishSource": "Updating balance"
+  },
+  "tokenDetailBalanceUnavailable": {
+    "message": "无法进行负载均衡。",
+    "englishSource": "Could not load balance."
+  },
+  "tokenDetailBalanceRefreshFailed": {
+    "message": "无法刷新余额。显示最后一次确认的余额。",
+    "englishSource": "Could not refresh balance. Showing last confirmed balance."
+  },
+  "tokenDetailFixedQuoteContext": {
+    "message": "$symbol$在$network$上的固定汇率为1.00美元。",
+    "englishSource": "Fixed 1.00 USD rate for $symbol$ on $network$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailMarketQuoteContext": {
+    "message": "$symbol$在$provider$上的价格，来自$network$，更新于$retrievedAt$。",
+    "englishSource": "$symbol$ price from $provider$ on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailBasketQuoteContext": {
+    "message": "$network$上的Vault USD价值，更新于$retrievedAt$。",
+    "englishSource": "Vault USD value on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleTitle": {
+    "message": "美元价格已过时",
+    "englishSource": "USD price is out of date"
+  },
+  "tokenDetailQuoteStaleMarketBody": {
+    "message": "来自$provider$在$network$上的$symbol$最新价格（$retrievedAt$）已超过10分钟，且未计入总计。",
+    "englishSource": "Last $symbol$ price from $provider$ on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBasketBody": {
+    "message": "$network$上金库的最新美元价值（$retrievedAt$）已超过10分钟，且未计入总计。",
+    "englishSource": "Last vault USD value on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBody": {
+    "message": "最新美元价格已超过10分钟，且不计入总计。",
+    "englishSource": "The last USD price is older than 10 minutes and hidden from totals."
+  },
+  "tokenDetailQuoteUnavailableTitle": {
+    "message": "美元价格不可用",
+    "englishSource": "USD price unavailable"
+  },
+  "tokenDetailQuoteUnavailableBody": {
+    "message": "$network$ 上没有可用的经核实的美元价格。",
+    "englishSource": "No verified USD price is available on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailQuoteLoadError": {
+    "message": "无法加载美元价格。在刷新前，余额总额不包含美元价值。",
+    "englishSource": "Could not load the USD price. Balance totals exclude USD value until it refreshes."
+  },
+  "tokenDetailSendRetired": {
+    "message": "该代币已在测试网（Testnet）上注销，无法发送。",
+    "englishSource": "This token is retired on Testnet and cannot be sent."
+  },
+  "tokenDetailSendUnknownScale": {
+    "message": "发送前请在“代币信息”中设置代币的小数位数。",
+    "englishSource": "Set token decimals in Token info before sending."
+  },
+  "tokenDetailSendNoBalance": {
+    "message": "无可用余额可转出。",
+    "englishSource": "No available balance to send."
+  },
+  "tokenDetailSendPendingOnly": {
+    "message": "目前尚无可用余额可转出。请先处理待处理的转账。",
+    "englishSource": "No available balance to send yet. Accept pending transfers first."
+  },
+  "tokenDetailSendBalanceUnavailable": {
+    "message": "无法进行负载均衡。请在发送前重试。",
+    "englishSource": "Could not load balance. Try again before sending."
+  },
   "historyDetailsIdLabel": {
     "message": "ID：$id$",
     "englishSource": "ID: $id$",
@@ -1128,6 +1309,10 @@
   "bridgeReviewChanged": {
     "message": "桥接术语已变更。请先查看“活动”记录，然后再继续操作。",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
+  },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "已连接的钱包未返回结果。请先查看钱包的活动记录，再重试。",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
   },
   "bridgeStoppedBeforeSending": {
     "message": "发送前已停止",
@@ -1920,6 +2105,10 @@
     "message": "切换 guardian",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "切换签名方案",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "代币交换",
     "englishSource": "Swapping tokens"
@@ -2451,8 +2640,8 @@
     "englishSource": "Delegate Proof Generation"
   },
   "delegateProofSettingsDescription": {
-    "message": "开启该功能时，交易证明将在远程服务器上生成——速度更快，无需向您的设备下载大量数据，且您的密钥始终保存在设备上。关闭该功能时，或当服务不可用时，钱包将本地生成证明：隐私性更强，但速度较慢，且需要一次性下载大量数据。",
-    "englishSource": "When on, transaction proofs are generated on remote servers — faster, with no large download to your device, and your keys never leave it. When off, or if the service is unavailable, the wallet proves locally: more private, but slower and needs a large one-time download."
+    "message": "默认开启。开启时，钱包会将交易详情发送至远程服务以生成证明。关闭时，钱包会在您的设备上本地验证交易，但桥接提现和“赚取”存款除外，这些操作仍会尝试使用该远程服务。如果该服务不可用，则可进行本地验证。",
+    "englishSource": "On by default. When on, the wallet sends transaction details to a remote service to generate proofs. When off, the wallet proves transactions locally on your device, except bridge withdrawals and Earn deposits, which still try that remote service. If the service is unavailable, local proving is available."
   },
   "transfer": {
     "message": "转账",
@@ -3518,8 +3707,8 @@
     "englishSource": "Embedded wallet infrastructure"
   },
   "guardianInfoDescription": {
-    "message": "Guardian 是一项独立服务，<b>确认您钱包中的每笔交易</b>，在您无需放弃自主托管的情况下，为您增添了一层安全保障。",
-    "englishSource": "A Guardian is an independent service that <b>acknowledges every transaction</b> from your wallet, adding a safety net without giving up self-custody."
+    "message": "Guardian 是一项独立服务，<b>用于协助授权您的交易</b>。您的 Guardian 可以查看您的账户和支付详情。",
+    "englishSource": "A Guardian is an independent service that <b>helps authorize your transactions</b>. Your Guardian can see your account and payment details."
   },
   "guardianInfoWhatItDoesTitle": {
     "message": "功能说明",
@@ -3534,8 +3723,8 @@
     "englishSource": "What it cannot do"
   },
   "guardianInfoWhatItCannotDoDescription": {
-    "message": "自主管理资金。查看您的私人账户状态。除非您选择共享，否则仅您本人可见余额。",
-    "englishSource": "Move your funds on its own. Access your private state. See your balances unless you share them."
+    "message": "自行转移资金。",
+    "englishSource": "Move your funds on its own."
   },
   "guardianInfoSwitchingIsEasyTitle": {
     "message": "切换很简单",
@@ -3669,10 +3858,6 @@
     "message": "Miden 网络",
     "englishSource": "Miden network"
   },
-  "commandBridgeChangeNetwork": {
-    "message": "更换网络",
-    "englishSource": "Change network"
-  },
   "commandBridgeProvider": {
     "message": "提供商",
     "englishSource": "Provider"
@@ -3689,6 +3874,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "通常为$min$至$max$分钟",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "无桥接费",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "来源：",
     "englishSource": "From"
@@ -3696,6 +3897,19 @@
   "commandBridgeTo": {
     "message": "至",
     "englishSource": "To"
+  },
+  "commandBridgeVia": {
+    "message": "来源：$provider$",
+    "englishSource": "via $provider$",
+    "placeholders": {
+      "provider": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandBridgeNoTokens": {
+    "message": "未找到代币",
+    "englishSource": "No tokens found"
   },
   "commandBridgeRoute": {
     "message": "资产、网络和提供商",
@@ -4037,8 +4251,8 @@
     "englishSource": "If you've forgotten your password, you need to sign out and re-import your account. After that, you can create a new password."
   },
   "forgotPasswordSecondDescription": {
-    "message": "除非您知道自己的 12 个单词恢复短语或拥有加密的备份文件，否则请勿退出登录。",
-    "englishSource": "Do not sign out unless you know your 12-word recovery phrase or have an encrypted backup file."
+    "message": "在您确认替换之前，当前钱包将保留在此设备上。继续之前，请准备好您的 12 个单词恢复短语、Guardian 密钥或加密备份文件。",
+    "englishSource": "Your current wallet stays on this device until you confirm a replacement. Have your 12-word recovery phrase, Guardian key, or encrypted backup file ready before continuing."
   },
   "biometricUnlockRequired": {
     "message": "需要生物识别解锁",
@@ -4095,6 +4309,158 @@
   "keys": {
     "message": "键",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "密码学",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "签名方案",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "切换签名方案",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "查看切换进度",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "管理您的钱包密钥如何对 Miden 交易进行签名。",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "选择您的钱包密钥如何对 Miden 交易进行签名。",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "后量子签名",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "旨在抵御量子计算机的攻击。",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "在 Miden 上实现更快的验证。",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "（即将推出）",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian通过ECDSA确认交易。",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "检查您的钱包密钥……",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "符合条件的Guardian账户可在同一地址进行切换操作。",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "该账户目前无法进行签名切换。",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "您当前的Guardian不支持签名切换功能。",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "钱包在切换前需要验证您的账户和恢复密钥。",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "当您的钱包拥有一把日常密钥时，此切换功能可用。",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "添加 MIDEN 以支付网络手续费，然后重试。",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "您的密钥轮换正在进行中。",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "审查开关",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "切换至 Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "切换至 ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "批准密钥轮换，将您的钱包密钥切换至后量子签名模式。",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "批准密钥轮换，将钱包的两个密钥均切换为 ECDSA 格式。",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "日常密钥",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "恢复密钥",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian确认",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "最高网络手续费",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "确认切换",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "轮换无法开始。请返回“密码学”页面查看更新。",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "审核已过期。请返回“密码学”板块申请新的审核。",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "签名方案已切换",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "您的钱包密钥现已采用 Falcon。",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "您的钱包密钥现采用 ECDSA 算法。",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "返回首页",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "钱包密钥使用 Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "您的日常密钥和恢复密钥采用后量子签名技术。Guardian则通过ECDSA进行确认。",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "自定义 Guardian",
@@ -6216,6 +6582,68 @@
     "message": "代币信息",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "盈亏",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "未实现",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "成本",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "平均成本",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ 每 $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "自$date$起，根据本设备记录的支付信息",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "未知",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "这笔余额的一部分是在该设备开始记录成本之前到账的，或者未在此处记录。只有当该部分资金被花费后，损益才会显示出来。",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "该代币目前没有现行价格。",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "不适用于篮子代币。",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "成分",
     "englishSource": "Composition"
@@ -6537,6 +6965,15 @@
   "evmWalletConnected": {
     "message": "已连接 EVM 钱包",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "已连接的钱包拒绝了网络参数，无法添加$network$。",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "已连接的钱包未批准$network$。请重新连接钱包以进行批准。",
@@ -7444,8 +7881,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "请告知您使用的钱包功能、遇到问题的具体位置、错误的大致类别、应用版本以及您的操作系统，以便我们修复故障。切勿透露您的密钥、助记词、密码、地址、余额、金额或交易内容。 我们不会跨其他应用或网站进行追踪，不会将任何信息用于广告，也不会将任何信息出售或分享给数据经纪商。无论是否发生崩溃，系统都会发送崩溃报告：报告中包含错误信息及其在代码中的发生位置，这些信息均经过处理以删除敏感数据，且不包含您或您设备的任何标识符。您可以随时更改此设置。",
-    "englishSource": "Shares which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "请说明您打开了哪些界面以及每个界面的显示时长、您是如何进入该界面的、您看到或选中的功能控件、您到达了哪些“发送”和“充值”步骤以及每个步骤的显示时长、您使用的窗口、卡在哪个环节、错误的大致类别、应用版本以及您的平台，以便我们修复存在的问题。 绝不会涉及您的密钥、恢复短语、密码、地址、余额、金额或交易内容。 不会跨其他应用或网站进行追踪，不会用于广告目的，也不会将任何数据出售或分享给数据经纪商。崩溃报告无论如何都会被发送：其中包含错误信息及其在代码中的发生位置，但已进行脱敏处理以移除敏感数据，且不包含您或您设备的任何标识符。您可以随时更改此设置。",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "分享使用数据",
@@ -7464,8 +7901,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "请说明您使用了钱包的哪些功能、在何处遇到困难、错误的大致类别、应用版本以及您使用的平台。",
-    "englishSource": "Which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "您打开了哪些界面以及每个界面显示了多长时间、您是如何进入该界面的、您看到了或选择了哪些功能控件、您执行到了哪些“发送”和“充值”步骤以及每个步骤显示了多长时间、您使用了哪个窗口、您在哪个环节卡住了、错误的大致类别、应用版本以及您使用的平台。",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -7868,6 +8305,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "需要更新",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "此钱包版本（$currentVersion$）已不再受支持。请更新至 $requiredVersion$ 或更高版本以继续使用您的钱包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "此钱包版本（$currentVersion$）已不再受支持。请安装 $requiredVersion$ 或更高版本以继续使用您的钱包。",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "打开 Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "消费限额",
     "englishSource": "Spending limits"
@@ -8152,6 +8621,14 @@
   "activityAcceptingTransfer": {
     "message": "正在接受…",
     "englishSource": "Accepting…"
+  },
+  "activityClaimQueued": {
+    "message": "索赔已排队",
+    "englishSource": "Claim queued"
+  },
+  "activityClaimQueuedRetry": {
+    "message": "索赔已排队。钱包将自动重试。",
+    "englishSource": "Claim queued. The wallet will retry automatically."
   },
   "transfersSection": {
     "message": "转账",
@@ -8482,6 +8959,10 @@
   "bridgeRouteFee": {
     "message": "桥接费",
     "englishSource": "Bridge fee"
+  },
+  "bridgeRankBestPrice": {
+    "message": "最佳价格",
+    "englishSource": "Best Price"
   },
   "bridgeRankBestValue": {
     "message": "最佳价值",
@@ -9023,6 +9504,21 @@
   "oneClickDepositAmount": {
     "message": "存入金额",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "已存入 $deposited$ 的 $total$ $symbol$",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "引用内容",
@@ -10237,6 +10733,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "投资组合表现",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$表现",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ 至 $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "价格变动",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "记录值的变化",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "初始价值",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "末尾数值",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "追加资金",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "转出资金",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "已支付的手续费",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "High",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "低",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "按代币",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "价格 $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "没有资金被追加或转出，因此价格变动构成了全部变化。",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "目前尚无可比内容。",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "该期间内的投资组合价值",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ 至 $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "未列出美元价格：$symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "未包含的价格历史数据：$symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "该设备的历史记录始于 $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "由于部分早期交易记录缺失，因此数据可能存在偏差。",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "价格历史仅涵盖过去一年。",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "未加载价格历史数据，因此此处使用记录值，其中包括追加或转出的资金。",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "这些代币没有美元价格，因此显示的是数量。",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "打开表单",
     "englishSource": "Open form"
@@ -10324,6 +10961,10 @@
   "commandAiBridgeUnavailable": {
     "message": "目前没有可用的匹配桥接路径。",
     "englishSource": "No matching bridge route is available right now."
+  },
+  "commandAiBridgeNoRoute": {
+    "message": "该选项不存在。请选择其他选项之一：",
+    "englishSource": "There is no route for that. Choose one of the other routes:"
   },
   "commandAiSwapUnavailable": {
     "message": "该交易对目前无法进行掉期交易。",
@@ -10470,10 +11111,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge 隐私政策",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "行动计划",
     "englishSource": "Action plan"
@@ -10546,6 +11183,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "先前输出",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "代币",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "将$asset$桥接到$chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "桥接 $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "将$asset$兑换为$toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "交换$asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "将$asset$存入“赚取”功能",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "从“Earn”中提取$asset$",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "发送 $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "接收$asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "打开步骤 $num$：$step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "向 John 发送 10 USDCx",
@@ -10888,6 +11619,427 @@
         "content": "$1"
       }
     }
+  },
+  "midenNameUnsupportedNetwork": {
+    "message": "该网络不支持“中间名”。",
+    "englishSource": "Miden Name is not available on this network."
+  },
+  "contactAddressOrMidenName": {
+    "message": "地址或中间名",
+    "englishSource": "Address or Miden Name"
+  },
+  "contactAddressOrMidenNamePlaceholder": {
+    "message": "请输入地址或名称.miden",
+    "englishSource": "Enter an address or name.miden"
+  },
+  "contactResolvedAddress": {
+    "message": "已解决地址：$address$",
+    "englishSource": "Resolved address: $address$",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameReceiptTransaction": {
+    "message": "命名收据交易",
+    "englishSource": "Name receipt transaction"
+  },
+  "midenNameResolving": {
+    "message": "正在查询这个名称……",
+    "englishSource": "Looking up this name…"
+  },
+  "midenNameNotFound": {
+    "message": "没有任何账户使用此名称",
+    "englishSource": "No account uses this name"
+  },
+  "midenNameResolveFailed": {
+    "message": "无法查找此名称。请重试。",
+    "englishSource": "Couldn't look up this name. Try again."
+  },
+  "midenName": {
+    "message": "姓氏",
+    "englishSource": "Miden Name"
+  },
+  "midenNameClaimCta": {
+    "message": "申领名称",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimCtaSubtitle": {
+    "message": "获取您专属的$suffix$名称，永久归您所有",
+    "englishSource": "Get your own $suffix$ name, yours forever",
+    "placeholders": {
+      "suffix": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimTitle": {
+    "message": "申领名称",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimSlotPlaceholder": {
+    "message": "yourname",
+    "englishSource": "yourname"
+  },
+  "midenNameClaimSlotSubtitle": {
+    "message": "申领一个人们可以向其发送的名称",
+    "englishSource": "Claim a name people can send to"
+  },
+  "midenNameClaimSlotDismiss": {
+    "message": "隐藏",
+    "englishSource": "Hide"
+  },
+  "midenNameClaimAnyTime": {
+    "message": "随时申领名称",
+    "englishSource": "Claim a name any time"
+  },
+  "midenNameSearchPlaceholder": {
+    "message": "yourname",
+    "englishSource": "yourname"
+  },
+  "midenNameRules": {
+    "message": "1–21 个字符 · 仅限 a–z 和 0–9",
+    "englishSource": "1–21 characters · a–z and 0–9 only"
+  },
+  "midenNameAvailable": {
+    "message": "$name$ 可用",
+    "englishSource": "$name$ is available",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameTaken": {
+    "message": "$name$ 已被占用",
+    "englishSource": "$name$ is already taken",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameInvalidEmpty": {
+    "message": "输入名称",
+    "englishSource": "Enter a name"
+  },
+  "midenNameInvalidTooLong": {
+    "message": "请控制在21个字符以内",
+    "englishSource": "Use 21 characters or fewer"
+  },
+  "midenNameInvalidChars": {
+    "message": "仅使用 a–z 和 0–9",
+    "englishSource": "Use only a–z and 0–9"
+  },
+  "midenNameChecking": {
+    "message": "正在核对……",
+    "englishSource": "Checking…"
+  },
+  "midenNameServiceUnavailable": {
+    "message": "无法验证此名称。请重试。",
+    "englishSource": "Couldn't check this name. Try again."
+  },
+  "midenNameRegistryUnavailable": {
+    "message": "Miden Name 目前不接受新名称",
+    "englishSource": "Miden Name does not accept new names right now"
+  },
+  "midenNamePriceChanged": {
+    "message": "价格已变动。请查看新价格并重试。",
+    "englishSource": "The price changed. Check the new price and try again."
+  },
+  "midenNamePrice": {
+    "message": "价格 · 长度 $length$",
+    "englishSource": "Price · length $length$",
+    "placeholders": {
+      "length": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameNetworkFee": {
+    "message": "网络手续费",
+    "englishSource": "Network fee"
+  },
+  "midenNameTxFee": {
+    "message": "最高交易手续费",
+    "englishSource": "Max transaction fee"
+  },
+  "midenNameTotal": {
+    "message": "总计",
+    "englishSource": "Total"
+  },
+  "midenNameGoesTo": {
+    "message": "转至",
+    "englishSource": "Goes to"
+  },
+  "midenNameBalanceAfter": {
+    "message": "余额为",
+    "englishSource": "Balance after"
+  },
+  "midenNamePermanentNote": {
+    "message": "注册一经完成即永久生效。该名称将与该账户绑定，且费用不予退还。",
+    "englishSource": "Registration is permanent. The name goes to this account and the price is not refunded."
+  },
+  "midenNameInsufficientBalance": {
+    "message": "MIDEN 还不够。你需要 $amount$。",
+    "englishSource": "Not enough MIDEN. You need $amount$.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimName": {
+    "message": "申领 $name$ · $price$",
+    "englishSource": "Claim $name$ · $price$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStatusSubtitle": {
+    "message": "$amount$ · $account$",
+    "englishSource": "$amount$ · $account$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "account": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStepRequestSent": {
+    "message": "请求已发送",
+    "englishSource": "Request sent"
+  },
+  "midenNameStepIssued": {
+    "message": "名称由 Miden Name 发布并公布",
+    "englishSource": "Name issued and published by Miden Name"
+  },
+  "midenNameStepAdding": {
+    "message": "将其添加到您的账户中",
+    "englishSource": "Adding it to your account"
+  },
+  "midenNameFailedTaken": {
+    "message": "这个名字已被他人先用。",
+    "englishSource": "Someone else got this name first."
+  },
+  "midenNameFailedExpired": {
+    "message": "注册机构未能及时处理该请求。",
+    "englishSource": "The registry did not process the request in time."
+  },
+  "midenNameFailedDiscarded": {
+    "message": "注册表无法处理此请求。",
+    "englishSource": "The registry could not process the request."
+  },
+  "midenNameFailedTx": {
+    "message": "请求交易失败。未注册任何名称。",
+    "englishSource": "The request transaction failed. No name was registered."
+  },
+  "midenNameFailedClaim": {
+    "message": "该名称已生成，但添加到您的账户时失败。",
+    "englishSource": "The name was issued, but adding it to your account failed."
+  },
+  "midenNameRetryClaim": {
+    "message": "重试申领",
+    "englishSource": "Retry claim"
+  },
+  "midenNameClaiming": {
+    "message": "申领 $name$…",
+    "englishSource": "Claiming $name$…",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameDone": {
+    "message": "完成",
+    "englishSource": "Done"
+  },
+  "midenNameStateOwned": {
+    "message": "持有",
+    "englishSource": "Owned"
+  },
+  "midenNameStateClaiming": {
+    "message": "申领",
+    "englishSource": "Claiming"
+  },
+  "midenNameStateFailed": {
+    "message": "失败",
+    "englishSource": "Failed"
+  },
+  "midenNameNotYetResolvable": {
+    "message": "尚未收录到词库中",
+    "englishSource": "Not in the registry yet"
+  },
+  "midenNameResolvesHere": {
+    "message": "该账户已解决",
+    "englishSource": "Resolves to this account"
+  },
+  "midenNameEmpty": {
+    "message": "您尚未拥有中间名",
+    "englishSource": "You have no Miden Name yet"
+  },
+  "midenNameClaimAnother": {
+    "message": "“Claim”的另一个名称",
+    "englishSource": "Claim another name"
+  },
+  "midenNamePrimaryName": {
+    "message": "主要名称",
+    "englishSource": "Primary name"
+  },
+  "midenNameYourNames": {
+    "message": "您的姓名",
+    "englishSource": "Your names"
+  },
+  "midenNameCheckingRecord": {
+    "message": "正在核查注册表……",
+    "englishSource": "Checking the registry…"
+  },
+  "midenNameResolvesElsewhere": {
+    "message": "转入另一个账户",
+    "englishSource": "Resolves to another account"
+  },
+  "transactionStageRegisteringName": {
+    "message": "注册名称",
+    "englishSource": "Registering name"
+  },
+  "transactionTitleRegisterName": {
+    "message": "名称注册",
+    "englishSource": "Registering Name"
+  },
+  "historyRegisteredName": {
+    "message": "注册网址：$name$",
+    "englishSource": "Registered $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "historyReceivedName": {
+    "message": "已收到 $name$",
+    "englishSource": "Received $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameViewStatus": {
+    "message": "查看状态",
+    "englishSource": "View status"
+  },
+  "midenNameReceiptName": {
+    "message": "名称",
+    "englishSource": "Name"
+  },
+  "midenNameReceiptRegistry": {
+    "message": "注册表",
+    "englishSource": "Registry"
+  },
+  "midenNameReceiptNoteId": {
+    "message": "注册 note",
+    "englishSource": "Registration note"
+  },
+  "midenNameReceiptPhase": {
+    "message": "阶段",
+    "englishSource": "Phase"
+  },
+  "balanceCardAccountWithName": {
+    "message": "$name$ · $number$",
+    "englishSource": "$name$ · $number$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "number": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceWalletConfirmTitle": {
+    "message": "替换您的现有钱包？",
+    "englishSource": "Replace your existing wallet?"
+  },
+  "replaceWalletCreateSubtitle": {
+    "message": "这将从此设备上永久擦除您当前的钱包，并使用您刚才设置的密码创建一个新钱包。",
+    "englishSource": "This will permanently erase your current wallet from this device and create a new one with the password you just set."
+  },
+  "replaceWalletRestoreSubtitle": {
+    "message": "这将从此设备上永久擦除您当前的钱包，并使用您刚才设置的密码恢复已找回的钱包。",
+    "englishSource": "This will permanently erase your current wallet from this device and restore the recovered wallet with the password you just set."
+  },
+  "replaceWalletEraseWarning": {
+    "message": "如果您仍需要当前钱包，请确保已保存当前的恢复短语或备份。此操作无法撤销。",
+    "englishSource": "Make sure you have your current recovery phrase or backup if you still need it. This cannot be undone."
+  },
+  "eraseAndRestoreWallet": {
+    "message": "擦除并恢复钱包",
+    "englishSource": "Erase and restore wallet"
+  },
+  "eraseAndCreateWallet": {
+    "message": "擦除并创建钱包",
+    "englishSource": "Erase and create wallet"
+  },
+  "backToUnlock": {
+    "message": "返回登录",
+    "englishSource": "Back to sign in"
+  },
+  "authReasonUnlock": {
+    "message": "解锁您的钱包",
+    "englishSource": "Unlock your wallet"
+  },
+  "authReasonViewRecoveryPhrase": {
+    "message": "查看您的恢复短语",
+    "englishSource": "View your recovery phrase"
+  },
+  "authReasonRevealPrivateKey": {
+    "message": "披露您的私钥",
+    "englishSource": "Reveal your private key"
+  },
+  "authReasonRevealEverydayKey": {
+    "message": "展示您的日常密钥",
+    "englishSource": "Reveal your everyday key"
+  },
+  "authReasonExportAccountFile": {
+    "message": "导出您的账户文件",
+    "englishSource": "Export your account file"
+  },
+  "authReasonExportWalletFile": {
+    "message": "导出您的钱包文件",
+    "englishSource": "Export your wallet file"
+  },
+  "authReasonChangeSpendingLimit": {
+    "message": "更改您的消费限额",
+    "englishSource": "Change your spending limit"
+  },
+  "authReasonOverLimitTransaction": {
+    "message": "批准超出限额的交易",
+    "englishSource": "Approve a transaction over your limit"
+  },
+  "authReasonRemoveDevice": {
+    "message": "移除设备",
+    "englishSource": "Remove a device"
+  },
+  "authReasonSwitchGuardian": {
+    "message": "更换您的Guardian",
+    "englishSource": "Switch your Guardian"
+  },
+  "authReasonSetUp": {
+    "message": "设置钱包安全",
+    "englishSource": "Set up wallet security"
+  },
+  "encryptedWalletFileDescriptionExportAuth": {
+    "message": "创建文件时，系统将要求您进行身份验证。",
+    "englishSource": "You will be asked to authenticate when the file is created."
   },
   "depositFlowRelayReverted": {
     "message": "该存款交易在链上失败，因此未进行任何跨链转账。您的资金仍留在您的存款地址中。",

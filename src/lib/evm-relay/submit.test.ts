@@ -12,7 +12,6 @@ import type { RelayAccountQuery, RelayJobQuery } from './client';
 import {
   RelayApiError,
   RelayExpiredError,
-  RelayFeeTooLowError,
   RelayMismatchError,
   RelayNotSubmittedError,
   RelayRefusedError,
@@ -20,10 +19,12 @@ import {
   RelayStillPendingError,
   RelayUnavailableError,
   RelayUnknownOutcomeError,
-  relayErrorAction
+  relayErrorAction,
+  type RelayErrorCode
 } from './errors';
 import type { RelayReviewedFee } from './guards';
 import { watchOpenRelayJobs } from './open-jobs';
+import { parseRelayError } from './parse';
 import {
   MAX_RELAY_BATCH_CALLS,
   RELAY_DEADLINE_SECONDS,
@@ -284,9 +285,31 @@ describe('submit', () => {
     h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
     const options = hooks(h);
     await h.submitter.submit([CALL], options);
-    expect(h.events).toEqual(['account', 'beforeSign', 'sign:authorization', 'sign:batch', 'onJob', 'post']);
+    expect(h.events).toEqual([
+      'account',
+      'beforeSign',
+      'sign:authorization',
+      'beforeSign',
+      'sign:batch',
+      'onJob',
+      'post'
+    ]);
     expect(options.refs).toEqual([refOf(h)]);
     expect(options.refs[0]?.deadline).toBe(DEADLINE);
+  });
+
+  it('checks the review again after the authorization, and signs no batch when it no longer holds', async () => {
+    const h = harness();
+    h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
+    const stop = new Error('the quote expired');
+    let checks = 0;
+    const beforeSign = async () => {
+      checks += 1;
+      if (checks === 2) throw stop;
+    };
+    expect(await failure(h.submitter.submit([CALL], { beforeSign }))).toBe(stop);
+    expect(h.signRequests.map(request => request.op)).toEqual(['authorization']);
+    expect(h.submissions).toHaveLength(0);
   });
 
   it('signs nothing when beforeSign throws', async () => {
@@ -333,15 +356,46 @@ describe('submit', () => {
     expect(submitted(h).calls).toHaveLength(MAX_RELAY_BATCH_CALLS);
   });
 
-  it('runs one relay at a time, and a failed relay does not stop the next', async () => {
-    const h = harness();
-    h.posts = [new RelayApiError('fee_too_low', 400, 'low'), 'succeeded'];
-    const first = failure(h.submitter.submit([CALL]));
-    const second = h.submitter.submit([APPROVE]);
-    expect(await first).toMatchObject({ code: 'fee_too_low' });
-    expect((await second).hash).toBe(hashOf('a1'));
-    expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [APPROVE]]);
-  });
+  it.each(['succeeds', 'fails'])(
+    'runs one relay at a time: the next one reads and signs nothing until the first %s',
+    async outcome => {
+      let settleFirst: (job: RelayJob | Error) => void = () => undefined;
+      const firstPost = new Promise<RelayJob | Error>(resolve => {
+        settleFirst = resolve;
+      });
+      let posts = 0;
+      const h: Harness = harness({
+        postRelay: async submission => {
+          h.submissions.push(submission);
+          posts += 1;
+          const answer = posts === 1 ? await firstPost : null;
+          if (answer instanceof Error) throw answer;
+          return answer ?? { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+        }
+      });
+      const first = h.submitter.submit([CALL]).then(
+        result => result,
+        (error: unknown) => error
+      );
+      const second = h.submitter.submit([APPROVE]);
+      while (h.submissions.length === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setTimeout(resolve, 0));
+      // The first relay is held at its POST: the second has not read the account or asked for a signature.
+      expect(h.accountQueries).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(1);
+      settleFirst(
+        outcome === 'succeeds'
+          ? { id: digestOf(submitted(h)), state: 'succeeded', txHash: hashOf('a1') }
+          : new RelayApiError('fee_too_low', 400, 'low')
+      );
+      expect(await first).toMatchObject(
+        outcome === 'succeeds' ? { id: digestOf(submitted(h)), hash: hashOf('a1') } : { code: 'fee_too_low' }
+      );
+      expect((await second).hash).toBe(hashOf('a1'));
+      expect(h.accountQueries).toHaveLength(2);
+      expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [APPROVE]]);
+    }
+  );
 });
 
 describe('deduct mode', () => {
@@ -451,15 +505,21 @@ describe('deduct mode', () => {
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('passes on fee_too_low with the required fee, signs no higher fee and posts nothing more', async () => {
+  // A refusal of the fee or its quote is definite: the relay stored nothing, so the submitter reads no job.
+  it.each<[RelayErrorCode, ReturnType<typeof relayErrorAction>]>([
+    ['fee_too_low', 'review-again'],
+    ['invalid_fee_quote', 'review-again'],
+    ['fee_not_needed', 'review-again'],
+    ['fee_token_not_accepted', 'stop']
+  ])('passes on %s without reading the job', async (code, action) => {
     const h = harness();
     h.accounts = [deductAccount()];
-    const low = new RelayFeeTooLowError(400, 'low', 1500n, USDC);
-    h.posts = [low];
+    // Parsed from the wire body, so a code that the client does not know (unknown_error) would fail this case.
+    const refusal = parseRelayError(400, { error: code, message: 'refused' }, null);
+    h.posts = [refusal];
     const error = await failure(h.submitter.submit([CALL], { fee: USDC_FEE }));
-    expect(error).toBe(low);
-    expect(error).toMatchObject({ required: 1500n, token: USDC });
-    expect(relayErrorAction(error)).toBe('review-again');
+    expect(error).toBe(refusal);
+    expect(relayErrorAction(error)).toBe(action);
     expect(h.signRequests).toHaveLength(1);
     expect(h.submissions).toHaveLength(1);
     expect(h.jobQueries).toHaveLength(0);
@@ -526,11 +586,14 @@ describe('the answers it does not trust', () => {
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('refuses a read of another job while it waits', async () => {
+  it('refuses a read of another job while it waits, and keeps its own job unknown', async () => {
     const h = harness();
     h.posts = ['pending'];
     h.jobs = [{ id: OTHER_JOB, state: 'succeeded', txHash: hashOf('f1') }];
-    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayMismatchError);
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h) });
+    expect(error instanceof Error ? error.cause : undefined).toBeInstanceOf(RelayMismatchError);
   });
 
   it('refuses a batch signature over another digest and posts nothing', async () => {
@@ -653,11 +716,24 @@ describe('the final states', () => {
     expect(h.sleeps).toEqual([RELAY_POLL_MS, RELAY_POLL_MS, 20_000, RELAY_POLL_MS]);
   });
 
-  it('ends the wait on a read failure that is not passing', async () => {
+  it('ends the wait on a read failure that is not passing, with the job still unknown', async () => {
     const h = harness();
     h.posts = ['pending'];
-    h.jobs = [new RelayApiError('bad_signature', 400, 'no')];
-    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ code: 'bad_signature' });
+    const refused = new RelayApiError('bad_signature', 400, 'no');
+    h.jobs = [refused];
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h), cause: refused });
+  });
+
+  it('ends the wait at the limit when a retryAfter is longer than the time left', async () => {
+    const h = harness();
+    h.posts = ['pending'];
+    h.jobs = [new RelayApiError('rate_limited', 429, 'slow', 3600), 'pending'];
+    const error = await failure(h.submitter.submit([CALL]));
+    expect(error).toBeInstanceOf(RelayStillPendingError);
+    expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
+    expect(h.signRequests).toHaveLength(1);
   });
 
   it('gives the job back as not known when the relay forgets it during the wait', async () => {
@@ -858,12 +934,16 @@ describe('retries', () => {
     expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
   });
 
-  it('passes on a failure of the wait for the open job', async () => {
+  it.each<[string, RelayApiError]>([
+    ['a refusal code', new RelayApiError('bad_signature', 400, 'no')],
+    ['stale_request', new RelayApiError('stale_request', 409, 'stale')]
+  ])('passes on busy and signs no new batch when a read of the open job fails with %s', async (_name, answer) => {
     const h = harness();
     h.posts = [busy];
-    h.jobs = [new RelayApiError('bad_signature', 400, 'no')];
-    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ code: 'bad_signature' });
+    h.jobs = [answer];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(busy);
     expect(h.submissions).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(1);
   });
 
   it('gives up on a second busy', async () => {
@@ -887,7 +967,11 @@ describe('retries', () => {
     const h = harness();
     h.posts = ['pending'];
     h.jobs = [stale];
-    expect(await failure(h.submitter.submit([CALL]))).toBe(stale);
+    const error = await failure(h.submitter.submit([CALL]));
+    // The job is stored, so its outcome is not known: the caller must resume it, never start a new review.
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: refOf(h), cause: stale });
+    expect(relayErrorAction(error)).toBe('wait');
     expect(h.signRequests).toHaveLength(1);
   });
 });
@@ -927,6 +1011,22 @@ describe('resume', () => {
     const h = harness();
     h.jobs = ['pending'];
     expect(await failure(h.submitter.resume(JOB))).toMatchObject({ name: 'RelayStillPendingError', job: JOB });
+  });
+
+  it('ends the wait at the limit when a retryAfter is longer than the time left', async () => {
+    const h = harness();
+    h.jobs = ['pending', new RelayApiError('rate_limited', 429, 'slow', 3600), 'pending'];
+    expect(await failure(h.submitter.resume(JOB))).toMatchObject({ name: 'RelayStillPendingError', job: JOB });
+    expect(h.clock.ms - START_MS).toBe(RELAY_WAIT_MS);
+  });
+
+  it('keeps a found job unknown when a later read answers a refusal code', async () => {
+    const h = harness();
+    const stale = new RelayApiError('stale_request', 409, 'stale');
+    h.jobs = ['pending', stale];
+    const error = await failure(h.submitter.resume(JOB));
+    expect(error).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(error).toMatchObject({ job: JOB, cause: stale });
   });
 
   it.each([

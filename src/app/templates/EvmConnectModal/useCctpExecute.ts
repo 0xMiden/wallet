@@ -66,8 +66,15 @@ export function useCctpExecute(): CctpExecute {
       const relay = relayExecutorOf(inputs?.sourceAddress, target.chain.id);
       try {
         if (relay !== null) {
-          if (owned) attemptId = await reserveCctpExecution(owned);
-          hash = await buildRelayProvider(relay, target.chain.id).sendCalls([
+          // The attempt is reserved when the relay is about to ask for a signature, as the wallet arm does in
+          // `beforeSend`: a refusal before that leaves the row free for another execute. The hook runs before each
+          // signature of the send, so it reserves once.
+          const reserveOnce = owned
+            ? async () => {
+                attemptId ??= await reserveCctpExecution(owned);
+              }
+            : undefined;
+          hash = await buildRelayProvider(relay, target.chain.id, { beforeSign: reserveOnce }).sendCalls([
             {
               to: target.executor,
               value: 0n,
@@ -112,7 +119,7 @@ export function useCctpExecute(): CctpExecute {
         const id = nativeSigningErrorId(cause);
         throw new UsdcxBurnError(
           id ?? 'bridgeReviewChanged',
-          id === 'evmChainNotApproved' ? { network: target.chain.name } : undefined
+          id === 'evmChainNotApproved' || id === 'evmChainAddInvalidParams' ? { network: target.chain.name } : undefined
         );
       }
       try {

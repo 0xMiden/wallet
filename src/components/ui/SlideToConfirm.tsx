@@ -48,7 +48,8 @@ export interface SlideToConfirmProps {
 
 /**
  * A slide control for a step that must not start by accident. The user drags the knob across the
- * track; it confirms at 90% of the travel and springs back below that. A tap nudges the knob.
+ * track; it confirms at 90% of the travel and springs back below that. A drag that the system
+ * cancels never confirms. A tap nudges the knob.
  * Enter, Space and the right arrow confirm from the keyboard, and an assistive-technology click
  * confirms too. Under reduced motion the knob moves at once and does not nudge.
  */
@@ -127,6 +128,13 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     else release(moved);
   };
 
+  /** A gesture that the system cancels never confirms, however far the knob is: the knob goes back to the start. */
+  const onPointerCancel = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    animate(x, 0, resolveTransition(reduce, springs.dragRelease));
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     switch (event.key) {
       case 'Enter':
@@ -170,7 +178,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
+        onPointerCancel={onPointerCancel}
         onKeyDown={onKeyDown}
         // A click with no pointer behind it (detail 0) comes from assistive technology: it confirms.
         onClick={event => {

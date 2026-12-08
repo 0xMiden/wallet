@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { Receive } from 'app/pages/Receive';
 import { CommandShell } from 'screens/command/CommandShell';
@@ -167,7 +169,7 @@ it('shows a truthful empty state when no canonical incoming notes exist', () => 
   expect(screen.getByText('receiveNoPendingTransfers')).toBeInTheDocument();
 });
 
-it('closes the asset picker on Escape and returns focus to its trigger without changing the address', async () => {
+it('opens the asset picker as a dropdown, closes it on Escape and returns focus to its trigger without changing the address', async () => {
   render(
     <CommandShell scope={scope} route={{ kind: 'flow', action: 'receive' }}>
       <Receive />
@@ -176,11 +178,19 @@ it('closes the asset picker on Escape and returns focus to its trigger without c
   const trigger = screen.getByTestId('receive-asset-picker');
   trigger.focus();
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
-  fireEvent.keyDown(document, { key: 'Escape' });
-  expect(document.querySelector('[data-slot="drawer-content"]')).toHaveAttribute('data-state', 'closed');
+  const menu = screen.getByRole('dialog', { name: 'selectAToken' });
+  expect(menu).toHaveAttribute('data-command-popover');
+  expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+  await waitFor(() => expect(menu).toContainElement(document.activeElement as HTMLElement));
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+  await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(screen.getByTestId('receive-current-address')).toHaveTextContent('account-address');
+});
+
+it('leaves focus return to the dropdown, with no sheet-only restore left behind', () => {
+  const source = readFileSync(join(__dirname, 'CommandReceive.tsx'), 'utf8');
+  expect(source).not.toContain('data-receive-asset-picker');
 });
 
 it('retains only the selected faucet over minimize and clears it on account, network, RPC and lock remount', () => {

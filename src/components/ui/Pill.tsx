@@ -172,25 +172,28 @@ const pillTrailingIconVariants = cva(
  * absolutely-positioned sibling behind it (e.g. a shared selection indicator) paints under the
  * pill's own content instead of over it — plain in-flow siblings ignore this.
  */
-export const Pill: React.FC<PillProps> = ({
-  children,
-  icon,
-  trailingIcon,
-  size = 'md',
-  tone = 'neutral',
-  shape = 'capsule',
-  onClick,
-  haptic = 'light',
-  selected,
-  disabled,
-  className,
-  live,
-  'aria-label': ariaLabel,
-  'aria-haspopup': ariaHasPopup,
-  'aria-expanded': ariaExpanded,
-  'data-testid': dataTestId,
-  'data-phase': dataPhase
-}) => {
+export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
+  {
+    children,
+    icon,
+    trailingIcon,
+    size = 'md',
+    tone = 'neutral',
+    shape = 'capsule',
+    onClick,
+    haptic = 'light',
+    selected,
+    disabled,
+    className,
+    live,
+    'aria-label': ariaLabel,
+    'aria-haspopup': ariaHasPopup,
+    'aria-expanded': ariaExpanded,
+    'data-testid': dataTestId,
+    'data-phase': dataPhase
+  },
+  ref
+) {
   // `cn` (tailwind-merge), not `clsx`: a caller's own border/background/text utility in
   // `className` has to REPLACE the tone default it conflicts with, not just coexist with it —
   // plain `clsx` leaves both classes in the string, and Tailwind v4's compiled order (alphabetical
@@ -220,6 +223,7 @@ export const Pill: React.FC<PillProps> = ({
   if (!onClick) {
     return (
       <span
+        ref={ref}
         className={classes}
         role={live ? 'status' : undefined}
         aria-live={live ? 'polite' : undefined}
@@ -234,6 +238,7 @@ export const Pill: React.FC<PillProps> = ({
 
   return (
     <button
+      ref={ref as React.Ref<HTMLButtonElement>}
       type="button"
       onClick={() => {
         if (haptic === 'light') {
@@ -253,4 +258,4 @@ export const Pill: React.FC<PillProps> = ({
       {content}
     </button>
   );
-};
+});

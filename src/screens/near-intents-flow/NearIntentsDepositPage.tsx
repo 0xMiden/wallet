@@ -7,6 +7,7 @@ import { PageHeader } from 'components/PageHeader';
 import { Spinner } from 'components/ui/Spinner';
 import type { IOneClickTrackingData } from 'lib/miden/db/types';
 import { openWalletPayment } from 'lib/mobile/wallet-payments';
+import { nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import { depositPaymentLinks, type WalletPaymentLink } from 'lib/one-click/payment-links';
 import { isExtension, isMobile } from 'lib/platform';
 import { navigate, Redirect } from 'lib/woozie';
@@ -61,8 +62,12 @@ export interface NearIntentsDepositPageProps {
 export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ rowId }) => {
   const { row, loaded } = useTransactionRow(rowId);
   const tracking = nearIntentsTrackingOf(row);
+  // A waiting row with a recorded origin payment is a detected deposit: it shows the processing steps (as Activity
+  // shows it Pending) and does not expire at the deadline.
+  const hasKnownPayment = tracking !== undefined && nearIntentsDepositHasKnownPayment(tracking);
   // One timer to the deadline, only while the address waits: the page renders again when the deadline passes.
-  const deadline = tracking && waitsForDeposit(tracking.phase) ? depositDeadlineMs(tracking) : Number.NaN;
+  const deadline =
+    tracking && waitsForDeposit(tracking.phase) && !hasKnownPayment ? depositDeadlineMs(tracking) : Number.NaN;
   const deadlinePassed = useDeadlinePassed(deadline);
 
   if (!loaded) {
@@ -76,7 +81,7 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
   return (
     <NearIntentsDepositScreenView
       tracking={tracking}
-      screen={nearIntentsDepositScreenOf(tracking.phase, deadlinePassed)}
+      screen={nearIntentsDepositScreenOf(hasKnownPayment ? 'known-deposit-tx' : tracking.phase, deadlinePassed)}
     />
   );
 };

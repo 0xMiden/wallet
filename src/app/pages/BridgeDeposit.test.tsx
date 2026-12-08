@@ -16,6 +16,22 @@ import type { NearIntentsCatalogState } from 'screens/near-intents-flow/useNearI
 import { BridgeDeposit } from './BridgeDeposit';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
+const mockBridgeEmittedSteps: unknown[] = [];
+const mockBeginFlow = jest.fn((_flow: string) => ({
+  flowId: 'flow-bridge-1',
+  runId: 'run-bridge-123456789012',
+  complete: jest.fn(),
+  cancel: jest.fn(),
+  fail: jest.fn(),
+  step: jest.fn()
+}));
+jest.mock('lib/telemetry', () => ({
+  beginFlow: (flow: string) => mockBeginFlow(flow),
+  classifyError: () => 'rpc'
+}));
+jest.mock('lib/telemetry/report-flow', () => ({
+  reportTelemetryEvent: (event: unknown) => mockBridgeEmittedSteps.push(event)
+}));
 
 // The network banner tops every page of this route. Its sheet and the effective-endpoint lookup are tested in their
 // own suites; stubbing only those keeps the banner itself real here, so the assertion is not on a stub.
@@ -257,6 +273,37 @@ describe('BridgeDeposit: the relay serves the account', () => {
     expect(notice).toHaveAttribute('data-cause', 'unreachable');
     expect(notice).toHaveTextContent('depositFlowUnavailableUnreachable');
     expect(warn).toHaveBeenCalledWith('[deposit] the Deposit flow is not available:', 'unreachable');
+  });
+});
+
+describe('BridgeDeposit fund step progression', () => {
+  beforeEach(() => {
+    mockRelayOn = true;
+    mockRelaySource = { accountPublicKey: 'miden-account', address: RELAY };
+    mockBridgeEmittedSteps.length = 0;
+    mockBeginFlow.mockClear();
+  });
+
+  it('starts the fund flow at select_amount, with no connect step, and records the close', () => {
+    const view = render(<BridgeDeposit onClose={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    view.unmount();
+
+    expect(mockBeginFlow).toHaveBeenCalledWith('fund');
+    expect(mockBridgeEmittedSteps).toMatchObject([
+      { phase: 'step', flow: 'fund', step: 'select_amount', stepAction: 'close', order: 1 }
+    ]);
+  });
+
+  it('records a leave from select_amount when the page unmounts with no close', () => {
+    const view = render(<BridgeDeposit />);
+
+    view.unmount();
+
+    expect(mockBridgeEmittedSteps).toMatchObject([
+      { phase: 'step', flow: 'fund', step: 'select_amount', stepAction: 'leave', order: 1 }
+    ]);
   });
 });
 

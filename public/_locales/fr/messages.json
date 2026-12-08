@@ -132,6 +132,18 @@
     "message": "Impossible d’activer le déverrouillage par mot de passe. Vérifiez le mot de passe de votre portefeuille et utilisez un fournisseur prenant en charge cette fonctionnalité.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Impossible d’activer le déverrouillage par mot de passe. Vous pouvez le configurer ultérieurement dans les Paramètres.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Activer la clé d’accès",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Déverrouillez votre portefeuille à l’aide de votre identifiant de connexion.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Impossible de supprimer le déverrouillage par mot de passe. Veuillez réessayer. Le mot de passe de votre portefeuille fonctionne toujours.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "Brûler uniquement",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que le solde USDC de la destination a augmenté. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "« Burn confirmed » signifie que des USDCx ont été brûlés sur Miden. « Confirmed » signifie que Circle signale le retrait comme confirmé. La note qui brûle les USDCx et l’adresse de destination sont publiques. Une note publiée ne peut pas être récupérée.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Ce faucet de test brûle des USDCx sur Miden sans versement vers une destination. La note de destruction et l’adresse de destination sont publiques. Les notes de destruction publiées ne peuvent pas être récupérées.",
@@ -448,6 +460,15 @@
     "message": "Saisissez un montant positif en USDCx avec au maximum six décimales.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "Unable to check the USDCx faucet minimum. Try again.",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Impossible de vérifier le montant en USDC que ce retrait va recevoir. Veuillez réessayer.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "Envoyez au moins $amount$ en USDCx.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +502,13 @@
     "message": "Retard de paiement",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle n’a pas encore effectué ce retrait. La transaction est réessayée automatiquement ; des frais supérieurs à la limite du service peuvent la retarder.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Échec du paiement",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Le portefeuille vérifie toujours le versement en USDC.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Reçu",
@@ -824,6 +849,163 @@
       }
     }
   },
+  "seeAll": {
+    "message": "Tout afficher",
+    "englishSource": "See all"
+  },
+  "tokenDetailToClaim": {
+    "message": "+$amount$ $symbol$ à réclamer",
+    "englishSource": "+$amount$ $symbol$ to claim",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailClaiming": {
+    "message": "+$amount$ $symbol$ réclamation",
+    "englishSource": "+$amount$ $symbol$ claiming",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailBalanceUpdating": {
+    "message": "Mise à jour du solde",
+    "englishSource": "Updating balance"
+  },
+  "tokenDetailBalanceUnavailable": {
+    "message": "Impossible d’équilibrer la charge.",
+    "englishSource": "Could not load balance."
+  },
+  "tokenDetailBalanceRefreshFailed": {
+    "message": "Impossible d'actualiser le solde. Affichage du dernier solde confirmé.",
+    "englishSource": "Could not refresh balance. Showing last confirmed balance."
+  },
+  "tokenDetailFixedQuoteContext": {
+    "message": "Taux fixe de 1,00 USD pour $symbol$ sur $network$.",
+    "englishSource": "Fixed 1.00 USD rate for $symbol$ on $network$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailMarketQuoteContext": {
+    "message": "Cours de $symbol$ provenant de $provider$ sur $network$, mis à jour à $retrievedAt$.",
+    "englishSource": "$symbol$ price from $provider$ on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailBasketQuoteContext": {
+    "message": "Valeur en USD du coffre-fort sur $network$, mise à jour à $retrievedAt$.",
+    "englishSource": "Vault USD value on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleTitle": {
+    "message": "Le cours en USD n’est plus à jour",
+    "englishSource": "USD price is out of date"
+  },
+  "tokenDetailQuoteStaleMarketBody": {
+    "message": "Le dernier cours de $symbol$ provenant de $provider$ sur $network$ ($retrievedAt$) date de plus de 10 minutes et est masqué dans les totaux.",
+    "englishSource": "Last $symbol$ price from $provider$ on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBasketBody": {
+    "message": "La dernière valeur en USD du coffre-fort sur $network$ ($retrievedAt$) date de plus de 10 minutes et n’apparaît pas dans les totaux.",
+    "englishSource": "Last vault USD value on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBody": {
+    "message": "Le dernier cours en USD date de plus de 10 minutes et n’apparaît pas dans les totaux.",
+    "englishSource": "The last USD price is older than 10 minutes and hidden from totals."
+  },
+  "tokenDetailQuoteUnavailableTitle": {
+    "message": "Prix en USD indisponible",
+    "englishSource": "USD price unavailable"
+  },
+  "tokenDetailQuoteUnavailableBody": {
+    "message": "Aucun cours vérifié en USD n’est disponible sur $network$.",
+    "englishSource": "No verified USD price is available on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailQuoteLoadError": {
+    "message": "Impossible de charger le cours en USD. Les soldes totaux n’incluent pas la valeur en USD tant que la page n’est pas actualisée.",
+    "englishSource": "Could not load the USD price. Balance totals exclude USD value until it refreshes."
+  },
+  "tokenDetailSendRetired": {
+    "message": "Ce jeton est retiré du Testnet et ne peut pas être envoyé.",
+    "englishSource": "This token is retired on Testnet and cannot be sent."
+  },
+  "tokenDetailSendUnknownScale": {
+    "message": "Définissez les décimales des jetons dans les informations sur les jetons avant l’envoi.",
+    "englishSource": "Set token decimals in Token info before sending."
+  },
+  "tokenDetailSendNoBalance": {
+    "message": "Aucun solde disponible à envoyer.",
+    "englishSource": "No available balance to send."
+  },
+  "tokenDetailSendPendingOnly": {
+    "message": "Aucun solde disponible à envoyer pour le moment. Acceptez d’abord les virements en attente.",
+    "englishSource": "No available balance to send yet. Accept pending transfers first."
+  },
+  "tokenDetailSendBalanceUnavailable": {
+    "message": "Impossible d’équilibrer la charge. Veuillez réessayer avant d’envoyer.",
+    "englishSource": "Could not load balance. Try again before sending."
+  },
   "historyDetailsIdLabel": {
     "message": "ID : $id$",
     "englishSource": "ID: $id$",
@@ -1128,6 +1310,10 @@
   "bridgeReviewChanged": {
     "message": "Les termes du pont ont changé. Vérifiez l’activité avant de continuer.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
+  },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Le portefeuille connecté n’a renvoyé aucun résultat. Vérifiez l’activité de votre portefeuille avant de réessayer.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
   },
   "bridgeStoppedBeforeSending": {
     "message": "Interrompu avant l’envoi",
@@ -1920,6 +2106,10 @@
     "message": "Changement de guardian",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "Changement de schéma de signature",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "Échange de jetons",
     "englishSource": "Swapping tokens"
@@ -2451,8 +2641,8 @@
     "englishSource": "Delegate Proof Generation"
   },
   "delegateProofSettingsDescription": {
-    "message": "Lorsque le service est activé, les preuves de transaction sont générées sur des serveurs distants : c'est plus rapide, cela ne nécessite aucun téléchargement volumineux sur votre appareil et vos clés ne quittent jamais celui-ci. Lorsque le service est désactivé ou indisponible, le portefeuille effectue la vérification localement : c'est plus confidentiel, mais plus lent et nécessite un téléchargement unique volumineux.",
-    "englishSource": "When on, transaction proofs are generated on remote servers — faster, with no large download to your device, and your keys never leave it. When off, or if the service is unavailable, the wallet proves locally: more private, but slower and needs a large one-time download."
+    "message": "Activé par défaut. Lorsque cette option est activée, le portefeuille envoie les détails des transactions à un service distant afin de générer des preuves. Lorsqu’elle est désactivée, le portefeuille valide les transactions localement sur votre appareil, à l’exception des retraits via le pont et des dépôts « Earn », qui continuent de faire appel à ce service distant. Si le service n’est pas disponible, la validation locale est possible.",
+    "englishSource": "On by default. When on, the wallet sends transaction details to a remote service to generate proofs. When off, the wallet proves transactions locally on your device, except bridge withdrawals and Earn deposits, which still try that remote service. If the service is unavailable, local proving is available."
   },
   "transfer": {
     "message": "Transfert",
@@ -3518,8 +3708,8 @@
     "englishSource": "Embedded wallet infrastructure"
   },
   "guardianInfoDescription": {
-    "message": "Un Guardian est un service indépendant qui <b>valide chaque transaction</b> provenant de votre portefeuille, ajoutant ainsi un filet de sécurité sans que vous ayez à renoncer à la gestion autonome de vos actifs.",
-    "englishSource": "A Guardian is an independent service that <b>acknowledges every transaction</b> from your wallet, adding a safety net without giving up self-custody."
+    "message": "Un Guardian est un service indépendant qui <b>aide à autoriser vos transactions</b>. Votre Guardian peut consulter les détails de votre compte et de vos paiements.",
+    "englishSource": "A Guardian is an independent service that <b>helps authorize your transactions</b>. Your Guardian can see your account and payment details."
   },
   "guardianInfoWhatItDoesTitle": {
     "message": "Fonctionnalités",
@@ -3534,8 +3724,8 @@
     "englishSource": "What it cannot do"
   },
   "guardianInfoWhatItCannotDoDescription": {
-    "message": "Gérez vos fonds en toute autonomie. Accédez à votre espace personnel. Consultez vos soldes, sauf si vous les partagez.",
-    "englishSource": "Move your funds on its own. Access your private state. See your balances unless you share them."
+    "message": "Transférez vos fonds vous-même.",
+    "englishSource": "Move your funds on its own."
   },
   "guardianInfoSwitchingIsEasyTitle": {
     "message": "Changer de fournisseur, c'est facile",
@@ -3669,10 +3859,6 @@
     "message": "Réseau Miden",
     "englishSource": "Miden network"
   },
-  "commandBridgeChangeNetwork": {
-    "message": "Changer de réseau",
-    "englishSource": "Change network"
-  },
   "commandBridgeProvider": {
     "message": "Fournisseur",
     "englishSource": "Provider"
@@ -3689,6 +3875,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Généralement de $min$ à $max$ min",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Pas de frais de pont",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "Extrait de",
     "englishSource": "From"
@@ -3696,6 +3898,19 @@
   "commandBridgeTo": {
     "message": "À",
     "englishSource": "To"
+  },
+  "commandBridgeVia": {
+    "message": "via $provider$",
+    "englishSource": "via $provider$",
+    "placeholders": {
+      "provider": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandBridgeNoTokens": {
+    "message": "Aucun jeton trouvé",
+    "englishSource": "No tokens found"
   },
   "commandBridgeRoute": {
     "message": "Actif, réseau et fournisseur",
@@ -4037,8 +4252,8 @@
     "englishSource": "If you've forgotten your password, you need to sign out and re-import your account. After that, you can create a new password."
   },
   "forgotPasswordSecondDescription": {
-    "message": "Ne vous déconnectez pas à moins de connaître votre phrase de récupération de 12 mots ou de disposer d’un fichier de sauvegarde chiffré.",
-    "englishSource": "Do not sign out unless you know your 12-word recovery phrase or have an encrypted backup file."
+    "message": "Votre portefeuille actuel reste sur cet appareil jusqu’à ce que vous confirmiez un remplacement. Ayez votre phrase de récupération de 12 mots, votre clé Guardian ou votre fichier de sauvegarde chiffré à portée de main avant de continuer.",
+    "englishSource": "Your current wallet stays on this device until you confirm a replacement. Have your 12-word recovery phrase, Guardian key, or encrypted backup file ready before continuing."
   },
   "biometricUnlockRequired": {
     "message": "Déverrouillage biométrique requis",
@@ -4095,6 +4310,158 @@
   "keys": {
     "message": "Clés",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Cryptographie",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "Schéma de signature",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "Changer de schéma de signature",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Afficher la progression du changement de réseau",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Gérez la manière dont les clés de votre portefeuille signent les transactions Miden.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Choisissez la manière dont les clés de votre portefeuille signent les transactions Miden.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Signature post-quantique",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Conçu pour résister aux attaques des ordinateurs quantiques.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Vérification plus rapide sur Miden.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(à venir)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Le Guardian valide les transactions via ECDSA.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Vérification des clés de votre portefeuille…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Le changement à la même adresse est disponible pour les comptes Guardian éligibles.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Le changement de signature n’est pas disponible pour ce compte pour le moment.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Le changement de signature n’est pas disponible avec votre Guardian actuel.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Le portefeuille doit vérifier votre compte et votre clé de récupération avant de procéder au changement.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Cette option est disponible lorsque votre portefeuille dispose d’une clé de tous les jours.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Ajoutez MIDEN pour couvrir les frais de réseau, puis réessayez.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "La rotation de votre clé est en cours.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Vérifier le commutateur",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Passer à Falcon",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "Passer à l’ECDSA",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Approuvez une rotation de clés pour faire passer les clés de votre portefeuille à la signature post-quantique.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Approuvez une rotation de clés pour faire passer les deux clés du portefeuille au format ECDSA.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Clé quotidienne",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Clé de récupération",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Accusé de réception du Guardian",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Frais de réseau maximaux",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Confirmer le changement",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "La rotation n’a pas pu démarrer. Retournez dans la section Cryptographie pour vérifier s’il y a des mises à jour.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "La révision a expiré. Retournez dans la section « Cryptographie » pour demander une nouvelle révision.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "Changement de système de signature",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Les clés de votre portefeuille utilisent désormais Falcon.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Les clés de votre portefeuille utilisent désormais l’ECDSA.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Retour à la page d’accueil",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Les clés de portefeuille utilisent Falcon",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Vos clés quotidiennes et de récupération utilisent la signature post-quantique. Le Guardian effectue la validation via ECDSA.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Guardian personnalisées",
@@ -6220,6 +6587,68 @@
     "message": "Informations sur le jeton",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "Profits et pertes",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "Non réalisé",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "Coût",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "Coût moyen",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ par $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "Depuis le $date$, d’après les paiements enregistrés sur cet appareil",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "Inconnu",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "Une partie de ce solde est arrivée avant que cet appareil ne commence à enregistrer les coûts, ou n’a pas été enregistrée ici. Les profits et pertes apparaissent une fois que cette partie a été dépensée.",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "Il n’existe actuellement aucun cours pour ce jeton.",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "Non pris en compte pour les jetons de panier.",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "Composition",
     "englishSource": "Composition"
@@ -6541,6 +6970,15 @@
   "evmWalletConnected": {
     "message": "Portefeuille EVM connecté",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "Le portefeuille connecté n’a pas pu ajouter $network$, car il a rejeté les paramètres du réseau.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "Le portefeuille connecté n’a pas approuvé $network$. Reconnectez le portefeuille pour l’approuver.",
@@ -7448,8 +7886,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "Indiquez-nous quelles parties du Wallet vous utilisez, où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme, afin que nous puissions corriger ce qui ne fonctionne pas. Ne communiquez jamais vos clés, votre phrase de récupération, votre mot de passe, vos adresses, vos soldes, vos montants ou le contenu de vos transactions. Aucun suivi sur d’autres applications ou sites, aucune donnée utilisée à des fins publicitaires, et rien n’est vendu ni partagé avec des courtiers en données. Les rapports d’erreur sont envoyés dans tous les cas : l’erreur et son emplacement dans le code, expurgés pour supprimer les données sensibles, sans aucun identifiant vous concernant ou concernant votre appareil. Vous pouvez modifier ces paramètres à tout moment.",
-    "englishSource": "Shares which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "Indiquez-nous les écrans que vous ouvrez et la durée pendant laquelle chacun reste visible, comment vous y êtes parvenu, les commandes de fonctionnalités que vous voyez ou sélectionnez, les étapes « Envoyer » et « Approvisionnement » auxquelles vous accédez et la durée pendant laquelle chacune reste visible, la fenêtre que vous utilisez, les endroits où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme, afin que nous puissions corriger ce qui ne fonctionne pas. Jamais vos clés, votre phrase de récupération, votre mot de passe, vos adresses, vos soldes, vos montants ou le contenu de vos transactions. Aucun suivi sur d’autres applications ou sites, aucune utilisation à des fins publicitaires, et aucune vente ou partage avec des courtiers en données. Les rapports d’erreur sont envoyés dans tous les cas : l’erreur et son emplacement dans le code, expurgés pour supprimer les données sensibles, sans aucun identifiant vous concernant ou concernant votre appareil. Vous pouvez modifier ces paramètres à tout moment.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "Partager les données d’utilisation",
@@ -7468,8 +7906,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "Précisez quelles fonctionnalités de Wallet vous utilisez, où vous rencontrez des difficultés, les grandes catégories d’erreurs, la version de l’application et votre plateforme.",
-    "englishSource": "Which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "Quels écrans vous ouvrez et combien de temps chacun reste visible, comment vous y êtes parvenu, quelles commandes de fonctionnalités vous voyez ou sélectionnez, quelles étapes d’envoi et d’approvisionnement vous atteignez et combien de temps chacune reste visible, quelle fenêtre vous utilisez, où vous vous retrouvez bloqué, les grandes catégories d’erreurs, la version de l’application et votre plateforme.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -7872,6 +8310,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Mise à jour requise",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Cette version du portefeuille ($currentVersion$) n’est plus prise en charge. Mettez à jour vers la version $requiredVersion$ ou une version plus récente pour continuer à utiliser votre portefeuille.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Cette version du portefeuille ($currentVersion$) n’est plus prise en charge. Installez la version $requiredVersion$ ou une version plus récente pour continuer à utiliser votre portefeuille.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Ouvrir Google Play",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Limites de dépenses",
     "englishSource": "Spending limits"
@@ -8156,6 +8626,14 @@
   "activityAcceptingTransfer": {
     "message": "Acceptation…",
     "englishSource": "Accepting…"
+  },
+  "activityClaimQueued": {
+    "message": "Demande en attente",
+    "englishSource": "Claim queued"
+  },
+  "activityClaimQueuedRetry": {
+    "message": "Demande en attente. Le portefeuille réessaiera automatiquement.",
+    "englishSource": "Claim queued. The wallet will retry automatically."
   },
   "transfersSection": {
     "message": "Transferts",
@@ -8486,6 +8964,10 @@
   "bridgeRouteFee": {
     "message": "Frais de pont",
     "englishSource": "Bridge fee"
+  },
+  "bridgeRankBestPrice": {
+    "message": "Meilleur prix",
+    "englishSource": "Best Price"
   },
   "bridgeRankBestValue": {
     "message": "Meilleur rapport qualité-prix",
@@ -9027,6 +9509,21 @@
   "oneClickDepositAmount": {
     "message": "Montant du dépôt",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$ sur $total$ $symbol$ déposés",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Résultat cité",
@@ -10241,6 +10738,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Performance du portefeuille",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "Performance de $symbol$",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$ à $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Variation des prix",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Modification de la valeur enregistrée",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Valeur initiale",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Valeur à la clôture",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Argent ajouté",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Sommes envoyées",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Frais payés",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Élevé",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Faible",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Par jeton",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "prix $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Aucune somme d’argent n’a été ajoutée ni envoyée ; ce sont donc les cours qui ont tout déterminé.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Rien à comparer pour l’instant.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Valeur du portefeuille sur la période",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$ à $end$",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "Pas de prix en USD, omis : $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Pas d’historique des cours, omis : $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "L'historique de cet appareil commence le $date$",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Certaines activités antérieures manquent, les chiffres peuvent donc être erronés.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "L’historique des cours ne couvre que l’année écoulée.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Aucun historique des prix n’ayant été chargé, ce système utilise les valeurs enregistrées, qui incluent les sommes ajoutées ou envoyées.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Ces tokens n’ont pas de prix en USD ; ce sont donc des montants qui sont affichés à la place.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Formulaire ouvert",
     "englishSource": "Open form"
@@ -10328,6 +10966,10 @@
   "commandAiBridgeUnavailable": {
     "message": "Aucun chemin de traduction correspondant n’est disponible pour le moment.",
     "englishSource": "No matching bridge route is available right now."
+  },
+  "commandAiBridgeNoRoute": {
+    "message": "Il n’existe pas d’itinéraire correspondant à cette définition. Choisissez l’un des autres itinéraires :",
+    "englishSource": "There is no route for that. Choose one of the other routes:"
   },
   "commandAiSwapUnavailable": {
     "message": "Le swap n’est pas disponible pour cette paire pour le moment.",
@@ -10474,10 +11116,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Politique de confidentialité de Bridge",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Plan d’action",
     "englishSource": "Action plan"
@@ -10550,6 +11188,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Sortie précédente",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "jetons",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "Transférer $asset$ vers $chain$",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "Bridge $asset$",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "Échanger $asset$ → $toAsset$",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "Échanger $asset$",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "Placez $asset$ dans Earn",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Retirer $asset$ de la section « Earn »",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "Envoyer $asset$",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "Recevoir $asset$",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "Étape ouverte $num$ : $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "Envoyer 10 USDCx à John",
@@ -10892,6 +11624,427 @@
         "content": "$1"
       }
     }
+  },
+  "midenNameUnsupportedNetwork": {
+    "message": "Le nom de milieu n’est pas disponible sur ce réseau.",
+    "englishSource": "Miden Name is not available on this network."
+  },
+  "contactAddressOrMidenName": {
+    "message": "Adresse ou nom de famille",
+    "englishSource": "Address or Miden Name"
+  },
+  "contactAddressOrMidenNamePlaceholder": {
+    "message": "Saisissez une adresse ou un nom.miden",
+    "englishSource": "Enter an address or name.miden"
+  },
+  "contactResolvedAddress": {
+    "message": "Adresse de la résolution : $address$",
+    "englishSource": "Resolved address: $address$",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameReceiptTransaction": {
+    "message": "Nom de la transaction de réception",
+    "englishSource": "Name receipt transaction"
+  },
+  "midenNameResolving": {
+    "message": "Recherche de ce nom…",
+    "englishSource": "Looking up this name…"
+  },
+  "midenNameNotFound": {
+    "message": "Aucun compte n’utilise ce nom",
+    "englishSource": "No account uses this name"
+  },
+  "midenNameResolveFailed": {
+    "message": "Impossible de trouver ce nom. Réessayez.",
+    "englishSource": "Couldn't look up this name. Try again."
+  },
+  "midenName": {
+    "message": "Nom de famille",
+    "englishSource": "Miden Name"
+  },
+  "midenNameClaimCta": {
+    "message": "Réclamer un nom",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimCtaSubtitle": {
+    "message": "Obtenez votre propre nom de domaine $suffix$, qui vous appartiendra pour toujours",
+    "englishSource": "Get your own $suffix$ name, yours forever",
+    "placeholders": {
+      "suffix": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimTitle": {
+    "message": "Réclamer un nom",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimSlotPlaceholder": {
+    "message": "votrenom",
+    "englishSource": "yourname"
+  },
+  "midenNameClaimSlotSubtitle": {
+    "message": "Réservez un nom auquel les gens peuvent envoyer des",
+    "englishSource": "Claim a name people can send to"
+  },
+  "midenNameClaimSlotDismiss": {
+    "message": "Masquer",
+    "englishSource": "Hide"
+  },
+  "midenNameClaimAnyTime": {
+    "message": "Réclamez un nom à tout moment",
+    "englishSource": "Claim a name any time"
+  },
+  "midenNameSearchPlaceholder": {
+    "message": "votrenom",
+    "englishSource": "yourname"
+  },
+  "midenNameRules": {
+    "message": "1 à 21 caractères · uniquement a–z et 0–9",
+    "englishSource": "1–21 characters · a–z and 0–9 only"
+  },
+  "midenNameAvailable": {
+    "message": "$name$ est disponible",
+    "englishSource": "$name$ is available",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameTaken": {
+    "message": "$name$ est déjà pris",
+    "englishSource": "$name$ is already taken",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameInvalidEmpty": {
+    "message": "Entrez un nom",
+    "englishSource": "Enter a name"
+  },
+  "midenNameInvalidTooLong": {
+    "message": "Utilisez 21 caractères maximum",
+    "englishSource": "Use 21 characters or fewer"
+  },
+  "midenNameInvalidChars": {
+    "message": "N’utilisez que les lettres a à z et les chiffres 0 à 9",
+    "englishSource": "Use only a–z and 0–9"
+  },
+  "midenNameChecking": {
+    "message": "Vérification en cours…",
+    "englishSource": "Checking…"
+  },
+  "midenNameServiceUnavailable": {
+    "message": "Impossible de vérifier ce nom. Réessayez.",
+    "englishSource": "Couldn't check this name. Try again."
+  },
+  "midenNameRegistryUnavailable": {
+    "message": "Miden Name n'accepte pas de nouveaux noms pour le moment",
+    "englishSource": "Miden Name does not accept new names right now"
+  },
+  "midenNamePriceChanged": {
+    "message": "Le prix a changé. Vérifiez le nouveau prix et réessayez.",
+    "englishSource": "The price changed. Check the new price and try again."
+  },
+  "midenNamePrice": {
+    "message": "Prix · longueur $length$",
+    "englishSource": "Price · length $length$",
+    "placeholders": {
+      "length": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameNetworkFee": {
+    "message": "Frais de réseau",
+    "englishSource": "Network fee"
+  },
+  "midenNameTxFee": {
+    "message": "Frais de transaction maximaux",
+    "englishSource": "Max transaction fee"
+  },
+  "midenNameTotal": {
+    "message": "Total",
+    "englishSource": "Total"
+  },
+  "midenNameGoesTo": {
+    "message": "Redirige vers",
+    "englishSource": "Goes to"
+  },
+  "midenNameBalanceAfter": {
+    "message": "Solde après",
+    "englishSource": "Balance after"
+  },
+  "midenNamePermanentNote": {
+    "message": "L'inscription est définitive. Le nom est associé à ce compte et le prix n'est pas remboursé.",
+    "englishSource": "Registration is permanent. The name goes to this account and the price is not refunded."
+  },
+  "midenNameInsufficientBalance": {
+    "message": "Il n’y a pas assez de MIDEN. Il vous faut « $amount$ ».",
+    "englishSource": "Not enough MIDEN. You need $amount$.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimName": {
+    "message": "$name$s sur les réclamations · $price$",
+    "englishSource": "Claim $name$ · $price$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStatusSubtitle": {
+    "message": "$amount$ · $account$",
+    "englishSource": "$amount$ · $account$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "account": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStepRequestSent": {
+    "message": "Demande envoyée",
+    "englishSource": "Request sent"
+  },
+  "midenNameStepIssued": {
+    "message": "Nom émis et publié par Miden Name",
+    "englishSource": "Name issued and published by Miden Name"
+  },
+  "midenNameStepAdding": {
+    "message": "Ajouter cela à votre compte",
+    "englishSource": "Adding it to your account"
+  },
+  "midenNameFailedTaken": {
+    "message": "Quelqu’un d’autre a utilisé ce nom en premier.",
+    "englishSource": "Someone else got this name first."
+  },
+  "midenNameFailedExpired": {
+    "message": "Le registre n’a pas traité la demande dans les délais.",
+    "englishSource": "The registry did not process the request in time."
+  },
+  "midenNameFailedDiscarded": {
+    "message": "Le registre n’a pas pu traiter la demande.",
+    "englishSource": "The registry could not process the request."
+  },
+  "midenNameFailedTx": {
+    "message": "La transaction demandée a échoué. Aucun nom n’a été enregistré.",
+    "englishSource": "The request transaction failed. No name was registered."
+  },
+  "midenNameFailedClaim": {
+    "message": "Le nom a été émis, mais son ajout à votre compte a échoué.",
+    "englishSource": "The name was issued, but adding it to your account failed."
+  },
+  "midenNameRetryClaim": {
+    "message": "Réessayer la réclamation",
+    "englishSource": "Retry claim"
+  },
+  "midenNameClaiming": {
+    "message": "Réclamer des «$name$»…",
+    "englishSource": "Claiming $name$…",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameDone": {
+    "message": "Terminé",
+    "englishSource": "Done"
+  },
+  "midenNameStateOwned": {
+    "message": "Détenu",
+    "englishSource": "Owned"
+  },
+  "midenNameStateClaiming": {
+    "message": "Réclamer",
+    "englishSource": "Claiming"
+  },
+  "midenNameStateFailed": {
+    "message": "Échec",
+    "englishSource": "Failed"
+  },
+  "midenNameNotYetResolvable": {
+    "message": "Pas encore dans le registre",
+    "englishSource": "Not in the registry yet"
+  },
+  "midenNameResolvesHere": {
+    "message": "Cela se résume à ce compte",
+    "englishSource": "Resolves to this account"
+  },
+  "midenNameEmpty": {
+    "message": "Vous n'avez pas encore de nom de milieu",
+    "englishSource": "You have no Miden Name yet"
+  },
+  "midenNameClaimAnother": {
+    "message": "Choisissez un autre nom",
+    "englishSource": "Claim another name"
+  },
+  "midenNamePrimaryName": {
+    "message": "Nom principal",
+    "englishSource": "Primary name"
+  },
+  "midenNameYourNames": {
+    "message": "Vos noms",
+    "englishSource": "Your names"
+  },
+  "midenNameCheckingRecord": {
+    "message": "Vérification du registre…",
+    "englishSource": "Checking the registry…"
+  },
+  "midenNameResolvesElsewhere": {
+    "message": "Redirige vers un autre compte",
+    "englishSource": "Resolves to another account"
+  },
+  "transactionStageRegisteringName": {
+    "message": "Enregistrement du nom",
+    "englishSource": "Registering name"
+  },
+  "transactionTitleRegisterName": {
+    "message": "Enregistrement du nom",
+    "englishSource": "Registering Name"
+  },
+  "historyRegisteredName": {
+    "message": "$name$ enregistré",
+    "englishSource": "Registered $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "historyReceivedName": {
+    "message": "$name$ reçues",
+    "englishSource": "Received $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameViewStatus": {
+    "message": "Afficher le statut",
+    "englishSource": "View status"
+  },
+  "midenNameReceiptName": {
+    "message": "Nom",
+    "englishSource": "Name"
+  },
+  "midenNameReceiptRegistry": {
+    "message": "Registre",
+    "englishSource": "Registry"
+  },
+  "midenNameReceiptNoteId": {
+    "message": "note d’inscription",
+    "englishSource": "Registration note"
+  },
+  "midenNameReceiptPhase": {
+    "message": "Phase",
+    "englishSource": "Phase"
+  },
+  "balanceCardAccountWithName": {
+    "message": "$name$ · $number$",
+    "englishSource": "$name$ · $number$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "number": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceWalletConfirmTitle": {
+    "message": "Remplacer votre portefeuille existant ?",
+    "englishSource": "Replace your existing wallet?"
+  },
+  "replaceWalletCreateSubtitle": {
+    "message": "Cela effacera définitivement votre portefeuille actuel de cet appareil et en créera un nouveau avec le mot de passe que vous venez de définir.",
+    "englishSource": "This will permanently erase your current wallet from this device and create a new one with the password you just set."
+  },
+  "replaceWalletRestoreSubtitle": {
+    "message": "Cela effacera définitivement votre portefeuille actuel de cet appareil et restaurera le portefeuille récupéré avec le mot de passe que vous venez de définir.",
+    "englishSource": "This will permanently erase your current wallet from this device and restore the recovered wallet with the password you just set."
+  },
+  "replaceWalletEraseWarning": {
+    "message": "Assurez-vous d’avoir votre phrase de récupération ou votre sauvegarde actuelle si vous en avez encore besoin. Cette action est irréversible.",
+    "englishSource": "Make sure you have your current recovery phrase or backup if you still need it. This cannot be undone."
+  },
+  "eraseAndRestoreWallet": {
+    "message": "Effacer et restaurer le portefeuille",
+    "englishSource": "Erase and restore wallet"
+  },
+  "eraseAndCreateWallet": {
+    "message": "Effacer et créer un portefeuille",
+    "englishSource": "Erase and create wallet"
+  },
+  "backToUnlock": {
+    "message": "Retour à la connexion",
+    "englishSource": "Back to sign in"
+  },
+  "authReasonUnlock": {
+    "message": "Déverrouillez votre portefeuille",
+    "englishSource": "Unlock your wallet"
+  },
+  "authReasonViewRecoveryPhrase": {
+    "message": "Consultez votre phrase de récupération",
+    "englishSource": "View your recovery phrase"
+  },
+  "authReasonRevealPrivateKey": {
+    "message": "Révélez votre clé privée",
+    "englishSource": "Reveal your private key"
+  },
+  "authReasonRevealEverydayKey": {
+    "message": "Révélez votre clé quotidienne",
+    "englishSource": "Reveal your everyday key"
+  },
+  "authReasonExportAccountFile": {
+    "message": "Exportez le fichier de votre compte",
+    "englishSource": "Export your account file"
+  },
+  "authReasonExportWalletFile": {
+    "message": "Exportez le fichier de votre portefeuille",
+    "englishSource": "Export your wallet file"
+  },
+  "authReasonChangeSpendingLimit": {
+    "message": "Modifier votre limite de dépenses",
+    "englishSource": "Change your spending limit"
+  },
+  "authReasonOverLimitTransaction": {
+    "message": "Approuver une transaction dépassant votre limite",
+    "englishSource": "Approve a transaction over your limit"
+  },
+  "authReasonRemoveDevice": {
+    "message": "Retirer un appareil",
+    "englishSource": "Remove a device"
+  },
+  "authReasonSwitchGuardian": {
+    "message": "Changer de Guardian",
+    "englishSource": "Switch your Guardian"
+  },
+  "authReasonSetUp": {
+    "message": "Configurer la sécurité du portefeuille",
+    "englishSource": "Set up wallet security"
+  },
+  "encryptedWalletFileDescriptionExportAuth": {
+    "message": "Une authentification vous sera demandée lors de la création du fichier.",
+    "englishSource": "You will be asked to authenticate when the file is created."
   },
   "depositFlowRelayReverted": {
     "message": "La transaction de dépôt a échoué sur la chaîne, donc rien n’a été transféré. Vos fonds se trouvent toujours à votre adresse de dépôt.",

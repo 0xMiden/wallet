@@ -18,7 +18,7 @@ import { clearFieldValue } from 'lib/ui/clear-field';
 import { AddressChain } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
-import { BRIDGE_NETWORKS, BridgeNetworkId, SendNetworkId } from './bridge-networks';
+import { BRIDGE_NETWORKS, SendNetworkId } from './bridge-networks';
 import { NetworkField, NetworkOption } from './NetworkField';
 import { sendNetworkKind } from './send-network-kind';
 import { SendStepLayout } from './SendStepLayout';
@@ -48,6 +48,8 @@ export interface SelectRecipientProps {
   /** The destination networks the wallet can send to. The field shows the ones that match the address chain. */
   networks?: readonly NetworkOption[];
   address: string;
+  /** Actual destination when the editable input is a Miden Name. */
+  resolvedAddress?: string;
   isValidAddress: boolean;
   error?: string;
   errorDiagnostics?: UiEvidenceInput;
@@ -74,18 +76,24 @@ export interface SelectRecipientProps {
   onAddContact?: () => void;
   /** Fills the recipient from a "Recent" row. */
   onSelectRecent?: (recipient: RecentRecipient) => void;
-  /** Picks the destination network for a cross-chain recipient. */
-  onSelectNetwork: (network: BridgeNetworkId) => void;
+  onSelectNetwork: (network: SendNetworkId) => void;
   /** Scan a recipient address from a QR code. Omitted where scanning is unavailable (desktop/extension). */
   onScan?: () => void;
   /** Fills the recipient from the clipboard. Shown only while the address field is empty. */
   onPaste?: () => void;
+  /** The address-book pill the accounts dropdown hangs from in Command, so Escape returns focus to it. */
+  addressBookAnchorRef?: React.RefObject<HTMLElement>;
+  /** The "Add to contacts?" pill the add-contact dropdown hangs from in Command. */
+  addContactAnchorRef?: React.RefObject<HTMLElement>;
+  /** The scan pill the scan dropdown hangs from in Command. */
+  scanAnchorRef?: React.RefObject<HTMLElement>;
   onConfirm: () => void;
 }
 
 export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   embedded,
   address,
+  resolvedAddress,
   isValidAddress,
   error,
   errorDiagnostics,
@@ -102,6 +110,9 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   onSelectNetwork,
   onScan,
   onPaste,
+  addressBookAnchorRef,
+  addContactAnchorRef,
+  scanAnchorRef,
   onConfirm
 }) => {
   const { t } = useTranslation();
@@ -136,6 +147,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
       ? undefined
       : offeredNetworks.find(option => option.id === network && (option.kind ?? 'evm') === networkKind);
   const hasAddress = address.trim().length > 0;
+  const showRecipientIdentity = !!recipientName && recipientName !== address.trim();
   const canConfirm = isValidAddress && (networkKind === undefined || !!selectedNetwork);
   const showAddContact = canAddContact && !!onAddContact;
   const recentRecipients = hasAddress ? [] : (recents ?? []);
@@ -208,10 +220,10 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             {t('sendTo')}
           </label>
         )}
-        {recipientName && (
+        {showRecipientIdentity && (
           <div className="mb-2 flex items-center gap-3">
             <span data-testid="send-recipient-avatar" className="flex shrink-0">
-              <ContactAvatar address={address} name={recipientName} />
+              <ContactAvatar address={resolvedAddress ?? address} name={recipientName} />
             </span>
             <span data-testid="send-recipient-name" className="text-hero-name text-ink">
               {recipientName}
@@ -236,9 +248,13 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
               // Below the tab title, never above it: 24px holds the placeholder to two lines on a
               // 375pt phone, and a pasted address wraps to three.
               'wrap-break-word focus:placeholder:text-transparent',
-              embedded ? 'text-body placeholder:text-muted' : 'text-hero-name font-bold placeholder:text-muted/70',
+              embedded
+                ? 'text-body placeholder:text-muted'
+                : showRecipientIdentity
+                  ? 'text-body-sm'
+                  : 'text-hero-name font-bold placeholder:text-muted/70',
               'caret-accent-send',
-              error ? 'text-negative-tint-ink' : 'text-ink'
+              error ? 'text-negative-tint-ink' : showRecipientIdentity ? 'text-muted' : 'text-ink'
             )}
             value={address}
             onChange={onAddressChange}
@@ -262,6 +278,11 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             />
           )}
         </div>
+        {resolvedAddress && resolvedAddress !== address.trim() && (
+          <p className="mt-2 break-all text-body-sm text-muted" data-testid="send-resolved-address">
+            {resolvedAddress}
+          </p>
+        )}
       </div>
 
       <AnimatePresence initial={false}>
@@ -272,21 +293,17 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         )}
       </AnimatePresence>
 
-      <AnimatePresence initial={false}>
-        {isValidAddress && (
-          <motion.div key="networks" className="overflow-hidden" {...reveal}>
-            <div className="pt-4">
-              <NetworkField
-                networks={networks}
-                chain={chain}
-                network={network === 'miden' ? undefined : network}
-                onSelect={onSelectNetwork}
-                testIdPrefix="send"
-              />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div className="pt-4">
+        <NetworkField
+          networks={networks}
+          chain={isValidAddress ? chain : undefined}
+          includeMiden
+          network={network ?? (!isValidAddress && !error ? 'miden' : undefined)}
+          requireSelection
+          onSelect={onSelectNetwork}
+          testIdPrefix="send"
+        />
+      </div>
 
       <div className={clsx('mt-4', recentRecipients.length > 0 ? 'pb-7' : 'pb-4')}>
         {/* The pills swap as one set, never one by one: the current set fades
@@ -304,6 +321,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           >
             {pillSet === 'add' ? (
               <Pill
+                ref={addContactAnchorRef}
                 icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                 onClick={() => onAddContact?.()}
                 data-testid="send-address-book"
@@ -318,6 +336,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   </Pill>
                 )}
                 <Pill
+                  ref={addressBookAnchorRef}
                   icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                   onClick={onAddressBook}
                   data-testid="send-address-book"
@@ -325,7 +344,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   {t('addressBook')}
                 </Pill>
                 {onScan && pillSet === 'empty' && (
-                  <Pill icon={<ScanFrameIcon data-testid="send-scan-icon" />} onClick={onScan}>
+                  <Pill ref={scanAnchorRef} icon={<ScanFrameIcon data-testid="send-scan-icon" />} onClick={onScan}>
                     {scanQrCodeLabel}
                   </Pill>
                 )}

@@ -114,7 +114,11 @@ export function executorDepositCalls(
   const burn: BatchCall = {
     to: source.tokenMessengerWithFees,
     value: 0n,
-    data: encodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, functionName: 'depositForBurnWithHookAndFees', args })
+    data: encodeFunctionData({
+      abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+      functionName: 'depositForBurnWithHookAndFees',
+      args
+    })
   };
   return approval === null ? [burn] : [erc20ApproveCall(source.usdc, approval), burn];
 }

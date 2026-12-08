@@ -1,4 +1,5 @@
 import type { IOneClickPhase, IOneClickTrackingData, ITransaction } from 'lib/miden/db/types';
+import { isNearIntentsDepositWaitingPhase, nearIntentsDepositDeadlineMs } from 'lib/one-click/expiry';
 
 /** The tracking data of a NEAR Intents row, or undefined for a row that has none (or no deposit address). */
 export function nearIntentsTrackingOf(row: ITransaction | undefined): IOneClickTrackingData | undefined {
@@ -9,13 +10,11 @@ export function nearIntentsTrackingOf(row: ITransaction | undefined): IOneClickT
 }
 
 /**
- * The last time at which a deposit can arrive: the funding deadline that the wallet checked when
- * it saved the row, else the deadline of the quote, else the deadline of the request. NaN when no
- * deadline is a valid date.
+ * The last time at which a deposit can arrive. NaN when no deadline is a valid date. Activity reads the same
+ * function (`nearIntentsDepositDeadlineMs`), so the page and Activity agree on the deadline.
  */
 export function depositDeadlineMs(tracking: IOneClickTrackingData): number {
-  const deadline = tracking.fundingDeadline ?? tracking.quote.quote.deadline ?? tracking.request.deadline;
-  return Date.parse(deadline);
+  return nearIntentsDepositDeadlineMs(tracking);
 }
 
 /** True while 1Click has not seen a deposit: the address can still take one (until its deadline). */
@@ -55,13 +54,12 @@ export type NearIntentsDepositScreen =
  * refunds a late deposit, so the page must stop showing the address. 1Click knows the deposit transaction
  * (`known-deposit-tx`): the deposit is detected and not yet confirmed. It processes the deposit (`processing`): the
  * bridge is in progress. It delivered on Miden (`arriving`): the note arrives with the next sync. The wallet holds the
- * funds (`delivered`): success.
+ * funds (`delivered`): success. The waiting phases are the ones that Activity shows as expired after the deadline.
  */
 export function nearIntentsDepositScreenOf(phase: IOneClickPhase, deadlinePassed: boolean): NearIntentsDepositScreen {
+  if (isNearIntentsDepositWaitingPhase(phase))
+    return { kind: 'address', state: deadlinePassed ? 'expired' : 'waiting' };
   switch (phase) {
-    case 'depositing':
-    case 'pending-deposit':
-      return { kind: 'address', state: deadlinePassed ? 'expired' : 'waiting' };
     case 'incomplete-deposit':
       return { kind: 'address', state: 'incomplete' };
     case 'expired':

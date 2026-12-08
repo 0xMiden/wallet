@@ -3,7 +3,7 @@ import type { Address } from 'viem';
 import type { BatchCall } from './batch';
 import type { RelayQuoteQuery } from './client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError, RelayUnavailableError } from './errors';
-import { amountAfterRelayFee, estimateRelayFee, quoteRelayFee, relayQuoteFee, type RelayFeeAsset } from './quote';
+import { estimateRelayFee, quoteRelayFee, relayQuoteFee, type RelayFeeAsset } from './quote';
 import { CHAIN, FEE_RECIPIENT, NATIVE, QUOTE_PROOF, RELAY_ADDRESS, USDC, USDC_VALUE, upperHex } from './testing';
 import type { RelayFeeEstimate, RelayQuote } from './types';
 
@@ -262,22 +262,5 @@ describe('relayQuoteFee', () => {
       tokenValue: USDC_VALUE,
       quote: { ...QUOTE_PROOF, gas: QUOTE.gas }
     });
-  });
-});
-
-describe('amountAfterRelayFee', () => {
-  it.each<[bigint, bigint, bigint | null]>([
-    [1_000_000n, 1000n, 999_000n],
-    [1001n, 1000n, 1n],
-    [1000n, 1000n, null],
-    [999n, 1000n, null],
-    [0n, 0n, null],
-    [5n, 0n, 5n]
-  ])('leaves %p less %p as %p', (amount, fee, left) => {
-    expect(amountAfterRelayFee(amount, fee)).toBe(left);
-  });
-
-  it('refuses a negative fee', () => {
-    expect(() => amountAfterRelayFee(10n, -1n)).toThrow(TypeError);
   });
 });

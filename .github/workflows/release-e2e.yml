@@ -1,10 +1,13 @@
 name: Release E2E
 
-# Starts the release E2E jobs: the testnet E2E suites that used to run on every
-# push to main (#1714), and e2e-upgrade, which updates a mainnet wallet from the
-# previous full release to the ref and checks its balances (#2086). Each one
-# queued hours of runner time per merge, so they run here instead, against one
-# ref at a time:
+# Dispatches and gates on the release E2E suites: the testnet E2E suites (#1714),
+# e2e-stress (localnet balance conservation), e2e-upgrade, which updates a mainnet
+# wallet from the previous full release to the ref and checks its balances (#2086),
+# e2e-multi-device (two devices of one Guardian account and encrypted backup, with
+# its 10-minute hold tests), and nightly-e2e (full unit suite, 95% coverage,
+# mock-e2e, native-toolbar + activity-filter-drag, and Local E2E). Funded mainnet
+# workflows (e2e-mainnet-nightly.yml and e2e-mainnet-wallet-canary.yml) stay
+# separate due to real-fund caps.
 #
 #   schedule            main, nightly
 #   workflow_dispatch   the `ref` input (a branch or a tag; default main)
@@ -16,19 +19,15 @@ name: Release E2E
 # dispatch on its tag or Next E2E (devnet). A release event runs this file from
 # the tag.
 #
-# Each suite is started with `gh workflow run --ref`, so it runs its own workflow
-# file at that ref, with the inputs that reproduce its old push run (testnet).
-# GITHUB_TOKEN can start them: a workflow_dispatch it creates does start a run.
-# The nightly leaves out e2e-resilience and e2e-usdcx-live, whose own crons
-# (05:00 and 03:17 UTC) are main's nightly run; a dispatch or a release runs all
-# seventeen. next's suite has its own nightly, next-e2e-devnet.yml.
-#
-# This job only dispatches: a dispatch that fails fails it, naming the suite and
-# the ref. Each suite's own run, on its own workflow page, is the test result and
-# records the commit it tested. workflow_dispatch takes a branch or a tag, never
-# a commit, so the summary names a tested commit only for a tag; for a branch it
-# gives the head at dispatch time, which a later push can move before a suite
-# checks out.
+# The orchestrator (scripts/ci/release-e2e-gate.mjs) starts every active suite
+# through the workflow dispatch API. It polls the returned run IDs, checks each
+# run's commit SHA, and writes a consolidated table to GITHUB_STEP_SUMMARY.
+# Every active suite must pass within the shared 345-minute budget. On the
+# 02:13 UTC nightly schedule, the four suites that run on their own nightly crons
+# (nightly-e2e at 02:00, e2e-usdcx-live at 03:17, e2e-stress at 04:00, and
+# e2e-resilience at 05:00 UTC) are skipped; on workflow_dispatch and full
+# releases, all 21 suites are dispatched and gated. next's suite has its own
+# nightly, next-e2e-devnet.yml.
 
 on:
   schedule:
@@ -48,83 +47,28 @@ permissions:
   actions: write
   contents: read
 
+concurrency: release-e2e
+
 jobs:
-  dispatch:
-    name: Dispatch the release E2E suites
+  release-e2e:
+    name: Run and gate Release E2E
     if: github.event_name != 'release' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Dispatched suites run in parallel; 360m leaves headroom for cold Local E2E
+    # or USDCx L2 runs and queue waits.
+    timeout-minutes: 360
     steps:
-      - name: Dispatch each suite
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Dispatch and gate all release E2E suites
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}
-        run: |
-          set -euo pipefail
-          # One suite per line: the workflow file, then the inputs its dispatch takes.
-          suites=$(cat <<'SUITES'
-          bread-connect-sdks.yml
-          e2e-android.yml -f network=testnet
-          e2e-blockchain.yml -f network=testnet
-          e2e-bridge.yml
-          e2e-bridge-in.yml
-          e2e-dapp.yml -f network=testnet
-          e2e-dapp-browser.yml
-          e2e-resilience.yml
-          e2e-telemetry.yml
-          e2e-upgrade.yml
-          e2e-usdcx.yml
-          e2e-usdcx-live.yml
-          pr-compile-surfaces.yml
-          pr-e2e-bridge-guardian.yml
-          pr-e2e-earn.yml
-          pr-e2e-guardian-lifecycle.yml
-          pr-e2e-swap.yml
-          SUITES
-          )
-
-          sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF}" --jq .sha) || {
-            echo "::error title=Release E2E::${REF} does not name a commit in ${GITHUB_REPOSITORY}"
-            exit 1
-          }
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REF}" --silent 2>/dev/null; then
-            heading="### Release E2E on tag \`${REF}\` (${sha:0:9}), ${EVENT}"
-          else
-            heading="### Release E2E on branch \`${REF}\`, head ${sha:0:9} at dispatch, ${EVENT}"
-          fi
-          {
-            echo "$heading"
-            echo
-            echo "Each suite's own run records the commit it tested."
-            echo
-            echo '| Suite | Dispatch |'
-            echo '| --- | --- |'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          failed=()
-          while read -r file args; do
-            [ -n "$file" ] || continue
-            if [ "$EVENT" = schedule ]; then
-              case "$file" in
-                e2e-resilience.yml | e2e-usdcx-live.yml)
-                  echo "| ${file} | its own nightly cron |" >> "$GITHUB_STEP_SUMMARY"
-                  continue
-                  ;;
-              esac
-            fi
-            # shellcheck disable=SC2086 # args is the suite's own list of -f flags
-            if gh workflow run "$file" --repo "$GITHUB_REPOSITORY" --ref "$REF" $args; then
-              echo "| ${file} | started |" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error title=Release E2E::could not dispatch ${file} on ${REF}"
-              echo "| ${file} | **failed** |" >> "$GITHUB_STEP_SUMMARY"
-              failed+=("$file")
-            fi
-          done <<< "$suites"
-
-          if [ "${#failed[@]}" -gt 0 ]; then
-            echo "::error title=Release E2E::${#failed[@]} suite(s) not dispatched on ${REF} (${sha}): ${failed[*]}"
-            exit 1
-          fi
-          echo "Dispatched the release E2E suites on ${REF} (${sha})."
+          # nightly-e2e includes this label in its run name for operators.
+          REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/ci/release-e2e-gate.mjs

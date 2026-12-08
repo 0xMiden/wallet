@@ -3,7 +3,7 @@ import React, { KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
 import { cva } from 'class-variance-authority';
 import { animate, motion, useMotionTemplate, useMotionValue, useReducedMotion } from 'framer-motion';
 
-import { useTabShownAgain } from 'app/layouts/page-active';
+import { usePageActive, useTabShownAgain } from 'app/layouts/page-active';
 import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { Highlight, HighlightItem } from 'components/ui/animate/highlight';
 import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
@@ -134,15 +134,17 @@ const RING_MASK = 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0
  * move, so the pill keeps its shape. Under reduced motion the ring shows without the turn.
  */
 function RainbowRing() {
+  const pageActive = usePageActive();
   const reduce = useReducedMotion();
   const angle = useMotionValue(0);
   const backgroundImage = useMotionTemplate`conic-gradient(from ${angle}deg, ${RAINBOW_STOPS})`;
 
   useEffect(() => {
-    if (reduce) return undefined;
+    if (!pageActive || reduce) return undefined;
+    angle.set(0);
     const controls = animate(angle, 360, { duration: RAINBOW_TURN_SECONDS, ease: 'linear', repeat: Infinity });
     return () => controls.stop();
-  }, [angle, reduce]);
+  }, [angle, pageActive, reduce]);
 
   return (
     <motion.span

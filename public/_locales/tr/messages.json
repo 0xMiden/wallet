@@ -132,6 +132,18 @@
     "message": "Şifre anahtarıyla kilit açma özelliği etkinleştirilemedi. Cüzdan şifrenizi kontrol edin ve bu özelliği destekleyen bir sağlayıcı kullanın.",
     "englishSource": "Could not enable passkey unlock. Check your wallet password and use a provider that supports this feature."
   },
+  "passkeyOnboardingSetupFailed": {
+    "message": "Şifre anahtarıyla kilit açma özelliği etkinleştirilemedi. Bunu daha sonra Ayarlar'dan yapılandırabilirsiniz.",
+    "englishSource": "Could not enable passkey unlock. You can set it up later in Settings."
+  },
+  "passkeyPromptTitle": {
+    "message": "Geçiş anahtarını etkinleştir",
+    "englishSource": "Enable passkey"
+  },
+  "passkeyPromptBody": {
+    "message": "Cihazınızla oturum açarak cüzdanınızın kilidini açın.",
+    "englishSource": "Unlock your wallet with your device sign-in."
+  },
   "passkeyRemoveFailed": {
     "message": "Şifre kilidini kaldıramadı. Lütfen tekrar deneyin. Cüzdan şifreniz hâlâ geçerlidir.",
     "englishSource": "Could not remove passkey unlock. Please try again. Your wallet password still works."
@@ -383,9 +395,9 @@
     "message": "Sadece yakma",
     "englishSource": "Burn only"
   },
-  "usdcxWithdrawalNotice": {
-    "message": "\"Burn confirmed\" (yakma onaylandı), USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\" (onaylandı), hedef USDC bakiyesinin arttığı anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
-    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means the destination USDC balance increased. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
+  "usdcxCircleWithdrawalNotice": {
+    "message": "\"Burn confirmed\", USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\", Circle'ın para çekme işlemini onaylanmış olarak bildirdiği anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
+    "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
   },
   "usdcxBurnTestNotice": {
     "message": "Bu test faucet, Miden'de hedef bir ödeme adresi olmadan USDCx'i yakar. Yakma işlemi note ve hedef adres herkese açıktır. Yayınlanan yakma işlemi notes geri alınamaz.",
@@ -448,6 +460,14 @@
     "message": "En fazla altı ondalık basamaklı pozitif bir USDCx tutarı girin.",
     "englishSource": "Enter a positive USDCx amount with at most six decimal places."
   },
+  "usdcxBurnMinimumUnavailable": {
+    "message": "USDCx faucet minimum tutarını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check the USDCx faucet minimum. Try again."
+  },
+  "usdcxPayoutQuoteUnavailable": {
+    "message": "Bu para çekme işleminin ne kadar USDC alacağını kontrol edilemiyor. Lütfen tekrar deneyin.",
+    "englishSource": "Unable to check how much USDC this withdrawal will receive. Try again."
+  },
   "usdcxBelowMinimumBurn": {
     "message": "En az $amount$ USDCx gönderin.",
     "englishSource": "Send at least $amount$ USDCx.",
@@ -481,9 +501,13 @@
     "message": "Ödeme gecikti",
     "englishSource": "Payout delayed"
   },
-  "usdcxPayoutDelayedNotice": {
-    "message": "Circle bu para çekme işlemini henüz gerçekleştirmedi. İşlem otomatik olarak yeniden denenir; hizmet limitinin üzerindeki bir ücret, işlemi geciktirebilir.",
-    "englishSource": "Circle has not paid this withdrawal yet. It is retried automatically; a fee above the service limit can delay it."
+  "usdcxPayoutFailed": {
+    "message": "Ödeme başarısız",
+    "englishSource": "Payout failed"
+  },
+  "usdcxPayoutVerificationDelayedNotice": {
+    "message": "Cüzdan hâlâ USDC ödemesini kontrol ediyor.",
+    "englishSource": "The wallet is still checking for the USDC payout."
   },
   "usdcxPayoutReceived": {
     "message": "Alındı",
@@ -824,6 +848,163 @@
       }
     }
   },
+  "seeAll": {
+    "message": "Tümünü gör",
+    "englishSource": "See all"
+  },
+  "tokenDetailToClaim": {
+    "message": "+$amount$ $symbol$'i talep etmek için",
+    "englishSource": "+$amount$ $symbol$ to claim",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailClaiming": {
+    "message": "+$amount$ $symbol$ talep etme",
+    "englishSource": "+$amount$ $symbol$ claiming",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailBalanceUpdating": {
+    "message": "Bakiye güncelleme",
+    "englishSource": "Updating balance"
+  },
+  "tokenDetailBalanceUnavailable": {
+    "message": "Yük dengeleme yapılamadı.",
+    "englishSource": "Could not load balance."
+  },
+  "tokenDetailBalanceRefreshFailed": {
+    "message": "Bakiye yenilenemedi. Son onaylanmış bakiye gösteriliyor.",
+    "englishSource": "Could not refresh balance. Showing last confirmed balance."
+  },
+  "tokenDetailFixedQuoteContext": {
+    "message": "$network$ ağındaki $symbol$ için sabit 1,00 USD kuru.",
+    "englishSource": "Fixed 1.00 USD rate for $symbol$ on $network$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailMarketQuoteContext": {
+    "message": "$symbol$'ın $provider$'den $network$'daki fiyatı, $retrievedAt$ tarihinde güncellenmiştir.",
+    "englishSource": "$symbol$ price from $provider$ on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailBasketQuoteContext": {
+    "message": "$network$ üzerindeki Vault USD değeri, $retrievedAt$ tarihinde güncellenmiştir.",
+    "englishSource": "Vault USD value on $network$, updated $retrievedAt$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleTitle": {
+    "message": "USD fiyatı güncel değil",
+    "englishSource": "USD price is out of date"
+  },
+  "tokenDetailQuoteStaleMarketBody": {
+    "message": "$network$ üzerindeki $provider$'dan gelen son $symbol$ fiyatı ($retrievedAt$), 10 dakikadan daha eski ve toplamlardan gizlenmiştir.",
+    "englishSource": "Last $symbol$ price from $provider$ on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "provider": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      },
+      "retrievedat": {
+        "content": "$4"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBasketBody": {
+    "message": "$network$ üzerindeki son kasa USD değeri ($retrievedAt$), 10 dakikadan daha eski ve toplamlardan gizlenmiştir.",
+    "englishSource": "Last vault USD value on $network$ ($retrievedAt$) is older than 10 minutes and hidden from totals.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "retrievedat": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailQuoteStaleBody": {
+    "message": "Son USD fiyatı 10 dakikadan daha eskidir ve toplamlardan gizlenmiştir.",
+    "englishSource": "The last USD price is older than 10 minutes and hidden from totals."
+  },
+  "tokenDetailQuoteUnavailableTitle": {
+    "message": "USD fiyatı mevcut değil",
+    "englishSource": "USD price unavailable"
+  },
+  "tokenDetailQuoteUnavailableBody": {
+    "message": "$network$ üzerinde doğrulanmış bir USD fiyatı mevcut değildir.",
+    "englishSource": "No verified USD price is available on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailQuoteLoadError": {
+    "message": "USD fiyatı yüklenemedi. Yenilenene kadar bakiye toplamlarına USD değeri dahil edilmez.",
+    "englishSource": "Could not load the USD price. Balance totals exclude USD value until it refreshes."
+  },
+  "tokenDetailSendRetired": {
+    "message": "Bu token Testnet'te kullanımdan kaldırılmıştır ve gönderilemez.",
+    "englishSource": "This token is retired on Testnet and cannot be sent."
+  },
+  "tokenDetailSendUnknownScale": {
+    "message": "Göndermeden önce \"Token Bilgisi\" bölümünden token ondalıklarını ayarlayın.",
+    "englishSource": "Set token decimals in Token info before sending."
+  },
+  "tokenDetailSendNoBalance": {
+    "message": "Gönderilebilecek bakiye yok.",
+    "englishSource": "No available balance to send."
+  },
+  "tokenDetailSendPendingOnly": {
+    "message": "Henüz gönderilebilecek bakiye yok. Önce bekleyen transferleri kabul edin.",
+    "englishSource": "No available balance to send yet. Accept pending transfers first."
+  },
+  "tokenDetailSendBalanceUnavailable": {
+    "message": "Yük dengeleme yapılamadı. Göndermeden önce lütfen tekrar deneyin.",
+    "englishSource": "Could not load balance. Try again before sending."
+  },
   "historyDetailsIdLabel": {
     "message": "ID: $id$",
     "englishSource": "ID: $id$",
@@ -1128,6 +1309,10 @@
   "bridgeReviewChanged": {
     "message": "Köprü terimleri değişti. Devam etmeden önce Etkinlik bölümünü kontrol edin.",
     "englishSource": "The bridge terms changed. Check Activity before continuing."
+  },
+  "bridgeWalletReplyUnconfirmed": {
+    "message": "Bağlı cüzdan bir sonuç döndürmedi. Tekrar denemeden önce cüzdan hareketlerinizi kontrol edin.",
+    "englishSource": "The connected wallet did not return a result. Check your wallet activity before trying again."
   },
   "bridgeStoppedBeforeSending": {
     "message": "Gönderilmeden önce durduruldu",
@@ -1920,6 +2105,10 @@
     "message": "guardian'e geçiş",
     "englishSource": "Switching guardian"
   },
+  "transactionStageSwitchingSignatureScheme": {
+    "message": "İmza şemasının değiştirilmesi",
+    "englishSource": "Switching signature scheme"
+  },
   "transactionStageSwapping": {
     "message": "Jetonların takası",
     "englishSource": "Swapping tokens"
@@ -2451,8 +2640,8 @@
     "englishSource": "Delegate Proof Generation"
   },
   "delegateProofSettingsDescription": {
-    "message": "Açık konumdayken, işlem kanıtları uzak sunucularda oluşturulur — bu işlem daha hızlıdır, cihazınıza büyük bir indirme gerektirmez ve anahtarlarınız cihazınızdan asla dışarı çıkmaz. Kapalı konumdayken veya hizmet kullanılamadığında, cüzdan kanıtlamayı yerel olarak gerçekleştirir: bu daha gizlidir, ancak daha yavaştır ve tek seferlik büyük bir indirme gerektirir.",
-    "englishSource": "When on, transaction proofs are generated on remote servers — faster, with no large download to your device, and your keys never leave it. When off, or if the service is unavailable, the wallet proves locally: more private, but slower and needs a large one-time download."
+    "message": "Varsayılan olarak açıktır. Açık olduğunda, cüzdan kanıtlar oluşturmak için işlem ayrıntılarını uzak bir servise gönderir. Kapalı olduğunda, cüzdan işlemleri cihazınızda yerel olarak doğrular; ancak köprü çekimleri ve Earn yatırımları hariçtir, bunlar yine de o uzak servisi dener. Servis kullanılamıyorsa, yerel doğrulama kullanılabilir.",
+    "englishSource": "On by default. When on, the wallet sends transaction details to a remote service to generate proofs. When off, the wallet proves transactions locally on your device, except bridge withdrawals and Earn deposits, which still try that remote service. If the service is unavailable, local proving is available."
   },
   "transfer": {
     "message": "Transfer",
@@ -3518,8 +3707,8 @@
     "englishSource": "Embedded wallet infrastructure"
   },
   "guardianInfoDescription": {
-    "message": "Guardian, cüzdanınızdan yapılan her işlemi <b>onaylayan</b> ve kendi kendine saklama hakkından vazgeçmeden bir güvenlik ağı ekleyen bağımsız bir hizmettir.",
-    "englishSource": "A Guardian is an independent service that <b>acknowledges every transaction</b> from your wallet, adding a safety net without giving up self-custody."
+    "message": "Guardian, <b>işlemlerinizi onaylamaya yardımcı olan</b> bağımsız bir hizmettir. Guardian'ınız, hesabınızı ve ödeme bilgilerinizi görebilir.",
+    "englishSource": "A Guardian is an independent service that <b>helps authorize your transactions</b>. Your Guardian can see your account and payment details."
   },
   "guardianInfoWhatItDoesTitle": {
     "message": "Ne işe yarar?",
@@ -3534,8 +3723,8 @@
     "englishSource": "What it cannot do"
   },
   "guardianInfoWhatItCannotDoDescription": {
-    "message": "Paranızı kendi başınıza aktarın. Kişisel durumunuza erişin. Paylaşmadığınız sürece bakiyelerinizi görüntüleyin.",
-    "englishSource": "Move your funds on its own. Access your private state. See your balances unless you share them."
+    "message": "Fonlarınızı kendi başınıza aktarın.",
+    "englishSource": "Move your funds on its own."
   },
   "guardianInfoSwitchingIsEasyTitle": {
     "message": "Geçiş yapmak çok kolay",
@@ -3669,10 +3858,6 @@
     "message": "Miden ağı",
     "englishSource": "Miden network"
   },
-  "commandBridgeChangeNetwork": {
-    "message": "Ağ değişikliği",
-    "englishSource": "Change network"
-  },
   "commandBridgeProvider": {
     "message": "Sağlayıcı",
     "englishSource": "Provider"
@@ -3689,6 +3874,22 @@
     "message": "Circle",
     "englishSource": "Circle"
   },
+  "commandBridgeRouteTypicalTime": {
+    "message": "Genellikle $min$ ila $max$ dakika",
+    "englishSource": "Typically $min$ to $max$ min",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandBridgeRouteNoFee": {
+    "message": "Köprü ücreti yoktur",
+    "englishSource": "No bridge fee"
+  },
   "commandBridgeFrom": {
     "message": "Kaynak:",
     "englishSource": "From"
@@ -3696,6 +3897,19 @@
   "commandBridgeTo": {
     "message": "To",
     "englishSource": "To"
+  },
+  "commandBridgeVia": {
+    "message": "$provider$ aracılığıyla",
+    "englishSource": "via $provider$",
+    "placeholders": {
+      "provider": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandBridgeNoTokens": {
+    "message": "Hiçbir token bulunamadı",
+    "englishSource": "No tokens found"
   },
   "commandBridgeRoute": {
     "message": "Varlık, ağ ve sağlayıcı",
@@ -4037,8 +4251,8 @@
     "englishSource": "If you've forgotten your password, you need to sign out and re-import your account. After that, you can create a new password."
   },
   "forgotPasswordSecondDescription": {
-    "message": "12 kelimelik kurtarma ifadenizi bilmiyorsanız veya şifrelenmiş bir yedekleme dosyanız yoksa oturumu kapatmayın.",
-    "englishSource": "Do not sign out unless you know your 12-word recovery phrase or have an encrypted backup file."
+    "message": "Bir değiştirme işlemini onaylayana kadar mevcut cüzdanınız bu cihazda kalır. Devam etmeden önce 12 kelimelik kurtarma ifadenizi, Guardian anahtarınızı veya şifrelenmiş yedekleme dosyanızı hazır bulundurun.",
+    "englishSource": "Your current wallet stays on this device until you confirm a replacement. Have your 12-word recovery phrase, Guardian key, or encrypted backup file ready before continuing."
   },
   "biometricUnlockRequired": {
     "message": "Biyometrik Kilit Açma Gerekli",
@@ -4095,6 +4309,158 @@
   "keys": {
     "message": "Anahtarlar",
     "englishSource": "Keys"
+  },
+  "cryptography": {
+    "message": "Kriptografi",
+    "englishSource": "Cryptography"
+  },
+  "signatureSchemeLabel": {
+    "message": "İmza şeması",
+    "englishSource": "Signature scheme"
+  },
+  "signatureSchemeSwitch": {
+    "message": "İmza şemasını değiştirme",
+    "englishSource": "Switch signature scheme"
+  },
+  "signatureSchemeViewProgress": {
+    "message": "Anahtar geçiş sürecini görüntüle",
+    "englishSource": "View switch progress"
+  },
+  "signatureSchemeSettingsDescription": {
+    "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzaladığını yönetin.",
+    "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePickerDescription": {
+    "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzalayacağını seçin.",
+    "englishSource": "Choose how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemePostQuantum": {
+    "message": "Kuantum sonrası imzalama",
+    "englishSource": "Post-quantum signing"
+  },
+  "signatureSchemeFalconDescription": {
+    "message": "Kuantum bilgisayarların saldırılarına karşı dayanıklı olacak şekilde tasarlanmıştır.",
+    "englishSource": "Designed to resist attacks from quantum computers."
+  },
+  "signatureSchemeEcdsaDescription": {
+    "message": "Miden'de daha hızlı doğrulama.",
+    "englishSource": "Faster verification on Miden."
+  },
+  "signatureSchemeComingSoon": {
+    "message": "(yakında)",
+    "englishSource": "(coming soon)"
+  },
+  "signatureSchemeGuardianScope": {
+    "message": "Guardian, işlemleri ECDSA kullanarak onaylar.",
+    "englishSource": "The Guardian acknowledges transactions with ECDSA."
+  },
+  "signatureSchemeChecking": {
+    "message": "Cüzdan anahtarlarınızı kontrol etme…",
+    "englishSource": "Checking your Wallet keys…"
+  },
+  "signatureSchemeGuardianRequired": {
+    "message": "Aynı adreste hesap değiştirme işlemi, uygun Guardian hesapları için kullanılabilir.",
+    "englishSource": "Switching at the same address is available for eligible Guardian accounts."
+  },
+  "signatureSchemeUnavailable": {
+    "message": "Şu anda bu hesap için imza değişikliği yapılamaz.",
+    "englishSource": "A signature switch is unavailable for this account right now."
+  },
+  "signatureSchemeGuardianUnqualified": {
+    "message": "Mevcut Guardian'ınızla imza değiştirme işlemi yapılamaz.",
+    "englishSource": "Signature switching is unavailable with your current Guardian."
+  },
+  "signatureSchemeAccountNotReady": {
+    "message": "Wallet, geçiş yapmadan önce hesabınızı ve kurtarma anahtarınızı doğrulamalıdır.",
+    "englishSource": "Wallet needs to verify your account and recovery key before switching."
+  },
+  "signatureSchemeMultipleDevices": {
+    "message": "Bu geçiş, cüzdanınızda bir günlük anahtar olduğunda kullanılabilir.",
+    "englishSource": "This switch is available when your wallet has one everyday key."
+  },
+  "signatureSchemeInsufficientFee": {
+    "message": "Ağ ücretini karşılamak için MIDEN ekleyin, ardından tekrar deneyin.",
+    "englishSource": "Add MIDEN to cover the network fee, then try again."
+  },
+  "signatureSchemePending": {
+    "message": "Anahtar rotasyonunuz devam ediyor.",
+    "englishSource": "Your key rotation is in progress."
+  },
+  "signatureSchemeReview": {
+    "message": "Değiştirme düğmesini gözden geçirin",
+    "englishSource": "Review switch"
+  },
+  "signatureSchemeReviewTitle": {
+    "message": "Falcon'a geçin",
+    "englishSource": "Switch to Falcon"
+  },
+  "signatureSchemeReviewEcdsaTitle": {
+    "message": "ECDSA'ya geçin",
+    "englishSource": "Switch to ECDSA"
+  },
+  "signatureSchemeReviewDescription": {
+    "message": "Cüzdan anahtarlarınızı kuantum sonrası imzalamaya geçirmek için bir anahtar rotasyonunu onaylayın.",
+    "englishSource": "Approve a key rotation to switch your Wallet keys to post-quantum signing."
+  },
+  "signatureSchemeReviewEcdsaDescription": {
+    "message": "Her iki Cüzdan anahtarını da ECDSA'ya geçirmek için anahtar rotasyonunu onaylayın.",
+    "englishSource": "Approve a key rotation to switch both Wallet keys to ECDSA."
+  },
+  "signatureSchemeEverydayKey": {
+    "message": "Günlük anahtar",
+    "englishSource": "Everyday key"
+  },
+  "signatureSchemeRecoveryKey": {
+    "message": "Kurtarma anahtarı",
+    "englishSource": "Recovery key"
+  },
+  "signatureSchemeGuardianAcknowledgement": {
+    "message": "Guardian onayı",
+    "englishSource": "Guardian acknowledgement"
+  },
+  "signatureSchemeFeeMaximum": {
+    "message": "Maksimum ağ ücreti",
+    "englishSource": "Maximum network fee"
+  },
+  "signatureSchemeConfirm": {
+    "message": "Onay düğmesi",
+    "englishSource": "Confirm switch"
+  },
+  "signatureSchemeStartFailed": {
+    "message": "Dönüşüm başlatılamadı. Güncellemeleri kontrol etmek için Kriptografi sayfasına geri dönün.",
+    "englishSource": "The rotation could not start. Return to Cryptography to check for updates."
+  },
+  "signatureSchemeReviewExpired": {
+    "message": "İnceleme süresi dolmuştur. Yeni bir inceleme talep etmek için Kriptografi sayfasına geri dönün.",
+    "englishSource": "The review has expired. Return to Cryptography to request a new review."
+  },
+  "signatureSchemeSwitched": {
+    "message": "İmza şeması değiştirildi",
+    "englishSource": "Signature scheme switched"
+  },
+  "signatureSchemeSwitchedDescription": {
+    "message": "Cüzdan anahtarlarınız artık Falcon'u kullanıyor.",
+    "englishSource": "Your Wallet keys now use Falcon."
+  },
+  "signatureSchemeSwitchedEcdsaDescription": {
+    "message": "Cüzdan anahtarlarınız artık ECDSA kullanmaktadır.",
+    "englishSource": "Your Wallet keys now use ECDSA."
+  },
+  "backToHomepage": {
+    "message": "Ana sayfaya dön",
+    "englishSource": "Back to homepage"
+  },
+  "walletPostQuantumBadge": {
+    "message": "PQ",
+    "englishSource": "PQ"
+  },
+  "walletPostQuantumTitle": {
+    "message": "Cüzdan anahtarları Falcon kullanır",
+    "englishSource": "Wallet keys use Falcon"
+  },
+  "walletPostQuantumDescription": {
+    "message": "Günlük ve kurtarma anahtarlarınız kuantum sonrası imzalamayı kullanır. Guardian, ECDSA ile onay verir.",
+    "englishSource": "Your everyday and recovery keys use post-quantum signing. The Guardian acknowledges with ECDSA."
   },
   "customGuardian": {
     "message": "Özel Guardian",
@@ -6217,6 +6583,68 @@
     "message": "Token bilgileri",
     "englishSource": "Token info"
   },
+  "tokenDetailPnlTitle": {
+    "message": "Kâr ve zarar",
+    "englishSource": "Profit and loss"
+  },
+  "tokenDetailPnlUnrealized": {
+    "message": "Gerçekleşmemiş",
+    "englishSource": "Unrealized"
+  },
+  "tokenDetailPnlCost": {
+    "message": "Maliyet",
+    "englishSource": "Cost"
+  },
+  "tokenDetailPnlAverageCost": {
+    "message": "Ortalama maliyet",
+    "englishSource": "Average cost"
+  },
+  "tokenDetailPnlAverageCostValue": {
+    "message": "$amount$ / $symbol$",
+    "englishSource": "$amount$ per $symbol$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "symbol": {
+        "content": "$2"
+      }
+    }
+  },
+  "tokenDetailPnlPercent": {
+    "message": "$percent$",
+    "englishSource": "$percent$%",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlSince": {
+    "message": "$date$ tarihinden itibaren, bu cihazda kaydedilen ödemelerden",
+    "englishSource": "Since $date$, from payments recorded on this device",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPnlUnknown": {
+    "message": "Bilinmiyor",
+    "englishSource": "Not known"
+  },
+  "tokenDetailPnlIncompleteBody": {
+    "message": "Bu bakiyenin bir kısmı, bu cihaz maliyetleri kaydetmeye başlamadan önce gelmiş veya burada kaydedilmemiştir. Kâr ve zarar, bu kısım harcandıktan sonra görünür.",
+    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+  },
+  "tokenDetailPnlNoPriceBody": {
+    "message": "Bu token için şu anda bir fiyat bulunmamaktadır.",
+    "englishSource": "There is no current price for this token."
+  },
+  "tokenDetailPnlBasketBody": {
+    "message": "Sepet tokenleri için izlenmez.",
+    "englishSource": "Not tracked for basket tokens."
+  },
   "basketComposition": {
     "message": "Bileşim",
     "englishSource": "Composition"
@@ -6538,6 +6966,15 @@
   "evmWalletConnected": {
     "message": "EVM cüzdanı bağlandı",
     "englishSource": "EVM wallet connected"
+  },
+  "evmChainAddInvalidParams": {
+    "message": "Bağlı cüzdan, ağ bilgilerini reddettiği için $network$ ağını ekleyemedi.",
+    "englishSource": "The connected wallet couldn't add $network$ because it rejected the network details.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "evmChainNotApproved": {
     "message": "Bağlı cüzdan $network$'yi onaylamadı. Onaylamak için cüzdanı yeniden bağlayın.",
@@ -7445,8 +7882,8 @@
     "englishSource": "Help improve Wallet"
   },
   "helpImproveWalletDescription": {
-    "message": "Cüzdanın hangi bölümlerini kullandığınızı, nerede takıldığınızı, genel hata kategorilerini, uygulama sürümünü ve platformunuzu paylaşın ki, sorunları giderebilelim. Asla anahtarlarınızı, kurtarma ifadesini, şifrenizi, adreslerinizi, bakiyelerinizi, tutarlarınızı veya işlem içeriklerinizi paylaşmayın. Diğer uygulamalar veya siteler üzerinden izleme yapılmaz, hiçbir bilgi reklam amaçlı kullanılmaz ve hiçbir bilgi veri aracılarına satılmaz veya paylaşılmaz. Çökme raporları her durumda gönderilir: hata ve kodda nerede meydana geldiği bilgisi, hassas verilerin kaldırılması için temizlenir ve sizin veya cihazınızın kimliğini belirleyen hiçbir bilgi içermez. Bunu istediğiniz zaman değiştirebilirsiniz.",
-    "englishSource": "Shares which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
+    "message": "Hangi ekranları açtığınızı ve her birinin ne kadar süreyle görünür kaldığını, oraya nasıl ulaştığınızı, hangi özellik kontrollerini gördüğünüzü veya seçtiğinizi, hangi Gönderme ve Para Yatırma adımlarına ulaştığınızı ve her birinin ne kadar süreyle görünür kaldığını, hangi pencereyi kullandığınızı, nerede takıldığınızı, genel hata kategorilerini, uygulama sürümünü ve platformunuzu belirtin; böylece sorunları giderebiliriz. Asla anahtarlarınız, kurtarma ifadesi, şifreniz, adresleriniz, bakiyeleriniz, tutarlarınız veya işlem içeriklerinizi toplamayız. Diğer uygulamalar veya siteler üzerinden izleme yapılmaz, hiçbir bilgi reklam amaçlı kullanılmaz ve hiçbir bilgi veri aracılarına satılmaz veya paylaşılmaz. Çökme raporları her halükarda gönderilir: hata ve kodda nerede meydana geldiği bilgileri, hassas verilerin kaldırılması için temizlenmiş olarak, sizin veya cihazınızın kimliğini ortaya çıkarmayacak şekilde. Bunu istediğiniz zaman değiştirebilirsiniz.",
+    "englishSource": "Shares which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform, so we can fix what's breaking. Never your keys, recovery phrase, password, addresses, balances, amounts, or transaction contents. No tracking across other apps or sites, nothing used for advertising, and nothing sold or shared with data brokers. Crash reports are sent either way: the error and where it happened in the code, scrubbed to remove sensitive data, with no identifier for you or your device. You can change this any time."
   },
   "helpImproveWalletAccept": {
     "message": "Kullanım verilerini paylaşın",
@@ -7465,8 +7902,8 @@
     "englishSource": "Only what helps us fix bugs"
   },
   "helpImproveWalletSharedDescription": {
-    "message": "Cüzdanın hangi kısımlarını kullandığınızı, nerede takıldığınızı, genel hata kategorilerini, uygulama sürümünü ve kullandığınız platformu belirtin.",
-    "englishSource": "Which parts of Wallet you use, where you get stuck, broad error categories, the app version, and your platform."
+    "message": "Hangi ekranları açtığınız ve her birinin ne kadar süreyle görünür kaldığı, oraya nasıl ulaştığınız, hangi özellik kontrollerini gördüğünüz veya seçtiğiniz, hangi \"Gönder\" ve \"Para Yatırma\" adımlarına ulaştığınız ve her birinin ne kadar süreyle görünür kaldığı, hangi pencereyi kullandığınız, nerede takıldığınız, genel hata kategorileri, uygulama sürümü ve platformunuz.",
+    "englishSource": "Which screens you open and how long each is visible, how you got there, which feature controls you see or select, which Send and Funding steps you reach and how long each stays visible, which window you use, where you get stuck, broad error categories, the app version, and your platform."
   },
   "helpImproveWalletPrivateTitle": {
     "message": "Your wallet stays private",
@@ -7869,6 +8306,38 @@
     "message": "The update could not be started. Try again.",
     "englishSource": "The update could not be started. Try again."
   },
+  "forceUpdateTitle": {
+    "message": "Güncelleme gerekli",
+    "englishSource": "Update required"
+  },
+  "forceUpdateBody": {
+    "message": "Cüzdanın bu sürümü ($currentVersion$) artık desteklenmemektedir. Cüzdanınızı kullanmaya devam etmek için $requiredVersion$ veya daha yeni bir sürüme güncelleyin.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Update to version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateBodyManual": {
+    "message": "Cüzdanın bu sürümü ($currentVersion$) artık desteklenmemektedir. Cüzdanınızı kullanmaya devam etmek için $requiredVersion$ veya daha yeni bir sürümü yükleyin.",
+    "englishSource": "This version of the wallet ($currentVersion$) is no longer supported. Install version $requiredVersion$ or newer to continue using your wallet.",
+    "placeholders": {
+      "currentversion": {
+        "content": "$1"
+      },
+      "requiredversion": {
+        "content": "$2"
+      }
+    }
+  },
+  "forceUpdateActionAndroid": {
+    "message": "Google Play'i açın",
+    "englishSource": "Open Google Play"
+  },
   "spendingLimits": {
     "message": "Harcama limitleri",
     "englishSource": "Spending limits"
@@ -8153,6 +8622,14 @@
   "activityAcceptingTransfer": {
     "message": "Kabul ediliyor…",
     "englishSource": "Accepting…"
+  },
+  "activityClaimQueued": {
+    "message": "Talep kuyruğunda",
+    "englishSource": "Claim queued"
+  },
+  "activityClaimQueuedRetry": {
+    "message": "Talep kuyruğa alındı. Cüzdan otomatik olarak yeniden deneyecektir.",
+    "englishSource": "Claim queued. The wallet will retry automatically."
   },
   "transfersSection": {
     "message": "Transferler",
@@ -8483,6 +8960,10 @@
   "bridgeRouteFee": {
     "message": "Köprü ücreti",
     "englishSource": "Bridge fee"
+  },
+  "bridgeRankBestPrice": {
+    "message": "En İyi Fiyat",
+    "englishSource": "Best Price"
   },
   "bridgeRankBestValue": {
     "message": "En iyi değer",
@@ -9024,6 +9505,21 @@
   "oneClickDepositAmount": {
     "message": "Para yatırma tutarı",
     "englishSource": "Deposit amount"
+  },
+  "oneClickDepositProgress": {
+    "message": "$deposited$'lik $total$'lik $symbol$ yatırıldı",
+    "englishSource": "$deposited$ of $total$ $symbol$ deposited",
+    "placeholders": {
+      "deposited": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "symbol": {
+        "content": "$3"
+      }
+    }
   },
   "oneClickOutputAmount": {
     "message": "Alıntılanan çıktı",
@@ -10239,6 +10735,147 @@
       }
     }
   },
+  "commandAiPerformanceTitle": {
+    "message": "Portföy performansı",
+    "englishSource": "Portfolio performance"
+  },
+  "commandAiPerformanceAssetTitle": {
+    "message": "$symbol$'ın performansı",
+    "englishSource": "$symbol$ performance",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformancePeriod": {
+    "message": "$start$'dan $end$'e",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformancePriceChange": {
+    "message": "Fiyatlardaki değişiklikler",
+    "englishSource": "Change from prices"
+  },
+  "commandAiPerformanceRecordedChange": {
+    "message": "Kaydedilen değerdeki değişiklik",
+    "englishSource": "Change in recorded value"
+  },
+  "commandAiPerformanceStartValue": {
+    "message": "Başlangıçtaki değer",
+    "englishSource": "Value at start"
+  },
+  "commandAiPerformanceEndValue": {
+    "message": "Son değer",
+    "englishSource": "Value at end"
+  },
+  "commandAiPerformanceDeposits": {
+    "message": "Eklenen para",
+    "englishSource": "Money added"
+  },
+  "commandAiPerformanceWithdrawals": {
+    "message": "Gönderilen para",
+    "englishSource": "Money sent out"
+  },
+  "commandAiPerformanceFees": {
+    "message": "Ödenen ücretler",
+    "englishSource": "Fees paid"
+  },
+  "commandAiPerformanceHigh": {
+    "message": "Yüksek",
+    "englishSource": "High"
+  },
+  "commandAiPerformanceLow": {
+    "message": "Düşük",
+    "englishSource": "Low"
+  },
+  "commandAiPerformanceMovers": {
+    "message": "Token bazında",
+    "englishSource": "By token"
+  },
+  "commandAiPerformancePriceMove": {
+    "message": "fiyat $change$",
+    "englishSource": "price $change$",
+    "placeholders": {
+      "change": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoFlows": {
+    "message": "Hiçbir para eklenmedi veya gönderilmedi; dolayısıyla tüm değişiklik fiyatlar tarafından gerçekleşti.",
+    "englishSource": "No money was added or sent, so prices made the whole change."
+  },
+  "commandAiPerformanceEmpty": {
+    "message": "Henüz karşılaştırılacak bir şey yok.",
+    "englishSource": "Nothing to compare yet."
+  },
+  "commandAiPerformanceChart": {
+    "message": "Söz konusu dönemdeki portföy değeri",
+    "englishSource": "Portfolio value over the period"
+  },
+  "commandAiPerformanceAmount": {
+    "message": "$start$'dan $end$'e",
+    "englishSource": "$start$ to $end$",
+    "placeholders": {
+      "start": {
+        "content": "$1"
+      },
+      "end": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPerformanceNoteUnpriced": {
+    "message": "USD fiyatı yok, hariç tutuldu: $symbols$",
+    "englishSource": "No USD price, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteNoHistory": {
+    "message": "Eksik fiyat geçmişi: $symbols$",
+    "englishSource": "No price history, left out: $symbols$",
+    "placeholders": {
+      "symbols": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryStart": {
+    "message": "Bu cihazdaki geçmiş $date$ tarihinde başlar",
+    "englishSource": "History on this device starts $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPerformanceNoteHistoryGap": {
+    "message": "Bazı önceki faaliyetler eksik olduğundan rakamlar doğru olmayabilir.",
+    "englishSource": "Some earlier activity is missing, so the figures may be off."
+  },
+  "commandAiPerformanceNoteClipped": {
+    "message": "Fiyat geçmişi yalnızca son bir yılı kapsar.",
+    "englishSource": "Price history covers only the last year."
+  },
+  "commandAiPerformanceNoteRecorded": {
+    "message": "Fiyat geçmişi yüklenmediğinden, bu işlemde eklenen veya gönderilen parayı da içeren kayıtlı değerler kullanılır.",
+    "englishSource": "No price history loaded, so this uses recorded values, which include money added or sent."
+  },
+  "commandAiPerformanceNoteAmounts": {
+    "message": "Bu tokenların USD fiyatı yoktur, bu nedenle bunun yerine tutarlar gösterilir.",
+    "englishSource": "These tokens have no USD price, so amounts are shown instead."
+  },
   "commandAiOpenNativeForm": {
     "message": "Açık form",
     "englishSource": "Open form"
@@ -10326,6 +10963,10 @@
   "commandAiBridgeUnavailable": {
     "message": "Şu anda uygun bir köprü rotası mevcut değildir.",
     "englishSource": "No matching bridge route is available right now."
+  },
+  "commandAiBridgeNoRoute": {
+    "message": "Bunun için uygun bir yol yoktur. Diğer yollardan birini seçin:",
+    "englishSource": "There is no route for that. Choose one of the other routes:"
   },
   "commandAiSwapUnavailable": {
     "message": "Bu ikili için swap şu anda kullanılamıyor.",
@@ -10472,10 +11113,6 @@
       }
     }
   },
-  "commandAiHelpBridgeSource": {
-    "message": "Bridge gizlilik politikası",
-    "englishSource": "Bridge privacy policy"
-  },
   "commandAiPlanTitle": {
     "message": "Eylem planı",
     "englishSource": "Action plan"
@@ -10548,6 +11185,100 @@
   "commandAiPlanPreviousOutput": {
     "message": "Önceki çıktı",
     "englishSource": "Previous output"
+  },
+  "commandAiPlanAnyToken": {
+    "message": "tokenlar",
+    "englishSource": "tokens"
+  },
+  "commandAiPlanStepBridge": {
+    "message": "$asset$'ı $chain$'e aktarın",
+    "englishSource": "Bridge $asset$ to $chain$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepBridgeAnywhere": {
+    "message": "$asset$ köprüsü",
+    "englishSource": "Bridge $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSwap": {
+    "message": "$asset$'ı $toAsset$ ile takas et",
+    "englishSource": "Swap $asset$ → $toAsset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      },
+      "toasset": {
+        "content": "$2"
+      }
+    }
+  },
+  "commandAiPlanStepSwapAny": {
+    "message": "$asset$ takası",
+    "englishSource": "Swap $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnDeposit": {
+    "message": "$asset$'i Earn'e ekleyin",
+    "englishSource": "Put $asset$ in Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepEarnWithdraw": {
+    "message": "Earn'd$asset$'ı çekin",
+    "englishSource": "Withdraw $asset$ from Earn",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepSend": {
+    "message": "$asset$ gönder",
+    "englishSource": "Send $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanStepReceive": {
+    "message": "$asset$ al",
+    "englishSource": "Receive $asset$",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "commandAiPlanReopenStep": {
+    "message": "$num$ numaralı adımı aç: $step$",
+    "englishSource": "Open step $num$: $step$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      },
+      "step": {
+        "content": "$2"
+      }
+    }
   },
   "commandAiSamplePrompt1": {
     "message": "John'a 10 USDCx gönder",
@@ -10890,6 +11621,427 @@
         "content": "$1"
       }
     }
+  },
+  "midenNameUnsupportedNetwork": {
+    "message": "Bu ağda Miden Name özelliği mevcut değildir.",
+    "englishSource": "Miden Name is not available on this network."
+  },
+  "contactAddressOrMidenName": {
+    "message": "Adres veya İkinci Ad",
+    "englishSource": "Address or Miden Name"
+  },
+  "contactAddressOrMidenNamePlaceholder": {
+    "message": "Bir adres veya isim girin.miden",
+    "englishSource": "Enter an address or name.miden"
+  },
+  "contactResolvedAddress": {
+    "message": "Çözümlenen adres: $address$",
+    "englishSource": "Resolved address: $address$",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameReceiptTransaction": {
+    "message": "Adlı makbuz işlemi",
+    "englishSource": "Name receipt transaction"
+  },
+  "midenNameResolving": {
+    "message": "Bu ismi araştırıyorum…",
+    "englishSource": "Looking up this name…"
+  },
+  "midenNameNotFound": {
+    "message": "Hiçbir hesap bu adı kullanmamaktadır",
+    "englishSource": "No account uses this name"
+  },
+  "midenNameResolveFailed": {
+    "message": "Bu isim bulunamadı. Lütfen tekrar deneyin.",
+    "englishSource": "Couldn't look up this name. Try again."
+  },
+  "midenName": {
+    "message": "İkinci Ad",
+    "englishSource": "Miden Name"
+  },
+  "midenNameClaimCta": {
+    "message": "Bir isim talep edin",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimCtaSubtitle": {
+    "message": "Kendi $suffix$ adınızı alın, sonsuza kadar sizin olsun",
+    "englishSource": "Get your own $suffix$ name, yours forever",
+    "placeholders": {
+      "suffix": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimTitle": {
+    "message": "Bir isim talep edin",
+    "englishSource": "Claim a name"
+  },
+  "midenNameClaimSlotPlaceholder": {
+    "message": "yourname",
+    "englishSource": "yourname"
+  },
+  "midenNameClaimSlotSubtitle": {
+    "message": "İnsanların gönderebileceği bir isim talep edin",
+    "englishSource": "Claim a name people can send to"
+  },
+  "midenNameClaimSlotDismiss": {
+    "message": "Gizle",
+    "englishSource": "Hide"
+  },
+  "midenNameClaimAnyTime": {
+    "message": "İstediğiniz zaman bir isim talep edin",
+    "englishSource": "Claim a name any time"
+  },
+  "midenNameSearchPlaceholder": {
+    "message": "adınız",
+    "englishSource": "yourname"
+  },
+  "midenNameRules": {
+    "message": "1–21 karakter · yalnızca a–z ve 0–9",
+    "englishSource": "1–21 characters · a–z and 0–9 only"
+  },
+  "midenNameAvailable": {
+    "message": "$name$ kullanıma hazırdır",
+    "englishSource": "$name$ is available",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameTaken": {
+    "message": "$name$ zaten alınmış",
+    "englishSource": "$name$ is already taken",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameInvalidEmpty": {
+    "message": "Bir isim girin",
+    "englishSource": "Enter a name"
+  },
+  "midenNameInvalidTooLong": {
+    "message": "En fazla 21 karakter kullanın",
+    "englishSource": "Use 21 characters or fewer"
+  },
+  "midenNameInvalidChars": {
+    "message": "Yalnızca a–z ve 0–9 karakterlerini kullanın",
+    "englishSource": "Use only a–z and 0–9"
+  },
+  "midenNameChecking": {
+    "message": "Kontrol ediliyor…",
+    "englishSource": "Checking…"
+  },
+  "midenNameServiceUnavailable": {
+    "message": "Bu adı doğrulayamadık. Lütfen tekrar deneyin.",
+    "englishSource": "Couldn't check this name. Try again."
+  },
+  "midenNameRegistryUnavailable": {
+    "message": "Miden Name şu anda yeni isimleri kabul etmemektedir",
+    "englishSource": "Miden Name does not accept new names right now"
+  },
+  "midenNamePriceChanged": {
+    "message": "Fiyat değişti. Yeni fiyatı kontrol edin ve tekrar deneyin.",
+    "englishSource": "The price changed. Check the new price and try again."
+  },
+  "midenNamePrice": {
+    "message": "Fiyat · uzunluk$length$",
+    "englishSource": "Price · length $length$",
+    "placeholders": {
+      "length": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameNetworkFee": {
+    "message": "Ağ ücreti",
+    "englishSource": "Network fee"
+  },
+  "midenNameTxFee": {
+    "message": "Maksimum işlem ücreti",
+    "englishSource": "Max transaction fee"
+  },
+  "midenNameTotal": {
+    "message": "Toplam",
+    "englishSource": "Total"
+  },
+  "midenNameGoesTo": {
+    "message": "Gider",
+    "englishSource": "Goes to"
+  },
+  "midenNameBalanceAfter": {
+    "message": "Sonraki bakiye",
+    "englishSource": "Balance after"
+  },
+  "midenNamePermanentNote": {
+    "message": "Kayıt kalıcıdır. Ad, bu hesaba atanır ve ücret iade edilmez.",
+    "englishSource": "Registration is permanent. The name goes to this account and the price is not refunded."
+  },
+  "midenNameInsufficientBalance": {
+    "message": "MIDEN yeterli değil. $amount$ adresine ihtiyacınız var.",
+    "englishSource": "Not enough MIDEN. You need $amount$.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameClaimName": {
+    "message": "Talep $name$ · $price$",
+    "englishSource": "Claim $name$ · $price$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStatusSubtitle": {
+    "message": "$amount$ · $account$",
+    "englishSource": "$amount$ · $account$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "account": {
+        "content": "$2"
+      }
+    }
+  },
+  "midenNameStepRequestSent": {
+    "message": "İstek gönderildi",
+    "englishSource": "Request sent"
+  },
+  "midenNameStepIssued": {
+    "message": "Miden Name tarafından yayınlanan ve yayınlanan isim",
+    "englishSource": "Name issued and published by Miden Name"
+  },
+  "midenNameStepAdding": {
+    "message": "Hesabınıza ekleme",
+    "englishSource": "Adding it to your account"
+  },
+  "midenNameFailedTaken": {
+    "message": "Bu adı ilk olarak başka biri almıştı.",
+    "englishSource": "Someone else got this name first."
+  },
+  "midenNameFailedExpired": {
+    "message": "Kayıt kurumu talebi zamanında işleme almadı.",
+    "englishSource": "The registry did not process the request in time."
+  },
+  "midenNameFailedDiscarded": {
+    "message": "Kayıt defteri talebi işleyemedi.",
+    "englishSource": "The registry could not process the request."
+  },
+  "midenNameFailedTx": {
+    "message": "Talep işlemi başarısız oldu. Kayıtlı bir isim bulunamadı.",
+    "englishSource": "The request transaction failed. No name was registered."
+  },
+  "midenNameFailedClaim": {
+    "message": "Ad, oluşturuldu ancak hesabınıza eklenemedi.",
+    "englishSource": "The name was issued, but adding it to your account failed."
+  },
+  "midenNameRetryClaim": {
+    "message": "Talebi yeniden dene",
+    "englishSource": "Retry claim"
+  },
+  "midenNameClaiming": {
+    "message": "$name$'i talep etme…",
+    "englishSource": "Claiming $name$…",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameDone": {
+    "message": "Tamam",
+    "englishSource": "Done"
+  },
+  "midenNameStateOwned": {
+    "message": "Sahiplik",
+    "englishSource": "Owned"
+  },
+  "midenNameStateClaiming": {
+    "message": "Talep Etme",
+    "englishSource": "Claiming"
+  },
+  "midenNameStateFailed": {
+    "message": "Başarısız",
+    "englishSource": "Failed"
+  },
+  "midenNameNotYetResolvable": {
+    "message": "Henüz kayıt defterinde yok",
+    "englishSource": "Not in the registry yet"
+  },
+  "midenNameResolvesHere": {
+    "message": "Bu hesaba yönlendirilir",
+    "englishSource": "Resolves to this account"
+  },
+  "midenNameEmpty": {
+    "message": "Henüz bir Miden Adınız yok",
+    "englishSource": "You have no Miden Name yet"
+  },
+  "midenNameClaimAnother": {
+    "message": "Başka bir isim talep et",
+    "englishSource": "Claim another name"
+  },
+  "midenNamePrimaryName": {
+    "message": "Birincil ad",
+    "englishSource": "Primary name"
+  },
+  "midenNameYourNames": {
+    "message": "İsimleriniz",
+    "englishSource": "Your names"
+  },
+  "midenNameCheckingRecord": {
+    "message": "Kayıt defterini kontrol ediyorum…",
+    "englishSource": "Checking the registry…"
+  },
+  "midenNameResolvesElsewhere": {
+    "message": "Başka bir hesaba yönlendirilir",
+    "englishSource": "Resolves to another account"
+  },
+  "transactionStageRegisteringName": {
+    "message": "Adın kaydedilmesi",
+    "englishSource": "Registering name"
+  },
+  "transactionTitleRegisterName": {
+    "message": "Kayıt Adı",
+    "englishSource": "Registering Name"
+  },
+  "historyRegisteredName": {
+    "message": "$name$'de kayıtlıdır",
+    "englishSource": "Registered $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "historyReceivedName": {
+    "message": "$name$'dan alındı",
+    "englishSource": "Received $name$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "midenNameViewStatus": {
+    "message": "Durumu görüntüle",
+    "englishSource": "View status"
+  },
+  "midenNameReceiptName": {
+    "message": "Ad",
+    "englishSource": "Name"
+  },
+  "midenNameReceiptRegistry": {
+    "message": "Kayıt Defteri",
+    "englishSource": "Registry"
+  },
+  "midenNameReceiptNoteId": {
+    "message": "Kayıt note",
+    "englishSource": "Registration note"
+  },
+  "midenNameReceiptPhase": {
+    "message": "Aşama",
+    "englishSource": "Phase"
+  },
+  "balanceCardAccountWithName": {
+    "message": "$name$ · $number$",
+    "englishSource": "$name$ · $number$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "number": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceWalletConfirmTitle": {
+    "message": "Mevcut cüzdanınız değiştirilsin mi?",
+    "englishSource": "Replace your existing wallet?"
+  },
+  "replaceWalletCreateSubtitle": {
+    "message": "Bu işlem mevcut cüzdanınızı bu cihazdan kalıcı olarak siler ve az önce belirlediğiniz parola ile yeni bir cüzdan oluşturur.",
+    "englishSource": "This will permanently erase your current wallet from this device and create a new one with the password you just set."
+  },
+  "replaceWalletRestoreSubtitle": {
+    "message": "Bu işlem mevcut cüzdanınızı bu cihazdan kalıcı olarak siler ve az önce belirlediğiniz parola ile kurtarılan cüzdanı geri yükler.",
+    "englishSource": "This will permanently erase your current wallet from this device and restore the recovered wallet with the password you just set."
+  },
+  "replaceWalletEraseWarning": {
+    "message": "Hala ihtiyacınız varsa mevcut kurtarma ifadenizin veya yedeğinizin elinizde olduğundan emin olun. Bu işlem geri alınamaz.",
+    "englishSource": "Make sure you have your current recovery phrase or backup if you still need it. This cannot be undone."
+  },
+  "eraseAndRestoreWallet": {
+    "message": "Sil ve cüzdanı geri yükle",
+    "englishSource": "Erase and restore wallet"
+  },
+  "eraseAndCreateWallet": {
+    "message": "Sil ve cüzdan oluştur",
+    "englishSource": "Erase and create wallet"
+  },
+  "backToUnlock": {
+    "message": "Girişe geri dön",
+    "englishSource": "Back to sign in"
+  },
+  "authReasonUnlock": {
+    "message": "Cüzdanınızın kilidini açın",
+    "englishSource": "Unlock your wallet"
+  },
+  "authReasonViewRecoveryPhrase": {
+    "message": "Kurtarma ifadesini görüntüleyin",
+    "englishSource": "View your recovery phrase"
+  },
+  "authReasonRevealPrivateKey": {
+    "message": "Özel anahtarınızı ifşa edin",
+    "englishSource": "Reveal your private key"
+  },
+  "authReasonRevealEverydayKey": {
+    "message": "Günlük anahtarınızı açıklayın",
+    "englishSource": "Reveal your everyday key"
+  },
+  "authReasonExportAccountFile": {
+    "message": "Hesap dosyanızı dışa aktarın",
+    "englishSource": "Export your account file"
+  },
+  "authReasonExportWalletFile": {
+    "message": "Cüzdan dosyanızı dışa aktarın",
+    "englishSource": "Export your wallet file"
+  },
+  "authReasonChangeSpendingLimit": {
+    "message": "Harcama limitinizi değiştirin",
+    "englishSource": "Change your spending limit"
+  },
+  "authReasonOverLimitTransaction": {
+    "message": "Limitinizin üzerindeki bir işlemi onaylayın",
+    "englishSource": "Approve a transaction over your limit"
+  },
+  "authReasonRemoveDevice": {
+    "message": "Bir cihazı kaldırın",
+    "englishSource": "Remove a device"
+  },
+  "authReasonSwitchGuardian": {
+    "message": "Guardian'ınızı değiştirin",
+    "englishSource": "Switch your Guardian"
+  },
+  "authReasonSetUp": {
+    "message": "Cüzdan güvenliğini ayarlayın",
+    "englishSource": "Set up wallet security"
+  },
+  "encryptedWalletFileDescriptionExportAuth": {
+    "message": "Dosya oluşturulduğunda kimlik doğrulaması yapmanız istenecektir.",
+    "englishSource": "You will be asked to authenticate when the file is created."
   },
   "depositFlowRelayReverted": {
     "message": "Para yatırma işlemi zincir üzerinde başarısız oldu, bu nedenle hiçbir şey köprülenmedi. Paranız hâlâ para yatırma adresinizde bulunmaktadır.",

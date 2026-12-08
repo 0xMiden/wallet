@@ -13,6 +13,40 @@ on:
       - '.github/workflows/command-ai.yml'
       - '.github/workflows/deploy-command-ai.yml'
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Live model suite. Anything but none and writing-score spends provider quota and needs owner approval.
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - commands
+          - selection-dev
+          - selection
+          - measure
+          - cache-probe
+          - writing-checker-dev
+          - writing-checker
+          - writing-dev
+          - writing
+          - writing-knockout
+          - writing-score
+      cases:
+        description: Commands and selection suites, comma-separated case ids (selection also takes clusters) to run. Empty runs every case.
+        required: false
+        default: ''
+        type: string
+      shards:
+        description: Selection suites only, parallel jobs to split the cases over (1 to 8).
+        required: false
+        default: '3'
+        type: string
+      runs:
+        description: Selection suites only, calls per question.
+        required: false
+        default: '3'
+        type: string
 
 permissions:
   contents: read
@@ -42,3 +76,116 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: npx --yes wrangler@4.151.3 deploy --dry-run --config services/command-ai/wrangler.jsonc
+
+  plan:
+    name: Command AI live plan
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.suite != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - id: plan
+        env:
+          SUITE: ${{ inputs.suite }}
+          SHARDS: ${{ inputs.shards }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          [[ "$RUNS" =~ ^[1-9][0-9]?$ ]] || { echo "runs must be 1 to 99" >&2; exit 1; }
+          count=1
+          if [[ "$SUITE" == selection || "$SUITE" == selection-dev ]]; then count="$SHARDS"; fi
+          [[ "$count" =~ ^[1-8]$ ]] || { echo "shards must be 1 to 8" >&2; exit 1; }
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "shards=[$(seq -s, 1 "$count")]" >> "$GITHUB_OUTPUT"
+
+  live:
+    name: Command AI live evaluation
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    # Setup takes about two minutes; the writing suite makes three calls for each of about 2,200 requests.
+    timeout-minutes: 36
+    environment: command-ai-eval
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Run the selected suite
+        timeout-minutes: 30
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SUITE: ${{ inputs.suite }}
+          COMMAND_AI_EVAL_ONLY: ${{ inputs.cases }}
+          COMMAND_AI_EVAL_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.count }}
+          COMMAND_AI_EVAL_RUNS: ${{ inputs.runs }}
+          COMMAND_AI_EVAL_RETRY_BUDGET_MS: '600000'
+          COMMAND_AI_EVAL_SUMMARY: ${{ github.workspace }}/command-ai-eval.json
+        run: |
+          case "$SUITE" in
+            commands)
+              # A committed baseline turns the run into the command gate.
+              compare=()
+              if [[ -f scripts/command-ai-eval/baseline.json ]]; then
+                compare=(--compare scripts/command-ai-eval/baseline.json)
+              fi
+              node scripts/command-ai-eval/run-eval.mjs --commands --require-live "${compare[@]}"
+              ;;
+            selection-dev) node scripts/command-ai-eval/run-eval.mjs --selection --dev-only --require-live ;;
+            selection) node scripts/command-ai-eval/run-eval.mjs --selection --require-live ;;
+            measure) node scripts/command-ai-eval/run-eval.mjs --measure --require-live ;;
+            cache-probe) node scripts/command-ai-eval/run-eval.mjs --cache-probe --require-live ;;
+            writing-checker-dev) node scripts/command-ai-eval/run-eval.mjs --writing-checker --dev-only --require-live ;;
+            writing-checker) node scripts/command-ai-eval/run-eval.mjs --writing-checker --require-live ;;
+            writing-dev) node scripts/command-ai-eval/run-eval.mjs --writing --dev-only --require-live ;;
+            writing) node scripts/command-ai-eval/run-eval.mjs --writing --require-live ;;
+            writing-knockout) node scripts/command-ai-eval/run-eval.mjs --writing-knockout --require-live ;;
+            # No model calls: scores the summaries and grading files committed under results/.
+            writing-score) node scripts/command-ai-eval/run-eval.mjs --writing-score scripts/command-ai-eval/results ;;
+            *) echo "Suite $SUITE is not implemented yet." >&2; exit 1 ;;
+          esac
+      - name: Upload the summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: command-ai-eval-${{ inputs.suite }}-${{ github.sha }}${{ needs.plan.outputs.count != '1' && format('-shard-{0}', matrix.shard) || '' }}
+          # Synthetic questions and model text only: a public repository's artifacts are downloadable.
+          path: |
+            command-ai-eval.json
+            grading.json
+          if-no-files-found: ignore
+
+  score:
+    name: Command AI sharded score
+    needs: [plan, live]
+    if: needs.plan.outputs.count != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: command-ai-eval-${{ inputs.suite }}-${{ github.sha }}-shard-*
+          path: shards
+      - name: Score the joined shards
+        env:
+          COMMAND_AI_EVAL_ONLY: ${{ inputs.cases }}
+          COMMAND_AI_EVAL_SUMMARY: ${{ github.workspace }}/command-ai-eval.json
+        run: node scripts/command-ai-eval/run-eval.mjs --merge-shards shards
+      - name: Upload the summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: command-ai-eval-${{ inputs.suite }}-${{ github.sha }}
+          path: command-ai-eval.json
+          if-no-files-found: ignore

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
-import { ITransaction } from 'lib/miden/db/types';
+import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { TransactionSuccess } from './TransactionSuccess';
@@ -30,6 +30,13 @@ jest.mock('components/Button', () => ({
     </button>
   ),
   ButtonVariant: { Primary: 'Primary' }
+}));
+
+const mockNavigate = jest.fn();
+
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual('lib/woozie'),
+  navigate: (to: string) => mockNavigate(to)
 }));
 
 const mockMidenMeta: { symbol: string | undefined; decimals: number } = { symbol: 'MIDEN', decimals: 6 };
@@ -145,6 +152,26 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).not.toContain('Transaction ID');
     expect(container.querySelectorAll('button[aria-label="viewOnMidenscan"]')).toHaveLength(0);
 
+    act(() => root.unmount());
+  });
+
+  it('offers a home action on the confirmed Falcon switch receipt', async () => {
+    const onDoneClick = jest.fn();
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          type: 'switch-signature-scheme' as ITransaction['type'],
+          status: ITransactionStatus.Completed
+        })}
+        onDoneClick={onDoneClick}
+      />
+    );
+
+    expect(container.textContent).toContain('signatureSchemeSwitched');
+    const home = container.querySelector<HTMLButtonElement>('[data-testid="done-button"][data-title="backToHomepage"]');
+    expect(home).not.toBeNull();
+    act(() => home?.click());
+    expect(onDoneClick).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
   });
 
@@ -412,7 +439,7 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('usdcxBurnSubmitted');
-      expect(container.textContent).toContain('usdcxWithdrawalNotice');
+      expect(container.textContent).toContain('usdcxCircleWithdrawalNotice');
       expect(container.textContent).not.toContain('Payment Sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
       await act(async () => {
@@ -426,6 +453,35 @@ describe('TransactionSuccess', () => {
       });
       expect(container.textContent).toContain('confirmed');
       expect(container.textContent).not.toContain('usdcxBurnConfirmed');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('shows a terminal USDCx payout failure without changing the successful burn receipt', async () => {
+    const transaction = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: {
+          noteId: 'burn-note',
+          destinationDomain: 0,
+          phase: 'confirmed',
+          withdrawal: { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' }
+        }
+      }
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxPayoutFailed');
+      expect(container.textContent).not.toContain('usdcxCircleWithdrawalNotice');
     } finally {
       act(() => root.unmount());
     }
@@ -741,6 +797,41 @@ describe('TransactionSuccess', () => {
       />
     );
     expect(container.textContent).toContain('9 MIDEN');
+    act(() => root.unmount());
+  });
+
+  it('routes a register-name row to the Miden Name receipt with a "View status" action', async () => {
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          id: 'reg-1',
+          type: 'register-name',
+          amount: 20000000n,
+          faucetId: 'faucet-miden',
+          secondaryAccountId: 'mtst1registry',
+          extraInputs: { label: 'alice', phase: 'submitted' }
+        })}
+        txHash="0xabcdef1234567890"
+        onDoneClick={() => {}}
+      />
+    );
+
+    expect(container.textContent).toContain('midenNameStepRequestSent');
+    expect(container.textContent).toContain('midenNameReceiptName');
+    expect(container.textContent).toContain('alice.miden');
+    expect(container.textContent).toContain('20 USDCX');
+    expect(container.textContent).toContain('Transaction ID');
+    expect(container.textContent).not.toContain('Payment Sent!');
+
+    const viewStatus = Array.from(container.querySelectorAll('[data-testid="done-button"]')).find(
+      button => button.getAttribute('data-title') === 'midenNameViewStatus'
+    );
+    expect(viewStatus).toBeDefined();
+    act(() => {
+      viewStatus?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/miden-name/status/reg-1');
+
     act(() => root.unmount());
   });
 });

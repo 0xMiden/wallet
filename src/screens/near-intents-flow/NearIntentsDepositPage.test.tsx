@@ -7,7 +7,7 @@ import type { WalletPaymentLink } from 'lib/one-click/payment-links';
 import { isExtension, isMobile } from 'lib/platform';
 
 import { NearIntentsDepositPage } from './NearIntentsDepositPage';
-import { NEAR_TEST_DEPOSIT_ADDRESS, nearRowFixture, nearTrackingFixture } from './testing';
+import { NEAR_TEST_DEADLINE, NEAR_TEST_DEPOSIT_ADDRESS, nearRowFixture, nearTrackingFixture } from './testing';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -298,6 +298,32 @@ describe('NearIntentsDepositPage after the address', () => {
       states
     );
     expect(screen.queryByTestId('deposit-address-block')).not.toBeInTheDocument();
+  });
+
+  it('keeps a legacy pending deposit with a known origin transaction on the processing steps at the deadline', () => {
+    jest.setSystemTime(Date.parse(NEAR_TEST_DEADLINE));
+    showRow({
+      phase: 'pending-deposit',
+      providerStatus: 'PENDING_DEPOSIT',
+      fundingDeadline: undefined,
+      originTransactionHash: `0x${'a'.repeat(64)}`
+    });
+    renderPage();
+
+    expect(screen.getByTestId('deposit-processing-step-0')).toHaveAttribute('data-state', 'now');
+    expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-address-copy')).not.toBeInTheDocument();
+    // The page box keeps the row's own phase for the end-to-end suites.
+    expect(screen.getByTestId('near-intents-deposit-page')).toHaveAttribute('data-phase', 'pending-deposit');
+  });
+
+  it('expires the same pending deposit at the deadline when it has no origin transaction', () => {
+    jest.setSystemTime(Date.parse(NEAR_TEST_DEADLINE));
+    showRow({ phase: 'pending-deposit', providerStatus: 'PENDING_DEPOSIT', fundingDeadline: undefined });
+    renderPage();
+
+    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('nearIntentsStatusExpired');
+    expect(screen.queryByTestId('deposit-processing-step-0')).not.toBeInTheDocument();
   });
 
   it('closes the processing screen to Home', () => {

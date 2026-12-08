@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from '../src/lib/one-click/types';
 import {
+  preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
   type MainnetNearPlanningFacts
@@ -264,4 +265,32 @@ it('does not silently trust different native decimals', () => {
 it('does not authorize negative balance or fee facts', () => {
   expect(() => selectMainnetNearNativeAsset([asset], native, -1n, 420n)).toThrow();
   expect(() => selectMainnetNearNativeAsset([asset], native, 20000000n, -1n)).toThrow();
+});
+
+describe('EVM nonce read at prepare', () => {
+  const preparedNonce = preparedMainnetNearNonce;
+  it('records the latest nonce when nothing is pending', async () => {
+    const count = jest.fn(async () => 112);
+    await expect(preparedNonce(count)).resolves.toBe(112);
+    expect(count.mock.calls).toEqual([['latest'], ['pending']]);
+  });
+  it.each([
+    ['a pending transaction', async (tag: string) => (tag === 'pending' ? 113 : 112)],
+    ['a negative nonce', async () => -1],
+    ['a fractional nonce', async () => 1.5]
+  ])('refuses %s', async (_name, count) => {
+    await expect(Promise.resolve().then(() => preparedNonce(count))).rejects.toThrow(
+      'Native NEAR EVM nonce is pending or unreadable at preparation'
+    );
+  });
+  it('refuses when a nonce read fails', async () => {
+    const failed = new Error('rpc down');
+    await expect(
+      Promise.resolve().then(() =>
+        preparedNonce(async () => {
+          throw failed;
+        })
+      )
+    ).rejects.toBe(failed);
+  });
 });

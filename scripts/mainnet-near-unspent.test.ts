@@ -442,7 +442,8 @@ describe('native NEAR stage failure cause', () => {
 
 describe.each([
   ['45334301017', 90],
-  ['45828549283', 100]
+  ['45828549283', 100],
+  ['46112750047', 108]
 ])('quoteless NEAR preflight stop gate for run %s', (runId, expectedNonce) => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -491,5 +492,153 @@ describe.each([
     await expect(recover()).rejects.toThrow();
     expect(mockSave).not.toHaveBeenCalled();
     expect(mockGrant).not.toHaveBeenCalled();
+  });
+});
+
+describe('NEAR stop before any send with a nonce recorded at prepare', () => {
+  const nonce = 112;
+  const sourceRunId = '46200000000';
+  function recorded() {
+    const { state, status } = fixture();
+    delete state.feePolicy;
+    state.sourceRunId = state.authorizationRunId = sourceRunId;
+    Object.assign(state.evm, { nonce });
+    return { state, status };
+  }
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-13T06:00:00Z'));
+    Object.assign(process.env, {
+      E2E_NETWORK: 'mainnet',
+      GITHUB_RUN_ID: '46300000000',
+      GITHUB_RUN_ATTEMPT: '1',
+      MAINNET_NEAR_FORWARD_ATTEMPTED: 'true',
+      MAINNET_NEAR_PREAUTH_UNSPENT: 'true',
+      E2E_MAINNET_GUARDIAN_KEY_PAIR: 'existing-original-secret'
+    });
+    const { state, status } = recorded();
+    delete state.forwardQuote;
+    mockState.mockReturnValue(state);
+    mockStatus.mockResolvedValue(status);
+    jest.mocked(wallet.getAccountAddress).mockResolvedValue(state.account);
+    mockVault.mockResolvedValue(BigInt(state.native.balance));
+    mockClient.getChainId.mockResolvedValue(state.evm.chainId);
+    mockClient.getBalance.mockResolvedValue(BigInt(state.evm.nativeBalance));
+    mockClient.readContract.mockResolvedValue(BigInt(state.evm.tokenBalance));
+    mockClient.getTransactionCount.mockResolvedValue(nonce);
+  });
+  afterEach(() => {
+    process.env = { ...env };
+    jest.useRealTimers();
+  });
+  const closed = (original: MainnetNearCheckpoint) => {
+    expect(mockSave).toHaveBeenCalledWith(expect.any(String), {
+      ...original,
+      phase: 'unspent',
+      updatedAt: new Date().toISOString()
+    });
+    expect(mockWrite).toHaveBeenCalledWith(
+      'test-results/mainnet-near-recovery.json',
+      expect.stringContaining('"recoveryOnly":false')
+    );
+    expect(mockGrant).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+  };
+  it('closes a quoteless Arbitrum stop as unspent without asking the provider, and lets fresh loops run', async () => {
+    const original = structuredClone(mockState());
+    await expect(recover()).resolves.toBeUndefined();
+    expect(mockRestore).toHaveBeenCalledTimes(1);
+    expect(mockClient.getTransactionCount.mock.calls).toEqual([
+      [expect.objectContaining({ blockTag: 'latest' })],
+      [expect.objectContaining({ blockTag: 'pending' })]
+    ]);
+    expect(mockStatus).not.toHaveBeenCalled();
+    closed(original);
+  });
+  it('closes an aborted requote whose saved quote the provider still holds unpaid', async () => {
+    const { state } = recorded();
+    mockState.mockReturnValue(state);
+    const original = structuredClone(state);
+    await expect(recover()).resolves.toBeUndefined();
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    closed(original);
+  });
+  it('closes an Ethereum stop with a recorded nonce', async () => {
+    const state = mockState();
+    state.evm.chainId = 1;
+    state.evmAssetId = `nep141:eth-${state.evm.token}.omft.near`;
+    mockClient.getChainId.mockResolvedValue(1);
+    const original = structuredClone(state);
+    await expect(recover()).resolves.toBeUndefined();
+    closed(original);
+  });
+  it.each([
+    ['the latest nonce advanced', () => mockClient.getTransactionCount.mockResolvedValue(nonce + 1)],
+    [
+      'a pending nonce',
+      () => mockClient.getTransactionCount.mockResolvedValueOnce(nonce).mockResolvedValueOnce(nonce + 1)
+    ],
+    ['less vault balance', () => mockVault.mockResolvedValue(BigInt(mockState().native.balance) - 1n)],
+    ['more vault balance', () => mockVault.mockResolvedValue(BigInt(mockState().native.balance) + 1n)],
+    ['a different token balance', () => mockClient.readContract.mockResolvedValue(1n)],
+    ['a different native balance', () => mockClient.getBalance.mockResolvedValue(1n)],
+    ['another chain', () => mockClient.getChainId.mockResolvedValue(1)],
+    ['an unreadable RPC', () => mockClient.getTransactionCount.mockRejectedValue(new Error('rpc down'))],
+    ['an unreadable vault', () => mockVault.mockRejectedValue(new Error('vault down'))],
+    ['another Guardian', () => jest.mocked(wallet.getAccountAddress).mockResolvedValue('different')],
+    ['a live window', () => (mockState().pricedAt = new Date().toISOString())],
+    ['a send authority', () => Reflect.set(mockState(), 'sendAuthority', { noteId: `0x${'1'.repeat(64)}` })],
+    ['a forward transaction', () => (mockState().forwardMidenTxId = `0x${'1'.repeat(64)}`)],
+    ['a legacy fee policy', () => (mockState().feePolicy = fixture().state.feePolicy)],
+    ['an unknown field', () => Reflect.set(mockState(), 'somethingNew', true)]
+  ])('keeps the checkpoint unresolved on %s', async (_name, change) => {
+    change();
+    const original = JSON.stringify(mockState());
+    await expect(recover()).rejects.toThrow();
+    expect(JSON.stringify(mockState())).toBe(original);
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockGrant).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['not pending', (status: OneClickStatusResponse) => (status.status = 'PROCESSING')],
+    ['carrying an intent hash', (status: OneClickStatusResponse) => status.swapDetails.intentHashes.push('x')],
+    ['carrying an origin hash', (status: OneClickStatusResponse) => status.swapDetails.originChainTxHashes.push('x')],
+    ['showing a deposit', (status: OneClickStatusResponse) => (status.swapDetails.depositedAmount = '1')],
+    ['for another quote', (status: OneClickStatusResponse) => (status.quoteResponse.quote.amountOut = '999999')],
+    [
+      'for another deposit address',
+      (status: OneClickStatusResponse) => (status.quoteResponse.quote.depositAddress = 'different')
+    ]
+  ])('keeps a quoted checkpoint unresolved when the provider status is %s', async (_name, change) => {
+    const { state, status } = recorded();
+    change(status);
+    mockState.mockReturnValue(state);
+    mockStatus.mockResolvedValue(status);
+    await expect(recover()).rejects.toThrow();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+  it('keeps a quoted checkpoint unresolved when the provider status cannot be read', async () => {
+    mockState.mockReturnValue(recorded().state);
+    mockStatus.mockRejectedValue(new Error('provider down'));
+    await expect(recover()).rejects.toThrow();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+  it.each(['false', '', undefined])('keeps refusing as today without the run rule verdict: %s', async verdict => {
+    if (verdict === undefined) delete process.env.MAINNET_NEAR_PREAUTH_UNSPENT;
+    else process.env.MAINNET_NEAR_PREAUTH_UNSPENT = verdict;
+    await expect(recover()).rejects.toThrow('unresolved without its actual send fingerprint');
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+  it('keeps refusing an older unpinned checkpoint without a recorded nonce as today', async () => {
+    Reflect.deleteProperty(mockState().evm, 'nonce');
+    await expect(recover()).rejects.toThrow('unresolved without its actual send fingerprint');
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockRestore).not.toHaveBeenCalled();
+  });
+  it('source guard: prepare records the nonce before it saves the checkpoint', () => {
+    const source = readFileSync(resolve(__dirname, '../playwright/e2e/helpers/mainnet-near-runtime.ts'), 'utf8');
+    expect(source).toMatch(
+      /state\.evm\.nonce = await preparedMainnetNearNonce\([\s\S]{0,400}?\);\n {2}saveMainnetNearCheckpoint\(MAINNET_NEAR_STATE_PATH, state\);/
+    );
   });
 });

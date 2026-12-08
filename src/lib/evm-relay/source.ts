@@ -1,9 +1,9 @@
 /**
  * The relay address of an account as the source wallet of a bridge flow. A bridge flow that finds its source address
  * here sends through the relay provider in the place of an external wallet. This module knows no bridge: it gives a
- * provider (or a viem `WalletClient`) for one relay address on one chain, and the flow does the rest.
+ * provider for one relay address on one chain, and the flow does the rest.
  */
-import type { Address, Chain, WalletClient } from 'viem';
+import type { Address, Chain } from 'viem';
 
 import { evmRpcChain } from 'lib/evm/rpc-chain';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
@@ -14,7 +14,7 @@ import { useWalletStore } from 'lib/store';
 import { getRelayBaseUrl } from './base-url';
 import { RelayUnavailableError } from './errors';
 import { lowerAddress } from './parse';
-import { createRelayProvider, createRelayWalletClient, type RelayProvider, type RelaySendHooks } from './provider';
+import { createRelayProvider, type RelayProvider, type RelaySendHooks } from './provider';
 import { createRelaySubmitter, type RelaySubmitter } from './submit';
 
 /** The relay address of an account and the account that signs for it. The address is in lower case. */
@@ -96,6 +96,7 @@ function providerFor(source: RelaySource, parts: RelayChainParts, hooks: RelaySe
     sign: signerOf(source),
     beforeSign: hooks.beforeSign,
     onJob: hooks.onJob,
+    checkCalls: hooks.checkCalls,
     fee: hooks.fee,
     feeFor: hooks.feeFor
   });
@@ -118,10 +119,4 @@ export function buildRelayProvider(source: RelaySource, chainId: number, hooks: 
 export function buildRelaySubmitter(source: RelaySource, chainId: number): RelaySubmitter {
   const parts = requireRelayChain(chainId);
   return createRelaySubmitter({ chain: parts.relayChain, address: source.address, sign: signerOf(source) });
-}
-
-/** A viem `WalletClient` over `buildRelayProvider`, on the wallet's chain definition with the wallet's RPC. */
-export function buildRelayWalletClient(source: RelaySource, chainId: number, hooks: RelaySendHooks = {}): WalletClient {
-  const parts = requireRelayChain(chainId);
-  return createRelayWalletClient(providerFor(source, parts, hooks), parts.chain);
 }

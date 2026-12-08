@@ -3,6 +3,7 @@ import React from 'react';
 import { Filesystem } from '@capacitor/filesystem';
 import { Share, type ShareResult } from '@capacitor/share';
 import { fireEvent, waitFor } from '@testing-library/react';
+import { animate } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
@@ -37,6 +38,7 @@ jest.mock('framer-motion', () => {
   ));
   return {
     ...actual,
+    animate: jest.fn(actual.animate),
     useReducedMotion: () => mockReduceMotion,
     motion: new Proxy(actual.motion, { get: (target: any, key: string) => (key === 'div' ? MotionDiv : target[key]) })
   };
@@ -89,7 +91,34 @@ let mockNetworkKey: 'testnet' | 'devnet' | 'localnet' | null = 'testnet';
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getTestNetworkNameKey: () => mockNetworkKey,
   // The network the USDCx route reads: on testnet that route keeps Cross Chain open on its own.
-  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet'
+  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet',
+  getEffectiveRpcUrl: () => 'https://rpc.test.invalid',
+  subscribeEffectiveEndpoints: () => () => undefined
+}));
+
+// The Miden Name row reads Dexie and the network config; MidenNameReceiveRow.test.tsx covers it.
+jest.mock('app/pages/Receive/MidenNameReceiveRow', () => ({
+  MidenNameReceiveRow: () => null
+}));
+
+// The owned name reads Dexie; a test sets the label directly. Undefined is "no owned name".
+let mockOwnedLabel: string | undefined;
+jest.mock('lib/miden/name/registrations', () => ({
+  useOwnedMidenName: () => mockOwnedLabel
+}));
+
+// The network deployment check. By default the network has no deployment.
+let mockNameSupported = false;
+jest.mock('lib/miden/name/config', () => ({
+  ...jest.requireActual('lib/miden/name/config'),
+  isMidenNameSupported: () => mockNameSupported
+}));
+
+// The registry record of the owned label: the account it points to, or null for no record.
+let mockRecordAccount: string | null = null;
+const mockFetchRecord = jest.fn(async (_label: string) => mockRecordAccount);
+jest.mock('lib/miden/name/resolver', () => ({
+  fetchDomainRecordAccount: (label: string) => mockFetchRecord(label)
 }));
 
 jest.mock('app/templates/EvmConnectModal', () => ({
@@ -150,6 +179,7 @@ jest.mock('components/QRCode', () => ({
 let mockPublicKey = 'test-account-123';
 
 jest.mock('lib/miden/front', () => ({
+  request: jest.fn(),
   useAccount: () => ({ publicKey: mockPublicKey }),
   useAllTokensBaseMetadata: () => ({}),
   useAllBalances: () => ({
@@ -290,6 +320,10 @@ describe('Receive - Address', () => {
     mockClipboardWrite.mockClear();
     mockIsMobile.mockReturnValue(false);
     jest.mocked(hapticLight).mockClear();
+    mockOwnedLabel = undefined;
+    mockNameSupported = false;
+    mockRecordAccount = null;
+    mockFetchRecord.mockClear();
   });
 
   afterEach(async () => {
@@ -328,6 +362,56 @@ describe('Receive - Address', () => {
       );
     });
   };
+
+  describe('Near Intents rainbow ring', () => {
+    const animation = jest.mocked(animate);
+    const ring = '[data-testid="segmented-control-rainbow-ring"]';
+    const ringLoop = [expect.anything(), 360, expect.objectContaining({ repeat: Infinity })];
+
+    beforeEach(() => {
+      mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
+      animation.mockClear();
+    });
+
+    it('does not start a loop when Receive first mounts behind Home', async () => {
+      mockPathname = '/';
+      const container = await renderReceive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('stops the loop on leaving Receive and restarts it on return', async () => {
+      const container = await renderReceive();
+      const tabs = container.querySelector('[data-testid="receive-tabs"]');
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+      const startIndex = animation.mock.calls.findIndex((call: readonly unknown[]) => call[1] === 360);
+      const stop = jest.spyOn(animation.mock.results[startIndex]!.value, 'stop');
+      animation.mockClear();
+
+      mockPathname = '/';
+      await setPageActive(false);
+
+      expect(container.querySelector('[data-testid="receive-tabs"]')).toBe(tabs);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+
+      mockPathname = '/receive';
+      await setPageActive(true);
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).toHaveBeenCalledWith(...ringLoop);
+    });
+
+    it('shows the ring without a loop under reduced motion', async () => {
+      mockReduceMotion = true;
+      const container = await renderReceive();
+
+      expect(container.querySelector(ring)).not.toBeNull();
+      expect(animate).not.toHaveBeenCalledWith(...ringLoop);
+    });
+  });
 
   it('keeps a selected faucet across Receive minimize and reopen without changing the live account QR or copy', async () => {
     testContainer = document.createElement('div');
@@ -370,6 +454,71 @@ describe('Receive - Address', () => {
 
     const full = container.querySelector('[data-testid="receive-address-full"]');
     expect(full?.textContent).toBe('test-account-123');
+  });
+
+  describe('Miden Name headline', () => {
+    it('renders no headline when the account owns no name', async () => {
+      const container = await renderReceive();
+
+      expect(container.querySelector('[data-testid="receive-miden-name-headline"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('shows the owned name between the QR and the address, which the copy still copies', async () => {
+      mockOwnedLabel = 'alice';
+      const container = await renderReceive();
+
+      const headline = container.querySelector('[data-testid="receive-miden-name-headline"]')!;
+      expect(headline.textContent).toBe('alice.miden');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')?.textContent).toBe(
+        'midenNameNotYetResolvable'
+      );
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+
+      const qrSlot = container.querySelector('[data-testid="receive-qr-slot"]')!;
+      const copyButton = container.querySelector('[data-testid="receive-copy-address"]')!;
+      expect(qrSlot.compareDocumentPosition(headline)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(headline.compareDocumentPosition(copyButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+      await act(async () => {
+        fireEvent.click(copyButton);
+      });
+      expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'test-account-123' });
+    });
+
+    it('does not read the registry record on a network without a deployment', async () => {
+      mockOwnedLabel = 'alice';
+      mockRecordAccount = 'test-account-123';
+      await renderReceive();
+
+      expect(mockFetchRecord).not.toHaveBeenCalled();
+    });
+
+    it('shows the resolves pill only when the registry record of the owned name points here', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'test-account-123';
+      const container = await renderReceive();
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')?.textContent).toBe(
+          'midenNameResolvesHere'
+        )
+      );
+      expect(mockFetchRecord).toHaveBeenCalledWith('alice');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('keeps the muted pill when the registry record points to another account', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'mtst1someoneelse';
+      const container = await renderReceive();
+
+      await waitFor(() => expect(mockFetchRecord).toHaveBeenCalled());
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).not.toBeNull();
+    });
   });
 
   it('rolls the address to "copied" and morphs the glyph to a check for a beat, then reverts', async () => {
@@ -431,6 +580,74 @@ describe('Receive - Address', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!.click();
     });
     expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
+  });
+
+  it('reports funding discovery only for the active, available Receive tile', async () => {
+    jest.useFakeTimers();
+    const previousObserver = window.IntersectionObserver;
+    const observers: IntersectionObserverCallback[] = [];
+    window.IntersectionObserver = jest.fn(callback => {
+      observers.push(callback);
+      return { observe: jest.fn(), disconnect: jest.fn() };
+    }) as unknown as typeof IntersectionObserver;
+    const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const { request } = jest.requireMock<typeof import('lib/miden/front')>('lib/miden/front');
+    const reporter = jest.mocked(request);
+    reporter.mockClear();
+    const tile = () => testContainer!.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!;
+    try {
+      mockNetworkKey = 'devnet';
+      mockCrossChain = { state: 'unavailable', reason: 'service-down', detail: 'fixture unavailable' };
+      const container = await renderReceive();
+      document.body.append(container);
+
+      expect(tile()).toBeDisabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      mockCrossChain = { state: 'available' };
+      await setPageActive(false);
+      expect(tile()).toBeEnabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      await setPageActive(true);
+      expect(observers).toHaveLength(1);
+      act(() => {
+        observers[0]!(
+          [{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+        jest.advanceTimersByTime(ROUTE_DWELL_MS - 1);
+      });
+      expect(reporter).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      await act(async () => tile().click());
+
+      expect(reporter.mock.calls.map(([message]) => 'event' in message && message.event)).toEqual([
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'exposed'
+        }),
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'selected'
+        })
+      ]);
+    } finally {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockRestore();
+      reporter.mockClear();
+      window.IntersectionObserver = previousObserver;
+      jest.useRealTimers();
+    }
   });
 
   it('renders Share and Cross-chain as two outlined tiles side by side, with one haptic per tap', async () => {
@@ -613,9 +830,8 @@ describe('Receive - Address', () => {
     expect(container.querySelector('[data-testid="receive-page"]')).toHaveClass(stepFooterCushionClass());
   });
 
-  it('leaves the horizontal swipe to the home carousel', async () => {
-    // The pager is a native scroller: a body that allowed only `pan-y` would swallow the sideways
-    // pan, and one that scrolled sideways itself would take it.
+  it('pans on both axes and never scrolls sideways itself', async () => {
+    // Both axes stay free for a sideways scroller inside, and the body itself never becomes one.
     const container = await renderReceive();
 
     const page = container.querySelector<HTMLElement>('[data-testid="receive-page"]')!;
@@ -1216,7 +1432,7 @@ describe('Receive - receive_share telemetry', () => {
 
   /**
    * Let the route settle. Entering a pane no longer begins its flow on arrival:
-   * the carousel commits a route on every swipe release, so a route has to hold
+   * quick taps and back pops commit every route they pass, so a route has to hold
    * still to count as a visit — see `useRouteDwell`. Every render helper below
    * dwells by default, since that is what a real visit does; the tests that
    * exercise a transit are the ones that deliberately do not.
@@ -1355,9 +1571,9 @@ describe('Receive - receive_share telemetry', () => {
     expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
   });
 
-  it('reports nothing for a pane the carousel only swiped past', async () => {
+  it('reports nothing for a pane only passed through', async () => {
     // Receive sits between Send and Earn, so it is the pane transited most, and
-    // its flow completes on sight of the address — meaning a swipe past it used
+    // its flow completes on sight of the address, so passing through it used
     // to emit a `completed` share indistinguishable from a real one. No
     // duration filter on the reading side could separate them, because both
     // last milliseconds. This is why the gate is a dwell and not a route check.

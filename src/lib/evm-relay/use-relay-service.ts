@@ -38,17 +38,29 @@ export function relayServiceStateOf(on: boolean, data: RelayService | undefined,
   return { status: 'loading' };
 }
 
-async function readRelayService(relay: RelayConfig): Promise<RelayService> {
+/** An answer and the config it was read for: the base URL and the configured executor (in lower case). */
+interface ReadRelayService {
+  identity: string;
+  service: RelayService;
+}
+
+function relayServiceIdentity(baseUrl: string, relay: RelayConfig): string {
+  return `${baseUrl} ${relay.executor.toLowerCase()}`;
+}
+
+async function readRelayService(baseUrl: string, relay: RelayConfig): Promise<ReadRelayService> {
   const service = await fetchRelayService();
   assertRelayServiceMatches(service, relay);
-  return service;
+  return { identity: relayServiceIdentity(baseUrl, relay), service };
 }
 
 /**
  * The relay service (`GET /v1/chains`), for a Deposit page: which chains the relay serves and its gas mode. It reads
  * one time while the page is on screen and `enabled`, and keeps the answer for `RELAY_SERVICE_CACHE_MS`. The SWR key
  * holds the base URL and the configured executor, never an address. Off screen the key is null (never `isPaused`, see
- * `usePageActive`), and the last answer stays. Each answer must pass `assertRelayServiceMatches`.
+ * `usePageActive`), and the last answer stays. Each answer must pass `assertRelayServiceMatches`. An answer is `ready`
+ * only for the base URL and executor it was read for: SWR hands the answer of the previous key to a new key that has
+ * none yet, also after its read failed, so an answer of another config never reads as this config's.
  */
 export function useRelayService(enabled: boolean): RelayServiceState {
   const pageActive = usePageActive();
@@ -56,10 +68,11 @@ export function useRelayService(enabled: boolean): RelayServiceState {
   const relay = selectRelayConfig(snapshot);
   const baseUrl = relay === null ? null : getRelayBaseUrl();
   const on = enabled && relay !== null && baseUrl !== null;
+  const identity = on && relay !== null && baseUrl !== null ? relayServiceIdentity(baseUrl, relay) : null;
   const target = on && pageActive && relay !== null && baseUrl !== null ? { relay, baseUrl } : null;
   const { data, error } = useSWR(
     target ? ['relay-service', target.baseUrl, target.relay.executor.toLowerCase()] : null,
-    target ? () => readRelayService(target.relay) : null,
+    target ? () => readRelayService(target.baseUrl, target.relay) : null,
     {
       dedupingInterval: RELAY_SERVICE_CACHE_MS,
       revalidateOnFocus: false,
@@ -68,5 +81,5 @@ export function useRelayService(enabled: boolean): RelayServiceState {
       keepPreviousData: true
     }
   );
-  return relayServiceStateOf(on, data, error);
+  return relayServiceStateOf(on, data?.identity === identity ? data.service : undefined, error);
 }

@@ -10,6 +10,7 @@ import { FlowLayout } from 'components/flow/FlowLayout';
 import { EmptyState } from 'components/ui/EmptyState';
 import { Hero } from 'components/ui/Hero';
 import { Spinner } from 'components/ui/Spinner';
+import { epochLockedDepositState } from 'lib/epoch/bridge-in-lock';
 import { IBridgedReceiveExtraInputs, IBridgeProvider, ITransaction } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
@@ -76,9 +77,8 @@ const outputLabel = (
 };
 
 /**
- * The status word and the footer of a submitted deposit. A USDCx row follows Circle: the
- * app-root watcher moves it to `ready` on the attestation (Confirmed), and the consume of
- * the minted note moves it to `received` (Completed).
+ * The status word and footer of a submitted deposit. A USDCx deposit stays Pending after
+ * attestation and reads Completed when the minted note is received.
  */
 function submittedCopyOf(
   inputs: IBridgedReceiveExtraInputs,
@@ -99,7 +99,7 @@ function submittedCopyOf(
         : { statusValue: t('received'), footerDescription: t('bridgeDepositDeliveryDescription') };
     case 'ready':
       return {
-        statusValue: t('confirmed'),
+        statusValue: t(usdcx ? 'pending' : 'confirmed'),
         footerDescription: usdcx ? t('usdcxAttested') : t('bridgeDepositDeliveryDescription')
       };
     default:
@@ -148,13 +148,19 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
     firstLoadedRow.current.failed = inputs.phase === 'failed';
   }
   const failureIsFresh = newSubmissionTxId === txId || firstLoadedRow.current.failed === false;
-  const failureId = !inputs?.error
-    ? 'transactionErrorDescription'
-    : isUserErrorId(inputs.errorId)
-      ? inputs.errorId
-      : 'raw_bridge_deposit_failed';
+  const walletReplyUnconfirmed = inputs?.phase === 'failed' && inputs.errorId === 'bridgeWalletReplyUnconfirmed';
+  const depositLocked =
+    walletReplyUnconfirmed &&
+    epochLockedDepositState(inputs.epochLockedDeposit, inputs.phase, row?.restoredFromBackup === true) === 'locked';
+  const failureId = walletReplyUnconfirmed
+    ? 'bridgeWalletReplyUnconfirmed'
+    : !inputs?.error
+      ? 'transactionErrorDescription'
+      : isUserErrorId(inputs.errorId)
+        ? inputs.errorId
+        : 'raw_bridge_deposit_failed';
   useUserVisibleError(
-    matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh ? failureId : null,
+    matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh && !depositLocked ? failureId : null,
     'status_screen'
   );
 
@@ -272,13 +278,22 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
       >
         <section className="flex w-full flex-col items-center pt-5">
           <Hero
-            visual={<TransactionHeroIcon accent="receive" state={failed ? 'failed' : 'processing'} />}
+            visual={
+              <TransactionHeroIcon
+                accent="receive"
+                state={walletReplyUnconfirmed && !depositLocked ? 'unconfirmed' : failed ? 'failed' : 'processing'}
+              />
+            }
             name={
-              failed
-                ? t('bridgeDepositFailed')
-                : waiting
-                  ? t('bridgeDepositAwaitingNextConfirmation')
-                  : t('bridgeDepositProcessing')
+              depositLocked
+                ? t('epochDepositLocked')
+                : walletReplyUnconfirmed
+                  ? t('notConfirmed')
+                  : failed
+                    ? t('bridgeDepositFailed')
+                    : waiting
+                      ? t('bridgeDepositAwaitingNextConfirmation')
+                      : t('bridgeDepositProcessing')
             }
           />
           <TransactionSummaryBadge
@@ -296,11 +311,15 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
             role={failed ? undefined : 'status'}
             data-testid="bridge-deposit-processing-description"
           >
-            {failed
-              ? inputs.error || t('transactionErrorDescription')
-              : waiting
-                ? t('bridgeDepositAwaitingNextConfirmationDescription')
-                : t('bridgeDepositProcessingDescription')}
+            {depositLocked
+              ? t('epochDepositLockedTitle')
+              : walletReplyUnconfirmed
+                ? t('bridgeWalletReplyUnconfirmed')
+                : failed
+                  ? inputs.error || t('transactionErrorDescription')
+                  : waiting
+                    ? t('bridgeDepositAwaitingNextConfirmationDescription')
+                    : t('bridgeDepositProcessingDescription')}
           </p>
         </section>
       </FlowLayout>

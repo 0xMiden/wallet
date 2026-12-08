@@ -176,6 +176,20 @@ export const notConfirmedHintKey = (row: VerdictRow, nowSec?: number): NotConfir
 export const isUnresolvedEntry = (entry: ISubmitEvidence): boolean =>
   entry.verdict !== 'never-committed' && entry.preSubmitEnd !== true;
 
+export const isFailedSignatureSwitchBeforeSubmit = (row: ITransaction | undefined): row is ITransaction =>
+  row?.type === 'switch-signature-scheme' &&
+  row.status === ITransactionStatus.Failed &&
+  !row.restoredFromBackup &&
+  row.transactionId === undefined &&
+  row.cancelledInFlightAt === undefined &&
+  !row.mayHaveSubmitted &&
+  !row.submitEvidence?.some(entry => entry.preSubmitEnd !== true) &&
+  typeof row.extraInputs?.newHotPublicKey === 'string' &&
+  row.extraInputs?.previousWalletSigners === undefined &&
+  row.stage !== 'submitting' &&
+  row.stage !== 'confirming' &&
+  row.stage !== 'complete';
+
 /** Block `block` can include this attempt: after its reference block and at or before its expiration, where recorded. */
 export const admitsInclusionAt = (
   entry: Pick<ISubmitEvidence, 'refBlock' | 'expirationBlock'>,
