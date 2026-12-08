@@ -1,9 +1,21 @@
-import { act, renderHook } from '@testing-library/react';
+import React from 'react';
+
+import { act, render, renderHook, screen } from '@testing-library/react';
 
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
 
-import { hasOpenRelayJob, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
+import {
+  hasOpenRelayJob,
+  RelayDepositProgress,
+  relayDepositProgressOf,
+  useOpenRelayJob
+} from './RelayDepositProgress';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key })
+}));
+jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 
 const JOB: RelayJobRef = { chainId: 1, id: `0x${'ab'.repeat(32)}`, deadline: 1 };
 
@@ -79,5 +91,29 @@ describe('useOpenRelayJob', () => {
     expect(result.current).toBe(false);
     unmount();
     expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RelayDepositProgress', () => {
+  it('shows the tracked received amount and fee on the deposit receipt', () => {
+    render(
+      <RelayDepositProgress
+        txId="tx"
+        sent={{ value: { amount: 1_500_000n, decimals: 6 }, symbol: 'ETH', rounding: 'exact' }}
+        received={{ value: { amount: '1.49' }, symbol: 'ETH', rounding: 'down' }}
+        networkName="Base"
+        routeName="Agglayer"
+        bridgeFee={{ kind: 'amount', value: { amount: '0.01' } }}
+        feeSymbol="ETH"
+        slow={false}
+        onDone={jest.fn()}
+        onDepositAgain={jest.fn()}
+      />
+    );
+
+    act(() => mockNext?.(rowWith({ phase: 'received', outputAmount: '1.496' })));
+
+    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.496 ETH');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.004 ETH');
   });
 });
