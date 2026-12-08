@@ -45,6 +45,11 @@ export interface PerpsFundingExecutionResult {
   transfer: IPerpsTransfer;
 }
 
+export interface PerpsFundingPollOptions {
+  closeOnly?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface PerpsFundingPollResult {
   status: PerpsTransferStatus;
   externalId?: string;
@@ -92,7 +97,11 @@ export interface PerpsFundingAdapter {
   executeDeposit: (input: PerpsFundingDepositInput) => Promise<PerpsFundingExecutionResult>;
   quoteWithdraw: (input: PerpsFundingWithdrawInput) => Promise<PerpsFundingQuote>;
   executeWithdraw: (input: PerpsFundingWithdrawInput) => Promise<PerpsFundingExecutionResult>;
-  pollTransferStatus: (row: IPerpsTransfer, snapshot: BridgeConfigSnapshot) => Promise<PerpsFundingPollResult>;
+  pollTransferStatus: (
+    row: IPerpsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    opts?: PerpsFundingPollOptions
+  ) => Promise<PerpsFundingPollResult>;
 }
 
 export function selectPerpsFundingAdapter(

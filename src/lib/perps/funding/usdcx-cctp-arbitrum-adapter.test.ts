@@ -1508,13 +1508,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       });
       const outerRestoredAbort = new AbortController();
       await expect(
-        (
-          defaultJobAdapter.pollTransferStatus as (
-            r: IPerpsTransfer,
-            s: BridgeConfigSnapshot,
-            o?: { closeOnly?: boolean; signal?: AbortSignal }
-          ) => ReturnType<typeof defaultJobAdapter.pollTransferStatus>
-        )(
+        defaultJobAdapter.pollTransferStatus(
           {
             ...pollRow,
             status: 'restored',
@@ -1562,15 +1556,9 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
       });
 
-      const pollWithSignal = pollSignalAdapter.pollTransferStatus as (
-        r: IPerpsTransfer,
-        s: BridgeConfigSnapshot,
-        o?: { closeOnly?: boolean; signal?: AbortSignal }
-      ) => ReturnType<typeof pollSignalAdapter.pollTransferStatus>;
-
       const outerJobAbort = new AbortController();
       await expect(
-        pollWithSignal(
+        pollSignalAdapter.pollTransferStatus(
           {
             ...pollRow,
             status: 'settling',
@@ -1583,14 +1571,207 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       expect(relaySignals[1]).toBe(outerJobAbort.signal);
 
       const outerBatchAbort = new AbortController();
-      await expect(pollWithSignal(pollRow, snap, { signal: outerBatchAbort.signal })).rejects.toThrow(
-        'batch stopped during balance check'
-      );
+      await expect(
+        pollSignalAdapter.pollTransferStatus(pollRow, snap, { signal: outerBatchAbort.signal })
+      ).rejects.toThrow('batch stopped during balance check');
       expect(outerAccountSignals[0]?.aborted).toBe(true);
       expect(outerSignBatch).not.toHaveBeenCalled();
       expect(outerSubmitRelay).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('refunds landed Arbitrum USDC to Miden under closeOnly:true on non-restored CCTP deposits and transitions terminally', async () => {
+    const recipientHex = `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex;
+    const closeOnlySnapshotGeo = {
+      state: 'ready' as const,
+      network: 'mainnet' as const,
+      version: 1,
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
+    };
+    const closeOnlySnap = makeSnapshot({ relayDeposit: false });
+    closeOnlySnap.geo = closeOnlySnapshotGeo;
+
+    const signedBatches: unknown[] = [];
+    const perpsSignBurnerEvmOp = jest.fn(async (_acc: string, _idx: number, req: unknown) => {
+      if ((req as { op?: string }).op === 'batch') {
+        signedBatches.push(req);
+        return { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as Hex };
+      }
+      return {
+        op: 'authorization' as const,
+        authorization: {
+          chainId: 42161,
+          address: CALIBUR,
+          nonce: 0,
+          r: `0x${'11'.repeat(32)}`,
+          s: `0x${'22'.repeat(32)}`,
+          yParity: 0
+        }
+      };
+    });
+
+    let relayState: 'succeeded' | 'pending' = 'succeeded';
+    const submitRelayFn = jest.fn(async () => ({
+      id: `0x${'99'.repeat(32)}` as Hex,
+      state: relayState
+    }));
+    const fetchRelayJobFn = jest.fn(async (q: { id: Hex }) => ({
+      id: q.id,
+      state: 'succeeded' as const,
+      txHash: `0x${'aa'.repeat(32)}` as Hex
+    }));
+    const fetchCctpQuote = jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n }));
+
+    const fetchRelayAccount = jest
+      .fn()
+      .mockResolvedValueOnce({
+        address: BURNER,
+        mode: 'sponsor',
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        // 49.95 USDC landed on Arbitrum (within 50bps tolerance of $50 deposit).
+        balances: [{ token: ARB_USDC, balance: parseUnits('49.95', 6) }]
+      })
+      .mockResolvedValue({
+        address: BURNER,
+        mode: 'sponsor',
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        // 50.02 USDC on Arbitrum exceeds requested $50 deposit so availableUnits preserves fee headroom without clamping.
+        balances: [{ token: ARB_USDC, balance: parseUnits('50.02', 6) }]
+      });
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      exchangeClient: {} as PerpsExchangeClient,
+      fetchCctpQuote: fetchCctpQuote as never,
+      fetchRelayAccount: fetchRelayAccount as never,
+      submitRelayFn: submitRelayFn as never,
+      fetchRelayJobFn: fetchRelayJobFn as never,
+      transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] },
+      getRemoteRecipientHex: () => recipientHex
+    });
+
+    const submittedDeposit: IPerpsTransfer = {
+      id: 'cctp-closeonly-refund',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      feeUsd: '0.025',
+      expectedNetUsd: '48.975',
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    // 1. Immediate succeeded refund checks deposit arrival bounds without deducting activation/withdraw3 fees.
+    const pollRefund = await adapter.pollTransferStatus(submittedDeposit, closeOnlySnap, { closeOnly: true });
+    expect(pollRefund.status).toBe('refunded');
+    expect(fetchCctpQuote).toHaveBeenCalledWith(expect.objectContaining({ amount: parseUnits('49.95', 6) - 20_000n }));
+    expect(signedBatches).toHaveLength(1);
+    const cctpCfg = closeOnlySnap.config!.perps!.funding!.cctp!;
+    expect(
+      planPerpsBurnerEvmSignature(signedBatches[0], {
+        burnerAddress: BURNER,
+        cctpConfig: cctpCfg,
+        relayConfig: RELAY_CFG,
+        nowSeconds: Math.floor(Date.now() / 1000),
+        closeOnly: true,
+        withdrawTarget: {
+          executorDomain: 0,
+          midenDomain: 100,
+          executor: EXECUTOR,
+          handler: HANDLER,
+          xReserve: EXECUTOR,
+          usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+          expectedMidenRecipient: recipientHex
+        }
+      }).op
+    ).toBe('batch');
+
+    // 2. Pending refund transitions settling -> refunded on follow-up read-only poll, uses full balance headroom (50 USDC un-clamped), while pre-existing settling still completes.
+    relayState = 'pending';
+    fetchCctpQuote.mockClear();
+    const settlingRefund = await adapter.pollTransferStatus(submittedDeposit, closeOnlySnap, { closeOnly: true });
+    expect(settlingRefund.status).toBe('settling');
+    expect(settlingRefund.externalId).toBe(`0x${'99'.repeat(32)}`);
+    expect(settlingRefund.errorMessage).toBe('Returning Arbitrum USDC to Miden (Close-Only mode)');
+    expect(fetchCctpQuote).toHaveBeenCalledTimes(1);
+    expect(fetchCctpQuote).toHaveBeenCalledWith(expect.objectContaining({ amount: parseUnits('50', 6) }));
+
+    const completedRefund = await adapter.pollTransferStatus(
+      {
+        ...submittedDeposit,
+        status: 'settling',
+        externalId: settlingRefund.externalId,
+        errorMessage: settlingRefund.errorMessage
+      },
+      closeOnlySnap,
+      { closeOnly: true }
+    );
+    expect(completedRefund.status).toBe('refunded');
+
+    const preExistingSettling = await adapter.pollTransferStatus(
+      {
+        ...submittedDeposit,
+        id: 'pre-existing-settling',
+        status: 'settling',
+        externalId: `0x${'44'.repeat(32)}` as Hex
+      },
+      closeOnlySnap,
+      { closeOnly: true }
+    );
+    expect(preExistingSettling.status).toBe('completed');
+
+    // 3. Restored deposit stays read-only under closeOnly:true.
+    const restoredCountBefore = submitRelayFn.mock.calls.length;
+    const restoredPoll = await adapter.pollTransferStatus(
+      {
+        ...submittedDeposit,
+        id: 'restored-deposit',
+        status: 'restored',
+        restoredFromBackup: true
+      },
+      closeOnlySnap,
+      { closeOnly: true }
+    );
+    expect(restoredPoll.status).toBe('restored');
+    expect(submitRelayFn).toHaveBeenCalledTimes(restoredCountBefore);
+
+    // 4. Missing executor config (empty supportedEvmChains or missing arbitrum.bridges) fails closed with deterministic failed status.
+    const noExecSnap = makeSnapshot({ relayDeposit: false });
+    noExecSnap.geo = closeOnlySnapshotGeo;
+    delete (noExecSnap.config as { supportedEvmChains?: Record<string, unknown> }).supportedEvmChains;
+    const missingExecRes = await adapter.pollTransferStatus(submittedDeposit, noExecSnap, { closeOnly: true });
+    expect(missingExecRes.status).toBe('failed');
+    expect(missingExecRes.errorMessage).toBe('Missing Arbitrum xReserve executor config for withdrawal');
+
+    const partialArbSnap = makeSnapshot({ relayDeposit: false });
+    partialArbSnap.geo = closeOnlySnapshotGeo;
+    (partialArbSnap.config as { supportedEvmChains: Record<string, unknown> }).supportedEvmChains.arbitrum = {
+      chainId: 42161
+    };
+    const missingArbBridgesRes = await adapter.pollTransferStatus(submittedDeposit, partialArbSnap, {
+      closeOnly: true
+    });
+    expect(missingArbBridgesRes.status).toBe('failed');
+    expect(missingArbBridgesRes.errorMessage).toBe('Missing Arbitrum xReserve executor config for withdrawal');
   });
 });

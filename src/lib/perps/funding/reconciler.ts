@@ -91,13 +91,7 @@ export async function reconcilePerpsTransfers(deps: {
         }
 
         throwIfAborted(signal);
-        const poll = await (
-          adapter.pollTransferStatus as (
-            r: IPerpsTransfer,
-            s: BridgeConfigSnapshot,
-            opts?: { closeOnly?: boolean; signal?: AbortSignal }
-          ) => ReturnType<PerpsFundingAdapter['pollTransferStatus']>
-        )(row, snapshot, { closeOnly: deps.closeOnly, signal });
+        const poll = await adapter.pollTransferStatus(row, snapshot, { closeOnly: deps.closeOnly, signal });
         let rowUpdated = false;
 
         const needsNearIntentsSweep =

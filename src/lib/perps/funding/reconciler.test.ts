@@ -4,18 +4,32 @@ import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 
-import type { PerpsFundingAdapter } from './adapter';
+import { buildDexiePerpsTransferStore, type PerpsFundingAdapter } from './adapter';
+import { buildNearIntentsPerpsFundingAdapter } from './near-intents-adapter';
 import { buildDexieReconcileStore, reconcilePerpsTransfers } from './reconciler';
+import { buildUsdcxCctpArbitrumAdapter } from './usdcx-cctp-arbitrum-adapter';
 
 const mockDexieTransfers: IPerpsTransfer[] = [];
 const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus }> = [];
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
     get: jest.fn(async (id: string) => mockDexieTransfers.find(row => row.id === id)),
+    put: jest.fn(async (row: IPerpsTransfer) => {
+      const idx = mockDexieTransfers.findIndex(r => r.id === row.id);
+      if (idx >= 0) mockDexieTransfers[idx] = { ...row };
+      else mockDexieTransfers.push({ ...row });
+    }),
     filter: (fn: (row: IPerpsTransfer) => boolean) => ({
       toArray: async () => mockDexieTransfers.filter(fn)
     }),
-    update: jest.fn(async () => 1)
+    update: jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const idx = mockDexieTransfers.findIndex(r => r.id === id);
+      if (idx >= 0) {
+        mockDexieTransfers[idx] = { ...mockDexieTransfers[idx]!, ...patch };
+        return 1;
+      }
+      return 0;
+    })
   },
   transactions: {
     get: jest.fn(async (id: string) => mockDexieTransactions.find(tx => tx.id === id))
@@ -824,5 +838,211 @@ describe('perps funding reconciler', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('unblocks burner withdrawals after Close-Only reconciliation refunds an in-flight usdcx-cctp deposit', async () => {
+    mockDexieTransfers.length = 0;
+    mockDexieTransactions.length = 0;
+    mockDexieTransfers.push({
+      id: 'cctp-close-only-dep',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 1,
+      updatedAt: 1
+    });
+
+    const transferStore = buildDexiePerpsTransferStore();
+    const withdraw3 = jest.fn(async () => ({ status: 'ok' }));
+    const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const closeOnlySnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      derived: null,
+      lastFetch: null,
+      geo: {
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: false }
+      },
+      config: {
+        network: 'mainnet',
+        version: 1,
+        'bridge-providers': { epoch: {}, agglayer: {}, usdcx: { midenDomain: 100, irisUrl: 'https://iris.example' } },
+        supportedEvmChains: {
+          ethereum: {
+            chainId: 1,
+            bridges: {
+              usdcx: {
+                domain: 0,
+                tokens: { USDC: { contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' } },
+                deposit: { route: 'xreserve', xReserve: '0x4444444444444444444444444444444444444444' },
+                executor: {
+                  address: '0x4444444444444444444444444444444444444444',
+                  handler: '0x5555555555555555555555555555555555555555'
+                },
+                depositEnabled: true,
+                withdrawEnabled: true
+              }
+            }
+          },
+          arbitrum: {
+            chainId: 42161,
+            bridges: {
+              usdcx: {
+                domain: 3,
+                tokens: { USDC: { contractAddress: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' } },
+                deposit: {
+                  route: 'executor',
+                  executorChain: 'ethereum',
+                  tokenMessengerWithFees: '0x28b5a0e9c621a5badaa536219b3a228c8168cf6d'
+                },
+                depositEnabled: true,
+                withdrawEnabled: true
+              }
+            }
+          }
+        },
+        features: { earn: true, nearIntents: false, swap: true, relayDeposit: false, perps: true },
+        relay: {
+          baseUrl: 'https://relay.example.com',
+          executor: '0x4444444444444444444444444444444444444444',
+          calibur: {
+            address: '0x6666666666666666666666666666666666666666',
+            runtimeHash: `0x${'ab'.repeat(32)}`,
+            domainName: 'Calibur',
+            domainVersion: '1'
+          },
+          maxFee: { l1: 500_000, l2: 50_000 },
+          feeRecipient: '0x4444444444444444444444444444444444444444'
+        },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 50,
+          termsVersion: '2026-12-01',
+          funding: {
+            cctp: {
+              chainId: 42161,
+              usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+              tokenMessengerWithFees: '0x28b5a0e9c621a5badaa536219b3a228c8168cf6d',
+              cctpForwarder: '0x38b5a0e9c621a5badaa536219b3a228c8168cf6d',
+              bridge2: '0x2df1c51e09aecf9cacb7bc98cb1742757f163df7',
+              hyperEvmDomain: 999,
+              relay: {
+                baseUrl: 'https://relay.example.com',
+                executor: '0x4444444444444444444444444444444444444444',
+                calibur: {
+                  address: '0x6666666666666666666666666666666666666666',
+                  runtimeHash: `0x${'ab'.repeat(32)}`,
+                  domainName: 'Calibur',
+                  domainVersion: '1'
+                },
+                maxFee: { l1: 500_000, l2: 50_000 },
+                feeRecipient: '0x4444444444444444444444444444444444444444'
+              }
+            }
+          }
+        }
+      }
+    } as never;
+
+    const cctpAdapter = buildUsdcxCctpArbitrumAdapter({
+      signer: {
+        perpsSignBurnerEvmOp: jest.fn(async (_a, _i, req: { op: string }) =>
+          req.op === 'batch'
+            ? { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as `0x${string}` }
+            : {
+                op: 'authorization' as const,
+                authorization: {
+                  chainId: 42161,
+                  address: '0x6666666666666666666666666666666666666666',
+                  nonce: 0,
+                  r: `0x${'11'.repeat(32)}`,
+                  s: `0x${'22'.repeat(32)}`,
+                  yParity: 0
+                }
+              }
+        )
+      } as never,
+      exchangeClient: { withdraw3, usdClassTransfer } as unknown as PerpsExchangeClient,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as `0x${string}`, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        address: BURNER,
+        mode: 'sponsor',
+        executor: '0x4444444444444444444444444444444444444444',
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}6666666666666666666666666666666666666666` as `0x${string}`,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as Address, balance: 50_000_000n }]
+      })) as never,
+      submitRelayFn: jest.fn(async () => ({
+        id: `0x${'88'.repeat(32)}` as `0x${string}`,
+        state: 'succeeded' as const,
+        txHash: `0x${'cc'.repeat(32)}` as `0x${string}`
+      })),
+      transferStore,
+      getUsdcxFaucetId: () => 'mm1usdcxfaucet',
+      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as `0x${string}`
+    });
+
+    // While the deposit is non-terminal, executeWithdraw on that burner is blocked.
+    await expect(
+      cctpAdapter.executeWithdraw({
+        snapshot: closeOnlySnapshot,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/already active/i);
+
+    const res = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: true,
+      snapshot: closeOnlySnapshot,
+      adapters: [
+        cctpAdapter,
+        buildNearIntentsPerpsFundingAdapter({
+          getConfig: () => null,
+          exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+          infoClient: {} as PerpsInfoClient,
+          transferStore
+        })
+      ],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: buildDexieReconcileStore()
+    });
+    expect(res).toEqual({ checked: 1, updated: 1 });
+    expect(mockDexieTransfers[0]!.status).toBe('refunded');
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Terminal refunded status unblocks subsequent Close-Only withdrawal on the same burner.
+    expect(await transferStore.listNonTerminalByBurner?.(MIDEN_ACC, BURNER)).toEqual([]);
+    const wd = await cctpAdapter.executeWithdraw({
+      snapshot: closeOnlySnapshot,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '10',
+      slippageBps: 50
+    });
+    expect(wd.transfer.status).toBe('submitted');
+    expect(withdraw3).toHaveBeenCalledTimes(1);
   });
 });

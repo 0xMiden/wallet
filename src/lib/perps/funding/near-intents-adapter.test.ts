@@ -647,23 +647,17 @@ describe('near-intents perps funding adapter', () => {
         infoClient: {} as PerpsInfoClient,
         transferStore: { add: jest.fn(), update: jest.fn() }
       });
-      const pollWithSignal = pollAbortAdapter.pollTransferStatus as (
-        r: IPerpsTransfer,
-        s: BridgeConfigSnapshot,
-        o?: { closeOnly?: boolean; signal?: AbortSignal }
-      ) => ReturnType<typeof pollAbortAdapter.pollTransferStatus>;
-
       const prePollAbort = new AbortController();
       prePollAbort.abort('pre-poll cancel');
-      await expect(pollWithSignal(pollRow, makeSnapshot(), { signal: prePollAbort.signal })).rejects.toThrow(
-        'pre-poll cancel'
-      );
+      await expect(
+        pollAbortAdapter.pollTransferStatus(pollRow, makeSnapshot(), { signal: prePollAbort.signal })
+      ).rejects.toThrow('pre-poll cancel');
       expect(fetchStatusSpy).not.toHaveBeenCalled();
 
       const midFlightAbort = new AbortController();
-      await expect(pollWithSignal(pollRow, makeSnapshot(), { signal: midFlightAbort.signal })).rejects.toThrow(
-        'mid-poll cancel'
-      );
+      await expect(
+        pollAbortAdapter.pollTransferStatus(pollRow, makeSnapshot(), { signal: midFlightAbort.signal })
+      ).rejects.toThrow('mid-poll cancel');
       expect(fetchStatusSpy).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();

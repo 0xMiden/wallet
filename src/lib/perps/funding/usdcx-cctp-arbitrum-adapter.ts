@@ -41,6 +41,7 @@ import {
   markPerpsTransferFailedBestEffort,
   type PerpsFundingAdapter,
   type PerpsFundingDepositInput,
+  type PerpsFundingPollOptions,
   type PerpsFundingPollResult,
   type PerpsFundingWithdrawInput,
   type PerpsTransferStore
@@ -57,6 +58,7 @@ const CCTP_FORWARD_MAX_FEE_UNITS = 300_000n;
 const MIN_CCTP_BURN_UNITS = 1_000_000n;
 const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
 const RELAY_JOB_ID_REGEX = /^0x[0-9a-fA-F]{64}$/;
+const CLOSE_ONLY_REFUND_NOTE = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
 
 function isValidRelayJobId(value: string | undefined): value is Hex {
   return typeof value === 'string' && RELAY_JOB_ID_REGEX.test(value);
@@ -154,11 +156,11 @@ function resolveArbitrumWithdrawExecutorSource(
   cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp']
 ): UsdcxExecutorSource | null {
   const cfg = snapshot.config;
-  if (!cfg) return null;
-  const irisUrl = cfg['bridge-providers'].usdcx.irisUrl;
-  const midenDomain = cfg['bridge-providers'].usdcx.midenDomain;
+  if (!cfg || !cfg.supportedEvmChains) return null;
+  const irisUrl = cfg['bridge-providers']?.usdcx?.irisUrl;
+  const midenDomain = cfg['bridge-providers']?.usdcx?.midenDomain;
   const arb = Object.values(cfg.supportedEvmChains).find(c => c.chainId === cctp.chainId);
-  const usdcxOnArb = arb?.bridges.usdcx;
+  const usdcxOnArb = arb?.bridges?.usdcx;
   if (!irisUrl || typeof midenDomain !== 'number' || usdcxOnArb?.deposit?.route !== 'executor') return null;
   const execChain = cfg.supportedEvmChains[usdcxOnArb.deposit.executorChain];
   const execUsdcx = execChain?.bridges.usdcx;
@@ -256,17 +258,14 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     externalId: Hex,
     snapshot: BridgeConfigSnapshot,
     pendingStatus: 'settling' | 'restored',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    successStatus: 'completed' | 'refunded' = 'completed'
   ): Promise<PerpsFundingPollResult> {
     const { cctp, relay } = assertValidPerpsCctpConfig(snapshot);
     const job = await readRelayJob({ id: externalId, chainId: cctp.chainId }, relay, signal);
     throwIfAborted(signal);
     const status =
-      job.state === 'succeeded'
-        ? ('completed' as const)
-        : job.state === 'pending'
-          ? pendingStatus
-          : ('failed' as const);
+      job.state === 'succeeded' ? successStatus : job.state === 'pending' ? pendingStatus : ('failed' as const);
     return {
       status,
       externalId: job.id,
@@ -278,9 +277,13 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     row: IPerpsTransfer,
     snapshot: BridgeConfigSnapshot,
     mode: 'deposit' | 'withdraw',
+    closeOnlyRefund: boolean,
     signal: AbortSignal
   ): Promise<PerpsFundingPollResult> {
     const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
+    if (closeOnlyRefund && !resolveArbitrumWithdrawExecutorSource(snapshot, cctp)) {
+      return { status: 'failed', errorMessage: 'Missing Arbitrum xReserve executor config for withdrawal' };
+    }
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
     const siblings = (await transferStore.listNonTerminalByBurner?.(row.accountId, burnerAddr)) ?? [];
     const blockingSibling = siblings.find(
@@ -297,24 +300,23 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
 
     const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay, signal);
     const balance = account.balances[0]?.balance ?? 0n;
-    const requestedUnits =
-      mode === 'withdraw'
-        ? parseUnits(
-            formatPerpsDecimal(
-              (row.expectedNetUsd !== undefined
-                ? BigNumber.max(0, new BigNumber(row.expectedNetUsd))
-                : BigNumber.max(0, new BigNumber(row.amountUsd).minus(PERPS_WITHDRAW3_FEE_USD))
-              ).decimalPlaces(6, BigNumber.ROUND_DOWN)
-            ),
-            6
-          )
-        : parseUnits(row.amountUsd, 6);
-    const minArrivalUnits =
-      mode === 'withdraw'
-        ? requestedUnits
-        : requestedUnits > CCTP_FORWARD_MAX_FEE_UNITS + MIN_CCTP_BURN_UNITS
-          ? requestedUnits - CCTP_FORWARD_MAX_FEE_UNITS
-          : MIN_CCTP_BURN_UNITS;
+    const isWithdrawRow = row.direction === 'withdraw';
+    const requestedUnits = isWithdrawRow
+      ? parseUnits(
+          formatPerpsDecimal(
+            (row.expectedNetUsd !== undefined
+              ? BigNumber.max(0, new BigNumber(row.expectedNetUsd))
+              : BigNumber.max(0, new BigNumber(row.amountUsd).minus(PERPS_WITHDRAW3_FEE_USD))
+            ).decimalPlaces(6, BigNumber.ROUND_DOWN)
+          ),
+          6
+        )
+      : parseUnits(row.amountUsd, 6);
+    const minArrivalUnits = isWithdrawRow
+      ? requestedUnits
+      : requestedUnits > CCTP_FORWARD_MAX_FEE_UNITS + MIN_CCTP_BURN_UNITS
+        ? requestedUnits - CCTP_FORWARD_MAX_FEE_UNITS
+        : MIN_CCTP_BURN_UNITS;
     if (balance === 0n || balance < minArrivalUnits) {
       return { status: row.status };
     }
@@ -398,7 +400,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
 
     // Reserve conservative 0.05 USDC headroom for deduct fee + forward fee if full balance arrived
     // On withdrawals, never sweep more than requestedUnits (expectedNetUsd) even if the burner holds other funds.
-    const availableUnits = mode === 'withdraw' && balance > requestedUnits ? requestedUnits : balance;
+    const availableUnits = isWithdrawRow && balance > requestedUnits ? requestedUnits : balance;
     let burnAmount = availableUnits < requestedUnits ? availableUnits : requestedUnits;
     if (burnAmount < MIN_CCTP_BURN_UNITS) {
       return {
@@ -522,12 +524,15 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     return {
       status:
         job.state === 'succeeded'
-          ? ('completed' as const)
+          ? closeOnlyRefund
+            ? ('refunded' as const)
+            : ('completed' as const)
           : job.state === 'pending'
             ? ('settling' as const)
             : ('failed' as const),
       externalId: job.id,
-      txHash: job.txHash
+      txHash: job.txHash,
+      ...(closeOnlyRefund && job.state === 'pending' ? { errorMessage: CLOSE_ONLY_REFUND_NOTE } : {})
     };
   }
 
@@ -535,11 +540,14 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     row: IPerpsTransfer,
     snapshot: BridgeConfigSnapshot,
     mode: 'deposit' | 'withdraw',
+    closeOnlyRefund: boolean,
     outerSignal?: AbortSignal
   ): Promise<PerpsFundingPollResult> {
     throwIfAborted(outerSignal);
     return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, innerSignal =>
-      withLinkedSignal(outerSignal, innerSignal, signal => relayArbitrumBatchUnlocked(row, snapshot, mode, signal))
+      withLinkedSignal(outerSignal, innerSignal, signal =>
+        relayArbitrumBatchUnlocked(row, snapshot, mode, closeOnlyRefund, signal)
+      )
     );
   }
 
@@ -754,7 +762,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       );
     },
 
-    async pollTransferStatus(row, snapshot, opts?: { closeOnly?: boolean; signal?: AbortSignal }) {
+    async pollTransferStatus(row, snapshot, opts?: PerpsFundingPollOptions) {
       const signal = opts?.signal;
       throwIfAborted(signal);
       if (row.restoredFromBackup === true || row.status === 'restored') {
@@ -764,9 +772,15 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         return pollRelayJobReadOnly(row.externalId, snapshot, 'restored', signal);
       }
       if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
-        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal);
+        const successStatus =
+          opts?.closeOnly && row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE
+            ? 'refunded'
+            : 'completed';
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal, successStatus);
       }
-      return relayArbitrumBatch(row, snapshot, row.direction, signal);
+      const closeOnlyRefund = opts?.closeOnly === true && row.direction === 'deposit';
+      const mode = closeOnlyRefund ? 'withdraw' : row.direction;
+      return relayArbitrumBatch(row, snapshot, mode, closeOnlyRefund, signal);
     }
   };
 }
