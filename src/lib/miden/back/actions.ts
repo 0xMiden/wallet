@@ -39,6 +39,7 @@ import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import { planRelaySignature, RelaySignRuleError, relaySignChainId } from 'lib/miden/relay-key/sign-rules';
 import { PENDING_ADMISSION_STORAGE_KEY } from 'lib/miden/reset';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
@@ -76,11 +77,18 @@ import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-a
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import {
   ensurePerpsBackendEligibility,
+  ensurePredictionsBackendEligibility,
   getBridgeConfigSnapshot,
   initBridgeConfig,
   type BridgeConfigSnapshot
 } from 'lib/remote-config/runtime';
-import { getRelayChain, selectPerpsConfig, selectPerpsRelayConfig } from 'lib/remote-config/values';
+import {
+  getRelayChain,
+  selectPerpsConfig,
+  selectPerpsRelayConfig,
+  selectPredictionsConfig,
+  selectPredictionsRelayConfig
+} from 'lib/remote-config/values';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -94,6 +102,10 @@ import {
   PerpsEnsureAgentResult,
   PerpsSignL1ActionResult,
   PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   ReportTelemetryEventRequest,
   ReportTelemetryEventResponse,
   RelaySignRequest,
@@ -592,6 +604,7 @@ export function registerImportedWallet(
 }
 
 const perpsLockListeners = new Set<() => void>();
+const predictionsLockListeners = new Set<() => void>();
 
 /**
  * Registers a synchronous lock listener (e.g., Perps WS teardown and memory cache wipe)
@@ -604,12 +617,23 @@ export function registerPerpsLockListener(listener: () => void): () => void {
   };
 }
 
-function onPerpsLock(): void {
-  for (const listener of perpsLockListeners) {
+/**
+ * Registers a synchronous lock listener (e.g., Predictions WS teardown and memory cache wipe)
+ * fired without awaiting inside `lockForResetInTurn`.
+ */
+export function registerPredictionsLockListener(listener: () => void): () => void {
+  predictionsLockListeners.add(listener);
+  return () => {
+    predictionsLockListeners.delete(listener);
+  };
+}
+
+function fireLockListeners(listeners: Set<() => void>, label: string): void {
+  for (const listener of listeners) {
     try {
       listener();
     } catch (error) {
-      console.warn('[lock] Perps lock listener failed:', error);
+      console.warn(`[lock] ${label} lock listener failed:`, error);
     }
   }
 }
@@ -635,8 +659,9 @@ export async function lockForResetInTurn() {
       .catch(error => console.warn('[lock] could not drop reveal approvals:', error));
     // The backup's storage key and AES key live for one unlock only.
     onBackupLock();
-    // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
-    onPerpsLock();
+    // Synchronous fire-and-forget Perps and Predictions teardown; never await inside WASM lock.
+    fireLockListeners(perpsLockListeners, 'Perps');
+    fireLockListeners(predictionsLockListeners, 'Predictions');
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
@@ -1216,6 +1241,147 @@ export async function perpsSignBurnerEvmOp(
       : undefined;
   return withPerpsVault(vault =>
     vault.signPerpsBurnerEvmOp(accountPublicKey, burnerIndex, request, {
+      cctpConfig,
+      relayConfig,
+      closeOnly: policy.closeOnly,
+      withdrawTarget
+    })
+  );
+}
+
+async function resolvePredictionsBackendPolicy() {
+  await initBridgeConfig();
+  const snapshot = getBridgeConfigSnapshot();
+  const predictionsConfig = selectPredictionsConfig(snapshot);
+  if (!predictionsConfig) {
+    throw new PublicError('PREDICTIONS_NOT_CONFIGURED');
+  }
+  const eligibility = await ensurePredictionsBackendEligibility();
+  const platform = detectPerpsPlatform();
+  const tradeAllowed =
+    snapshot.config?.features.predictions === true &&
+    predictionsConfig.platforms[platform] === true &&
+    eligibility.allowed === true;
+  const network: HyperliquidNetwork = predictionsConfig.isTestnet ? 'testnet' : 'mainnet';
+  return {
+    snapshot,
+    predictionsConfig,
+    closeOnly: !tradeAllowed,
+    network
+  };
+}
+
+export function predictionsListBurners(accountPublicKey: string): Promise<PredictionsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.listPredictionsBurners(accountPublicKey));
+}
+
+export async function predictionsCreateBurner(
+  accountPublicKey: string,
+  alias?: string
+): Promise<PredictionsBurnerMetadata> {
+  const policy = await resolvePredictionsBackendPolicy();
+  if (policy.closeOnly) {
+    throw new PublicError('PREDICTIONS_CLOSE_ONLY');
+  }
+  return withPerpsVault(vault => vault.createPredictionsBurner(accountPublicKey, alias));
+}
+
+export function predictionsRenameBurner(
+  accountPublicKey: string,
+  burnerIndex: number,
+  alias: string
+): Promise<PredictionsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.renamePredictionsBurner(accountPublicKey, burnerIndex, alias));
+}
+
+export function predictionsRestoreBurners(
+  accountPublicKey: string,
+  discovered: PredictionsDiscoveredBurnerInput[]
+): Promise<PredictionsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.restorePredictionsBurners(accountPublicKey, discovered));
+}
+
+export function predictionsPreviewBurnerAddresses(
+  accountPublicKey: string,
+  startIndex: number,
+  count: number
+): Promise<Array<{ index: number; address: Address }>> {
+  return withPerpsVault(vault => vault.previewPredictionsBurnerAddresses(accountPublicKey, startIndex, count));
+}
+
+export async function predictionsEnsureAgent(
+  accountPublicKey: string,
+  burnerIndex: number,
+  opts?: { forceRotate?: boolean }
+): Promise<PredictionsEnsureAgentResult> {
+  const policy = await resolvePredictionsBackendPolicy();
+  return withPerpsVault(vault => vault.ensurePredictionsAgent(accountPublicKey, burnerIndex, policy.network, opts));
+}
+
+export async function predictionsMarkAgentApproved(
+  accountPublicKey: string,
+  burnerIndex: number,
+  agentAddress: Address
+): Promise<void> {
+  const policy = await resolvePredictionsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.markPredictionsAgentApproved(accountPublicKey, burnerIndex, policy.network, agentAddress)
+  );
+}
+
+export async function predictionsSignL1Action(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: unknown,
+  opts?: { vaultAddress?: Address; expiresAfter?: number }
+): Promise<PredictionsSignL1ActionResult> {
+  const policy = await resolvePredictionsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.signPredictionsL1Action(accountPublicKey, burnerIndex, policy.network, action, {
+      closeOnly: policy.closeOnly,
+      vaultAddress: opts?.vaultAddress,
+      expiresAfter: opts?.expiresAfter,
+      allowedBuilder: policy.predictionsConfig.builderAddress,
+      maxBuilderFeeBps: policy.predictionsConfig.maxBuilderFeeBps
+    })
+  );
+}
+
+export async function predictionsSignUserAction(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: HyperliquidUserActionPayload,
+  opts?: { credential?: string }
+): Promise<PredictionsSignUserActionResult> {
+  const policy = await resolvePredictionsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.signPredictionsUserAction(accountPublicKey, burnerIndex, policy.network, action, {
+      closeOnly: policy.closeOnly,
+      spotUsdcTokenId: policy.predictionsConfig.funding?.nearIntents?.spotUsdcTokenId,
+      allowedBuilder: policy.predictionsConfig.builderAddress,
+      maxBuilderFeeBps: policy.predictionsConfig.maxBuilderFeeBps,
+      credential: opts?.credential
+    })
+  );
+}
+
+export async function predictionsSignBurnerEvmOp(
+  accountPublicKey: string,
+  burnerIndex: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  const policy = await resolvePredictionsBackendPolicy();
+  const cctpConfig = policy.predictionsConfig.funding?.cctp;
+  const relayConfig = selectPredictionsRelayConfig(policy.snapshot);
+  if (!cctpConfig || !relayConfig) {
+    throw new PublicError('PREDICTIONS_CCTP_NOT_CONFIGURED');
+  }
+  const withdrawTarget =
+    isRecord(request) && request.op === 'batch'
+      ? await resolvePerpsWithdrawTarget(policy.snapshot, accountPublicKey, cctpConfig.chainId)
+      : undefined;
+  return withPerpsVault(vault =>
+    vault.signPredictionsBurnerEvmOp(accountPublicKey, burnerIndex, request, {
       cctpConfig,
       relayConfig,
       closeOnly: policy.closeOnly,

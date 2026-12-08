@@ -11,9 +11,8 @@ import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
 import { usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
+import { resetUserRoleRateLimiterForTests, tryAcquireUserRoleSlot } from './user-role-rate-limiter';
 
-const USER_ROLE_WINDOW_MS = 15_000;
-const USER_ROLE_MAX_CALLS_PER_WINDOW = 2;
 const MAX_BOOTSTRAP_RETRIES = 3;
 const INITIAL_BOOTSTRAP_RETRY_DELAY_MS = 2_000;
 const ACTIVE_PERPS_TRANSFER_STATUSES = new Set<PerpsTransferStatus>(['pending', 'submitted', 'settling']);
@@ -48,25 +47,9 @@ export async function syncActivePerpsTransfers(accountPublicKey: string): Promis
   }
 }
 
-const userRoleCallTimestamps: number[] = [];
-
-/** Clears the module-level fetchUserRole rate-limiter window for unit tests. */
+/** Clears the shared fetchUserRole rate-limiter window for unit tests. */
 export function resetFetchUserRoleRateLimiterForTests(): void {
-  userRoleCallTimestamps.length = 0;
-}
-
-function tryAcquireUserRoleSlot(now = Date.now()): boolean {
-  while (
-    userRoleCallTimestamps.length > 0 &&
-    (now < userRoleCallTimestamps[0]! || now - userRoleCallTimestamps[0]! >= USER_ROLE_WINDOW_MS)
-  ) {
-    userRoleCallTimestamps.shift();
-  }
-  if (userRoleCallTimestamps.length >= USER_ROLE_MAX_CALLS_PER_WINDOW) {
-    return false;
-  }
-  userRoleCallTimestamps.push(now);
-  return true;
+  resetUserRoleRateLimiterForTests();
 }
 
 export interface FetchBurnerSnapshotResult {

@@ -5,6 +5,7 @@ import { PERPS_DUST_EXPOSURE_USD, PERPS_GAP_LIMIT, PERPS_RECOVERY_BATCH_SIZE } f
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { ClearinghouseState, SpotClearinghouseState } from 'lib/perps/types';
+import { createUserRoleRateLimiter } from 'lib/perps/user-role-rate-limiter';
 import type { PerpsDiscoveredBurnerInput } from 'lib/shared/types';
 
 export interface DiscoveredBurnerDetail {
@@ -22,9 +23,6 @@ export interface ScanBurnersResult {
   stoppedByGapLimit: boolean;
 }
 
-const USER_ROLE_WINDOW_MS = 15_000;
-const MAX_USER_ROLE_CALLS_PER_WINDOW = 2;
-
 function hasClearinghouseActivity(ch: ClearinghouseState): boolean {
   if (Math.abs(Number(ch.marginSummary.accountValue)) > PERPS_DUST_EXPOSURE_USD) return true;
   if (Math.abs(Number(ch.withdrawable)) > PERPS_DUST_EXPOSURE_USD) return true;
@@ -33,26 +31,6 @@ function hasClearinghouseActivity(ch: ClearinghouseState): boolean {
 
 function spotUsdcOf(spot: SpotClearinghouseState): string {
   return spot.balances.find(b => b.coin === 'USDC')?.total ?? '0';
-}
-
-function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Promise<void>) {
-  const timestamps: number[] = [];
-  return async () => {
-    const current = now();
-    while (timestamps.length > 0 && current - timestamps[0]! >= USER_ROLE_WINDOW_MS) {
-      timestamps.shift();
-    }
-    if (timestamps.length >= MAX_USER_ROLE_CALLS_PER_WINDOW) {
-      const earliest = timestamps[0]!;
-      const waitMs = Math.max(0, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
-      if (waitMs > 0) await sleep(waitMs);
-      const after = now();
-      while (timestamps.length > 0 && after - timestamps[0]! >= USER_ROLE_WINDOW_MS) {
-        timestamps.shift();
-      }
-    }
-    timestamps.push(now());
-  };
 }
 
 async function inspectBurnerIndex(
@@ -118,9 +96,7 @@ export async function scanPerpsBurners(opts: {
   const startIndex = opts.startIndex ?? 0;
   const gapLimit = opts.gapLimit ?? PERPS_GAP_LIMIT;
   const maxIndex = Math.min(opts.maxIndex ?? MAX_PERPS_BURNER_INDEX, MAX_PERPS_BURNER_INDEX);
-  const now = opts.now ?? (() => Date.now());
-  const sleep = opts.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const throttle = createUserRoleRateLimiter(now, sleep);
+  const throttle = createUserRoleRateLimiter(opts.now, opts.sleep);
 
   const discovered: DiscoveredBurnerDetail[] = [];
   let consecutiveEmpty = 0;
@@ -163,9 +139,7 @@ export async function scanNextPerpsBurnerBatch(opts: {
 }): Promise<ScanBurnersResult> {
   const batchSize = opts.batchSize ?? PERPS_RECOVERY_BATCH_SIZE;
   const endIndex = Math.min(opts.startIndex + batchSize - 1, MAX_PERPS_BURNER_INDEX);
-  const now = opts.now ?? (() => Date.now());
-  const sleep = opts.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const throttle = createUserRoleRateLimiter(now, sleep);
+  const throttle = createUserRoleRateLimiter(opts.now, opts.sleep);
 
   const discovered: DiscoveredBurnerDetail[] = [];
   let highestScannedIndex = opts.startIndex - 1;

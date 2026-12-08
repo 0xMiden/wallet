@@ -2530,6 +2530,8 @@
   "authReasonSetUp": "Set up wallet security",
   "authReasonPerpsWithdraw": "Confirm Perpetuals withdrawal",
   "authReasonPerpsSpotSend": "Confirm Perpetuals spot transfer",
+  "authReasonPredictionsWithdraw": "Confirm Predictions withdrawal",
+  "authReasonPredictionsSpotSend": "Confirm Predictions spot transfer",
   "perps": "Perps",
   "perpsPositionsCount": "$count$ open",
   "perpsOpenPerps": "Open Perpetuals",
