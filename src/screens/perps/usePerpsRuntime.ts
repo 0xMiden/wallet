@@ -36,11 +36,13 @@ export interface PerpsRuntimeState {
 export function usePerpsRuntime(): PerpsRuntimeState {
   const account = useAccount();
   const accountPublicKey = account.publicKey;
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
   const { snapshot, closeOnly } = usePerpsAvailability();
   const perpsConfig = selectPerpsConfig(snapshot);
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
-  const burnersKey = useMemo(() => burners.map(b => b.index).join(','), [burners]);
+  const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
   const apiUrl = perpsConfig?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
   const wsUrl = perpsConfig?.wsBaseUrl ?? PERPS_DEFAULT_MAINNET_WS_URL;
@@ -82,6 +84,15 @@ export function usePerpsRuntime(): PerpsRuntimeState {
         infoClient.fetchFrontendOpenOrders(burner.address),
         infoClient.fetchUserRole(burner.address)
       ]);
+
+      const latestStore = usePerpsStore.getState();
+      const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
+      if (
+        accountPublicKeyRef.current !== accountPublicKey ||
+        latestBurner?.address.toLowerCase() !== burner.address.toLowerCase()
+      ) {
+        return;
+      }
 
       const clearinghouse = chResult.status === 'fulfilled' ? chResult.value : null;
       const spot = spotResult.status === 'fulfilled' ? spotResult.value : null;
@@ -173,13 +184,19 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
     if (!infoClient || !accountPublicKey || !burnersKey) return;
-    const indices = burnersKey.split(',').map(Number);
+    const indices = burnersKey.split(',').map(entry => Number(entry.split(':')[0]));
     void Promise.allSettled(indices.map(idx => refreshSnapshot(idx)));
   }, [accountPublicKey, burnersKey, infoClient, refreshSnapshot]);
 
   // Refresh the active burner snapshot whenever the user switches to a different trading address.
+  const prevAccountPublicKeyRef = useRef<string>(accountPublicKey);
   const prevActiveBurnerRef = useRef<number>(activeBurnerIndex);
   useEffect(() => {
+    if (prevAccountPublicKeyRef.current !== accountPublicKey) {
+      prevAccountPublicKeyRef.current = accountPublicKey;
+      prevActiveBurnerRef.current = activeBurnerIndex;
+      return;
+    }
     if (prevActiveBurnerRef.current === activeBurnerIndex) return;
     prevActiveBurnerRef.current = activeBurnerIndex;
     if (!infoClient || !accountPublicKey || burners.length === 0) return;

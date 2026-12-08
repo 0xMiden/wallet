@@ -65,6 +65,7 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<void> {
 
 export interface PerpsStoreState {
   loaded: boolean;
+  hydratedAccountPublicKey: string | null;
   burners: PerpsBurnerMetadata[];
   activeBurnerIndex: number;
   burnerSnapshots: Record<number, PerpsBurnerAccountSnapshot>;
@@ -85,6 +86,7 @@ export interface PerpsStoreState {
   exposureChecking: boolean;
 
   hydratePrefs: () => Promise<void>;
+  setHydratedAccountPublicKey: (publicKey: string | null) => void;
   hydrateBurners: (burners: PerpsBurnerMetadata[]) => void;
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PerpsBurnerAccountSnapshot) => void;
@@ -106,6 +108,7 @@ export interface PerpsStoreState {
 export const usePerpsStore = create<PerpsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
+    hydratedAccountPublicKey: null,
     burners: [],
     activeBurnerIndex: 0,
     burnerSnapshots: {},
@@ -145,12 +148,29 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }
     },
 
+    setHydratedAccountPublicKey(hydratedAccountPublicKey) {
+      set({ hydratedAccountPublicKey });
+    },
+
     hydrateBurners(burners) {
       set(state => {
+        const burnerAddressByIndex = new Map(burners.map(b => [b.index, b.address.toLowerCase()]));
+        const nextSnapshots: Record<number, PerpsBurnerAccountSnapshot> = {};
+        for (const [key, snap] of Object.entries(state.burnerSnapshots)) {
+          const idx = Number(key);
+          const expectedAddress = burnerAddressByIndex.get(idx);
+          if (expectedAddress && (!snap.address || snap.address.toLowerCase() === expectedAddress)) {
+            nextSnapshots[idx] = snap;
+          }
+        }
+        const rollup = rollupExposure(nextSnapshots);
         const activeStillValid = burners.some(b => b.index === state.activeBurnerIndex);
         return {
           loaded: true,
           burners,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure,
+          totalExposureUsd: rollup.totalExposureUsd,
           activeBurnerIndex: activeStillValid ? state.activeBurnerIndex : (burners[0]?.index ?? 0)
         };
       });
@@ -267,6 +287,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
       }
       set({
         loaded: false,
+        hydratedAccountPublicKey: null,
         burners: [],
         activeBurnerIndex: 0,
         burnerSnapshots: {},
@@ -291,6 +312,12 @@ if (typeof useWalletStore?.subscribe === 'function') {
       if (status !== WalletStatus.Ready) {
         usePerpsStore.getState().resetOnLock();
       }
+    }
+  );
+  useWalletStore.subscribe(
+    state => state.currentAccount?.publicKey ?? null,
+    () => {
+      usePerpsStore.getState().resetOnLock();
     }
   );
 }

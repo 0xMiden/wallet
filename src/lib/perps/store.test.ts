@@ -1,5 +1,8 @@
 import type { Address } from 'viem';
 
+import { type WalletAccount, WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+
 import { usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot } from './types';
 
@@ -86,5 +89,45 @@ describe('usePerpsStore', () => {
     expect(usePerpsStore.getState().loaded).toBe(false);
     expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
     expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+  });
+
+  it('prunes stale burnerSnapshots on hydrateBurners and resets store when unlocked currentAccount changes', () => {
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'acct-a' } as unknown as WalletAccount
+    });
+
+    usePerpsStore.getState().hydrateBurners([
+      { index: 0, address: B0, alias: 'Main', createdAt: 1 },
+      { index: 1, address: B1, alias: 'Desk', createdAt: 2 }
+    ]);
+    usePerpsStore.getState().applyBurnerSnapshot(makeSnapshot(0, B0, '10'));
+    usePerpsStore.getState().applyBurnerSnapshot(makeSnapshot(1, B1, '25.5', true));
+    expect(usePerpsStore.getState().totalExposureUsd).toBeCloseTo(35.5);
+
+    // Dropping burner 1 must prune burnerSnapshots[1] and recompute exposure.
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    expect(usePerpsStore.getState().burnerSnapshots[1]).toBeUndefined();
+    expect(usePerpsStore.getState().totalExposureUsd).toBeCloseTo(10);
+
+    // Replacing burner 0's address at the same index must also prune the stale snapshot.
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: B1, alias: 'Replaced', createdAt: 2 }]);
+    expect(usePerpsStore.getState().burnerSnapshots[0]).toBeUndefined();
+    expect(usePerpsStore.getState().totalExposureUsd).toBe(0);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
+
+    usePerpsStore.getState().setHydratedAccountPublicKey('acct-a');
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe('acct-a');
+
+    // Switching unlocked account publicKey resets Perps state.
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'acct-b' } as unknown as WalletAccount
+    });
+    expect(usePerpsStore.getState().loaded).toBe(false);
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBeNull();
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
   });
 });

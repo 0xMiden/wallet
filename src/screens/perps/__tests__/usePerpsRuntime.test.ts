@@ -21,28 +21,31 @@ let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: str
   null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
+let mockAccountPublicKey = 'mid1acct';
 
 jest.mock('lib/miden/front', () => ({
-  useAccount: () => ({ publicKey: 'mid1acct' })
+  useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
 
-jest.mock('lib/perps/use-perps-availability', () => ({
-  usePerpsAvailability: () => ({
-    closeOnly: false,
-    snapshot: {
-      network: 'mainnet',
-      version: 1,
-      perps: {
-        apiUrl: 'https://api.hyperliquid.xyz',
-        wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-        isTestnet: false,
-        platforms: { ios: true, android: true, extension: true, desktop: true },
-        maxBuilderFeeBps: 0,
-        maxLeverage: 40,
-        termsVersion: 'v1'
-      }
+const mockAvailabilityValue = {
+  closeOnly: false,
+  snapshot: {
+    network: 'mainnet',
+    version: 1,
+    perps: {
+      apiUrl: 'https://api.hyperliquid.xyz',
+      wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40,
+      termsVersion: 'v1'
     }
-  })
+  }
+};
+
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => mockAvailabilityValue
 }));
 
 jest.mock('lib/remote-config/values', () => ({
@@ -149,6 +152,7 @@ describe('usePerpsRuntime', () => {
     mockBuildDefaultPerpsFundingAdapters.mockReturnValue([]);
     mockShowPerpsAlertNotification.mockResolvedValue(undefined);
     capturedAlertNotify = null;
+    mockAccountPublicKey = 'mid1acct';
   });
 
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
@@ -238,5 +242,114 @@ describe('usePerpsRuntime', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('refreshes index-0 burner snapshot when single-burner address changes without index change and drops stale snapshot writes', async () => {
+    const B_NEW = '0x3333333333333333333333333333333333333333' as const;
+    mockPerpsListBurners.mockResolvedValueOnce([
+      { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }
+    ]);
+
+    renderHook(() => usePerpsRuntime());
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe('0x1111111111111111111111111111111111111111');
+    });
+
+    // Updating a single-burner address at index 0 must re-trigger refreshSnapshot because burnersKey includes address.
+    act(() => {
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: B_NEW, alias: 'Account B', createdAt: 3 }]);
+    });
+
+    await waitFor(() => {
+      expect(mockFetchClearinghouseState).toHaveBeenCalledWith(B_NEW);
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe(B_NEW);
+    });
+
+    // In-flight refresh for old address must not overwrite after account/burner change.
+    let resolveSlow!: (v: unknown) => void;
+    mockFetchClearinghouseState.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          resolveSlow = r;
+        })
+    );
+    const B_THIRD = '0x4444444444444444444444444444444444444444' as const;
+    act(() => {
+      usePerpsStore
+        .getState()
+        .hydrateBurners([
+          { index: 0, address: '0x5555555555555555555555555555555555555555', alias: 'Mid', createdAt: 4 }
+        ]);
+    });
+    await waitFor(() => {
+      expect(typeof resolveSlow).toBe('function');
+    });
+    act(() => {
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: B_THIRD, alias: 'Final', createdAt: 5 }]);
+    });
+    resolveSlow({
+      marginSummary: { accountValue: '999', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '0',
+      assetPositions: []
+    });
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe(B_THIRD);
+    });
+  });
+
+  it('resets prevActiveBurnerRef on accountPublicKey switch and drops stale account snapshot writes', async () => {
+    const B_ACC2 = '0x6666666666666666666666666666666666666666' as const;
+    const { result, rerender } = renderHook(() => usePerpsRuntime());
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe('0x1111111111111111111111111111111111111111');
+    });
+
+    act(() => {
+      usePerpsStore.getState().setActiveBurner(1);
+    });
+    await waitFor(() => {
+      expect(mockFetchClearinghouseState).toHaveBeenLastCalledWith('0x2222222222222222222222222222222222222222');
+    });
+
+    let resolveAcc1Slow!: (v: unknown) => void;
+    mockFetchClearinghouseState.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          resolveAcc1Slow = r;
+        })
+    );
+    const pendingRefresh = result.current.refreshSnapshot(0);
+    await waitFor(() => {
+      expect(typeof resolveAcc1Slow).toBe('function');
+    });
+
+    // Switch accountPublicKey to Account 2 and reset store state as on account switch.
+    mockAccountPublicKey = 'mid2acct';
+    mockPerpsListBurners.mockResolvedValueOnce([{ index: 0, address: B_ACC2, alias: 'Acc2', createdAt: 10 }]);
+    act(() => {
+      usePerpsStore.getState().resetOnLock();
+    });
+    mockFetchClearinghouseState.mockClear();
+    rerender();
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe(B_ACC2);
+    });
+    expect(mockFetchClearinghouseState).toHaveBeenCalledTimes(1);
+    expect(mockFetchClearinghouseState).toHaveBeenCalledWith(B_ACC2);
+
+    // Resolving Account 1's slow refreshSnapshot must not overwrite Account 2's snapshot.
+    resolveAcc1Slow({
+      marginSummary: { accountValue: '777', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '0',
+      assetPositions: []
+    });
+    await pendingRefresh;
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe(B_ACC2);
   });
 });

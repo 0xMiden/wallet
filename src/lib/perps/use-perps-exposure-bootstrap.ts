@@ -29,9 +29,12 @@ export function usePerpsExposureBootstrap(
       store.setExposureChecking(false);
       return undefined;
     }
-    if (store.loaded) {
+    if (store.loaded && store.hydratedAccountPublicKey === accountPublicKey) {
       store.setExposureChecking(false);
       return undefined;
+    }
+    if (store.hydratedAccountPublicKey && store.hydratedAccountPublicKey !== accountPublicKey) {
+      store.resetOnLock();
     }
     if (snapshot.status !== 'ready') {
       store.setExposureChecking(true);
@@ -47,13 +50,15 @@ export function usePerpsExposureBootstrap(
     void (async () => {
       try {
         await usePerpsStore.getState().hydratePrefs();
-        const { acceptedTermsVersion, loaded } = usePerpsStore.getState();
-        if (cancelled || !acceptedTermsVersion || loaded) return;
+        const { acceptedTermsVersion, loaded, hydratedAccountPublicKey } = usePerpsStore.getState();
+        if (cancelled || !acceptedTermsVersion || (loaded && hydratedAccountPublicKey === accountPublicKey)) return;
 
         const signer = buildWalletPerpsSigner();
         const list = await signer.perpsListBurners(accountPublicKey);
         if (cancelled) return;
-        usePerpsStore.getState().hydrateBurners(list);
+        const perpsStore = usePerpsStore.getState();
+        perpsStore.setHydratedAccountPublicKey(accountPublicKey);
+        perpsStore.hydrateBurners(list);
 
         const infoClient = buildPerpsInfoClient({ apiUrl });
         await Promise.allSettled(
@@ -64,7 +69,7 @@ export function usePerpsExposureBootstrap(
               infoClient.fetchFrontendOpenOrders(burner.address),
               infoClient.fetchUserRole(burner.address)
             ]);
-            if (cancelled) return;
+            if (cancelled || usePerpsStore.getState().hydratedAccountPublicKey !== accountPublicKey) return;
 
             const clearinghouse = chRes.status === 'fulfilled' ? chRes.value : null;
             const spot = spotRes.status === 'fulfilled' ? spotRes.value : null;
