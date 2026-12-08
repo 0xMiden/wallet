@@ -5,7 +5,17 @@ import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 
 import type { PerpsFundingAdapter } from './adapter';
-import { reconcilePerpsTransfers } from './reconciler';
+import { buildDexieReconcileStore, reconcilePerpsTransfers } from './reconciler';
+
+const mockDexieTransfers: IPerpsTransfer[] = [];
+jest.mock('lib/miden/repo', () => ({
+  perpsTransfers: {
+    filter: (fn: (row: IPerpsTransfer) => boolean) => ({
+      toArray: async () => mockDexieTransfers.filter(fn)
+    }),
+    update: jest.fn(async () => 1)
+  }
+}));
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const MIDEN_ACC = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
@@ -172,5 +182,205 @@ describe('perps funding reconciler', () => {
     expect(rows[0]!.status).toBe('settling');
     expect(rows[0]!.externalId).toBe(`0x${'ab'.repeat(32)}`);
     expect(rows[1]!.externalId).toBe('corr-1');
+  });
+
+  it('scopes Dexie store by accountId, subtracts .hold on case-insensitive USDC, updates store before sweep, and serializes per-row reconciliation', async () => {
+    mockDexieTransfers.length = 0;
+    mockDexieTransfers.push(
+      {
+        id: 'acct-a-open',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '60',
+        createdAt: 1,
+        updatedAt: 1
+      },
+      {
+        id: 'acct-b-open',
+        accountId: 'mm1otheraccount',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '25',
+        createdAt: 2,
+        updatedAt: 2
+      },
+      {
+        id: 'acct-a-done',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'completed',
+        amountUsd: '10',
+        createdAt: 3,
+        updatedAt: 3
+      }
+    );
+
+    const dexieStore = buildDexieReconcileStore();
+    const scopedRows = await dexieStore.listNonTerminal(MIDEN_ACC);
+    expect(scopedRows.map(r => r.id)).toEqual(['acct-a-open']);
+
+    // Default store omitted + unscoped custom store both filter to deps.accountId only.
+    const defaultPoll = jest.fn(async (_row: IPerpsTransfer) => ({ status: 'submitted' as const }));
+    const scopedAdapter: PerpsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: defaultPoll
+    };
+    const defaultScopedRes = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [scopedAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient
+    });
+    expect(defaultScopedRes).toEqual({ checked: 1, updated: 0 });
+    expect(defaultPoll).toHaveBeenCalledTimes(1);
+    expect(defaultPoll).toHaveBeenCalledWith(expect.objectContaining({ id: 'acct-a-open' }), expect.anything());
+
+    defaultPoll.mockClear();
+    const customScopedRes = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [scopedAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => [mockDexieTransfers[0]!, mockDexieTransfers[1]!],
+        update: async () => {}
+      }
+    });
+    expect(customScopedRes).toEqual({ checked: 1, updated: 0 });
+    expect(defaultPoll).toHaveBeenCalledTimes(1);
+
+    const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const failingUpdate = jest.fn(async () => {
+      throw new Error('indexeddb write failed');
+    });
+    const activeRow: IPerpsTransfer = {
+      id: 't-order-check',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '60',
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const nearAdapter: PerpsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async () => ({ status: 'completed' as const, txHash: '0xok' }))
+    };
+
+    // If store.update throws, usdClassTransfer MUST NOT be invoked.
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [nearAdapter],
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'usdc', token: 0, total: '100', hold: '40' }]
+        }))
+      } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => [activeRow],
+        update: failingUpdate
+      }
+    });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // When store.update succeeds, lowercase 'usdc' subtracts .hold ('100' - '40' = '60').
+    const events: string[] = [];
+    let releaseFirstPoll!: () => void;
+    let firstPoll = true;
+    const slowAdapter: PerpsFundingAdapter = {
+      ...nearAdapter,
+      pollTransferStatus: jest.fn(async () => {
+        if (firstPoll) {
+          firstPoll = false;
+          events.push('poll-1-start');
+          await new Promise<void>(r => {
+            releaseFirstPoll = r;
+          });
+          events.push('poll-1-end');
+        } else {
+          events.push('poll-2');
+        }
+        return { status: 'completed' as const, txHash: '0xok' };
+      })
+    };
+
+    const rowState: IPerpsTransfer = { ...activeRow, id: 't-mutex-row' };
+    const run1 = reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [slowAdapter],
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'usdc', token: 0, total: '100', hold: '40' }]
+        }))
+      } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => [rowState],
+        update: async (_id, patch) => {
+          Object.assign(rowState, patch);
+        }
+      }
+    });
+    await new Promise(r => setTimeout(r, 20));
+    const run2 = reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [slowAdapter],
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'usdc', token: 0, total: '100', hold: '40' }]
+        }))
+      } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => [rowState],
+        update: async (_id, patch) => {
+          Object.assign(rowState, patch);
+        }
+      }
+    });
+    await new Promise(r => setTimeout(r, 25));
+    try {
+      expect(events).toEqual(['poll-1-start']);
+    } finally {
+      releaseFirstPoll();
+    }
+    await Promise.all([run1, run2]);
+    expect(events).toEqual(['poll-1-start', 'poll-1-end', 'poll-2']);
+    expect(usdClassTransfer).toHaveBeenCalledTimes(1);
+    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '60', true);
   });
 });

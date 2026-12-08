@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { useAccount } from 'lib/miden/front';
+import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
+import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/exchange-client';
+import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
+import { reconcilePerpsTransfers } from 'lib/perps/funding/reconciler';
 import { buildPerpsInfoClient, type PerpsInfoClient } from 'lib/perps/info-client';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
@@ -12,6 +16,8 @@ import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
+
+const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
 export interface PerpsRuntimeState {
   closeOnly: boolean;
@@ -51,6 +57,11 @@ export function usePerpsRuntime(): PerpsRuntimeState {
           })
         : null,
     [apiUrl, infoClient]
+  );
+
+  const fundingAdapters = useMemo(
+    () => (infoClient && exchangeClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
+    [exchangeClient, infoClient]
   );
 
   useEffect(() => {
@@ -174,6 +185,140 @@ export function usePerpsRuntime(): PerpsRuntimeState {
     if (!infoClient || !accountPublicKey || burners.length === 0) return;
     void refreshSnapshot(activeBurnerIndex);
   }, [accountPublicKey, activeBurnerIndex, burners.length, infoClient, refreshSnapshot]);
+
+  // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
+  useEffect(() => {
+    if (!infoClient || !exchangeClient || !accountPublicKey) return undefined;
+    let cancelled = false;
+    const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
+
+    const runReconcile = () => {
+      if (cancelled) return;
+      void reconcilePerpsTransfers({
+        accountId: accountPublicKey,
+        network,
+        closeOnly,
+        adapters: fundingAdapters,
+        infoClient,
+        exchangeClient,
+        snapshot
+      }).catch(() => undefined);
+
+      const currentBurners = usePerpsStore.getState().burners;
+      for (const burner of currentBurners) {
+        void exchangeClient.reconcilePendingOrders(burner.address).catch(() => undefined);
+      }
+    };
+
+    runReconcile();
+    const timer = setInterval(runReconcile, PERPS_RECONCILE_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    accountPublicKey,
+    activeBurnerIndex,
+    burnersKey,
+    closeOnly,
+    exchangeClient,
+    fundingAdapters,
+    infoClient,
+    perpsConfig?.isTestnet,
+    snapshot
+  ]);
+
+  // Privacy-preserving alert monitor lifecycle (reset on unmount or account switch).
+  const alertMonitorRef = useRef<PerpsAlertMonitor | null>(null);
+  const alertSinceRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (!accountPublicKey) {
+      alertMonitorRef.current = null;
+      return undefined;
+    }
+    alertSinceRef.current = Date.now();
+    const monitor = buildPerpsAlertMonitor({
+      notify: payload => {
+        void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+      }
+    });
+    alertMonitorRef.current = monitor;
+    return () => {
+      monitor.reset();
+      if (alertMonitorRef.current === monitor) {
+        alertMonitorRef.current = null;
+      }
+    };
+  }, [accountPublicKey]);
+
+  useEffect(() => {
+    const monitor = alertMonitorRef.current;
+    if (!accountPublicKey || !monitor) return undefined;
+    let cancelled = false;
+
+    const evaluateSnapshotsClearinghouse = (
+      snapshots: Record<number, PerpsBurnerAccountSnapshot>,
+      mids: Record<string, string>
+    ) => {
+      for (const snap of Object.values(snapshots)) {
+        if (snap.activated && snap.clearinghouse) {
+          monitor.evaluateClearinghouse(snap.clearinghouse, mids);
+        }
+      }
+    };
+
+    const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot) => {
+      if (!infoClient || !snap.activated) return;
+      void infoClient
+        .fetchUserFillsByTime(snap.address, alertSinceRef.current)
+        .then(fills => {
+          if (!cancelled) {
+            monitor.evaluateFills(fills);
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    const evaluateActiveFills = (snapshots: Record<number, PerpsBurnerAccountSnapshot>) => {
+      Object.values(snapshots).forEach(pollBurnerFills);
+    };
+
+    const initialState = usePerpsStore.getState();
+    evaluateSnapshotsClearinghouse(initialState.burnerSnapshots, initialState.mids);
+    evaluateActiveFills(initialState.burnerSnapshots);
+
+    const unsubSnapshots = usePerpsStore.subscribe(
+      state => state.burnerSnapshots,
+      snapshots => {
+        if (cancelled) return;
+        evaluateSnapshotsClearinghouse(snapshots, usePerpsStore.getState().mids);
+        evaluateActiveFills(snapshots);
+      }
+    );
+
+    const unsubMids = usePerpsStore.subscribe(
+      state => state.mids,
+      mids => {
+        if (cancelled) return;
+        evaluateSnapshotsClearinghouse(usePerpsStore.getState().burnerSnapshots, mids);
+      }
+    );
+
+    const fillsTimer = setInterval(() => {
+      if (!cancelled) {
+        evaluateActiveFills(usePerpsStore.getState().burnerSnapshots);
+      }
+    }, PERPS_RECONCILE_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(fillsTimer);
+      unsubSnapshots();
+      unsubMids();
+    };
+  }, [accountPublicKey, infoClient]);
 
   return {
     closeOnly,

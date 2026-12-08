@@ -309,8 +309,10 @@ describe('background.ts — core service-worker listeners', () => {
     const wep = loadBackground({ target: 'firefox' });
 
     fire(wep.alarms.onAlarm, { name: 'miden-tx-processor' });
+    fire(wep.alarms.onAlarm, { name: 'perps-alerts' });
 
     expect(mockDoSync).not.toHaveBeenCalled();
+    expect(mockPlatformStartup).not.toHaveBeenCalled();
   });
 
   it('sets up the sync manager and transaction processor after start() resolves', async () => {

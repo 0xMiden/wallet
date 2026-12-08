@@ -44,8 +44,6 @@ browser.alarms.onAlarm.addListener(alarm => {
     ensurePlatformUnlockStartup()
       .then(() => doSync())
       .catch(err => console.warn('[SyncManager] Alarm sync error:', err));
-  } else if (alarm.name === 'perps-alerts') {
-    ensurePlatformUnlockStartup().catch(err => console.warn('[Perps] Alarm startup error:', err));
   }
   // 'miden-tx-processor' and 'miden-guardian-wait-keepalive' are keepalives only: no action needed
 });
