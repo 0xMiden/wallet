@@ -326,12 +326,14 @@ describe('priceRelayArrival: Circle', () => {
         };
       }
     );
-    const fees = await priceRelayArrival(input(fake, {
-      route: 'usdcx',
-      usdcxSource: source,
-      deposit: { id: 'deposit-1', amountBaseUnits: '1000000', feeReserveBaseUnits: '50000' },
-      effects: { ...fake.effects, planExecutorBurn }
-    }));
+    const fees = await priceRelayArrival(
+      input(fake, {
+        route: 'usdcx',
+        usdcxSource: source,
+        deposit: { id: 'deposit-1', amountBaseUnits: '1000000', feeReserveBaseUnits: '50000' },
+        effects: { ...fake.effects, planExecutorBurn }
+      })
+    );
 
     expect(planExecutorBurn.mock.calls.map(([budget]) => budget)).toEqual([950_000n, 963_240n]);
     expect(fees?.fee.amount).toBe(36_760n);

@@ -192,7 +192,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     gasMode === 'deduct'
       ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
       : RELAY_FEE_RESERVE_OFF;
-  const next = reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
+  const next =
+    reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
   const last = useRef<RelayFeeReserve>(next);
   if (!sameReserve(last.current, next)) last.current = next;

@@ -234,8 +234,8 @@ import {
 } from './relay-fee-reserve';
 import { depositSourceNetworks, relayTokenChoiceId, relayTokenChoices } from './relay-token-choices';
 import { RelayDepositProgress, useOpenRelayJob } from './RelayDepositProgress';
-import { useDepositToken } from './useDepositToken';
 import { useCircleRelayEstimateCalls } from './useCircleRelayEstimateCalls';
+import { useDepositToken } from './useDepositToken';
 import { useEpochLockConfig } from './useEpochLockConfig';
 import { useRelayFeeReserve } from './useRelayFeeReserve';
 
@@ -2371,9 +2371,10 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   // What the Circle route deposits or burns: the typed amount, but for a relay source on the executor route the burn that
   // leaves Circle's fee (quoted again at arrival) inside the typed amount. On the other routes it is what they bridge.
   // In `deduct` mode the amount is first less the relay fee reserve of the route (`bridgeAmounts`).
-  const usdcxDepositAmount = arrivalCircleBurn === undefined
-    ? usdcxDepositAmountOf(bridgeAmounts[relayRoute], route, relay, usdcxExecutorRoute, arrivalFee)
-    : formatUnits(arrivalCircleBurn.intent.value, CIRCLE_USDC_DECIMALS);
+  const usdcxDepositAmount =
+    arrivalCircleBurn === undefined
+      ? usdcxDepositAmountOf(bridgeAmounts[relayRoute], route, relay, usdcxExecutorRoute, arrivalFee)
+      : formatUnits(arrivalCircleBurn.intent.value, CIRCLE_USDC_DECIMALS);
 
   // What the Agglayer route bridges: the typed amount, less the relay fee reserve in `deduct` mode.
   const agglayerAmount = bridgeAmounts.agglayer;

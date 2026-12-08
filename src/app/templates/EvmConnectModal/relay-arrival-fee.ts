@@ -296,7 +296,12 @@ async function priceCircle(context: ArrivalContext, source: UsdcxSourceChain): P
     case 'cctp-executor': {
       const planBurn = input.effects.planExecutorBurn ?? quoteExecutorBurnForBudget;
       const provisionalBurn = await planBurn(provisional, source, recipient, depositor);
-      const args = buildDepositForBurnWithHookAndFeesArgs(source, provisionalBurn.intent, provisionalBurn.quote, depositor);
+      const args = buildDepositForBurnWithHookAndFeesArgs(
+        source,
+        provisionalBurn.intent,
+        provisionalBurn.quote,
+        depositor
+      );
       const allowance = await input.effects.readAllowance(source.tokenMessengerWithFees);
       const provisionalSpend = provisionalBurn.intent.value + provisionalBurn.quote.feeTotalAmount;
       const approval = allowance < typed ? { spender: source.tokenMessengerWithFees, value: provisionalSpend } : null;
