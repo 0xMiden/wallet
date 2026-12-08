@@ -23,7 +23,7 @@ import {
 import { PERPS_PENDING_CLOID_TTL_MS, PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
 import { classifyHyperliquidError, PerpsError } from './errors';
 import type { PerpsInfoClient } from './info-client';
-import { withPerpsMutex } from './lock';
+import { throwIfAborted, withLinkedSignal, withPerpsMutex } from './lock';
 import type { PerpsSignerPort } from './signing';
 import { postPerpsJson } from './transport';
 
@@ -127,7 +127,8 @@ export interface PerpsExchangeClient {
     burnerIndex: number,
     burnerAddress: Address,
     amount: string,
-    toPerp: boolean
+    toPerp: boolean,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   withdraw3: (
     network: HyperliquidNetwork,
@@ -136,7 +137,8 @@ export interface PerpsExchangeClient {
     burnerAddress: Address,
     destination: Address,
     amount: string,
-    credential?: string
+    credential?: string,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   spotSend: (
     network: HyperliquidNetwork,
@@ -146,7 +148,8 @@ export interface PerpsExchangeClient {
     destination: Address,
     token: string,
     amount: string,
-    credential?: string
+    credential?: string,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   approveBuilderFee: (
     network: HyperliquidNetwork,
@@ -154,7 +157,8 @@ export interface PerpsExchangeClient {
     burnerIndex: number,
     burnerAddress: Address,
     builder: Address,
-    feeBps: number
+    feeBps: number,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   reconcilePendingOrders: (user: Address) => Promise<{ matched: Hex[]; remaining: number }>;
 }
@@ -219,8 +223,17 @@ export function buildPerpsExchangeClient(opts: {
     await withPerpsMutex('perps-cloid-journal', () => clearPendingCloidsInner(cloids));
   }
 
-  async function postExchange(body: unknown, signal?: AbortSignal): Promise<RawExchangeEnvelope> {
-    throwIfAborted(signal);
+  function throwIfExchangeAborted(signal?: AbortSignal): void {
+    throwIfAborted(signal, msg => new PerpsError('UNKNOWN', 'perpsErrorUnknown', msg, false));
+  }
+
+  async function postExchange(
+    body: unknown,
+    signal?: AbortSignal,
+    onBeforeDispatch?: () => void
+  ): Promise<RawExchangeEnvelope> {
+    throwIfExchangeAborted(signal);
+    onBeforeDispatch?.();
     const res = await postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
       retryable: false,
       signal,
@@ -230,44 +243,6 @@ export function buildPerpsExchangeClient(opts: {
       throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'Malformed exchange response');
     }
     return res;
-  }
-
-  function throwIfAborted(signal?: AbortSignal): void {
-    if (!signal?.aborted) return;
-    const reason = signal.reason;
-    const message =
-      reason instanceof Error
-        ? reason.message
-        : typeof reason === 'string' && reason.length > 0
-          ? reason
-          : 'Request aborted';
-    throw new PerpsError('NETWORK', 'perpsErrorNetwork', message, true);
-  }
-
-  function withLinkedSignal<T>(
-    outerSignal: AbortSignal | undefined,
-    innerSignal: AbortSignal,
-    fn: (linkedSignal: AbortSignal) => Promise<T>
-  ): Promise<T> {
-    if (!outerSignal) return fn(innerSignal);
-    const controller = new AbortController();
-    const abortFrom = (source: AbortSignal) => {
-      if (!controller.signal.aborted) {
-        controller.abort(source.reason);
-      }
-    };
-    if (outerSignal.aborted) abortFrom(outerSignal);
-    if (innerSignal.aborted) abortFrom(innerSignal);
-    const onOuterAbort = () => abortFrom(outerSignal);
-    const onInnerAbort = () => abortFrom(innerSignal);
-    if (!controller.signal.aborted) {
-      outerSignal.addEventListener('abort', onOuterAbort, { once: true });
-      innerSignal.addEventListener('abort', onInnerAbort, { once: true });
-    }
-    return fn(controller.signal).finally(() => {
-      outerSignal.removeEventListener('abort', onOuterAbort);
-      innerSignal.removeEventListener('abort', onInnerAbort);
-    });
   }
 
   async function ensureAgentApprovedInner(
@@ -350,27 +325,47 @@ export function buildPerpsExchangeClient(opts: {
     );
   }
 
-  function runLockedUserAction(
+  async function runLockedUserAction(
     accountPublicKey: string,
     burnerIndex: number,
     burnerAddress: Address,
     draft: Parameters<PerpsSignerPort['perpsSignUserAction']>[2],
-    signOpts?: { credential?: string; authPurpose?: AuthPurpose }
+    signOpts?: { credential?: string; authPurpose?: AuthPurpose },
+    outerSignal?: AbortSignal
   ): Promise<RawExchangeEnvelope> {
-    return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async signal => {
-      throwIfAborted(signal);
-      const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft, signOpts);
-      const resp = await postExchange(
-        {
-          action: signed.action,
-          nonce: signed.nonce,
-          signature: wireSignatureToHexJson(signed.signature)
-        },
-        signal
+    throwIfExchangeAborted(outerSignal);
+    const timeoutMs = signOpts?.authPurpose && signOpts.credential === undefined ? 90_000 : 15_000;
+    let dispatched = false;
+    try {
+      return await withPerpsMutex(
+        `perps-tx:${burnerAddress.toLowerCase()}`,
+        innerSignal =>
+          withLinkedSignal(outerSignal, innerSignal, async signal => {
+            throwIfExchangeAborted(signal);
+            const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft, signOpts);
+            const resp = await postExchange(
+              {
+                action: signed.action,
+                nonce: signed.nonce,
+                signature: wireSignatureToHexJson(signed.signature)
+              },
+              signal,
+              () => {
+                dispatched = true;
+              }
+            );
+            if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
+            return resp;
+          }),
+        timeoutMs
       );
-      if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
-      return resp;
-    });
+    } catch (err) {
+      if (!dispatched && !(err instanceof PerpsError)) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', message, false);
+      }
+      throw err;
+    }
   }
 
   async function reconcileByCloids(
@@ -520,30 +515,44 @@ export function buildPerpsExchangeClient(opts: {
       );
     },
 
-    usdClassTransfer(network, accountPublicKey, burnerIndex, burnerAddress, amount, toPerp) {
+    usdClassTransfer(network, accountPublicKey, burnerIndex, burnerAddress, amount, toPerp, signal) {
       const draft = buildUsdClassTransferAction(network, amount, toPerp, getNow());
-      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft);
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, undefined, signal);
     },
 
-    withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, destination, amount, credential) {
+    withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, destination, amount, credential, signal) {
       const draft = buildWithdraw3Action(network, destination, amount, getNow());
-      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, {
-        credential,
-        authPurpose: 'perps-withdraw'
-      });
+      return runLockedUserAction(
+        accountPublicKey,
+        burnerIndex,
+        burnerAddress,
+        draft,
+        {
+          credential,
+          authPurpose: 'perps-withdraw'
+        },
+        signal
+      );
     },
 
-    spotSend(network, accountPublicKey, burnerIndex, burnerAddress, destination, token, amount, credential) {
+    spotSend(network, accountPublicKey, burnerIndex, burnerAddress, destination, token, amount, credential, signal) {
       const draft = buildSpotSendAction(network, destination, token, amount, getNow());
-      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, {
-        credential,
-        authPurpose: 'perps-spot-send'
-      });
+      return runLockedUserAction(
+        accountPublicKey,
+        burnerIndex,
+        burnerAddress,
+        draft,
+        {
+          credential,
+          authPurpose: 'perps-spot-send'
+        },
+        signal
+      );
     },
 
-    approveBuilderFee(network, accountPublicKey, burnerIndex, burnerAddress, builder, feeBps) {
+    approveBuilderFee(network, accountPublicKey, burnerIndex, burnerAddress, builder, feeBps, signal) {
       const draft = buildApproveBuilderFeeAction(network, builder, feeBps, getNow());
-      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft);
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, undefined, signal);
     },
 
     reconcilePendingOrders(user) {

@@ -17,7 +17,7 @@ import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
-import { withPerpsMutex } from 'lib/perps/lock';
+import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import { perpsTradeAvailability } from 'lib/remote-config/availability';
@@ -99,7 +99,8 @@ export interface UsdcxCctpArbitrumAdapterDeps {
   ) => Promise<Awaited<ReturnType<typeof submitRelay>>>;
   fetchRelayJobFn?: (
     query: Parameters<typeof fetchRelayJob>[0],
-    relayConfig: RelayConfig
+    relayConfig: RelayConfig,
+    signal?: AbortSignal
   ) => Promise<Awaited<ReturnType<typeof fetchRelayJob>>>;
   transferStore?: PerpsTransferStore;
   getRemoteRecipientHex?: (accountPublicKey: string) => Hex;
@@ -187,14 +188,6 @@ function resolveArbitrumWithdrawExecutorSource(
   };
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return;
-  const reason = signal.reason;
-  throw reason instanceof Error
-    ? reason
-    : new Error(typeof reason === 'string' && reason.length > 0 ? reason : 'Operation aborted');
-}
-
 export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps): PerpsFundingAdapter {
   const estimateBurnFee = deps.estimateBurnFee ?? estimateUsdcxBurnFeeReserve;
   const initiateBurn = deps.initiateBurn ?? initiateUsdcxBurn;
@@ -252,15 +245,22 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     throwIfAborted(signal);
     return deps.signer.perpsSignBurnerEvmOp(accountId, burnerIndex, req);
   };
-  const readRelayJob = deps.fetchRelayJobFn ?? ((query, relay) => fetchRelayJob(query, { baseUrl: relay.baseUrl }));
+  const readRelayJob = (query: Parameters<typeof fetchRelayJob>[0], relay: RelayConfig, signal?: AbortSignal) => {
+    throwIfAborted(signal);
+    return deps.fetchRelayJobFn
+      ? deps.fetchRelayJobFn(query, relay, signal)
+      : fetchRelayJob(query, { baseUrl: relay.baseUrl, signal });
+  };
 
   async function pollRelayJobReadOnly(
     externalId: Hex,
     snapshot: BridgeConfigSnapshot,
-    pendingStatus: 'settling' | 'restored'
+    pendingStatus: 'settling' | 'restored',
+    signal?: AbortSignal
   ): Promise<PerpsFundingPollResult> {
     const { cctp, relay } = assertValidPerpsCctpConfig(snapshot);
-    const job = await readRelayJob({ id: externalId, chainId: cctp.chainId }, relay);
+    const job = await readRelayJob({ id: externalId, chainId: cctp.chainId }, relay, signal);
+    throwIfAborted(signal);
     const status =
       job.state === 'succeeded'
         ? ('completed' as const)
@@ -534,10 +534,12 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   function relayArbitrumBatch(
     row: IPerpsTransfer,
     snapshot: BridgeConfigSnapshot,
-    mode: 'deposit' | 'withdraw'
+    mode: 'deposit' | 'withdraw',
+    outerSignal?: AbortSignal
   ): Promise<PerpsFundingPollResult> {
-    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, signal =>
-      relayArbitrumBatchUnlocked(row, snapshot, mode, signal)
+    throwIfAborted(outerSignal);
+    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, innerSignal =>
+      withLinkedSignal(outerSignal, innerSignal, signal => relayArbitrumBatchUnlocked(row, snapshot, mode, signal))
     );
   }
 
@@ -685,78 +687,86 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_WITHDRAW_USD)) {
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_CCTP_MIN_WITHDRAW_USD}`);
       }
-      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async signal => {
-        const active =
-          (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
-        if (active.length > 0) {
-          throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
-        }
-        const network = perps.isTestnet ? 'testnet' : 'mainnet';
-        const now = getNow();
-        const suffix = Math.random().toString(36).slice(2, 8);
-        const transferId = `perps-cctp-wd-${input.burnerIndex}-${now}-${suffix}`;
-        const pendingRow: IPerpsTransfer = {
-          id: transferId,
-          accountId: input.accountPublicKey,
-          burnerIndex: input.burnerIndex,
-          burnerAddress: input.burnerAddress,
-          direction: 'withdraw',
-          rail: 'usdcx-cctp',
-          status: 'pending',
-          amountUsd: formatPerpsDecimal(gross),
-          feeUsd: formatPerpsDecimal(PERPS_WITHDRAW3_FEE_USD),
-          expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD))),
-          createdAt: now,
-          updatedAt: now
-        };
-        await transferStore.add(pendingRow);
-
-        let withdrawStarted = false;
-        try {
-          throwIfAborted(signal);
-          withdrawStarted = true;
-          await deps.exchangeClient.withdraw3(
-            network,
-            input.accountPublicKey,
-            input.burnerIndex,
-            input.burnerAddress,
-            input.burnerAddress,
-            formatPerpsDecimal(gross),
-            input.credential
-          );
-        } catch (err) {
-          if (!withdrawStarted || !isAmbiguousHyperliquidError(err)) {
-            await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+      return withPerpsMutex(
+        `perps-relay:${input.burnerAddress.toLowerCase()}`,
+        async signal => {
+          const active =
+            (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
+          if (active.length > 0) {
+            throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
           }
-          throw err;
-        }
+          throwIfAborted(signal);
+          const network = perps.isTestnet ? 'testnet' : 'mainnet';
+          const now = getNow();
+          const suffix = Math.random().toString(36).slice(2, 8);
+          const transferId = `perps-cctp-wd-${input.burnerIndex}-${now}-${suffix}`;
+          const pendingRow: IPerpsTransfer = {
+            id: transferId,
+            accountId: input.accountPublicKey,
+            burnerIndex: input.burnerIndex,
+            burnerAddress: input.burnerAddress,
+            direction: 'withdraw',
+            rail: 'usdcx-cctp',
+            status: 'pending',
+            amountUsd: formatPerpsDecimal(gross),
+            feeUsd: formatPerpsDecimal(PERPS_WITHDRAW3_FEE_USD),
+            expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD))),
+            createdAt: now,
+            updatedAt: now
+          };
+          await transferStore.add(pendingRow);
 
-        const updatedAt = getNow();
-        await transferStore.update(transferId, {
-          status: 'submitted',
-          updatedAt
-        });
-        return {
-          transfer: {
-            ...pendingRow,
+          let withdrawStarted = false;
+          try {
+            throwIfAborted(signal);
+            withdrawStarted = true;
+            await deps.exchangeClient.withdraw3(
+              network,
+              input.accountPublicKey,
+              input.burnerIndex,
+              input.burnerAddress,
+              input.burnerAddress,
+              formatPerpsDecimal(gross),
+              input.credential,
+              signal
+            );
+          } catch (err) {
+            if (!withdrawStarted || !isAmbiguousHyperliquidError(err)) {
+              await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+            }
+            throw err;
+          }
+
+          const updatedAt = getNow();
+          await transferStore.update(transferId, {
             status: 'submitted',
             updatedAt
-          }
-        };
-      });
+          });
+          return {
+            transfer: {
+              ...pendingRow,
+              status: 'submitted',
+              updatedAt
+            }
+          };
+        },
+        input.credential === undefined ? 90_000 : 15_000
+      );
     },
 
-    async pollTransferStatus(row, snapshot) {
+    async pollTransferStatus(row, snapshot, opts?: { closeOnly?: boolean; signal?: AbortSignal }) {
+      const signal = opts?.signal;
+      throwIfAborted(signal);
       if (row.restoredFromBackup === true || row.status === 'restored') {
         if (!isValidRelayJobId(row.externalId)) {
           return { status: 'restored' };
         }
-        return pollRelayJobReadOnly(row.externalId, snapshot, 'restored');
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'restored', signal);
       }
       if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
-        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling');
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal);
       }
-      return relayArbitrumBatch(row, snapshot, row.direction);
+      return relayArbitrumBatch(row, snapshot, row.direction, signal);
     }
   };
 }

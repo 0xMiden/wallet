@@ -1,4 +1,4 @@
-import { __resetWebLocksSupportForTests, withPerpsMutex } from './lock';
+import { __resetWebLocksSupportForTests, throwIfAborted, withLinkedSignal, withPerpsMutex } from './lock';
 
 function installMockWebLocks() {
   const activeLocks = new Set<string>();
@@ -399,5 +399,74 @@ describe('perps lock mutex', () => {
     } finally {
       restore();
     }
+  });
+
+  it('throwIfAborted respects custom error factories and defaults to AbortError when aborted', () => {
+    expect(() => throwIfAborted(undefined)).not.toThrow();
+
+    const active = new AbortController();
+    expect(() => throwIfAborted(active.signal)).not.toThrow();
+
+    active.abort('caller stopped');
+    expect(() => throwIfAborted(active.signal)).toThrow(/caller stopped/);
+    let caught: unknown;
+    try {
+      throwIfAborted(active.signal);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).name).toBe('AbortError');
+
+    const customController = new AbortController();
+    customController.abort(new Error('outer timeout'));
+    expect(() => throwIfAborted(customController.signal, msg => new TypeError(`CUSTOM:${msg}`))).toThrow(
+      'CUSTOM:outer timeout'
+    );
+  });
+
+  it('withLinkedSignal forwards outer and inner aborts cleanly without mutating sibling signals and cleans up listeners', async () => {
+    const innerOnly = new AbortController();
+    let passedSignal: AbortSignal | undefined;
+    await withLinkedSignal(undefined, innerOnly.signal, async sig => {
+      passedSignal = sig;
+    });
+    expect(passedSignal).toBe(innerOnly.signal);
+
+    const outer = new AbortController();
+    const inner = new AbortController();
+    const addSpy = jest.spyOn(outer.signal, 'addEventListener');
+    const removeSpy = jest.spyOn(outer.signal, 'removeEventListener');
+
+    let linkedInside: AbortSignal | undefined;
+    await withLinkedSignal(outer.signal, inner.signal, async sig => {
+      linkedInside = sig;
+      expect(sig.aborted).toBe(false);
+    });
+    expect(linkedInside?.aborted).toBe(false);
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+
+    // Outer abort aborts linked signal without aborting inner signal.
+    const inner2 = new AbortController();
+    let seenByFn: AbortSignal | undefined;
+    await withLinkedSignal(outer.signal, inner2.signal, async sig => {
+      seenByFn = sig;
+      outer.abort(new Error('outer cancel'));
+    });
+    expect(seenByFn?.aborted).toBe(true);
+    expect((seenByFn?.reason as Error)?.message).toBe('outer cancel');
+    expect(inner2.signal.aborted).toBe(false);
+
+    // Inner abort aborts linked signal without aborting outer signal.
+    const outer2 = new AbortController();
+    let seenInnerFn: AbortSignal | undefined;
+    await withLinkedSignal(outer2.signal, inner2.signal, async sig => {
+      seenInnerFn = sig;
+      inner2.abort(new Error('inner lock timeout'));
+    });
+    expect(seenInnerFn?.aborted).toBe(true);
+    expect((seenInnerFn?.reason as Error)?.message).toBe('inner lock timeout');
+    expect(outer2.signal.aborted).toBe(false);
   });
 });

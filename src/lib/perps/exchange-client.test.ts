@@ -1,7 +1,9 @@
 import type { Address, Hex } from 'viem';
 
 import { PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
+import { PerpsError } from './errors';
 import { buildPerpsExchangeClient } from './exchange-client';
+import { isAmbiguousHyperliquidError } from './funding/adapter';
 import { buildPerpsInfoClient } from './info-client';
 import type { PerpsSignerPort } from './signing';
 
@@ -1004,8 +1006,59 @@ describe('perps exchange-client', () => {
       expect(perpsSignL1Action).not.toHaveBeenCalled();
       expect(fetchMock).not.toHaveBeenCalled();
 
+      // Interactive withdraw3 without credential grants a 90s lock budget for Vault.verifyProtector (does not abort at 15s).
+      let slowBiometricSettle!: () => void;
+      const slowBiometricClient = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient,
+        signer: makeSigner({
+          perpsSignUserAction: jest.fn(
+            (_acc, _idx, action) =>
+              new Promise(resolve => {
+                slowBiometricSettle = () =>
+                  resolve({
+                    action,
+                    nonce: 20,
+                    signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+                    rawHex: '0x01' as Hex,
+                    burnerAddress: BURNER
+                  });
+              })
+          )
+        }),
+        storage,
+        fetchImpl: jest.fn(async () =>
+          jsonRes({ status: 'ok', response: { type: 'default' } })
+        ) as unknown as typeof fetch
+      });
+      const interactiveWd = slowBiometricClient.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
+      let interactiveRejected = false;
+      void interactiveWd.catch(() => {
+        interactiveRejected = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(interactiveRejected).toBe(false);
+      slowBiometricSettle();
+      await expect(interactiveWd).resolves.toEqual({ status: 'ok', response: { type: 'default' } });
+
+      // When stalling past 90s without credential, withdraw3 rejects with a non-ambiguous pre-dispatch PerpsError.
       const wdPromise = client.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
-      await Promise.all([expect(wdPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      await Promise.all([expect(wdPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(90_050)]);
+      releaseWithdrawSign();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // With an explicit credential string, withdraw3 retains the 15s lock budget and maps lock timeout to non-ambiguous UNKNOWN.
+      const wdCredPromise = client.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10', 'pw');
+      await Promise.all([
+        expect(wdCredPromise).rejects.toMatchObject({
+          name: 'PerpsError',
+          code: 'UNKNOWN',
+          retryable: false,
+          message: expect.stringMatching(/timed out/i)
+        }),
+        jest.advanceTimersByTimeAsync(15_050)
+      ]);
       releaseWithdrawSign();
       await jest.advanceTimersByTimeAsync(10);
       expect(fetchMock).not.toHaveBeenCalled();
@@ -1109,7 +1162,7 @@ describe('perps exchange-client', () => {
         storage: storage2,
         fetchImpl: slowFetchMock as unknown as typeof fetch
       });
-      const slowPostWd = clientPost.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
+      const slowPostWd = clientPost.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10', 'pw');
       await Promise.all([expect(slowPostWd).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
       expect(capturedFetchSignal?.aborted).toBe(true);
       for (let i = 0; i < 6; i += 1) {
@@ -1154,7 +1207,7 @@ describe('perps exchange-client', () => {
       }
       for (const invoke of [
         () => clientUserAbort.usdClassTransfer('mainnet', ACC, 0, BURNER, '5', true),
-        () => clientUserAbort.spotSend('mainnet', ACC, 0, BURNER, AGENT, 'USDC', '5'),
+        () => clientUserAbort.spotSend('mainnet', ACC, 0, BURNER, AGENT, 'USDC', '5', 'pw'),
         () => clientUserAbort.approveBuilderFee('mainnet', ACC, 0, BURNER, BUILDER, 1)
       ]) {
         const p = invoke();
@@ -1376,5 +1429,105 @@ describe('perps exchange-client', () => {
     const r3 = await exchangeClient.reconcilePendingOrders(BURNER);
     expect(r3).toEqual({ matched: [cloidB], remaining: 0 });
     expect(frontendOpenOrdersCount).toBe(2);
+  });
+
+  it('propagates caller AbortSignal into user actions and classifies pre-dispatch aborts as non-ambiguous UNKNOWN errors', async () => {
+    const fetchMock = jest.fn(async () => jsonRes({ status: 'ok', response: { type: 'default' } }));
+    const signUserMock = jest.fn<
+      ReturnType<PerpsSignerPort['perpsSignUserAction']>,
+      Parameters<PerpsSignerPort['perpsSignUserAction']>
+    >(async (_acc, _idx, action) => ({
+      action,
+      nonce: 1,
+      signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+      rawHex: '0x01' as Hex,
+      burnerAddress: BURNER
+    }));
+    const client = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient: {
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserFillsByTime: jest.fn(async () => []),
+        fetchMaxBuilderFee: jest.fn(async () => 0)
+      } as unknown as ReturnType<typeof buildPerpsInfoClient>,
+      signer: makeSigner({ perpsSignUserAction: signUserMock }),
+      storage: createMemoryStorage(),
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    for (const runWithSignal of [
+      (sig: AbortSignal) => client.usdClassTransfer('mainnet', ACC, 0, BURNER, '5', true, sig),
+      (sig: AbortSignal) => client.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10', undefined, sig),
+      (sig: AbortSignal) => client.spotSend('mainnet', ACC, 0, BURNER, AGENT, 'USDC', '5', undefined, sig),
+      (sig: AbortSignal) => client.approveBuilderFee('mainnet', ACC, 0, BURNER, BUILDER, 1, sig)
+    ]) {
+      const controller = new AbortController();
+      controller.abort('caller cancelled before sign');
+      let caught: unknown;
+      try {
+        await runWithSignal(controller.signal);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(PerpsError);
+      expect((caught as PerpsError).code).toBe('UNKNOWN');
+      expect((caught as PerpsError).retryable).toBe(false);
+      expect(isAmbiguousHyperliquidError(caught)).toBe(false);
+      expect(signUserMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+
+    // Abort arriving during signing halts before POST /exchange with non-ambiguous UNKNOWN error.
+    let resolveDelayedSign!: () => void;
+    const delayedClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient: {
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserFillsByTime: jest.fn(async () => []),
+        fetchMaxBuilderFee: jest.fn(async () => 0)
+      } as unknown as ReturnType<typeof buildPerpsInfoClient>,
+      signer: makeSigner({
+        perpsSignUserAction: jest.fn(
+          (_acc, _idx, action) =>
+            new Promise(resolve => {
+              resolveDelayedSign = () =>
+                resolve({
+                  action,
+                  nonce: 2,
+                  signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+                  rawHex: '0x02' as Hex,
+                  burnerAddress: BURNER
+                });
+            })
+        )
+      }),
+      storage: createMemoryStorage(),
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const duringSignController = new AbortController();
+    const pendingSpot = delayedClient.spotSend(
+      'mainnet',
+      ACC,
+      0,
+      BURNER,
+      AGENT,
+      'USDC',
+      '5',
+      undefined,
+      duringSignController.signal
+    );
+    await new Promise(resolve => setTimeout(resolve, 10));
+    duringSignController.abort('aborted while awaiting protector');
+    resolveDelayedSign();
+    let caughtMidSign: unknown;
+    try {
+      await pendingSpot;
+    } catch (err) {
+      caughtMidSign = err;
+    }
+    expect(caughtMidSign).toBeInstanceOf(PerpsError);
+    expect((caughtMidSign as PerpsError).code).toBe('UNKNOWN');
+    expect(isAmbiguousHyperliquidError(caughtMidSign)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

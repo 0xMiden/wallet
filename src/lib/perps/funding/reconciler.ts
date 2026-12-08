@@ -7,7 +7,7 @@ import * as Repo from 'lib/miden/repo';
 import { PERPS_DUST_EXPOSURE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
-import { withPerpsMutex } from 'lib/perps/lock';
+import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
@@ -65,7 +65,7 @@ export async function reconcilePerpsTransfers(deps: {
     const adapter = deps.adapters.find(a => a.rail === staleRow.rail);
     if (!adapter) continue;
     try {
-      const didUpdate = await withPerpsMutex(`perps-reconcile:${staleRow.id}`, async () => {
+      const didUpdate = await withPerpsMutex(`perps-reconcile:${staleRow.id}`, async signal => {
         const row = (await store.getById?.(staleRow.id)) ?? staleRow;
         const wasTerminal = TERMINAL_STATUSES.has(row.status);
         if (wasTerminal) return false;
@@ -80,6 +80,7 @@ export async function reconcilePerpsTransfers(deps: {
         ) {
           const txStatus = await store.getTransactionStatus?.(row.midenTxId);
           if (txStatus === ITransactionStatus.Failed) {
+            throwIfAborted(signal);
             await store.update(row.id, {
               status: 'failed',
               errorMessage: 'Miden funding transaction failed',
@@ -89,7 +90,14 @@ export async function reconcilePerpsTransfers(deps: {
           }
         }
 
-        const poll = await adapter.pollTransferStatus(row, snapshot);
+        throwIfAborted(signal);
+        const poll = await (
+          adapter.pollTransferStatus as (
+            r: IPerpsTransfer,
+            s: BridgeConfigSnapshot,
+            opts?: { closeOnly?: boolean; signal?: AbortSignal }
+          ) => ReturnType<PerpsFundingAdapter['pollTransferStatus']>
+        )(row, snapshot, { closeOnly: deps.closeOnly, signal });
         let rowUpdated = false;
 
         const needsNearIntentsSweep =
@@ -107,6 +115,7 @@ export async function reconcilePerpsTransfers(deps: {
           poll.errorMessage !== row.errorMessage ||
           (poll.externalId !== undefined && poll.externalId !== row.externalId)
         ) {
+          throwIfAborted(signal);
           await store.update(row.id, {
             status: nextStatus,
             ...(poll.externalId ? { externalId: poll.externalId } : {}),
@@ -120,21 +129,31 @@ export async function reconcilePerpsTransfers(deps: {
         // Active NEAR Intents deposits move landed HyperCore Spot USDC -> Perp margin automatically.
         if (needsNearIntentsSweep) {
           try {
-            await withPerpsMutex(`perps-spot:${row.burnerAddress.toLowerCase()}`, async () => {
-              const spotState = await deps.infoClient.fetchSpotClearinghouseState(row.burnerAddress as Address);
-              const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
-              const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
-              if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
-                await deps.exchangeClient.usdClassTransfer(
-                  deps.network,
-                  row.accountId,
-                  row.burnerIndex,
+            throwIfAborted(signal);
+            await withPerpsMutex(`perps-spot:${row.burnerAddress.toLowerCase()}`, innerSignal =>
+              withLinkedSignal(signal, innerSignal, async spotSignal => {
+                throwIfAborted(spotSignal);
+                const spotState = await deps.infoClient.fetchSpotClearinghouseState(
                   row.burnerAddress as Address,
-                  formatPerpsDecimal(usdcSpot),
-                  true
+                  spotSignal
                 );
-              }
-            });
+                const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
+                const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
+                if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
+                  throwIfAborted(spotSignal);
+                  await deps.exchangeClient.usdClassTransfer(
+                    deps.network,
+                    row.accountId,
+                    row.burnerIndex,
+                    row.burnerAddress as Address,
+                    formatPerpsDecimal(usdcSpot),
+                    true,
+                    spotSignal
+                  );
+                }
+              })
+            );
+            throwIfAborted(signal);
             await store.update(row.id, {
               status: 'completed',
               updatedAt: getNow()

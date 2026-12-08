@@ -115,7 +115,7 @@ describe('perps funding reconciler', () => {
     expect(rows[2]!.externalId).toBe('0xjob-settling');
     // Only the active (non-restored) row sweeps Spot -> Perp!
     expect(usdClassTransfer).toHaveBeenCalledTimes(1);
-    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '39', true);
+    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '39', true, expect.any(AbortSignal));
   });
 
   it('persists externalId on settling transition without rewriting unchanged rows that omit externalId', async () => {
@@ -259,7 +259,11 @@ describe('perps funding reconciler', () => {
     });
     expect(defaultScopedRes).toEqual({ checked: 1, updated: 0 });
     expect(defaultPoll).toHaveBeenCalledTimes(1);
-    expect(defaultPoll).toHaveBeenCalledWith(expect.objectContaining({ id: 'acct-a-open' }), expect.anything());
+    expect(defaultPoll).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'acct-a-open' }),
+      expect.anything(),
+      expect.objectContaining({ closeOnly: false, signal: expect.any(AbortSignal) })
+    );
 
     defaultPoll.mockClear();
     const customScopedRes = await reconcilePerpsTransfers({
@@ -387,7 +391,7 @@ describe('perps funding reconciler', () => {
     await Promise.all([run1, run2]);
     expect(events).toEqual(['poll-1-start', 'poll-1-end']);
     expect(usdClassTransfer).toHaveBeenCalledTimes(1);
-    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '60', true);
+    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '60', true, expect.any(AbortSignal));
   });
 
   it('fails submitted deposits whose local midenTxId resolved Failed and persists settling before NEAR Intents Spot sweep', async () => {
@@ -641,5 +645,184 @@ describe('perps funding reconciler', () => {
       'withdraw:usdClassTransfer(25,toSpot)',
       'withdraw:spotSend'
     ]);
+  });
+
+  it('aborts stalled pollTransferStatus and inner perps-spot sweep callbacks after withPerpsMutex timeout without stale store.update or usdClassTransfer', async () => {
+    jest.useFakeTimers();
+    try {
+      let releaseSlowPoll!: () => void;
+      const pollSignals: Array<AbortSignal | undefined> = [];
+      const rowA: IPerpsTransfer = {
+        id: 'reconcile-stall-poll',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: '50',
+        createdAt: 1,
+        updatedAt: 1
+      };
+      const storeUpdate = jest.fn(async () => {});
+      const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+      const fetchSpotClearinghouseState = jest.fn(async () => ({
+        balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }]
+      }));
+
+      const reconcilePollPromise = reconcilePerpsTransfers({
+        accountId: MIDEN_ACC,
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [
+          {
+            rail: 'usdcx-cctp',
+            isAvailable: () => true,
+            quoteDeposit: jest.fn(),
+            executeDeposit: jest.fn(),
+            quoteWithdraw: jest.fn(),
+            executeWithdraw: jest.fn(),
+            pollTransferStatus: jest.fn((_row, _snap, opts?: { signal?: AbortSignal }) => {
+              pollSignals.push(opts?.signal);
+              return new Promise(resolve => {
+                releaseSlowPoll = () => resolve({ status: 'completed' });
+              });
+            })
+          }
+        ],
+        infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+        exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+        store: {
+          listNonTerminal: async () => [rowA],
+          getById: async () => rowA,
+          update: storeUpdate
+        }
+      });
+
+      await Promise.all([
+        expect(reconcilePollPromise).resolves.toEqual({ checked: 1, updated: 0 }),
+        jest.advanceTimersByTimeAsync(15_050)
+      ]);
+      expect(pollSignals[0]?.aborted).toBe(true);
+      releaseSlowPoll();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(storeUpdate).not.toHaveBeenCalled();
+
+      // When inner spot fetch stalls past outer timeout, aborted spotSignal prevents usdClassTransfer and completed update.
+      let releaseInnerSpot!: () => void;
+      const spotSignals: Array<AbortSignal | undefined> = [];
+      const rowNear: IPerpsTransfer = {
+        id: 'reconcile-stall-spot',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'settling',
+        amountUsd: '25',
+        createdAt: 1,
+        updatedAt: 1
+      };
+      const reconcileSpotPromise = reconcilePerpsTransfers({
+        accountId: MIDEN_ACC,
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [
+          {
+            rail: 'near-intents',
+            isAvailable: () => true,
+            quoteDeposit: jest.fn(),
+            executeDeposit: jest.fn(),
+            quoteWithdraw: jest.fn(),
+            executeWithdraw: jest.fn(),
+            pollTransferStatus: jest.fn(async () => ({ status: 'completed' as const }))
+          }
+        ],
+        infoClient: {
+          fetchSpotClearinghouseState: jest.fn((_addr: string, sig?: AbortSignal) => {
+            spotSignals.push(sig);
+            return new Promise(resolve => {
+              releaseInnerSpot = () => resolve({ balances: [{ coin: 'USDC', token: 0, total: '25', hold: '0' }] });
+            });
+          })
+        } as unknown as PerpsInfoClient,
+        exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+        store: {
+          listNonTerminal: async () => [rowNear],
+          getById: async () => rowNear,
+          update: storeUpdate
+        }
+      });
+
+      await Promise.all([
+        expect(reconcileSpotPromise).resolves.toEqual({ checked: 1, updated: 0 }),
+        jest.advanceTimersByTimeAsync(15_050)
+      ]);
+      expect(spotSignals[0]?.aborted).toBe(true);
+      releaseInnerSpot();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(usdClassTransfer).not.toHaveBeenCalled();
+      expect(storeUpdate).not.toHaveBeenCalled();
+
+      // Stalling getTransactionStatus past mutex timeout aborts before marking Miden deposit failed.
+      let releaseTxStatus!: () => void;
+      const pollAfterTx = jest.fn(async () => ({ status: 'completed' as const }));
+      const rowWithMidenTx: IPerpsTransfer = {
+        id: 'reconcile-stall-miden-tx',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: '50',
+        midenTxId: 'miden-tx-stall',
+        createdAt: 1,
+        updatedAt: 1
+      };
+      const txStatusStallPromise = reconcilePerpsTransfers({
+        accountId: MIDEN_ACC,
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [
+          {
+            rail: 'usdcx-cctp',
+            isAvailable: () => true,
+            quoteDeposit: jest.fn(),
+            executeDeposit: jest.fn(),
+            quoteWithdraw: jest.fn(),
+            executeWithdraw: jest.fn(),
+            pollTransferStatus: pollAfterTx
+          }
+        ],
+        infoClient: { fetchSpotClearinghouseState: jest.fn() } as unknown as PerpsInfoClient,
+        exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+        store: {
+          listNonTerminal: async () => [rowWithMidenTx],
+          getById: async () => rowWithMidenTx,
+          getTransactionStatus: () =>
+            new Promise(resolve => {
+              releaseTxStatus = () => resolve(3 /* ITransactionStatus.Failed */);
+            }),
+          update: storeUpdate
+        }
+      });
+      await Promise.all([
+        expect(txStatusStallPromise).resolves.toEqual({ checked: 1, updated: 0 }),
+        jest.advanceTimersByTimeAsync(15_050)
+      ]);
+      releaseTxStatus();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(storeUpdate).not.toHaveBeenCalled();
+      expect(pollAfterTx).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

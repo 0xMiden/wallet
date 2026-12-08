@@ -9,7 +9,7 @@ import type { OneClickAsset } from 'lib/one-click/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
-import { withPerpsMutex } from 'lib/perps/lock';
+import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
@@ -261,107 +261,119 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         throw new Error('1Click quote missing HyperCore depositAddress');
       }
 
-      return withPerpsMutex(`perps-spot:${input.burnerAddress.toLowerCase()}`, async () => {
-        // Check existing Spot USDC before moving only the needed deficit out of Perp margin.
-        const spotState = await deps.infoClient.fetchSpotClearinghouseState(input.burnerAddress);
-        const usdcBalance = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
-        const spotAvailable = BigNumber.max(
-          0,
-          new BigNumber(usdcBalance?.total ?? '0').minus(usdcBalance?.hold ?? '0')
-        );
-        const requested = new BigNumber(input.amountUsd);
-        const deficit = requested.minus(spotAvailable);
+      return withPerpsMutex(
+        `perps-spot:${input.burnerAddress.toLowerCase()}`,
+        async signal => {
+          throwIfAborted(signal);
+          // Check existing Spot USDC before moving only the needed deficit out of Perp margin.
+          const spotState = await deps.infoClient.fetchSpotClearinghouseState(input.burnerAddress, signal);
+          const usdcBalance = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
+          const spotAvailable = BigNumber.max(
+            0,
+            new BigNumber(usdcBalance?.total ?? '0').minus(usdcBalance?.hold ?? '0')
+          );
+          const requested = new BigNumber(input.amountUsd);
+          const deficit = requested.minus(spotAvailable);
 
-        const now = getNow();
-        const transferId = `perps-ni-wd-${quote.correlationId}`;
-        const pendingRow: IPerpsTransfer = {
-          id: transferId,
-          accountId: input.accountPublicKey,
-          burnerIndex: input.burnerIndex,
-          burnerAddress: input.burnerAddress,
-          direction: 'withdraw',
-          rail: 'near-intents',
-          status: 'pending',
-          amountUsd: formatPerpsDecimal(requested),
-          feeUsd: formatPerpsDecimal(BigNumber.max(0, requested.minus(quote.quote.amountOutFormatted))),
-          expectedNetUsd: formatPerpsDecimal(quote.quote.amountOutFormatted),
-          externalId: quote.correlationId,
-          depositAddress,
-          createdAt: now,
-          updatedAt: now
-        };
-        await transferStore.add(pendingRow);
+          throwIfAborted(signal);
+          const now = getNow();
+          const transferId = `perps-ni-wd-${quote.correlationId}`;
+          const pendingRow: IPerpsTransfer = {
+            id: transferId,
+            accountId: input.accountPublicKey,
+            burnerIndex: input.burnerIndex,
+            burnerAddress: input.burnerAddress,
+            direction: 'withdraw',
+            rail: 'near-intents',
+            status: 'pending',
+            amountUsd: formatPerpsDecimal(requested),
+            feeUsd: formatPerpsDecimal(BigNumber.max(0, requested.minus(quote.quote.amountOutFormatted))),
+            expectedNetUsd: formatPerpsDecimal(quote.quote.amountOutFormatted),
+            externalId: quote.correlationId,
+            depositAddress,
+            createdAt: now,
+            updatedAt: now
+          };
+          await transferStore.add(pendingRow);
 
-        let movedDeficit = false;
-        let spotSendStarted = false;
-        try {
-          if (deficit.gt(0)) {
-            await deps.exchangeClient.usdClassTransfer(
+          let movedDeficit = false;
+          let spotSendStarted = false;
+          try {
+            if (deficit.gt(0)) {
+              throwIfAborted(signal);
+              await deps.exchangeClient.usdClassTransfer(
+                network,
+                input.accountPublicKey,
+                input.burnerIndex,
+                input.burnerAddress,
+                formatPerpsDecimal(deficit),
+                false,
+                signal
+              );
+              movedDeficit = true;
+            }
+
+            const spotToken = cfg.spotUsdcTokenId ? `USDC:${cfg.spotUsdcTokenId}` : 'USDC';
+            throwIfAborted(signal);
+            spotSendStarted = true;
+            // HyperCore spotSend is off-EVM L1; NEVER invoke /v0/deposit/submit afterwards.
+            await deps.exchangeClient.spotSend(
               network,
               input.accountPublicKey,
               input.burnerIndex,
               input.burnerAddress,
-              formatPerpsDecimal(deficit),
-              false
+              depositAddress,
+              spotToken,
+              formatPerpsDecimal(requested),
+              input.credential,
+              signal
             );
-            movedDeficit = true;
-          }
-
-          const spotToken = cfg.spotUsdcTokenId ? `USDC:${cfg.spotUsdcTokenId}` : 'USDC';
-          spotSendStarted = true;
-          // HyperCore spotSend is off-EVM L1; NEVER invoke /v0/deposit/submit afterwards.
-          await deps.exchangeClient.spotSend(
-            network,
-            input.accountPublicKey,
-            input.burnerIndex,
-            input.burnerAddress,
-            depositAddress,
-            spotToken,
-            formatPerpsDecimal(requested),
-            input.credential
-          );
-        } catch (err) {
-          const definiteFailure = !spotSendStarted || !isAmbiguousHyperliquidError(err);
-          if (definiteFailure) {
-            if (movedDeficit) {
-              try {
-                await deps.exchangeClient.usdClassTransfer(
-                  network,
-                  input.accountPublicKey,
-                  input.burnerIndex,
-                  input.burnerAddress,
-                  formatPerpsDecimal(deficit),
-                  true
-                );
-              } catch {
-                // Preserve the original spotSend failure if Close-Only mode or network rejects rollback.
+          } catch (err) {
+            const definiteFailure = !spotSendStarted || !isAmbiguousHyperliquidError(err);
+            if (definiteFailure) {
+              if (movedDeficit) {
+                try {
+                  await deps.exchangeClient.usdClassTransfer(
+                    network,
+                    input.accountPublicKey,
+                    input.burnerIndex,
+                    input.burnerAddress,
+                    formatPerpsDecimal(deficit),
+                    true
+                  );
+                } catch {
+                  // Preserve the original spotSend failure if Close-Only mode or network rejects rollback.
+                }
               }
+              await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
             }
-            await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+            throw err;
           }
-          throw err;
-        }
 
-        const updatedAt = getNow();
-        await transferStore.update(transferId, {
-          status: 'submitted',
-          updatedAt
-        });
-        return {
-          transfer: {
-            ...pendingRow,
+          const updatedAt = getNow();
+          await transferStore.update(transferId, {
             status: 'submitted',
             updatedAt
-          }
-        };
-      });
+          });
+          return {
+            transfer: {
+              ...pendingRow,
+              status: 'submitted',
+              updatedAt
+            }
+          };
+        },
+        input.credential === undefined ? 90_000 : 15_000
+      );
     },
 
-    async pollTransferStatus(row, snapshot) {
+    async pollTransferStatus(row, snapshot, opts?: { closeOnly?: boolean; signal?: AbortSignal }) {
+      throwIfAborted(opts?.signal);
       if (!row.depositAddress) return { status: row.status };
       const cfg = getConfig(snapshot, { allowCloseOnly: true });
       if (!cfg) return { status: row.status };
       const statusRes = await fetchStatus(cfg, row.depositAddress);
+      throwIfAborted(opts?.signal);
       return {
         status: mapOneClickStatusToPerps(statusRes.status),
         txHash: statusRes.swapDetails?.destinationChainTxHashes?.[0]?.hash,

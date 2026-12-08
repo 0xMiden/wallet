@@ -160,7 +160,15 @@ describe('near-intents perps funding adapter', () => {
       amountUsd: '20',
       slippageBps: 50
     });
-    expect(mockUsdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '15', false);
+    expect(mockUsdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      '15',
+      false,
+      expect.any(AbortSignal)
+    );
     expect(mockSpotSend).toHaveBeenCalledWith(
       'mainnet',
       MIDEN_ACC,
@@ -169,7 +177,8 @@ describe('near-intents perps funding adapter', () => {
       DEPOSIT_ADDR,
       'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
       '20',
-      undefined
+      undefined,
+      expect.any(AbortSignal)
     );
     expect(wd.transfer.direction).toBe('withdraw');
     expect(mockSubmitDeposit).not.toHaveBeenCalled();
@@ -250,7 +259,16 @@ describe('near-intents perps funding adapter', () => {
     ).rejects.toThrow('Auth canceled');
 
     // Available Spot is 20 - 15 = 5, so deficit must be 20 (NOT 25 or 5), rolled back and failed when spotSend fails definitely.
-    expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(1, 'mainnet', MIDEN_ACC, 0, BURNER, '20', false);
+    expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(
+      1,
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      '20',
+      false,
+      expect.any(AbortSignal)
+    );
     expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(2, 'mainnet', MIDEN_ACC, 0, BURNER, '20', true);
     expect(savedRows).toHaveLength(1);
     expect(savedRows[0]!.status).toBe('failed');
@@ -444,5 +462,211 @@ describe('near-intents perps funding adapter', () => {
     ).rejects.toThrow('Insufficient perp margin');
     expect(savedRows[5]!.status).toBe('failed');
     expect(mockSpotSend).toHaveBeenCalledTimes(spotSendCountBefore);
+  });
+
+  it('aborts stalled NEAR Intents executeWithdraw on timeout before mutating store or calling spotSend and recovers pre-dispatch aborts', async () => {
+    jest.useFakeTimers();
+    try {
+      let releaseSpotFetch!: () => void;
+      const spotSignals: Array<AbortSignal | undefined> = [];
+      const fetchSpotClearinghouseState = jest.fn((_addr: string, signal?: AbortSignal) => {
+        spotSignals.push(signal);
+        return new Promise<{ balances: Array<{ coin: string; token: number; total: string; hold: string }> }>(
+          resolve => {
+            releaseSpotFetch = () => resolve({ balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }] });
+          }
+        );
+      });
+      const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+      const spotSend = jest.fn(async () => ({ status: 'ok' }));
+      const addStore = jest.fn(async () => {});
+      const updateStore = jest.fn(async () => {});
+
+      const adapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn(async () => ({
+          correlationId: 'corr-timeout',
+          quote: { amountOutFormatted: '20', depositAddress: DEPOSIT_ADDR, timeEstimate: 10 }
+        })) as never,
+        fetchStatus: jest.fn(async () => ({ status: 'SUCCESS' })) as never,
+        exchangeClient: { usdClassTransfer, spotSend } as unknown as PerpsExchangeClient,
+        infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+        transferStore: { add: addStore, update: updateStore }
+      });
+
+      const wdPromise = adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '20',
+        slippageBps: 50,
+        credential: 'pw'
+      });
+      await Promise.all([expect(wdPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      expect(spotSignals[0]?.aborted).toBe(true);
+      releaseSpotFetch();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(addStore).not.toHaveBeenCalled();
+      expect(usdClassTransfer).not.toHaveBeenCalled();
+      expect(spotSend).not.toHaveBeenCalled();
+
+      // Interactive credential === undefined withdrawal gives 90s lock window for biometric verifyProtector.
+      let releaseInteractiveSpotSend!: () => void;
+      const interactiveRows: IPerpsTransfer[] = [];
+      const interactiveAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn(async () => ({
+          correlationId: 'corr-bio',
+          quote: { amountOutFormatted: '20', depositAddress: DEPOSIT_ADDR, timeEstimate: 10 }
+        })) as never,
+        fetchStatus: jest.fn(async () => ({ status: 'SUCCESS' })) as never,
+        exchangeClient: {
+          usdClassTransfer: jest.fn(async () => ({ status: 'ok' })),
+          spotSend: jest.fn(
+            () =>
+              new Promise(resolve => {
+                releaseInteractiveSpotSend = () => resolve({ status: 'ok' });
+              })
+          )
+        } as unknown as PerpsExchangeClient,
+        infoClient: {
+          fetchSpotClearinghouseState: jest.fn(async () => ({
+            balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }]
+          }))
+        } as unknown as PerpsInfoClient,
+        transferStore: {
+          add: jest.fn(async row => {
+            interactiveRows.push({ ...row });
+          }),
+          update: jest.fn(async (id, patch) => {
+            const r = interactiveRows.find(x => x.id === id);
+            if (r) Object.assign(r, patch);
+          })
+        }
+      });
+
+      const bioWd = interactiveAdapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '20',
+        slippageBps: 50
+      });
+      let bioRejected = false;
+      void bioWd.catch(() => {
+        bioRejected = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(bioRejected).toBe(false);
+      releaseInteractiveSpotSend();
+      await expect(bioWd).resolves.toMatchObject({ transfer: { status: 'submitted' } });
+
+      // Pre-dispatch abort inside spotSend throws non-ambiguous UNKNOWN PerpsError -> rolls back Spot deficit and marks row failed.
+      const rollbackRows: IPerpsTransfer[] = [];
+      const rollbackUsdTransfer = jest.fn(async () => ({ status: 'ok' }));
+      const preDispatchAbortAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn(async () => ({
+          correlationId: 'corr-pre-abort',
+          quote: { amountOutFormatted: '20', depositAddress: DEPOSIT_ADDR, timeEstimate: 10 }
+        })) as never,
+        fetchStatus: jest.fn(async () => ({ status: 'SUCCESS' })) as never,
+        exchangeClient: {
+          usdClassTransfer: rollbackUsdTransfer,
+          spotSend: jest.fn(async () => {
+            throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'Mutex aborted before POST', false);
+          })
+        } as unknown as PerpsExchangeClient,
+        infoClient: {
+          fetchSpotClearinghouseState: jest.fn(async () => ({
+            balances: [{ coin: 'USDC', token: 0, total: '0', hold: '0' }]
+          }))
+        } as unknown as PerpsInfoClient,
+        transferStore: {
+          add: jest.fn(async row => {
+            rollbackRows.push({ ...row });
+          }),
+          update: jest.fn(async (id, patch) => {
+            const r = rollbackRows.find(x => x.id === id);
+            if (r) Object.assign(r, patch);
+          })
+        }
+      });
+
+      await expect(
+        preDispatchAbortAdapter.executeWithdraw({
+          snapshot: makeSnapshot(),
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '20',
+          slippageBps: 50,
+          credential: 'pw'
+        })
+      ).rejects.toThrow('Mutex aborted before POST');
+      expect(rollbackUsdTransfer).toHaveBeenNthCalledWith(
+        1,
+        'mainnet',
+        MIDEN_ACC,
+        0,
+        BURNER,
+        '20',
+        false,
+        expect.any(AbortSignal)
+      );
+      expect(rollbackUsdTransfer).toHaveBeenNthCalledWith(2, 'mainnet', MIDEN_ACC, 0, BURNER, '20', true);
+      expect(rollbackRows[0]!.status).toBe('failed');
+
+      // pollTransferStatus respects opts.signal before and after fetchStatus.
+      const pollRow: IPerpsTransfer = {
+        id: 'ni-poll-abort',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '25',
+        depositAddress: DEPOSIT_ADDR,
+        createdAt: 1,
+        updatedAt: 1
+      };
+      const fetchStatusSpy = jest.fn(async () => {
+        midFlightAbort.abort('mid-poll cancel');
+        return { status: 'SUCCESS' };
+      });
+      const pollAbortAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn() as never,
+        fetchStatus: fetchStatusSpy as never,
+        exchangeClient: {} as PerpsExchangeClient,
+        infoClient: {} as PerpsInfoClient,
+        transferStore: { add: jest.fn(), update: jest.fn() }
+      });
+      const pollWithSignal = pollAbortAdapter.pollTransferStatus as (
+        r: IPerpsTransfer,
+        s: BridgeConfigSnapshot,
+        o?: { closeOnly?: boolean; signal?: AbortSignal }
+      ) => ReturnType<typeof pollAbortAdapter.pollTransferStatus>;
+
+      const prePollAbort = new AbortController();
+      prePollAbort.abort('pre-poll cancel');
+      await expect(pollWithSignal(pollRow, makeSnapshot(), { signal: prePollAbort.signal })).rejects.toThrow(
+        'pre-poll cancel'
+      );
+      expect(fetchStatusSpy).not.toHaveBeenCalled();
+
+      const midFlightAbort = new AbortController();
+      await expect(pollWithSignal(pollRow, makeSnapshot(), { signal: midFlightAbort.signal })).rejects.toThrow(
+        'mid-poll cancel'
+      );
+      expect(fetchStatusSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

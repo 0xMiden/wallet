@@ -300,7 +300,16 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       amountUsd: '10',
       slippageBps: 50
     });
-    expect(withdraw3).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, BURNER, '10', undefined);
+    expect(withdraw3).toHaveBeenCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      BURNER,
+      '10',
+      undefined,
+      expect.any(AbortSignal)
+    );
     const polledWd = await adapter.pollTransferStatus(wd.transfer, snap);
     expect(polledWd.status).toBe('completed');
     expect(submitRelayFn).toHaveBeenCalledTimes(2);
@@ -1400,7 +1409,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         burnerIndex: 0,
         burnerAddress: BURNER,
         amountUsd: '10',
-        slippageBps: 50
+        slippageBps: 50,
+        credential: 'pw'
       });
       await Promise.all([expect(slowWd).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
       releaseStoreAdd();
@@ -1409,6 +1419,176 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       }
       expect(withdraw3).not.toHaveBeenCalled();
       expect(savedRows[1]!.status).toBe('failed');
+
+      // Interactive credential === undefined withdrawal gets 90s lock budget (survives 20s delay, aborts at 90s).
+      let releaseBioWd!: () => void;
+      const bioWithdraw3 = jest.fn(
+        () =>
+          new Promise(resolve => {
+            releaseBioWd = () => resolve({ status: 'ok' });
+          })
+      );
+      const bioRows: IPerpsTransfer[] = [];
+      const bioAdapter = buildUsdcxCctpArbitrumAdapter({
+        getUsdcxFaucetId: () => FAUCET_ID,
+        signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+        exchangeClient: { withdraw3: bioWithdraw3 } as unknown as PerpsExchangeClient,
+        transferStore: {
+          add: async row => {
+            bioRows.push({ ...row });
+          },
+          update: async (id, patch) => {
+            const idx = bioRows.findIndex(r => r.id === id);
+            if (idx >= 0) bioRows[idx] = { ...bioRows[idx]!, ...patch };
+          },
+          listNonTerminalByBurner: async () => []
+        }
+      });
+      const bioWd = bioAdapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      });
+      let bioFailed = false;
+      void bioWd.catch(() => {
+        bioFailed = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(bioFailed).toBe(false);
+      releaseBioWd();
+      await expect(bioWd).resolves.toMatchObject({ transfer: { status: 'submitted' } });
+
+      // Pre-dispatch abort inside withdraw3 throws non-ambiguous UNKNOWN PerpsError -> marks pre-persisted row failed cleanly.
+      const failWithdraw3 = jest.fn(async () => {
+        throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'Mutex aborted before POST', false);
+      });
+      const preAbortRows: IPerpsTransfer[] = [];
+      const preAbortAdapter = buildUsdcxCctpArbitrumAdapter({
+        getUsdcxFaucetId: () => FAUCET_ID,
+        signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+        exchangeClient: { withdraw3: failWithdraw3 } as unknown as PerpsExchangeClient,
+        transferStore: {
+          add: async row => {
+            preAbortRows.push({ ...row });
+          },
+          update: async (id, patch) => {
+            const idx = preAbortRows.findIndex(r => r.id === id);
+            if (idx >= 0) preAbortRows[idx] = { ...preAbortRows[idx]!, ...patch };
+          },
+          listNonTerminalByBurner: async () => []
+        }
+      });
+      await expect(
+        preAbortAdapter.executeWithdraw({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '10',
+          slippageBps: 50,
+          credential: 'pw'
+        })
+      ).rejects.toThrow('Mutex aborted before POST');
+      expect(preAbortRows[0]!.status).toBe('failed');
+
+      // pollTransferStatus propagates outer AbortSignal into read-only relay polling (default fetchRelayJob, settling, restored) and relayArbitrumBatch.
+      const relaySignals: Array<AbortSignal | undefined> = [];
+      mockFetchRelayJob.mockImplementationOnce(async (_q, opts?: { baseUrl: string; signal?: AbortSignal }) => {
+        relaySignals.push(opts?.signal);
+        outerRestoredAbort.abort('restored poll stopped');
+        return { id: `0x${'66'.repeat(32)}` as Hex, state: 'pending' as const };
+      });
+      const defaultJobAdapter = buildUsdcxCctpArbitrumAdapter({
+        signer: { perpsSignBurnerEvmOp: jest.fn() } as unknown as PerpsSignerPort,
+        exchangeClient: {} as PerpsExchangeClient,
+        transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
+      });
+      const outerRestoredAbort = new AbortController();
+      await expect(
+        (
+          defaultJobAdapter.pollTransferStatus as (
+            r: IPerpsTransfer,
+            s: BridgeConfigSnapshot,
+            o?: { closeOnly?: boolean; signal?: AbortSignal }
+          ) => ReturnType<typeof defaultJobAdapter.pollTransferStatus>
+        )(
+          {
+            ...pollRow,
+            status: 'restored',
+            restoredFromBackup: true,
+            externalId: `0x${'66'.repeat(32)}` as Hex
+          },
+          snap,
+          { signal: outerRestoredAbort.signal }
+        )
+      ).rejects.toThrow('restored poll stopped');
+      expect(relaySignals[0]).toBe(outerRestoredAbort.signal);
+
+      const fetchRelayJobFn = jest.fn(async (_q, _r, sig?: AbortSignal) => {
+        relaySignals.push(sig);
+        outerJobAbort.abort('relay poll stopped');
+        return { id: `0x${'55'.repeat(32)}` as Hex, state: 'succeeded' as const };
+      });
+      const outerAccountSignals: Array<AbortSignal | undefined> = [];
+      const outerRelayAccount = jest.fn(async (_c, _a, _t, _r, sig?: AbortSignal) => {
+        outerAccountSignals.push(sig);
+        outerBatchAbort.abort('batch stopped during balance check');
+        return {
+          address: BURNER,
+          mode: 'sponsor' as const,
+          executor: EXECUTOR,
+          feeRecipient: null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+          sequence: 0n,
+          feeTokens: [],
+          allowedTargets: null,
+          balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
+        };
+      });
+      const outerSignBatch = jest.fn();
+      const outerSubmitRelay = jest.fn();
+      const pollSignalAdapter = buildUsdcxCctpArbitrumAdapter({
+        signer: { perpsSignBurnerEvmOp: outerSignBatch } as unknown as PerpsSignerPort,
+        exchangeClient: {} as PerpsExchangeClient,
+        fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+        fetchRelayJobFn: fetchRelayJobFn as never,
+        fetchRelayAccount: outerRelayAccount as never,
+        submitRelayFn: outerSubmitRelay as never,
+        transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
+      });
+
+      const pollWithSignal = pollSignalAdapter.pollTransferStatus as (
+        r: IPerpsTransfer,
+        s: BridgeConfigSnapshot,
+        o?: { closeOnly?: boolean; signal?: AbortSignal }
+      ) => ReturnType<typeof pollSignalAdapter.pollTransferStatus>;
+
+      const outerJobAbort = new AbortController();
+      await expect(
+        pollWithSignal(
+          {
+            ...pollRow,
+            status: 'settling',
+            externalId: `0x${'55'.repeat(32)}` as Hex
+          },
+          snap,
+          { signal: outerJobAbort.signal }
+        )
+      ).rejects.toThrow('relay poll stopped');
+      expect(relaySignals[1]).toBe(outerJobAbort.signal);
+
+      const outerBatchAbort = new AbortController();
+      await expect(pollWithSignal(pollRow, snap, { signal: outerBatchAbort.signal })).rejects.toThrow(
+        'batch stopped during balance check'
+      );
+      expect(outerAccountSignals[0]?.aborted).toBe(true);
+      expect(outerSignBatch).not.toHaveBeenCalled();
+      expect(outerSubmitRelay).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
