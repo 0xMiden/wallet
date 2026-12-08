@@ -15,6 +15,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import type { CctpBurnQuote } from 'lib/usdcx/cctp';
 import {
   ERC20_APPROVE_ABI,
@@ -398,13 +399,17 @@ jest.mock('./relay-deposit-record', () => ({
 }));
 
 let mockRow: ITransaction | undefined;
-const setRow = (phase: IBridgedReceivePhase, extra: Partial<IBridgedReceiveExtraInputs> = {}) =>
+const setRow = (
+  phase: IBridgedReceivePhase,
+  extra: Partial<IBridgedReceiveExtraInputs> = {},
+  credited?: Pick<ITransaction, 'amount' | 'faucetId'>
+) =>
   act(async () => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
     if (!args) throw new Error('no row was created');
     const row = legacyBridgeReceiveFixture(args, 'bridge-tx');
     Object.assign(row.extraInputs, { phase, ...extra });
-    mockRow = row;
+    mockRow = { ...row, ...credited };
     mockBump();
   });
 jest.mock('screens/generating-transaction/useTransactionRow', () => ({
@@ -1086,8 +1091,18 @@ describe('EvmBridgeDepositScreen from a relay source: Circle processing', () => 
 
   it('shows the success screen of a received Circle row', async () => {
     await depositArrives(AMOUNT);
-    await setRow('received');
+    // The success screen shows what the row was credited, at its faucet's scale.
+    const { assetsMetadata } = useWalletStore.getState();
+    const faucetId = 'credited-usdcx';
+    useWalletStore.setState({
+      assetsMetadata: { ...assetsMetadata, [faucetId]: { name: 'USDCx', symbol: 'USDCx', decimals: 6 } }
+    });
+    try {
+      await setRow('received', {}, { faucetId, amount: AMOUNT });
 
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 USDCx');
+      expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 USDCx');
+    } finally {
+      useWalletStore.setState({ assetsMetadata });
+    }
   });
 });
