@@ -145,8 +145,10 @@ jest.mock('lib/usdcx/constant', () => ({
   isUsdcxRouteEnabled: () => true
 }));
 jest.mock('lib/usdcx/deposit-target', () => ({ usdcxRemoteRecipientFor: () => `0x${'ab'.repeat(32)}` }));
-// Circle's quote of a forwarded burn, for the display, the arrival and the burn alike.
+// Circle's quote of a forwarded burn, for the display, the arrival and the burn alike. `mockFees` gives the fees of the
+// next quotes, one each, before `mockFee`.
 let mockFee = 20_000n;
+let mockFees: bigint[] = [];
 let mockQuoteRefused = false;
 jest.mock('lib/usdcx/cctp', () => ({
   ...jest.requireActual<typeof import('lib/usdcx/cctp')>('lib/usdcx/cctp'),
@@ -155,7 +157,8 @@ jest.mock('lib/usdcx/cctp', () => ({
     if (mockQuoteRefused) throw new Error('refused');
     // The quote ends in an hour: the screen arms a timer for the end of the display quote, and a timer of more than
     // 2^31 ms fires at once.
-    return { signedQuote: '0x0102', feeTotalAmount: mockFee, expiresAt: Math.floor(Date.now() / 1000) + 3_600 };
+    const feeTotalAmount = mockFees.shift() ?? mockFee;
+    return { signedQuote: '0x0102', feeTotalAmount, expiresAt: Math.floor(Date.now() / 1000) + 3_600 };
   }
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({
@@ -312,12 +315,18 @@ jest.mock('./useRelayFeeReserve', () => ({
   }
 }));
 // `mockClockAheadMs` moves the clock that judges the age of the exact fees, so a case can make them too old for the
-// start.
+// start. `mockOldPlans` is the number of sponsored burn plans that read as too old for the start (an age limit of 0).
 let mockClockAheadMs = 0;
+let mockOldPlans = 0;
 jest.mock('./relay-arrival-fee', () => {
   const actual = jest.requireActual<typeof import('./relay-arrival-fee')>('./relay-arrival-fee');
   return {
     ...actual,
+    get ARRIVAL_PRICING_MAX_AGE_MS() {
+      if (mockOldPlans === 0) return actual.ARRIVAL_PRICING_MAX_AGE_MS;
+      mockOldPlans -= 1;
+      return 0;
+    },
     arrivalPricingStale: (pricing: Parameters<typeof actual.arrivalPricingStale>[0], nowMs: number) =>
       actual.arrivalPricingStale(pricing, nowMs + mockClockAheadMs)
   };
@@ -527,9 +536,11 @@ beforeEach(() => {
   mockCircleSource = XRESERVE_SOURCE;
   mockEpochTokens = [];
   mockFee = FEE;
+  mockFees = [];
   mockQuoteRefused = false;
   mockGasMode = 'sponsor';
   mockClockAheadMs = 0;
+  mockOldPlans = 0;
   mockReservePerRelay = 0n;
   reviewedFees.length = 0;
   mockAllowance = 0n;
@@ -905,6 +916,54 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
 
     const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
     expect(burn.args?.[0]).toBe(AMOUNT - arrivalFee);
+  });
+
+  // The send signs the burn and the quote of the arrival check: a fee that moves after it changes nothing.
+  it('signs the burn and the Circle fee of the arrival quote when the fee rises before the send', async () => {
+    jest.mocked(initiateBridgedReceiveTransaction).mockImplementation(async () => {
+      mockFee = FEE + 5_000n;
+      return 'bridge-tx';
+    });
+    await depositArrives(AMOUNT);
+
+    const [approve, burn] = sentCalls();
+    expect(decodeFunctionData({ abi: ERC20_APPROVE_ABI, data: approve?.data ?? '0x' }).args).toEqual([
+      getAddress(MESSENGER),
+      AMOUNT
+    ]);
+    const decoded = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: burn?.data ?? '0x' });
+    expect(decoded.args?.[0]).toBe(AMOUNT - FEE);
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'submitting',
+      expect.objectContaining({ cctp: { sourceDomain: 0, forwarded: true, forwardFee: FEE.toString() } })
+    );
+    expect(failedWrites()).toEqual([]);
+  });
+
+  // Circle's quote lives about two minutes. A plan that is too old when the start is ready is asked again.
+  it('asks Circle for the burn again when its plan is too old for the start, and signs the new plan', async () => {
+    await renderRelay();
+    await typeAmount('1.5');
+    await toAddress();
+    // Two quotes size one plan. The first plan reads as too old; the second has a lower fee.
+    const lower = FEE - 5_000n;
+    mockFees = [FEE, FEE, lower, lower];
+    mockOldPlans = 1;
+    await setRelayBalance(AMOUNT);
+    await settle();
+    await settle();
+
+    expect(mockFees).toEqual([]);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    expect(mockRelaySendCalls).toHaveBeenCalledTimes(1);
+    const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+    expect(burn.args?.[0]).toBe(AMOUNT - lower);
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'submitting',
+      expect.objectContaining({ cctp: { sourceDomain: 0, forwarded: true, forwardFee: lower.toString() } })
+    );
   });
 
   it('fails the address step, keeps the deposit and signs nothing when the fee is past the tolerance', async () => {
