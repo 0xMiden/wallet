@@ -130,6 +130,13 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
       </p>
     );
   }
+  if (cctp.executeRelayJob) {
+    return (
+      <p className={clsx('text-center text-sm text-gray', className)} role="status">
+        {t('usdcxExecuting')}
+      </p>
+    );
+  }
   if (!ready) {
     // A forwarded burn is Circle's to execute: the reconciler records the Arc hash when Circle sends it and
     // keeps the message on the row only if Circle gives up, which is when the button below appears.
