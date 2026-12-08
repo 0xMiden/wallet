@@ -66,8 +66,12 @@ browser.notifications.onClicked.addListener(notificationId => {
   browser.notifications
     .clear(notificationId)
     .catch((err: Error) => console.warn('[Background] Could not clear the notification:', err));
-  const targetPath = notificationId.startsWith('perps-') ? '/perps' : ACTIVITY_PENDING_PATH;
-  // Deep-link note alerts to Activity pending filter (#467) and Perps alerts to /perps.
+  const targetPath = notificationId.startsWith('predictions-')
+    ? '/predictions'
+    : notificationId.startsWith('perps-')
+      ? '/perps'
+      : ACTIVITY_PENDING_PATH;
+  // Deep-link note alerts to Activity pending filter (#467), Perps alerts to /perps, and Predictions alerts to /predictions.
   tabs
     .create({ url: runtime.getURL(`fullpage.html#${targetPath}`) })
     .catch((err: Error) => console.warn('[Background] Could not open the Activity tab:', err));

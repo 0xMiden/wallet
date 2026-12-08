@@ -2771,5 +2771,11 @@
   "perpsNotificationChannelName": "Perps Alerts",
   "perpsNotificationChannelDescription": "Privacy-preserving margin and order execution alerts",
   "perpsUnavailableNoEvmKey": "Perps are unavailable for this account because it has no EVM key.",
-  "perpsBurnerLoadFailed": "Unable to load Perps trading addresses. Please try again."
+  "perpsBurnerLoadFailed": "Unable to load Perps trading addresses. Please try again.",
+  "predictionsAlertFillTitle": "Prediction order updated",
+  "predictionsAlertFillBody": "Open Miden Wallet to review your outcome activity.",
+  "predictionsAlertSettledTitle": "Prediction market settled",
+  "predictionsAlertSettledBody": "Open Miden Wallet to check your settled outcome.",
+  "predictionsNotificationChannelName": "Prediction Alerts",
+  "predictionsNotificationChannelDescription": "Privacy-preserving outcome settlement and order alerts"
 }
