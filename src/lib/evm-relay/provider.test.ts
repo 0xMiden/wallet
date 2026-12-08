@@ -219,8 +219,7 @@ describe('request: account and chain methods', () => {
     'eth_signTypedData_v4',
     'eth_signTransaction',
     'eth_sendRawTransaction',
-    'wallet_sendCalls',
-    'wallet_getCapabilities',
+    'wallet_showCallsStatus',
     'wallet_sendTransaction',
     'eth_newFilter'
   ])('refuses %s with 4200 and signs nothing', async method => {
@@ -353,6 +352,59 @@ describe('sendCalls', () => {
     expect(submitted(h).calls).toEqual([APPROVE, CALL]);
   });
 
+  it.each<[string, (provider: RelayProvider) => Promise<unknown>, BatchCall[]]>([
+    ['a single send', provider => sendTransaction(provider, { to: TARGET }), [{ to: TARGET, value: 0n, data: '0x' }]],
+    [
+      'a batch',
+      provider =>
+        provider.request({
+          method: 'wallet_sendCalls',
+          params: [{ from: RELAY, calls: [{ to: TARGET, value: '0x0', data: '0xcafe0001' }] }]
+        }),
+      [CALL]
+    ]
+  ])('checks the calls of %s before the fee quote and the submit', async (_name, send, calls) => {
+    const events: string[] = [];
+    const checkCalls = jest.fn((_calls: BatchCall[]) => {
+      events.push('checkCalls');
+    });
+    const h: Harness = harness({
+      checkCalls,
+      feeFor: async () => {
+        events.push('feeFor');
+        return { token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      },
+      postRelay: async submission => {
+        events.push('submit');
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+      }
+    });
+    h.accounts = [DEDUCT];
+
+    await send(h.provider);
+
+    expect(checkCalls.mock.calls).toEqual([[calls]]);
+    expect(events).toEqual(['checkCalls', 'feeFor', 'submit']);
+  });
+
+  it('passes a checkCalls refusal on without quoting, signing or submitting', async () => {
+    const refusal = new RelayRefusedError('target-not-allowed');
+    const feeFor = jest.fn(async () => ({ token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }));
+    const h = harness({
+      checkCalls: () => {
+        throw refusal;
+      },
+      feeFor
+    });
+    h.accounts = [DEDUCT];
+
+    expect(await failure(h.provider.sendCalls([CALL]))).toBe(refusal);
+    expect(feeFor).not.toHaveBeenCalled();
+    expect(h.accountQueries).toBe(0);
+    expect(h.signRequests).toHaveLength(0);
+    expect(h.submissions).toHaveLength(0);
+  });
+
   it.each<[string, BatchCall[]]>([
     ['no calls', []],
     ['the zero target', [{ ...CALL, to: NATIVE }]],
@@ -379,6 +431,297 @@ describe('sendCalls', () => {
     const low = new RelayApiError('fee_too_low', 400, 'low');
     h.posts = [low];
     expect(await failure(h.provider.sendCalls([CALL]))).toBe(low);
+  });
+});
+
+describe('EIP-5792', () => {
+  const OWN_CHAIN = `0x${CHAIN.chainId.toString(16)}`;
+  /** A call as `wallet_sendCalls` carries it: hex quantities, and no sender. */
+  const wire = (call: BatchCall) => ({ to: call.to, data: call.data, value: `0x${call.value.toString(16)}` });
+  const sendBatch = (provider: RelayProvider, calls: BatchCall[], request: Record<string, unknown> = {}) =>
+    provider.request<{ id: Hash }>({
+      method: 'wallet_sendCalls',
+      params: [
+        { version: '2.0.0', from: RELAY, chainId: OWN_CHAIN, atomicRequired: true, calls: calls.map(wire), ...request }
+      ]
+    });
+  const RECEIPT = {
+    status: '0x1',
+    blockHash: hashOf('b1'),
+    blockNumber: '0x10',
+    gasUsed: '0x5208',
+    transactionHash: hashOf('a1'),
+    logs: []
+  };
+
+  describe('wallet_getCapabilities', () => {
+    it.each<[string, unknown]>([
+      ['no parameters', undefined],
+      ['the relay address', [RELAY]],
+      ['the relay address in another letter case, and its chain', [upperHex(RELAY), [OWN_CHAIN]]],
+      ['a list that holds its chain', [RELAY, ['0x1', OWN_CHAIN]]]
+    ])('reports atomic batches on its own chain for %s', async (_name, params) => {
+      expect(await harness().provider.request({ method: 'wallet_getCapabilities', params })).toEqual({
+        [OWN_CHAIN]: { atomic: { status: 'supported' } }
+      });
+    });
+
+    it('reports nothing for other chains only', async () => {
+      const params = [RELAY, ['0x1']];
+      expect(await harness().provider.request({ method: 'wallet_getCapabilities', params })).toEqual({});
+    });
+
+    it('refuses another account with 4100', async () => {
+      const error = await failure(harness().provider.request({ method: 'wallet_getCapabilities', params: [TARGET] }));
+      expect(error).toMatchObject({ code: 4100 });
+    });
+  });
+
+  describe('wallet_sendCalls', () => {
+    it('relays the calls as ONE batch and gives the mined hash as the id', async () => {
+      const h = harness();
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(1);
+      expect(submitted(h).calls).toEqual([APPROVE_CALL, CALL]);
+    });
+
+    it('takes a request with no sender, no chain id and a string of optional capabilities', async () => {
+      const h = harness();
+      const request = { from: undefined, chainId: undefined, capabilities: { paymasterService: { optional: true } } };
+
+      expect(await sendBatch(h.provider, [CALL], request)).toEqual({ id: hashOf('a1') });
+    });
+
+    it('pays ONE reviewed fee for the batch in deduct mode', async () => {
+      const fee = { token: USDC, amount: 7n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      const feeFor = jest.fn(async () => fee);
+      const h = harness({ feeFor });
+      h.accounts = [DEDUCT];
+
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+
+      expect(feeFor).toHaveBeenCalledTimes(1);
+      expect(feeFor).toHaveBeenCalledWith([APPROVE_CALL, CALL]);
+      expect(submitted(h).calls).toEqual([
+        APPROVE_CALL,
+        CALL,
+        buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 7n })
+      ]);
+    });
+
+    it.each<[string, Record<string, unknown>, number]>([
+      ['another sender', { from: TARGET }, 4100],
+      ['another chain', { chainId: '0x1' }, -32602],
+      ['no calls', { calls: [] }, -32602],
+      ['calls that are not a list', { calls: 'calls' }, -32602],
+      ['a call that is not an object', { calls: ['call'] }, -32602],
+      ['a call with no target', { calls: [{ data: '0x' }] }, -32602],
+      ['a capability that is not optional', { capabilities: { paymasterService: { url: 'https://p.example' } } }, 4200]
+    ])('refuses %s, and signs and remembers nothing', async (_name, request, code) => {
+      const h = harness();
+
+      expect(await failure(sendBatch(h.provider, [CALL], request))).toMatchObject({ code });
+      expect(h.signRequests).toHaveLength(0);
+      // The refused request took no call, so the same call still goes out alone.
+      expect(await sendTransaction(h.provider, wire(CALL))).toBe(hashOf('a1'));
+    });
+
+    it('refuses a request that is not an object with -32602', async () => {
+      const error = await failure(harness().provider.request({ method: 'wallet_sendCalls', params: [] }));
+      expect(error).toMatchObject({ code: -32602 });
+    });
+
+    it('passes on a relay error as it is', async () => {
+      const h = harness();
+      const refused = new RelayApiError('simulation_failed', 409, 'the batch reverts');
+      h.posts = [refused];
+
+      expect(await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]))).toBe(refused);
+    });
+  });
+
+  // The Epoch SDK sends the calls of a failed `wallet_sendCalls` again, one by one. The end of the batch is not always
+  // known, so each of those sends could run a call two times.
+  describe('a call of a batch, sent again alone', () => {
+    it('is refused with 4100 after a batch succeeds', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+      expect(await failure(sendTransaction(h.provider, wire(APPROVE_CALL)))).toMatchObject({ code: 4100 });
+      expect(h.submissions).toHaveLength(1);
+    });
+
+    it.each<[string, JobAnswer]>([
+      ['was refused', new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.')],
+      ['reverted', 'reverted']
+    ])('gives the original error after a batch %s, and signs nothing for the single send', async (_name, post) => {
+      const h = harness();
+      h.posts = [post];
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const signed = h.signRequests.length;
+
+      for (const call of [APPROVE_CALL, CALL]) {
+        expect(await failure(sendTransaction(h.provider, wire(call)))).toBe(batchError);
+      }
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    it('is refused after a batch whose end is not known', async () => {
+      const h = harness();
+      h.posts = [new Error('the answer was lost')];
+      h.jobs = [new Error('the read failed')];
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+
+      expect(await failure(sendTransaction(h.provider, wire(APPROVE_CALL)))).toBe(batchError);
+      expect(h.submissions).toHaveLength(1);
+    });
+
+    it('matches the call in any letter case of its target', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [CALL]);
+
+      const error = await failure(sendTransaction(h.provider, { ...wire(CALL), to: upperHex(CALL.to) }));
+      expect(error).toMatchObject({ code: 4100 });
+    });
+
+    it('does not stop another call, and does not stop the same call on another provider', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+
+      const other: BatchCall = { ...CALL, data: '0xcafe0002' };
+      expect(await sendTransaction(h.provider, wire(other))).toBe(hashOf('a1'));
+      expect(await sendTransaction(harness().provider, wire(CALL))).toBe(hashOf('a1'));
+    });
+  });
+
+  // A batch whose end is not known can still execute: the same calls, relayed again, could run two times.
+  describe('a batch, sent again', () => {
+    it('is refused with the first error after a batch whose end is not known, and signs nothing', async () => {
+      const h = harness();
+      h.posts = [new Error('the answer was lost')];
+      h.jobs = [new Error('the read failed')];
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      const signed = h.signRequests.length;
+
+      expect(await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]))).toBe(batchError);
+      // One call of that batch in another batch is refused too.
+      expect(await failure(sendBatch(h.provider, [CALL]))).toBe(batchError);
+      expect(h.submissions).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    it('is refused when it was queued behind a batch whose end is then not known', async () => {
+      let lose: () => void = () => undefined;
+      const lost = new Promise<never>((_resolve, reject) => {
+        lose = () => reject(new Error('the answer was lost'));
+      });
+      const posted: RelaySubmission[] = [];
+      const h = harness({
+        postRelay: async submission => {
+          posted.push(submission);
+          return lost;
+        }
+      });
+      h.jobs = [new Error('the read failed')];
+
+      // The second and the third request arrive while the first batch is in flight: its end is not known yet.
+      const first = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const second = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const third = failure(sendBatch(h.provider, [CALL]));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(posted).toHaveLength(1);
+      const signed = h.signRequests.length;
+      lose();
+
+      const batchError = await first;
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      expect(await second).toBe(batchError);
+      expect(await third).toBe(batchError);
+      expect(posted).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    it('is relayed again after a batch that the relay refused with no job', async () => {
+      const h = harness();
+      h.posts = [new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.'), 'succeeded'];
+      await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+
+    it('is relayed again after a batch that succeeded', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+  });
+
+  describe('wallet_getCallsStatus', () => {
+    it('gives the one receipt of a batch that this provider sent', async () => {
+      const h = harness();
+      const { id } = await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+      h.readRpc.mockResolvedValueOnce(RECEIPT);
+
+      expect(await h.provider.request({ method: 'wallet_getCallsStatus', params: [upperHex(id)] })).toEqual({
+        version: '2.0.0',
+        id: upperHex(id),
+        chainId: OWN_CHAIN,
+        atomic: true,
+        status: 200,
+        receipts: [RECEIPT]
+      });
+      expect(h.readRpc).toHaveBeenLastCalledWith('eth_getTransactionReceipt', [upperHex(id)]);
+    });
+
+    it('reports a reverted receipt as 500, and a missing receipt as pending', async () => {
+      const h = harness();
+      const { id } = await sendBatch(h.provider, [CALL]);
+
+      h.readRpc.mockResolvedValueOnce({ ...RECEIPT, status: '0x0' });
+      expect(await h.provider.request({ method: 'wallet_getCallsStatus', params: [id] })).toMatchObject({
+        status: 500
+      });
+      h.readRpc.mockResolvedValueOnce(null);
+      expect(await h.provider.request({ method: 'wallet_getCallsStatus', params: [id] })).toMatchObject({
+        status: 100,
+        receipts: []
+      });
+    });
+
+    it.each<[string, unknown]>([
+      ['no id', []],
+      ['an id that is not text', [7]],
+      ['the hash of another transaction', [hashOf('c3')]]
+    ])('refuses %s with -32602 and reads nothing', async (_name, params) => {
+      const h = harness();
+      await sendBatch(h.provider, [CALL]);
+      h.readRpc.mockClear();
+
+      expect(await failure(h.provider.request({ method: 'wallet_getCallsStatus', params }))).toMatchObject({
+        code: -32602
+      });
+      expect(h.readRpc).not.toHaveBeenCalled();
+    });
+  });
+
+  it('lets viem send a batch and read its status through the wallet client', async () => {
+    const h = harness();
+    const client = createRelayWalletClient(h.provider, base);
+    h.readRpc.mockResolvedValue(RECEIPT);
+
+    const { id } = await client.sendCalls({
+      calls: [wire(APPROVE_CALL), wire(CALL)].map(call => ({ ...call, value: 0n }))
+    });
+    const status = await client.getCallsStatus({ id });
+
+    expect(submitted(h).calls).toEqual([APPROVE_CALL, CALL]);
+    expect(status.status).toBe('success');
+    expect(status.receipts?.[0]?.transactionHash).toBe(hashOf('a1'));
   });
 });
 

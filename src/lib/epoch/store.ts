@@ -1,5 +1,6 @@
 import type { CollateralType, IntentTransactionStatus, SolveIntentParams } from '@epoch-protocol/epoch-intents-sdk';
-import { type Address, isAddress, isHash, parseUnits } from 'viem';
+import { COMPACT_ADDRESS } from '@epoch-protocol/epoch-intents-sdk/dist/constants.js';
+import { decodeFunctionData, erc20Abi, type Address, isAddress, isHash, parseUnits } from 'viem';
 import { create } from 'zustand';
 
 import {
@@ -10,7 +11,8 @@ import {
   recordBridgeSourceAttempt,
   type BridgeOperationSnapshot
 } from 'lib/bridge/operation';
-import { openRelayJobError } from 'lib/evm-relay/errors';
+import type { BatchCall } from 'lib/evm-relay/batch';
+import { openRelayJobError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { type OpenRelayJobWatch, watchOpenRelayJobs } from 'lib/evm-relay/open-jobs';
 import type { RelaySendFee, RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
@@ -76,8 +78,9 @@ interface MidenExecuteOpts {
 
 interface EvmExecuteOpts {
   /**
-   * A relay source in `deduct` gas mode: the reviewed fee of each relay send (the Epoch SDK sends `approve`, then the
-   * deposit, as two relays). Without it, a relay that asks for a fee refuses the send before any signature.
+   * A relay source in `deduct` gas mode: the reviewed fee of each relay send (the Epoch SDK sends `approve` and the
+   * deposit as one EIP-5792 batch, which is one relay). Without it, a relay that asks for a fee refuses the send
+   * before any signature.
    */
   relayFeeFor?: RelaySendFee;
 }
@@ -212,17 +215,43 @@ function relaySdkAccount(connection: EvmConnection, sourceAddress: string): { ac
 }
 
 /**
- * The send hooks of a relay source's SDK: `onJob` of this attempt, and the fee of each send in `deduct` mode. Empty
- * when the SDK is not bound to the relay address (`relaySdkAccount`), so an external wallet's SDK gets none.
+ * The send hooks of a relay source's SDK: `onJob` of this attempt, the fee of each send in `deduct` mode, and the check
+ * of the calls of each send. Empty when the SDK is not bound to the relay address (`relaySdkAccount`), so an external
+ * wallet's SDK gets none.
+ *
+ * The check is a security rule. The Epoch SDK takes the Compact address of its calls from the allocator's `/health`
+ * answer, and the relay key signs with no prompt. So each send is refused (`target-not-allowed`), before a fee quote
+ * and before any signature, unless every call goes to the Compact address that the wallet itself knows for the chain
+ * (`COMPACT_ADDRESS`) or is an ERC-20 `approve` of that address on the quoted token. The gas mode plays no part.
  */
 function relaySdkHooks(
   connection: EvmConnection,
   sourceAddress: string,
+  chainId: number,
+  tokenAddress: string,
   feeFor: RelaySendFee | undefined,
   onJob: NonNullable<RelaySendHooks['onJob']>
 ): { relayHooks?: RelaySendHooks } {
   if (relaySdkAccount(connection, sourceAddress).account === undefined) return {};
-  return { relayHooks: { onJob, ...(feeFor === undefined ? {} : { feeFor }) } };
+  const compact = COMPACT_ADDRESS[chainId];
+  const checkCalls = (calls: BatchCall[]) => {
+    if (compact === undefined || !calls.every(call => isEpochDepositCall(call, compact, tokenAddress))) {
+      throw new RelayRefusedError('target-not-allowed');
+    }
+  };
+  return { relayHooks: { onJob, checkCalls, ...(feeFor === undefined ? {} : { feeFor }) } };
+}
+
+/** A call to `compact`, or an ERC-20 `approve` of `compact` on the token of the quoted Epoch request. */
+function isEpochDepositCall(call: BatchCall, compact: string, tokenAddress: string): boolean {
+  if (call.to.toLowerCase() === compact.toLowerCase()) return true;
+  if (call.to.toLowerCase() !== tokenAddress.toLowerCase() || call.value !== 0n) return false;
+  try {
+    const decoded = decodeFunctionData({ abi: erc20Abi, data: call.data });
+    return decoded.functionName === 'approve' && decoded.args[0].toLowerCase() === compact.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -421,12 +450,19 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         ...relaySdkAccount(connection, reviewedSource),
         // Each relay send gives its job here before its POST: an untagged row keeps it, so a realm that closes before
         // the solve settles leaves the job for the reconciler. A write that fails stops the send before the POST.
-        ...relaySdkHooks(connection, reviewedSource, opts?.relayFeeFor, async job => {
-          attemptJobIds.add(job.id);
-          if (bridgeReceiveTxId && !tagged) {
-            await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: job });
+        ...relaySdkHooks(
+          connection,
+          reviewedSource,
+          sourceChainId,
+          quote.params.evmTokenAddress,
+          opts?.relayFeeFor,
+          async job => {
+            attemptJobIds.add(job.id);
+            if (bridgeReceiveTxId && !tagged) {
+              await updateBridgedReceivePhase(bridgeReceiveTxId, 'submitting', { relayJob: job });
+            }
           }
-        }),
+        ),
         ...(connection.isNative ? { onNativeSendFailure } : {})
       });
       if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
