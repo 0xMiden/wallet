@@ -99,11 +99,11 @@ describe('useOpenRelayJob', () => {
 });
 
 describe('RelayDepositProgress', () => {
-  it('shows the credited amount and fee on the settled deposit receipt', () => {
+  it('shows the credited amount and exact difference on the settled deposit receipt', () => {
     render(
       <RelayDepositProgress
         txId="tx"
-        sent={{ value: { amount: 1_500_000n, decimals: 6 }, symbol: 'ETH', rounding: 'exact' }}
+        sent={{ value: { amount: 150n, decimals: 2 }, symbol: 'ETH', rounding: 'exact' }}
         received={{ value: { amount: '1.49' }, symbol: 'ETH', rounding: 'down' }}
         networkName="Base"
         routeName="Agglayer"
@@ -129,7 +129,7 @@ describe('RelayDepositProgress', () => {
 
     expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.497 ETH');
     expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.003 ETH');
-    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('depositFlowAmountDeducted');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('depositFlowFundedMinusReceived');
 
     act(() =>
       mockNext?.({
