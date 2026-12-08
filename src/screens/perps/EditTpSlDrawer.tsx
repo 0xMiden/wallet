@@ -33,6 +33,7 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
   burnerAddress,
   market,
   position,
+  markPrice,
   slippageBps,
   exchangeClient,
   onSuccess
@@ -45,16 +46,17 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
 
   const isLong = Number(position.szi) > 0;
   const absSize = quantizePerpsSize(Math.abs(Number(position.szi)), market.szDecimals);
+  const referencePrice = Number.isFinite(Number(markPrice)) && Number(markPrice) > 0 ? markPrice : position.entryPx;
   const validation = useMemo(
     () =>
       validateTpSl({
         isLong,
-        entryOrMarkPrice: position.entryPx,
+        entryOrMarkPrice: referencePrice,
         liqPrice: position.liquidationPx,
         takeProfit: tpStr,
         stopLoss: slStr
       }),
-    [isLong, position.entryPx, position.liquidationPx, slStr, tpStr]
+    [isLong, position.liquidationPx, referencePrice, slStr, tpStr]
   );
 
   const hasAny = tpStr.trim() !== '' || slStr.trim() !== '';

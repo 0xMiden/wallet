@@ -188,4 +188,77 @@ describe('Perps position management drawers', () => {
       );
     });
   });
+
+  it('EditTpSlDrawer validates profit-locking and underwater TP/SL triggers against live markPrice with entryPx fallback', async () => {
+    const placeOrder = jest.fn().mockResolvedValue({ ok: true, reconciled: false, statuses: [] });
+    const { rerender } = render(
+      <EditTpSlDrawer {...commonProps} open onOpenChange={jest.fn()} exchangeClient={{ placeOrder } as never} />
+    );
+
+    // Profit-locking SL between entryPx (95000) and markPrice (100000) is valid.
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '97000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).not.toBeDisabled();
+
+    // SL above markPrice (101000) is invalid.
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '101000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).toBeDisabled();
+
+    // Rerendering underwater markPrice (88000) without touching inputs must recompute validation via useMemo deps:
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '92000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).not.toBeDisabled();
+    rerender(
+      <EditTpSlDrawer
+        {...commonProps}
+        markPrice="88000"
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('perps-edit-tp-input'), { target: { value: '93000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).not.toBeDisabled();
+
+    // Non-positive/non-finite markPrice falls back to entryPx (95000): SL 97000 is disabled, 92000 enabled.
+    rerender(
+      <EditTpSlDrawer
+        {...commonProps}
+        markPrice="0"
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    fireEvent.change(screen.getByTestId('perps-edit-tp-input'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '97000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '92000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).not.toBeDisabled();
+
+    // Restore live markPrice=100000 and submit profit-locking SL 97000.
+    rerender(
+      <EditTpSlDrawer {...commonProps} open onOpenChange={jest.fn()} exchangeClient={{ placeOrder } as never} />
+    );
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '97000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-tpsl-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          grouping: 'positionTpsl',
+          orders: [
+            expect.objectContaining({
+              reduceOnly: true,
+              isBuy: false,
+              orderType: { trigger: { isMarket: true, triggerPx: '97000', tpsl: 'sl' } }
+            })
+          ]
+        })
+      );
+    });
+  });
 });
