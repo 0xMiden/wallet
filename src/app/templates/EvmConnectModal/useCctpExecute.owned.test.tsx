@@ -268,7 +268,7 @@ describe('from a relay address', () => {
     const root = renderHook(useCctpExecute);
     try {
       const outcome: unknown = await root.result.current(id, 11155111, leg).catch(error => error);
-      expect(outcome).toBeInstanceOf(Error);
+      expect(outcome).toMatchObject({ translationKey: 'usdcxRelayExecuteNeedsSponsorship' });
       expect(await relayAttempt(id)).toBeUndefined();
 
       relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
