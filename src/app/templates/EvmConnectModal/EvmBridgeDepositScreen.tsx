@@ -3112,8 +3112,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     slowStatus !== 'signing';
   // The deposit is 1:1, but an executor-route burn pulls Circle's fee on top of the amount, so once the fee is on
   // screen Confirm holds an amount it takes past the balance. The deposit checks the fee it signs before any prompt,
-  // and again after an approval, before the burn prompt. A relay source asks for the fee on top of the amount at its
-  // address, so its balance holds nothing here.
+  // and again after an approval, before the burn prompt. A relay source's funds arrive after the review, and Circle's
+  // fee comes out of the typed amount, so no connected balance holds Confirm here.
   const circleBalanceHolds = holdsCircleBalance(relay, route, token);
   const usdcxFeeShortfall = circleFeeShortfall(circleBalanceHolds, typedUnits, heldUnits, usdcxQuotedFeeUnits);
   const usdcxFeeHoldNotice = usdcxFeeShortfall ? usdcxFeeAboveBalanceMessage(usdcxFeeShortfall) : undefined;
