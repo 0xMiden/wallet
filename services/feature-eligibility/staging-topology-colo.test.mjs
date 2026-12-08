@@ -23,7 +23,7 @@ function harness({ sharedCache = false } = {}) {
         return Response.json({
           network: 'testnet',
           version: 13,
-          allowed: { wallet: true, earn: true, swap: true, perps: true }
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
         });
       }
     }

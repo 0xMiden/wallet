@@ -107,7 +107,7 @@ describe('getNearIntentsConfig', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       })
     ).toBeNull();
@@ -118,7 +118,7 @@ describe('getNearIntentsConfig', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         }
       })
     ).toStrictEqual(section);
@@ -184,7 +184,7 @@ describe('getNearIntentsConfig', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: true, perps: true }
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
       }
     };
     expect(getNearIntentsConfig(snap)).toBeNull();
@@ -196,7 +196,7 @@ describe('getNearIntentsConfig', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: false, perps: false }
+        allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
       }
     };
     expect(getPerpsNearIntentsConfig(geoBlocked)).toBeNull();

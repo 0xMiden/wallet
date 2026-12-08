@@ -39,7 +39,7 @@ function makeSnapshot(): BridgeConfigSnapshot {
       state: 'ready',
       network: 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: 'mainnet',
@@ -151,7 +151,7 @@ describe('near-intents perps funding adapter', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       },
       accountPublicKey: MIDEN_ACC,

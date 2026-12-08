@@ -181,7 +181,7 @@ describe('usePerpsTransferReconciler', () => {
       } as unknown as BridgeConfigSnapshot['config'],
       geo: {
         state: 'ready',
-        allowed: { wallet: true, earn: true, swap: true, perps: false }
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
       } as unknown as BridgeConfigSnapshot['geo'],
       derived: null,
       lastFetch: null
@@ -195,7 +195,7 @@ describe('usePerpsTransferReconciler', () => {
       } as unknown as BridgeConfigSnapshot['config'],
       geo: {
         state: 'ready',
-        allowed: { wallet: true, earn: true, swap: true, perps: true }
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
       } as unknown as BridgeConfigSnapshot['geo']
     };
 

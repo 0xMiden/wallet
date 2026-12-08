@@ -13,7 +13,7 @@ test('reinstalls Swap tokens after a document change and preserves each Receive 
   await extensionContext.route(url => url.origin === eligibility && url.pathname === '/v1/eligibility', async route => {
     const response = await route.fetch();
     const result = await response.json();
-    await route.fulfill({ response, json: { ...result, allowed: { perps: false, ...result.allowed, swap: true } } });
+    await route.fulfill({ response, json: { ...result, allowed: { perps: false, predictions: false, ...result.allowed, swap: true } } });
   });
   // This smoke only exercises the composer; a live solver response is never required.
   await extensionContext.route(

@@ -18,15 +18,20 @@ function readEligibility(
     return fail('response_invalid');
   if (body.network !== network) return fail('network_mismatch');
   if (body.version !== version) return fail('version_mismatch');
-  const { wallet, earn, swap, perps } = body.allowed;
+  const { wallet, earn, swap, perps, predictions } = body.allowed;
   if (
     typeof wallet !== 'boolean' ||
     typeof earn !== 'boolean' ||
     typeof swap !== 'boolean' ||
-    (perps !== undefined && typeof perps !== 'boolean')
+    (perps !== undefined && typeof perps !== 'boolean') ||
+    (predictions !== undefined && typeof predictions !== 'boolean')
   )
     return fail('response_invalid');
-  return { network, version, allowed: { wallet, earn, swap, perps: perps ?? false } };
+  return {
+    network,
+    version,
+    allowed: { wallet, earn, swap, perps: perps ?? false, predictions: predictions ?? false }
+  };
 }
 
 /**
@@ -36,7 +41,7 @@ function readEligibility(
  */
 function localDevelopmentEligibility(network: string, version: number): FeatureEligibility | null {
   if (process.env.MIDEN_ELIGIBILITY_OPEN !== 'true') return null;
-  return { network, version, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+  return { network, version, allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } };
 }
 
 /** The server owns paid-service credentials and returns only decisions for the accepted policy. */

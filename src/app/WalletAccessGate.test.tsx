@@ -44,7 +44,7 @@ const allowed: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: true, earn: false, swap: true, perps: false }
+  allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
 };
 
 function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMount: () => void }) {
@@ -72,7 +72,7 @@ const restricted: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: false, earn: false, swap: false, perps: false }
+  allowed: { wallet: false, earn: false, swap: false, perps: false, predictions: false }
 };
 
 const overrideLoadFailed = {
@@ -401,21 +401,23 @@ describe('startup eligibility failure reporting', () => {
 
 describe('published disclosures of the startup check', () => {
   it.each(['docs/privacy/index.md', 'docs/tos/index.md', 'docs/compliance/index.md'])(
-    '%s says a failed check opens the wallet with Earn, Swap and new Perpetuals activity unavailable',
+    '%s says a failed check opens the wallet with Earn, Swap, new Perpetuals and new Prediction Markets activity unavailable',
     path => {
       const text = readFileSync(join(__dirname, '..', '..', path), 'utf8');
       expect(text).toContain(
-        'Without a successful startup eligibility decision, the wallet opens with Earn, Swap and new Perpetuals activity unavailable.'
+        'Without a successful startup eligibility decision, the wallet opens with Earn, Swap, new Perpetuals and new Prediction Markets activity unavailable.'
       );
       expect(text).not.toContain('a failed startup check keeps wallet access closed');
     }
   );
 
-  it('documents Perpetuals alongside Earn and Swap across all startup eligibility summaries and store declarations', () => {
+  it('documents Perpetuals and Prediction Markets alongside Earn and Swap across all startup eligibility summaries and store declarations', () => {
     const privacy = readFileSync(join(__dirname, '..', '..', 'docs/privacy/index.md'), 'utf8');
-    expect(privacy.match(/whether wallet access, Earn, Swap and Perpetuals are allowed/g)).toHaveLength(2);
+    expect(privacy.match(/whether wallet access, Earn, Swap, Perpetuals and Prediction Markets are allowed/g)).toHaveLength(
+      2
+    );
     const declarations = readFileSync(join(__dirname, '..', '..', 'docs/telemetry-store-declarations.md'), 'utf8');
-    expect(declarations).toContain('only wallet, Earn, Swap and Perpetuals decisions');
+    expect(declarations).toContain('only wallet, Earn, Swap, Perpetuals and Prediction Markets decisions');
     expect(declarations).not.toContain('only wallet, Earn and Swap decisions');
   });
 });

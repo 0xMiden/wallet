@@ -7,6 +7,9 @@ import {
   featureAvailability,
   perpsCloseOnlyAvailability,
   perpsTradeAvailability,
+  predictionsCloseOnlyAvailability,
+  predictionsTradeAvailability,
+  resolvePredictionsAvailability,
   type FeatureAvailability
 } from './availability';
 import type { DerivedBridgeConfig, DerivedChainConfig, Probe } from './derive';
@@ -310,7 +313,7 @@ describe('startup feature eligibility', () => {
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn, swap: true, perps: true }
+    allowed: { wallet: true, earn, swap: true, perps: true, predictions: true }
   });
 
   it('keeps legacy availability when the backend snapshot has no startup decision', () => {
@@ -375,7 +378,7 @@ describe('Perps dual availability (trade vs Close-Only)', () => {
         state: 'ready',
         network: 'testnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: true, perps: perpsAllowed }
+        allowed: { wallet: true, earn: true, swap: true, perps: perpsAllowed, predictions: false }
       };
     }
     return snapshot;
@@ -402,5 +405,91 @@ describe('Perps dual availability (trade vs Close-Only)', () => {
     expect(
       perpsCloseOnlyAvailability({ ...perpsReady(undefined, false, false), geo: { state: 'failed' } }, true)
     ).toEqual(AVAILABLE);
+  });
+});
+
+describe('Predictions dual availability (trade vs Close-Only & resolvePredictionsAvailability)', () => {
+  const basePredictions = {
+    venue: 'hyperliquid-hip4' as const,
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    minOrderNotionalUsd: 10,
+    termsVersion: '2026-12-08'
+  };
+
+  function predictionsReady(predictionsAllowed: boolean | undefined, featuresPredictions = true, platformOn = true) {
+    const snapshot = ready();
+    if (!snapshot.config) throw new Error('missing config');
+    snapshot.config.features.predictions = featuresPredictions;
+    snapshot.config.predictions = {
+      ...basePredictions,
+      platforms: { ...basePredictions.platforms, extension: platformOn }
+    };
+    if (predictionsAllowed !== undefined) {
+      snapshot.geo = {
+        state: 'ready',
+        network: 'testnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: predictionsAllowed }
+      };
+    }
+    return snapshot;
+  }
+
+  it('fails closed when geo decision is absent, loading, failed, or restricted', () => {
+    expect(predictionsTradeAvailability(predictionsReady(undefined), 'extension')).toMatchObject({ reason: 'pending' });
+    expect(
+      predictionsTradeAvailability({ ...predictionsReady(true), geo: { state: 'loading' } }, 'extension')
+    ).toMatchObject({
+      reason: 'pending'
+    });
+    expect(
+      predictionsTradeAvailability({ ...predictionsReady(true), geo: { state: 'failed' } }, 'extension')
+    ).toMatchObject({
+      reason: 'service-down'
+    });
+    expect(predictionsTradeAvailability(predictionsReady(false), 'extension')).toMatchObject({ reason: 'restricted' });
+    expect(predictionsTradeAvailability(predictionsReady(true, false), 'extension')).toMatchObject({ reason: 'off' });
+    expect(predictionsTradeAvailability(predictionsReady(true, true, false), 'extension')).toMatchObject({
+      reason: 'off'
+    });
+    expect(predictionsTradeAvailability(predictionsReady(true), 'extension')).toEqual(AVAILABLE);
+  });
+
+  it('unlocks Close-Only and resolves composite availability cleanly across exposure checks', () => {
+    const restricted = predictionsReady(false, false, false);
+    expect(predictionsCloseOnlyAvailability(restricted, false)).toMatchObject({ reason: 'off' });
+    expect(predictionsCloseOnlyAvailability(restricted, true)).toEqual(AVAILABLE);
+    expect(
+      resolvePredictionsAvailability(restricted, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: true,
+      canOpenPredictions: true,
+      recoveryAvailable: true,
+      configResolved: true,
+      pending: false
+    });
+    expect(
+      resolvePredictionsAvailability(predictionsReady(undefined), {
+        hasAnyExposure: false,
+        exposureChecking: true,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      configResolved: false,
+      pending: true,
+      reason: 'pending'
+    });
   });
 });

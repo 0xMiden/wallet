@@ -72,6 +72,13 @@ describe('geoFeatureEnabled', () => {
     expect(geoFeatureEnabled('perps', { features: { earn: false, perps: false }, perps })).toBe(false);
     expect(geoFeatureEnabled('perps', { features: { earn: false, perps: true } })).toBe(false);
   });
+
+  it('enables Predictions only when features.predictions and endpoints are configured', () => {
+    const predictions = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true }, predictions })).toBe(true);
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: false }, predictions })).toBe(false);
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true } })).toBe(false);
+  });
 });
 
 describe('parseGeoPhrase', () => {
@@ -107,14 +114,16 @@ describe('readGeoBlocks', () => {
     earn: { 'block NY state': 'yes', 'block UK': 'yes', 'block US-CA': 'no' },
     swap: { 'block DE': 'yes' },
     perps: { 'block US': 'yes' },
+    predictions: { 'block GB': 'yes' },
     bridgeIn: { 'block UK': 'yes' }
   };
 
-  it('keeps the yes places for earn, swap, and perps, and skips a feature this build does not gate', () => {
+  it('keeps the yes places for earn, swap, perps, and predictions, and skips a feature this build does not gate', () => {
     expect(readGeoBlocks(rules, invalid)).toEqual({
       earn: [{ country: 'US', region: 'NY' }, { country: 'GB' }],
       swap: [{ country: 'DE' }],
-      perps: [{ country: 'US' }]
+      perps: [{ country: 'US' }],
+      predictions: [{ country: 'GB' }]
     });
     expect(hasGeoBlocks({ geo: readGeoBlocks(rules, invalid) })).toBe(true);
   });

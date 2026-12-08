@@ -59,7 +59,7 @@ function makeSnapshot(
       state: 'ready',
       network: isTestnet ? 'testnet' : 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: isTestnet ? 'testnet' : 'mainnet',
@@ -1589,7 +1589,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       state: 'ready' as const,
       network: 'mainnet' as const,
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: false }
+      allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
     };
     const closeOnlySnap = makeSnapshot({ relayDeposit: false });
     closeOnlySnap.geo = closeOnlySnapshotGeo;

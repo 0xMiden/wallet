@@ -3,7 +3,11 @@ import type { JsonResponse } from 'lib/remote-json';
 import { devEligibilityOpen } from './dev-eligibility-open';
 import { lookupFeatureEligibility } from './geo-lookup';
 
-const answer = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: false, perps: false } };
+const answer = {
+  network: 'testnet',
+  version: 13,
+  allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+};
 
 type RequestFailure =
   | 'transport_error'
@@ -120,7 +124,7 @@ describe('lookupFeatureEligibility', () => {
     await expect(lookupFeatureEligibility('devnet', 4, { fetchImpl })).resolves.toEqual({
       network: 'devnet',
       version: 4,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -132,7 +136,7 @@ describe('lookupFeatureEligibility', () => {
     await expect(lookupFeatureEligibility('testnet', 13, { fetchImpl })).resolves.toEqual({
       network: 'testnet',
       version: 13,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -181,6 +185,10 @@ describe('lookupFeatureEligibility', () => {
     ['a truthy Earn decision', { ...answer, allowed: { wallet: true, earn: 'yes', swap: true } }],
     ['a numeric Swap decision', { ...answer, allowed: { wallet: true, earn: true, swap: 1 } }],
     ['a nonboolean Perps decision', { ...answer, allowed: { wallet: true, earn: true, swap: true, perps: 'yes' } }],
+    [
+      'a nonboolean Predictions decision',
+      { ...answer, allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: 'yes' } }
+    ],
     ['an array of decisions', { ...answer, allowed: [true, false] }],
     ['an absent body', null],
     ['an array body', [answer]]
@@ -286,13 +294,13 @@ describe('lookupFeatureEligibility', () => {
     await expect(lookupFeatureEligibility('testnet', 13, { fetchImpl, onFailure })).resolves.toBeNull();
     expect(onFailure.mock.calls).toEqual([['request_failed', requestFailure]]);
   });
-  it('fails closed on missing perps decision (older Worker) instead of crashing', async () => {
+  it('fails closed on missing perps or predictions decision (older Worker) instead of crashing', async () => {
     const legacyAnswer = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: false } };
     const fetchImpl = jest.fn().mockResolvedValue(jsonResponse(legacyAnswer));
     await expect(lookupFeatureEligibility('testnet', 13, { fetchImpl })).resolves.toEqual({
       network: 'testnet',
       version: 13,
-      allowed: { wallet: true, earn: true, swap: false, perps: false }
+      allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
     });
   });
 

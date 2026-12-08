@@ -239,23 +239,104 @@ export function detectPerpsPlatform(): PerpsPlatform {
   return 'extension';
 }
 
+function externalMarketTradeAvailability(
+  feature: 'perps' | 'predictions',
+  snapshot: AvailabilityInput,
+  platform: PerpsPlatform
+): FeatureAvailability {
+  if (snapshot.status === 'loading') return { state: 'loading' };
+  const section = snapshot.config?.[feature];
+  if (!snapshot.config || !section) return unavailable('not-configured', `${feature} config is missing`);
+  if (snapshot.config.features[feature] !== true) return unavailable('off', `features.${feature} is off`);
+  if (!section.platforms[platform]) return unavailable('off', `${feature} disabled on ${platform}`);
+  if (!snapshot.geo) return unavailable('pending', 'startup feature eligibility is pending');
+  return geoFeatureGate(feature, snapshot.geo) ?? { state: 'available' };
+}
+
+function externalMarketCloseOnlyAvailability(
+  feature: 'perps' | 'predictions',
+  snapshot: AvailabilityInput,
+  hasExposure: boolean
+): FeatureAvailability {
+  if (snapshot.status === 'loading') return { state: 'loading' };
+  if (!snapshot.config || !snapshot.config[feature]) {
+    return unavailable('not-configured', `${feature} config is missing`);
+  }
+  if (!hasExposure) return unavailable('off', `no ${feature} exposure to unwind`);
+  return { state: 'available' };
+}
+
 /** Fail-closed trade availability: requires accepted perps endpoints, global + platform switches, and positive geo decision. */
 export function perpsTradeAvailability(
   snapshot: AvailabilityInput,
   platform: PerpsPlatform = detectPerpsPlatform()
 ): FeatureAvailability {
-  if (snapshot.status === 'loading') return { state: 'loading' };
-  if (!snapshot.config || !snapshot.config.perps) return unavailable('not-configured', 'perps config is missing');
-  if (snapshot.config.features.perps !== true) return unavailable('off', 'features.perps is off');
-  if (!snapshot.config.perps.platforms[platform]) return unavailable('off', `perps disabled on ${platform}`);
-  if (!snapshot.geo) return unavailable('pending', 'startup feature eligibility is pending');
-  return geoFeatureGate('perps', snapshot.geo) ?? { state: 'available' };
+  return externalMarketTradeAvailability('perps', snapshot, platform);
 }
 
 /** Close-Only Safe Mode availability: unlocks whenever exposure exists and Hyperliquid endpoints are present in config. */
 export function perpsCloseOnlyAvailability(snapshot: AvailabilityInput, hasExposure: boolean): FeatureAvailability {
-  if (snapshot.status === 'loading') return { state: 'loading' };
-  if (!snapshot.config || !snapshot.config.perps) return unavailable('not-configured', 'perps config is missing');
-  if (!hasExposure) return unavailable('off', 'no perps exposure to unwind');
-  return { state: 'available' };
+  return externalMarketCloseOnlyAvailability('perps', snapshot, hasExposure);
+}
+
+/** Fail-closed trade availability: requires accepted predictions config, global + platform switches, and positive geo decision. */
+export function predictionsTradeAvailability(
+  snapshot: AvailabilityInput,
+  platform: PerpsPlatform = detectPerpsPlatform()
+): FeatureAvailability {
+  return externalMarketTradeAvailability('predictions', snapshot, platform);
+}
+
+/** Close-Only Safe Mode availability: unlocks whenever predictions exposure exists and config endpoints remain defined. */
+export function predictionsCloseOnlyAvailability(snapshot: AvailabilityInput, hasExposure: boolean): FeatureAvailability {
+  return externalMarketCloseOnlyAvailability('predictions', snapshot, hasExposure);
+}
+
+export interface ResolvedPredictionsAvailability {
+  tradeAvailability: FeatureAvailability;
+  closeOnlyAvailability: FeatureAvailability;
+  tradeAvailable: boolean;
+  closeOnly: boolean;
+  canOpenPredictions: boolean;
+  recoveryAvailable: boolean;
+  configResolved: boolean;
+  pending: boolean;
+  reason?: UnavailableReason;
+}
+
+export function resolvePredictionsAvailability(
+  snapshot: AvailabilityInput,
+  options: {
+    hasAnyExposure: boolean;
+    exposureChecking: boolean;
+    accountMismatch?: boolean;
+    apiUrlMismatch?: boolean;
+    platform?: PerpsPlatform;
+  }
+): ResolvedPredictionsAvailability {
+  const tradeAvailability = predictionsTradeAvailability(snapshot, options.platform);
+  const closeOnlyAvailability = predictionsCloseOnlyAvailability(snapshot, options.hasAnyExposure);
+  const tradeAvailable = tradeAvailability.state === 'available';
+  const closeOnly = !tradeAvailable && closeOnlyAvailability.state === 'available';
+  const canOpenPredictions = tradeAvailable || closeOnly;
+  const recoveryAvailable = snapshot.config?.predictions !== undefined;
+  const configResolved =
+    snapshot.status === 'ready' &&
+    (tradeAvailable || (!options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch));
+  const pending =
+    !configResolved ||
+    tradeAvailability.state === 'loading' ||
+    (tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending');
+  const reason = tradeAvailability.state === 'unavailable' ? tradeAvailability.reason : undefined;
+  return {
+    tradeAvailability,
+    closeOnlyAvailability,
+    tradeAvailable,
+    closeOnly,
+    canOpenPredictions,
+    recoveryAvailable,
+    configResolved,
+    pending,
+    ...(reason === undefined ? {} : { reason })
+  };
 }

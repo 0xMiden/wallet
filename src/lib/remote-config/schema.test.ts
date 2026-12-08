@@ -1792,3 +1792,89 @@ describe('perps config section', () => {
     ).toBeNull();
   });
 });
+
+describe('predictions config section', () => {
+  const validCctp = {
+    chainId: 42161,
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+    cctpForwarder: '0x2222222222222222222222222222222222222222',
+    bridge2: '0x3333333333333333333333333333333333333333',
+    hyperEvmDomain: 19
+  };
+
+  const validPredictions = {
+    venue: 'hyperliquid-hip4',
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    minOrderNotionalUsd: 10,
+    termsVersion: '2026-12-08',
+    funding: {
+      cctp: validCctp,
+      nearIntents: {
+        serviceUrl: 'https://1click.chaindefuser.com/v0',
+        spotUsdcTokenId: '0x6D1E7CDE53BA9467B783CB7C530CE054',
+        midenAssets: {
+          usdcx: { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }
+        },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: { USDC: { assetId: 'nep141:hypercore-usdc', decimals: 6, miden: ['usdcx'] } }
+          }
+        }
+      }
+    }
+  };
+
+  it('parses a complete Predictions section, normalizes spotUsdcTokenId to lowercase, and retains when disabled (Close-Only)', () => {
+    const active = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(active?.features.predictions).toBe(true);
+    expect(active?.predictions?.venue).toBe('hyperliquid-hip4');
+    expect(active?.predictions?.minOrderNotionalUsd).toBe(10);
+    expect(active?.predictions?.funding?.nearIntents?.spotUsdcTokenId).toBe('0x6d1e7cde53ba9467b783cb7c530ce054');
+
+    const killSwitched = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: false }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(killSwitched?.features.predictions).toBe(false);
+    expect(killSwitched?.predictions?.apiUrl).toBe('https://api.hyperliquid.xyz');
+  });
+
+  it('rejects missing spotUsdcTokenId on predictions.funding.nearIntents, out-of-bounds minOrderNotionalUsd, or unknown venue', () => {
+    const missingSpotToken = {
+      ...validPredictions,
+      funding: {
+        ...validPredictions.funding,
+        nearIntents: {
+          serviceUrl: 'https://1click.chaindefuser.com/v0',
+          midenAssets: validPredictions.funding.nearIntents.midenAssets,
+          chains: validPredictions.funding.nearIntents.chains
+        }
+      }
+    };
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: missingSpotToken }), 'mainnet')
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, minOrderNotionalUsd: 0.5 } }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'unknown' } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+});
