@@ -17,6 +17,7 @@ import { TestStepRunner } from '../../harness/test-step';
 import { TimelineRecorder } from '../../harness/timeline-recorder';
 import type { EnvironmentConfig, SerializedWalletState, SnapshotCaps } from '../../harness/types';
 import { MidenCli, resolveCliPath } from '../../helpers/miden-cli';
+import { stashAndPoll } from '../../helpers/mobile-store-reads';
 import { CdpBridge, type CdpSession, isCdpNoPagesError } from '../helpers/cdp-bridge';
 import { captureWedgeEvidence, relaunchOnceIfWedged, WEDGED_LAUNCH_ATTEMPTS } from '../helpers/cdp-wedge';
 import { IosWalletPage } from '../helpers/ios-wallet-page';
@@ -38,6 +39,7 @@ type TwoSimulatorFixtures = {
   timeline: TimelineRecorder;
   steps: TestStepRunner;
   envConfig: EnvironmentConfig;
+  captureWalletDiagnostics: boolean;
   /**
    * Internal fixture that brings up BOTH simulators in parallel. Exposed as
    * a dependency for `walletA` and `walletB` so Playwright only runs the
@@ -75,16 +77,18 @@ async function launchSimWalletInstance(
   udid: string,
   envConfig: EnvironmentConfig,
   timeline: TimelineRecorder,
-  label: 'A' | 'B'
+  label: 'A' | 'B',
+  captureWalletDiagnostics: boolean
 ): Promise<SimWalletInstance> {
   let attemptStart = Date.now();
   return relaunchOnceIfWedged(
     `Wallet ${label}`,
     () => {
       attemptStart = Date.now();
-      return launchSimWalletInstanceOnce(sim, udid, envConfig, timeline, label);
+      return launchSimWalletInstanceOnce(sim, udid, envConfig, timeline, label, captureWalletDiagnostics);
     },
     async (error, attempt, relaunching) => {
+      if (!captureWalletDiagnostics) return;
       timeline.emit({
         category: 'test_lifecycle',
         severity: 'warn',
@@ -115,7 +119,8 @@ async function launchSimWalletInstanceOnce(
   udid: string,
   envConfig: EnvironmentConfig,
   timeline: TimelineRecorder,
-  label: 'A' | 'B'
+  label: 'A' | 'B',
+  captureWalletDiagnostics: boolean
 ): Promise<SimWalletInstance> {
   const phaseStart = (): number => Date.now();
   const ms = (s: number): number => Date.now() - s;
@@ -159,23 +164,25 @@ async function launchSimWalletInstanceOnce(
   // Forward WebView console + error output to the timeline so failures
   // surface what the wallet was actually doing (sync errors, prove timing,
   // unhandled rejections). Mirrors Chrome-side attachConsoleCapture.
-  cdp.onConsoleLog(entry => {
-    const sev =
-      entry.level === 'error'
-        ? 'error'
-        : entry.level === 'warning'
-          ? 'warn'
-          : entry.level === 'debug' || entry.level === 'trace'
-            ? 'debug'
-            : 'info';
-    timeline.emit({
-      category: 'browser_console',
-      severity: sev,
-      wallet: label,
-      message: `[${label}] ${entry.level}: ${entry.text}`,
-      data: { level: entry.level, text: entry.text, source: entry.source, ts: entry.ts }
+  if (captureWalletDiagnostics) {
+    cdp.onConsoleLog(entry => {
+      const sev =
+        entry.level === 'error'
+          ? 'error'
+          : entry.level === 'warning'
+            ? 'warn'
+            : entry.level === 'debug' || entry.level === 'trace'
+              ? 'debug'
+              : 'info';
+      timeline.emit({
+        category: 'browser_console',
+        severity: sev,
+        wallet: label,
+        message: `[${label}] ${entry.level}: ${entry.text}`,
+        data: { level: entry.level, text: entry.text, source: entry.source, ts: entry.ts }
+      });
     });
-  });
+  }
 
   // Dismiss the native notification-permission alert before every screenshot of this wallet (see
   // system-alerts.ts): initNativeNotifications() raises it when the authenticated shell mounts mid-test,
@@ -183,7 +190,16 @@ async function launchSimWalletInstanceOnce(
   // every capture path, the screen poll and DappBrowserDriver's paint assertions alike, so no frame is
   // shot while it's up. Best-effort; no-op without idb.
   const alertGate = createNotificationAlertGate(udid, {
-    onLog: message => timeline.emit({ category: 'test_lifecycle', severity: 'info', wallet: label, message })
+    onLog: message => timeline.emit({ category: 'test_lifecycle', severity: 'info', wallet: label, message }),
+    confirmGranted: async () => {
+      const permission = await stashAndPoll<{ display: string } | undefined>(
+        js => cdp.eval(js, { timeoutMs: 1_500 }),
+        '__notification_permission',
+        'window.Capacitor?.Plugins?.LocalNotifications?.checkPermissions()',
+        3_000
+      );
+      return permission?.display === 'granted';
+    }
   });
   // The wallet's bridge log says when the app has asked for notification permission, so a capture waits for the
   // alert to be tapped instead of racing its appearance (see createNotificationAlertGate).
@@ -242,7 +258,8 @@ async function setupBothWallets(
   simB: SimulatorControl,
   udidB: string,
   envConfig: EnvironmentConfig,
-  timeline: TimelineRecorder
+  timeline: TimelineRecorder,
+  captureWalletDiagnostics: boolean
 ): Promise<{ instanceA: SimWalletInstance; instanceB: SimWalletInstance }> {
   // 3 attempts = up to 2 daemon-restart recoveries. The macos-26 wedge has been
   // observed to survive a single recovery, so give it one more shot before
@@ -255,8 +272,8 @@ async function setupBothWallets(
     try {
       // Sequential within an attempt: parallel simctl install/launch across two
       // sims can deadlock CoreSimulatorService on cold macos-26 runners.
-      instanceA = await launchSimWalletInstance(simA, udidA, envConfig, timeline, 'A');
-      instanceB = await launchSimWalletInstance(simB, udidB, envConfig, timeline, 'B');
+      instanceA = await launchSimWalletInstance(simA, udidA, envConfig, timeline, 'A', captureWalletDiagnostics);
+      instanceB = await launchSimWalletInstance(simB, udidB, envConfig, timeline, 'B', captureWalletDiagnostics);
       return { instanceA, instanceB };
     } catch (err) {
       // Drop any half-open CDP sockets from this attempt before recovering.
@@ -376,6 +393,8 @@ async function devicePair(): Promise<{ udidA: string; udidB: string }> {
 }
 
 export const test = base.extend<TwoSimulatorFixtures>({
+  captureWalletDiagnostics: [true, { option: true }],
+
   envConfig: async ({}, use) => {
     await use(getEnvironmentConfig());
   },
@@ -427,7 +446,7 @@ export const test = base.extend<TwoSimulatorFixtures>({
     await cli.cleanup();
   },
 
-  _simPair: async ({ envConfig, timeline, steps }, use) => {
+  _simPair: async ({ envConfig, timeline, steps, captureWalletDiagnostics }, use) => {
     const { udidA, udidB } = await devicePair();
     const simA = new SimulatorControl();
     const simB = new SimulatorControl();
@@ -445,7 +464,7 @@ export const test = base.extend<TwoSimulatorFixtures>({
     // that into a fast, named failure — and on overrun we restart the sim
     // subsystem first so the retry runs against a fresh daemon.
     const { instanceA, instanceB } = await withSetupDeadline(
-      () => setupBothWallets(simA, udidA, simB, udidB, envConfig, timeline),
+      () => setupBothWallets(simA, udidA, simB, udidB, envConfig, timeline, captureWalletDiagnostics),
       SETUP_DEADLINE_MS,
       async () => {
         timeline.emit({
@@ -458,8 +477,10 @@ export const test = base.extend<TwoSimulatorFixtures>({
         await SimulatorControl.recoverSimSubsystem([udidA, udidB]).catch(() => undefined);
       }
     );
-    steps.registerSnapshotCaps('A', buildIosSnapshotCaps(instanceA.walletPage, ''));
-    steps.registerSnapshotCaps('B', buildIosSnapshotCaps(instanceB.walletPage, ''));
+    if (captureWalletDiagnostics) {
+      steps.registerSnapshotCaps('A', buildIosSnapshotCaps(instanceA.walletPage, ''));
+      steps.registerSnapshotCaps('B', buildIosSnapshotCaps(instanceB.walletPage, ''));
+    }
 
     // Reactive capture (Chrome's installScreenCapture) isn't available here —
     // Playwright doesn't own the WebView on iOS, so there's no page instance
@@ -467,10 +488,8 @@ export const test = base.extend<TwoSimulatorFixtures>({
     // cheap, tiny reads (a single JSON string) sharing the same serial RWI
     // socket as the rest of the spec's traffic.
     const screensDir = path.join(steps.outputDir, 'screens');
-    const screenPolls = [
-      { label: 'A' as const, walletPage: instanceA.walletPage, cdp: instanceA.cdp },
-      { label: 'B' as const, walletPage: instanceB.walletPage, cdp: instanceB.cdp }
-    ].map(({ label, walletPage, cdp }) => {
+    const captureTargets = captureWalletDiagnostics ? [instanceA, instanceB] : [];
+    const screenPolls = captureTargets.map(({ walletPage, cdp }, index) => {
       return startScreenPoll({
         intervalMs: 250,
         read: async () => {
@@ -491,7 +510,7 @@ export const test = base.extend<TwoSimulatorFixtures>({
         // walletPage.screenshot() dismisses the notification alert first (launchSimWalletInstance).
         grab: p => walletPage.screenshot({ path: p }),
         dir: screensDir,
-        label
+        label: index === 0 ? 'A' : 'B'
       });
     });
 
@@ -531,7 +550,7 @@ export const test = base.extend<TwoSimulatorFixtures>({
     });
   },
 
-  walletB: async ({ _simPair, timeline, steps, midenCli: _midenCli }, use, testInfo) => {
+  walletB: async ({ _simPair, timeline, steps, midenCli: _midenCli, captureWalletDiagnostics }, use, testInfo) => {
     const instance = _simPair.instanceB;
     await use(instance.walletPage);
 
@@ -550,7 +569,7 @@ export const test = base.extend<TwoSimulatorFixtures>({
       data: statsB
     });
 
-    if (testInfo.status !== 'passed' && testInfo.error) {
+    if (captureWalletDiagnostics && testInfo.status !== 'passed' && testInfo.error) {
       try {
         const reportDir = timeline.getOutputDir();
         const capsA = steps.walletCaps.A;

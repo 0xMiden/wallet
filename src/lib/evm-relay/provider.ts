@@ -11,7 +11,9 @@
  * One rule protects that path. After a `wallet_sendCalls` that failed, a flow can send the same calls again one by
  * one (the Epoch SDK does). The end of the failed batch is not always known, so a second send could run a call two
  * times. The provider thus keeps the calls of each batch that it took, and refuses an `eth_sendTransaction` of one of
- * them. If the batch failed, the refusal gives the original error to the caller.
+ * them. If the batch failed, the refusal gives the original error to the caller. A `wallet_sendCalls` with one of
+ * those calls is refused the same way while the end of that batch is not known (its job can still execute); a batch
+ * that failed with no job, or that succeeded, can be sent again.
  */
 import { createWalletClient, custom, type Address, type Chain, type Hash, type Hex, type WalletClient } from 'viem';
 
@@ -22,9 +24,12 @@ import {
   RELAY_PROVIDER_INVALID_PARAMS,
   RELAY_PROVIDER_UNAUTHORIZED,
   RELAY_PROVIDER_UNSUPPORTED_METHOD,
-  RelayProviderRpcError
+  RelayProviderRpcError,
+  RelayStillPendingError,
+  RelayUnknownOutcomeError
 } from './errors';
 import type { RelayReviewedFee } from './guards';
+import { sameHex } from './parse';
 import { RELAY_READ_METHODS, relayRpcRead } from './rpc';
 import {
   createRelaySubmitter,
@@ -68,8 +73,13 @@ export type RelayRequestFn = <T = unknown>(args: RelayRequestArguments) => Promi
  */
 export type RelaySendFee = (calls: BatchCall[]) => Promise<RelayReviewedFee>;
 
+/** Checks the calls of a send before a fee quote or signature is requested. */
+export type RelaySendCheck = (calls: BatchCall[]) => void | Promise<void>;
+
 /** The options that go to each send of the provider. */
 export interface RelaySendHooks extends RelaySubmitOptions {
+  /** A flow-specific check of the calls that are about to be signed. */
+  checkCalls?: RelaySendCheck;
   /**
    * `deduct` mode only: the reviewed fee of each send, in the place of one `fee` for every send. Do not give both.
    * Without it, each send uses `fee`.
@@ -106,10 +116,6 @@ function unsupported(method: string): RelayProviderRpcError {
   return new RelayProviderRpcError(RELAY_PROVIDER_UNSUPPORTED_METHOD, `relay provider: ${method} is not supported`);
 }
 
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
 function quantity(value: unknown, what: string): bigint {
   if (typeof value !== 'string' || !QUANTITY.test(value)) throw invalidParams(`${what} is not a hex quantity`);
   const parsed = BigInt(value);
@@ -129,13 +135,14 @@ function calldata(value: unknown): Hex {
 }
 
 /**
- * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign`, `onJob` and `fee` go to
- * each `submit`, so a flow that uses the provider also gets the review check and the durable job reference. With
+ * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign` and `onJob` go to each
+ * `submit`, so a flow that uses the provider also gets the review check and the durable job reference. A provider
+ * `fee` pays only the send that uses its quoted sequence; use `feeFor` when a flow sends more than once. With
  * `feeFor`, each send asks it for its own reviewed fee first. Throws a `TypeError` when both `fee` and `feeFor` are
  * given. See the module comment.
  */
 export function createRelayProvider(options: RelayProviderOptions): RelayProvider {
-  const { rpcUrl, feeFor } = options;
+  const { rpcUrl, feeFor, checkCalls } = options;
   if (feeFor !== undefined && options.fee !== undefined) {
     throw new TypeError('relay provider: give a fee or a fee function, not both');
   }
@@ -147,6 +154,7 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     fee: options.fee
   };
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
+  let sendQueue: Promise<void> = Promise.resolve();
 
   const ownChain = `0x${chainId.toString(16)}`;
   /** The calls that `wallet_sendCalls` took and the attempts they belong to, newest first. */
@@ -229,6 +237,20 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     );
   }
 
+  /**
+   * Refuses a batch with a call that an earlier `wallet_sendCalls` took, when the end of that batch is not known: its
+   * job can still execute, so the same calls relayed again could run two times. The caller gets the error of that
+   * batch. A batch that failed with no job, or that succeeded, can be sent again (a user who tries again).
+   */
+  function assertNoOpenBatch(calls: BatchCall[]): void {
+    const keys = new Set(calls.map(callText));
+    for (const { key, attempt } of batchedCalls) {
+      const { error } = attempt;
+      if (!keys.has(key)) continue;
+      if (error instanceof RelayUnknownOutcomeError || error instanceof RelayStillPendingError) throw error;
+    }
+  }
+
   /** The submit options of one send: with `feeFor`, the reviewed fee of these calls. */
   async function sendOptions(calls: BatchCall[]): Promise<RelaySubmitOptions> {
     if (feeFor === undefined) return submitOptions;
@@ -241,12 +263,33 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
    * parameter error. Every relay error goes to the caller as it is (viem keeps it as the `cause` of its own error).
    */
   async function sendCalls(calls: BatchCall[]): Promise<Hash> {
-    try {
-      return (await submitter.submit(calls, await sendOptions(calls))).hash;
-    } catch (error) {
-      if (error instanceof TypeError) throw invalidParams(error.message);
-      throw error;
-    }
+    return queuedSend(calls, undefined);
+  }
+
+  /**
+   * One send in the queue of the provider. A send of `wallet_sendCalls` gives its `attempt`: the open-batch check
+   * (`assertNoOpenBatch`) then runs when the send starts, after every earlier send of the queue ended, and the error
+   * of the send is on the attempt before the next send starts. So a batch that was queued behind a batch with the
+   * same calls sees how that one ended.
+   */
+  async function queuedSend(calls: BatchCall[], attempt: { error?: Error } | undefined): Promise<Hash> {
+    const send = async (): Promise<Hash> => {
+      try {
+        if (attempt !== undefined) assertNoOpenBatch(calls);
+        await checkCalls?.([...calls]);
+        return (await submitter.submit(calls, await sendOptions(calls))).hash;
+      } catch (error) {
+        const thrown = error instanceof TypeError ? invalidParams(error.message) : error;
+        if (attempt !== undefined && thrown instanceof Error) attempt.error = thrown;
+        throw thrown;
+      }
+    };
+    const result = sendQueue.then(send, send);
+    sendQueue = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
   }
 
   function switchChain(params: unknown): null {
@@ -272,19 +315,18 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
   /**
    * EIP-5792 `wallet_sendCalls`: relays the calls as ONE batch, and resolves when the batch is mined, as
    * `eth_sendTransaction` does. The id of the batch is its mined transaction hash. The calls are remembered before
-   * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`).
+   * the relay starts, so they are not sent again alone after any end of the batch (`assertNotBatched`), nor in a
+   * batch while the end of this one is not known (`assertNoOpenBatch`, which runs in the send queue: a batch that
+   * was asked while this one was in flight is checked after this one ended).
    */
   async function sendBatch(params: unknown): Promise<{ id: Hash }> {
     const calls = batchCallsOf(params);
     const attempt: { error?: Error } = {};
-    remember(batchedCalls, calls.map(call => ({ key: callText(call), attempt })));
-    let hash: Hash;
-    try {
-      hash = await sendCalls(calls);
-    } catch (error) {
-      if (error instanceof Error) attempt.error = error;
-      throw error;
-    }
+    remember(
+      batchedCalls,
+      calls.map(call => ({ key: callText(call), attempt }))
+    );
+    const hash = await queuedSend(calls, attempt);
     remember(batchIds, [hash.toLowerCase()]);
     return { id: hash };
   }

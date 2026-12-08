@@ -682,6 +682,35 @@ describe('SwapFlow / SwapManager', () => {
     expect(mockInitiateSwap).not.toHaveBeenCalled();
   });
 
+  it('reports the missing fee asset when a fee becomes required during Command swap review', async () => {
+    mockRealNavigator = true;
+    mockAllBalancesReturn = { data: [...mockBalanceData, { tokenId: 'MIDEN-ID', balance: 0 }] };
+    const view = () => (
+      <FlowPresentationProvider value="command">
+        <SwapFlow />
+      </FlowPresentationProvider>
+    );
+    const { rerender } = render(view());
+    setOffer('10');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    await screen.findByTestId('rs-back');
+    expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+
+    mockBaseFee = 7;
+    rerender(view());
+    expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+    await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+
+    expect(mockQuoteNow).not.toHaveBeenCalled();
+    expect(mockVaultPreflight).not.toHaveBeenCalled();
+    expect(mockWalletState.assessSpendingLimit).not.toHaveBeenCalled();
+    expect(mockConfirmSensitive).not.toHaveBeenCalled();
+    expect(mockInitiateSwap).not.toHaveBeenCalled();
+    expect(mockRequestSWProcessing).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('insufficientFeeAsset');
+  });
+
   it('recovers exact unsigned offer and review settings after minimizing the Command flow', () => {
     const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
     const TestShell = ({ shown }: { shown: boolean }) => (
@@ -2577,7 +2606,13 @@ describe('SwapFlow / SwapManager', () => {
 
       expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('assessment backend down');
       act(() => jest.advanceTimersByTime(1000));
-      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['raw_swap_submit_failed', 'review']]);
+      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+        [
+          'raw_swap_submit_failed',
+          'review',
+          { kind: 'swap_submit_failure', swapSubmitFailureOrigin: 'review_submit_catch' }
+        ]
+      ]);
     });
 
     it('opens the unvalued challenge when the actual swap cannot be priced', async () => {
@@ -2885,7 +2920,9 @@ describe('SwapFlow / SwapManager', () => {
       expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('chain rejected');
       expect(mockNavigate).not.toHaveBeenCalled();
       act(() => jest.advanceTimersByTime(1000));
-      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['raw_swap_submit_failed', 'review']]);
+      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+        ['raw_swap_submit_failed', 'review', { kind: 'swap_submit_failure', swapSubmitFailureOrigin: 'run_swap_catch' }]
+      ]);
     });
 
     it('stringifies a non-Error rejection', async () => {
@@ -2914,7 +2951,9 @@ describe('SwapFlow / SwapManager', () => {
 
       expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('plain failure');
       act(() => jest.advanceTimersByTime(1000));
-      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['raw_swap_submit_failed', 'review']]);
+      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+        ['raw_swap_submit_failed', 'review', { kind: 'swap_submit_failure', swapSubmitFailureOrigin: 'run_swap_catch' }]
+      ]);
     });
   });
 
@@ -3035,10 +3074,10 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockBeginFlow).not.toHaveBeenCalled();
     });
 
-    it('reports nothing for a pane the carousel only swiped past', () => {
-      // Swap sits at the far end of the carousel, so it is reached — and left —
-      // by swiping through every other pane. Without a dwell each of those
-      // crossings opened and closed a flow that described nothing anyone did.
+    it('reports nothing for a pane only passed through', () => {
+      // Back pops and quick taps pass through Swap on their way elsewhere.
+      // Without a dwell each of those crossings opened and closed a flow that
+      // described nothing anyone did.
       mockPathname = '/';
       const { rerender } = renderFlow();
 
@@ -3746,6 +3785,34 @@ it('refuses a cached sufficient balance when the SDK vault cannot cover the pay 
   expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('amountMustBeLessThanBalance');
   expect(mockConfirmSensitive).not.toHaveBeenCalled();
   expect(mockInitiateSwap).not.toHaveBeenCalled();
+});
+
+it.each([
+  { origin: 'review_submit_catch', reject: mockVaultPreflight, initiationCalls: 0 },
+  { origin: 'run_swap_catch', reject: mockInitiateSwap, initiationCalls: 1 }
+])('reports the $origin swap warning only after it has been visible', async ({ origin, reject, initiationCalls }) => {
+  jest.useFakeTimers();
+  mockRealSwapDisplays = true;
+  const message = 'synthetic swap submit failure details';
+  reject.mockRejectedValueOnce(new Error(message));
+  renderFlow();
+  setOffer('10');
+  expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+  await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+
+  expect(screen.getByText(message, { selector: 'p' })).toBeVisible();
+  expect(screen.getByTestId('swap-submit')).toBeEnabled();
+  expect(mockVaultPreflight).toHaveBeenCalledTimes(1);
+  expect(mockConfirmSensitive).toHaveBeenCalledTimes(initiationCalls);
+  expect(mockInitiateSwap).toHaveBeenCalledTimes(initiationCalls);
+  expect(mockRequestSWProcessing).not.toHaveBeenCalled();
+
+  act(() => jest.advanceTimersByTime(999));
+  expect(reportUserVisibleError).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(1));
+  expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+    ['raw_swap_submit_failed', 'review', { kind: 'swap_submit_failure', swapSubmitFailureOrigin: origin }]
+  ]);
 });
 
 it.each(['account', 'network'])('refuses a changed %s while authorization is open', async change => {

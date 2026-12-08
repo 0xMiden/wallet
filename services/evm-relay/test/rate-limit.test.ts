@@ -18,11 +18,12 @@ async function expectRateLimited(response: Response): Promise<void> {
 }
 
 describe('read rate limit', () => {
-  it('counts both GET /v1 routes on the read key of the caller IP', async () => {
+  it('counts every GET /v1 route on the read key of the caller IP', async () => {
     const harness = createHarness();
+    await send(harness, '/v1/chains', { headers: CALLER });
     await send(harness, '/v1/account', { headers: CALLER });
     await send(harness, `/v1/relay/${RELAY_ID}`, { headers: CALLER });
-    expect(harness.readLimit.keys).toEqual(['read:203.0.113.7', 'read:203.0.113.7']);
+    expect(harness.readLimit.keys).toEqual(['read:203.0.113.7', 'read:203.0.113.7', 'read:203.0.113.7']);
     expect(harness.relayLimit.keys).toEqual([]);
   });
 

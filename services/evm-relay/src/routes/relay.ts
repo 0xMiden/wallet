@@ -1,6 +1,8 @@
 // POST /v1/relay: check a signed relay batch, simulate it and hand it to the Sender of its chain. The checks run from
-// Check the request, signatures and rate limit before the chain read. In deduct mode, check the signed fee quote
-// and compare its gas allowance with the estimate. Use the calls in the order that the wallet sends them.
+// the cheapest to the most expensive: the body, the chain, the envelope, the call rules, the signatures, the address
+// rate limit, the stored relay, the deadline of a new relay, the signed fee quote in deduct mode and then the chain
+// read, whose gas estimate must stay within the quote's gas allowance. The route takes the calls as the wallet sends
+// them and never builds a call. It never logs the body, a signature or an RPC URL.
 import { recoverAuthorizationAddress } from 'viem/utils';
 
 import {
@@ -137,6 +139,10 @@ function parseRequest(body: Record<string, unknown>): RelayRequest {
 function checkEnvelope(request: RelayRequest, relayer: Hex): void {
   if (request.evmAddress === relayer) throw invalidRequest('evmAddress must not be the relayer.');
   if (!isRelayNonce(request.batchNonce)) throw invalidRequest('batchNonce does not have the relay nonce key.');
+}
+
+/** The deadline window judges a new relay only: the Sender answers a stored relay whatever its deadline. */
+function checkDeadline(request: RelayRequest): void {
   const now = Math.floor(Date.now() / 1000);
   if (request.deadline <= now + DEADLINE_MIN_S || request.deadline > now + DEADLINE_MAX_S) {
     throw stale('The deadline is too near or too far. Sign again.');
@@ -250,7 +256,11 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Rela
   }
 }
 
-/** The authorization to send: none when the address already delegates to the pinned Calibur. */
+/**
+ * The authorization to send: none when the address already delegates to the pinned Calibur. The route reads the
+ * delegation once. If the key of the address clears or replaces it before inclusion, the transaction is a plain call
+ * and its receipt still reads as success; the Sender's `succeeded` proves the transaction, not the batch.
+ */
 function authorizationToSend(state: RelayState, supplied: RelayAuthorization | null): RelayAuthorization | null {
   if (state.delegated) return null;
   if (supplied === null) throw stale('The address does not delegate to Calibur. Sign an authorization.');
@@ -306,6 +316,7 @@ export async function relay(context: RequestContext): Promise<Response> {
   const sender = context.senders(chain.chainId);
   const known = await sender.get(id);
   if (known !== null) return answer(known);
+  checkDeadline(request);
 
   const quotedGasLimit = await checkQuote(relayer, request, fee);
   const data = encodeExecution(envelope, calls, signature);

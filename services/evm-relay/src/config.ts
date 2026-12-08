@@ -21,7 +21,8 @@ export type GasMode = 'sponsor' | 'deduct';
 
 /**
  * The price of a coin or a token against USD. `usd`: a USD stablecoin, priced at 1 USD. Any other value is a market
- * symbol of the price sources (prices.ts), for example `ETHUSDT`: 5 to 20 characters of `A-Z0-9`.
+ * USD market symbol of the price sources (prices.ts), for example `ETHUSDT`: 5 to 20 characters of `A-Z0-9`
+ * ending in `USDT` or `USDC`.
  */
 export type PriceSymbol = string;
 
@@ -143,8 +144,8 @@ export class ConfigError extends Error {}
 
 const HASH = /^0x[0-9a-fA-F]{64}$/;
 const CHAIN_ID = /^[1-9][0-9]*$/;
-/** A market symbol of the price sources, for example `ETHUSDT`. */
-const MARKET_SYMBOL = /^[A-Z0-9]{5,20}$/;
+/** A USD market symbol of the price sources, for example `ETHUSDT`. */
+const MARKET_SYMBOL = /^[A-Z0-9]{1,16}(?:USDT|USDC)$/;
 /** The prefix of the secret that holds the RPC URL of a chain. */
 const RPC_URL_PREFIX = 'RPC_URL_';
 
@@ -178,10 +179,10 @@ function parseCalibur(value: unknown, path: string): CaliburConfig {
   };
 }
 
-/** A price symbol: `usd`, or 5 to 20 characters of `A-Z0-9`. */
+/** A price symbol: `usd`, or 5 to 20 characters of `A-Z0-9` ending in `USDT` or `USDC`. */
 function priceSymbol(value: unknown, path: string): PriceSymbol {
   if (value === USD_SYMBOL || (typeof value === 'string' && MARKET_SYMBOL.test(value))) return value;
-  fail(path, 'must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9');
+  fail(path, 'must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9)');
 }
 
 /**

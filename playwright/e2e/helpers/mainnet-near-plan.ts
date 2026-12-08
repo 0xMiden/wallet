@@ -46,6 +46,15 @@ export function signedMainnetNearFees(response: OneClickQuoteResponse, inputPric
     tokenValueUsdMicro(BigInt(withdrawFee ?? '0'), 6, outputPrice, true);
 }
 
+// Recovery can prove a stopped forward sent nothing only against a nonce that had nothing pending when prepared.
+export async function preparedMainnetNearNonce(count: (blockTag: 'latest' | 'pending') => Promise<number>) {
+  const latest = await count('latest');
+  const pending = await count('pending');
+  if (!Number.isSafeInteger(latest) || latest < 0 || pending !== latest)
+    throw new Error('Native NEAR EVM nonce is pending or unreadable at preparation');
+  return latest;
+}
+
 export async function prepareMainnetNearRoundTrip(
   facts: MainnetNearPlanningFacts,
   quote: (request: OneClickQuoteRequest) => Promise<OneClickQuoteResponse | undefined>

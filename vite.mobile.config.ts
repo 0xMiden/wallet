@@ -10,8 +10,6 @@ import { defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import wasm from 'vite-plugin-wasm';
 
-import { copyClassicWorkerWasm } from './src/lib/build-assets/worker-wasm-assets';
-
 import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
 import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { walletCrashArtifactRegistry } from './src/lib/build-assets/crash-artifact-registry';
@@ -59,12 +57,6 @@ export default defineConfig({
         const src = resolve(__dirname, 'dist/mobile/mobile.html');
         const dest = resolve(__dirname, 'dist/mobile/index.html');
         if (existsSync(src)) renameSync(src, dest);
-        // Put the WASM where the SDK's CLASSIC worker looks for it — it resolves a
-        // hard-coded relative `assets/miden_client_web.wasm` against its own
-        // /assets/<name>.js URL, i.e. /assets/assets/miden_client_web.wasm, which no
-        // assetFileNames rule emits. Shared with vite.desktop.config.ts, whose
-        // WKWebView/WebKitGTK webviews pick the same classic worker.
-        copyClassicWorkerWasm(resolve(__dirname, 'dist/mobile'));
       }
     } satisfies Plugin,
     // SVG → React component transform.
@@ -164,6 +156,12 @@ export default defineConfig({
     }
   },
 
+  // Vite builds workers in a separate pass with its own default asset names, which wrote a second
+  // copy of the SDK wasm under assets/. One naming scheme makes both passes emit the same file.
+  worker: {
+    rollupOptions: { output: { assetFileNames: 'static/[name].[hash][extname]' } }
+  },
+
   resolve: {
     // @capacitor/core MUST resolve to a single instance. Without this, Rollup
     // inlines a second copy of the Capacitor runtime into the walletconnect
@@ -203,6 +201,7 @@ export default defineConfig({
     'process.env.MIDEN_NETWORK': JSON.stringify(process.env.MIDEN_NETWORK ?? ''),
     'process.env.MIDEN_NOTE_TRANSPORT_URL': JSON.stringify(process.env.MIDEN_NOTE_TRANSPORT_URL ?? ''),
     'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+    'process.env.MIDEN_E2E_FALCON_GUARDIAN_URL': JSON.stringify(process.env.MIDEN_E2E_FALCON_GUARDIAN_URL ?? ''),
     'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
     'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
       process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY ?? ''

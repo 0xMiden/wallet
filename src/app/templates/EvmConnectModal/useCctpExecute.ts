@@ -112,7 +112,7 @@ export function useCctpExecute(): CctpExecute {
         const id = nativeSigningErrorId(cause);
         throw new UsdcxBurnError(
           id ?? 'bridgeReviewChanged',
-          id === 'evmChainNotApproved' ? { network: target.chain.name } : undefined
+          id === 'evmChainNotApproved' || id === 'evmChainAddInvalidParams' ? { network: target.chain.name } : undefined
         );
       }
       try {

@@ -139,7 +139,19 @@ async function signed(overrides: Partial<Draft> = {}): Promise<Signed> {
   };
 }
 
-async function quotedBody(harness: Harness, batch: Signed, batchNonce = batchNonceOf(7n)) {
+/** The terms that the Worker signs in a fee quote. */
+type SignedQuoteTerms = Parameters<typeof signFeeQuote>[1];
+
+/**
+ * The body with a Worker-signed quote of its fee call. `signedTerms` replaces terms of the signed message only, so the
+ * quote sent with the batch no longer matches what the Worker signed.
+ */
+async function quotedBody(
+  harness: Harness,
+  batch: Signed,
+  batchNonce = batchNonceOf(7n),
+  signedTerms: Partial<SignedQuoteTerms> = {}
+) {
   const lastCall = batch.calls.at(-1);
   const fee = lastCall === undefined ? null : readFeeCall(lastCall);
   if (fee === null) throw new Error('The batch needs a fee call');
@@ -151,7 +163,8 @@ async function quotedBody(harness: Harness, batch: Signed, batchNonce = batchNon
     batchNonce,
     ...fee,
     gas,
-    validUntil
+    validUntil,
+    ...signedTerms
   });
   return { ...batch.body, quote: { gas: gas.toString(), validUntil, signature } };
 }
@@ -295,6 +308,19 @@ describe('POST /v1/relay', () => {
     expect((await post(harnessFor(), body)).status).toBe(200);
   });
 
+  it('refuses a batch that carries a quote in sponsor mode with fee_not_needed before the chain read', async () => {
+    const harness = harnessFor();
+    const { quote } = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }));
+    const { body } = await signed();
+    expect(await outcomeOf(harness, { ...body, quote })).toEqual({
+      status: 400,
+      error: 'fee_not_needed',
+      chainReads: 0,
+      limitKeys: ['relay:203.0.113.7', `relay-address:${EVM}`],
+      broadcasts: 0
+    });
+  });
+
   it.each([
     ['an ERC-20 fee', DEDUCT_CALLS],
     ['a native fee', [BRIDGE_CALL, DEDUCT_NATIVE_FEE]]
@@ -353,6 +379,27 @@ describe('POST /v1/relay', () => {
     expect(harness.reader.relayCalls).toHaveLength(1);
     expect(harness.senders.rows(8453)).toHaveLength(1);
     expect(harness.senders.broadcasts).toHaveLength(1);
+
+    harness.senders.databases.get(8453)?.run("UPDATE inflight SET state = 'succeeded'");
+    await expect(bodyOf(await post(harness, body))).resolves.toEqual({ ...first, id, state: 'succeeded' });
+  });
+
+  it('returns the stored relay for the same request whatever its deadline is now', async () => {
+    const harness = harnessFor();
+    const { body, id } = await signed({ deadline: NOW_S + 600 });
+    const first = await bodyOf(await post(harness, body));
+    expect(first).toMatchObject({ id, state: 'pending' });
+
+    // 30 seconds before the deadline, at it and 100 seconds after it.
+    for (const offset of [-30, 0, 100]) {
+      jest.spyOn(Date, 'now').mockReturnValue(NOW_MS + (600 + offset) * 1000);
+      const response = await post(harness, body);
+      expect(response.status).toBe(200);
+      await expect(bodyOf(response)).resolves.toEqual(first);
+      expect(harness.reader.relayCalls).toHaveLength(1);
+      expect(harness.senders.broadcasts).toHaveLength(1);
+      expect(harness.senders.rows(8453)).toHaveLength(1);
+    }
 
     harness.senders.databases.get(8453)?.run("UPDATE inflight SET state = 'succeeded'");
     await expect(bodyOf(await post(harness, body))).resolves.toEqual({ ...first, id, state: 'succeeded' });
@@ -545,6 +592,21 @@ describe('POST /v1/relay fee rule in deduct mode', () => {
     expect(harness.reader.relayCalls).toHaveLength(0);
   });
 
+  // Each term of the signed quote is bound: a quote signed with any one term changed is refused before the chain read.
+  it.each<[string, Partial<SignedQuoteTerms>]>([
+    ['another chain', { chainId: 84532 }],
+    ['another address', { evmAddress: STRANGER }],
+    ['another fee token', { token: OTHER_TOKEN }],
+    ['another fee recipient', { recipient: STRANGER }],
+    ['less gas than the quote sends', { gas: 199_999n }],
+    ['an earlier expiry than the quote sends', { validUntil: NOW_S + 60 }]
+  ])('rejects a quote signed for %s', async (_name, signedTerms) => {
+    const harness = harnessFor('deduct');
+    const body = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }), batchNonceOf(7n), signedTerms);
+    await expectError(await post(harness, body), 400, 'invalid_fee_quote');
+    expect(harness.reader.relayCalls).toHaveLength(0);
+  });
+
   it('rejects a quote for a different batch nonce', async () => {
     const harness = harnessFor('deduct');
     const batch = await signed({ calls: DEDUCT_CALLS });
@@ -651,8 +713,6 @@ describe('POST /v1/relay refusals', () => {
   const refusals: [string, Mutation, number, string][] = [
     ...malformed.map((entry): [string, Mutation, number, string] => [entry[0], entry[1], 400, 'invalid_request']),
     ['an unknown chain', body => ({ ...body, chainId: 10 }), 400, 'unsupported_chain'],
-    ['a deadline 60 seconds away', body => ({ ...body, deadline: NOW_S + 60 }), 409, 'stale_request'],
-    ['a deadline past 24 hours and the slack', body => ({ ...body, deadline: NOW_S + 86_701 }), 409, 'stale_request'],
     [
       'calls in another order than signed',
       body => ({ ...body, calls: wire([BRIDGE_CALL, APPROVE]) }),
@@ -673,6 +733,22 @@ describe('POST /v1/relay refusals', () => {
     const harness = harnessFor();
     const { body } = await signed();
     expect(await outcomeOf(harness, mutate(body))).toEqual(refused(status, error));
+  });
+
+  it.each([
+    ['60 seconds away', 60],
+    ['1 second away', 1],
+    ['past 24 hours and the slack', 86_701]
+  ])('refuses a new relay with a deadline %s before the chain read', async (_name, seconds) => {
+    const harness = harnessFor();
+    const { body } = await signed({ deadline: NOW_S + seconds });
+    expect(await outcomeOf(harness, body)).toEqual({
+      status: 409,
+      error: 'stale_request',
+      chainReads: 0,
+      limitKeys: ['relay:203.0.113.7', `relay-address:${EVM}`],
+      broadcasts: 0
+    });
   });
 
   it('refuses a signature of another account', async () => {

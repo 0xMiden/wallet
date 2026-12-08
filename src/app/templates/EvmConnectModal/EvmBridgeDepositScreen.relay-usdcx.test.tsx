@@ -153,7 +153,9 @@ jest.mock('lib/usdcx/cctp', () => ({
   validateCctpBurnQuote: async () => performance.now() + 120_000,
   fetchCctpBurnQuote: async (): Promise<CctpBurnQuote> => {
     if (mockQuoteRefused) throw new Error('refused');
-    return { signedQuote: '0x0102', feeTotalAmount: mockFee, expiresAt: 4_000_000_000 };
+    // The quote ends in an hour: the screen arms a timer for the end of the display quote, and a timer of more than
+    // 2^31 ms fires at once.
+    return { signedQuote: '0x0102', feeTotalAmount: mockFee, expiresAt: Math.floor(Date.now() / 1000) + 3_600 };
   }
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({
@@ -261,6 +263,12 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
 jest.mock('lib/walletconnect/fees', () => ({ readNativeFeeFields: async () => ({}) }));
+// A relay deposit has no external wallet: the screen never reads the connection.
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => {
+    throw new Error('A relay deposit read the external wallet connection');
+  }
+}));
 jest.mock('lib/walletconnect/native', () => ({
   isNativeReownAvailable: () => true,
   NativeReown: { sendTransaction: jest.fn() },
@@ -352,11 +360,16 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
 }));
 jest.mock('./relay-deposit-record', () => ({
   ...jest.requireActual('./relay-deposit-record'),
-  claimPendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
-    const claimed = mockPending.find(entry => entry.id === id) ?? null;
-    mockPending = mockPending.filter(entry => entry.id !== id);
-    return claimed;
-  })
+  // The start of a pending deposit over the stored list of this suite: the record stays until the start made a row.
+  startPendingRelayDeposit: jest.fn(
+    async (_account: string, id: string, start: (deposit: PendingRelayDeposit) => Promise<boolean>) => {
+      const deposit = mockPending.find(entry => entry.id === id);
+      if (deposit === undefined) return 'gone';
+      if (!(await start(deposit))) return 'not-started';
+      mockPending = mockPending.filter(entry => entry.id !== id);
+      return 'started';
+    }
+  )
 }));
 
 let mockRow: ITransaction | undefined;

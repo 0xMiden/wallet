@@ -1,11 +1,11 @@
 {
-  "sdk": "0.18.1",
+  "sdk": "0.19.0",
   "crates": {
-    "miden-agglayer": "0.18.0",
+    "miden-agglayer": "0.19.0",
     "miden-core-lib": "0.36.3",
-    "miden-protocol": "0.18.0",
-    "miden-standards": "0.18.0",
-    "miden-usdcx": "0.18.0"
+    "miden-protocol": "0.19.0",
+    "miden-standards": "0.19.0",
+    "miden-usdcx": "0.19.0"
   },
-  "sha256": "9e208772a39d61dc35b401983269629f4d6e1499043f48135803fee9e3b93c75"
+  "sha256": "412b5912add1be70f13661c1478868b368db322f5ff4fc4e019c4748c947a86a"
 }

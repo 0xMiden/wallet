@@ -55,6 +55,16 @@ const versionTwoPayload = {
 };
 
 describe('parseDecryptedWalletFile', () => {
+  it.each([
+    [WalletType.Guardian, 'sphincs+'],
+    [WalletType.OnChain, 'falcon']
+  ])('refuses account type %s with active Guardian scheme %s', (type, guardianWalletAuthScheme) => {
+    const account = { ...hdAccount, type, guardianWalletAuthScheme };
+    expect(() => parseDecryptedWalletFile({ ...versionTwoPayload, accounts: [account] })).toThrow(
+      MalformedBackupFileError
+    );
+  });
+
   it('rejects an unversioned payload with the malformed-file error', () => {
     expect(() => parseDecryptedWalletFile(unversionedPayload)).toThrow(MalformedBackupFileError);
   });

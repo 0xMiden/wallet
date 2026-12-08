@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import type {
@@ -10,6 +10,7 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { NearIntentsForm } from './NearIntentsForm';
 import { previewRefundAddress } from './preview-refund';
@@ -31,7 +32,9 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn(), write: jest.fn() } }));
 jest.mock('components/TokenLogo', () => ({
-  TokenLogo: ({ symbol }: { symbol: string }) => <span data-testid={`token-logo-${symbol}`} />
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="token-logo" data-faucet-id={faucetId} />
+  )
 }));
 
 const mockRequestQuote = jest.fn<
@@ -40,6 +43,8 @@ const mockRequestQuote = jest.fn<
 >();
 const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
 jest.mock('lib/one-click/client', () => ({
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
   requestOneClickQuote: (
     config: NearIntentsConfig,
     request: OneClickQuoteRequest,
@@ -226,17 +231,58 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-receive-token-pill')).toHaveTextContent('USDCx');
   });
 
+  it('keeps the send logo tied to the origin token', () => {
+    const originFaucetId = 'mm1originusdc';
+    const originCatalog: NearIntentsCatalog = {
+      chains: catalog.chains.map(chain => ({
+        ...chain,
+        tokens: chain.tokens.map(token =>
+          token.asset.assetId === usdc.assetId ? { ...token, asset: { ...usdc, faucetId: originFaucetId } } : token
+        )
+      }))
+    };
+    render(<NearIntentsForm config={config} catalog={originCatalog} />);
+    const sendLogo = () => within(screen.getByTestId('near-intents-send-card')).getByTestId('token-logo');
+    const receiveLogo = () => within(screen.getByTestId('near-intents-receive-card')).getByTestId('token-logo');
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
+
+    fireEvent.click(screen.getByTestId('near-intents-receive-token-pill'));
+    fireEvent.click(screen.getByTestId('near-intents-output-miden:other'));
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+
+    fireEvent.click(screen.getByTestId('near-intents-send-token-pill'));
+    const usdcRow = screen.getByTestId('near-intents-token-nep141:eth-usdc');
+    const usdtRow = screen.getByTestId('near-intents-token-nep141:eth-usdt');
+    expect(within(usdcRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(within(usdtRow).getByTestId('token-logo')).not.toHaveAttribute('data-faucet-id');
+
+    fireEvent.click(screen.getByTestId('near-intents-network-filter'));
+    fireEvent.click(screen.getByTestId('near-intents-network-sol'));
+    fireEvent.click(screen.getByTestId('near-intents-token-nep141:sol'));
+    expect(sendLogo()).not.toHaveAttribute('data-faucet-id');
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+  });
+
   it('names a missing-liquidity refusal and shows the general text for any other quote failure', async () => {
     mockRequestQuote.mockRejectedValue(new OneClickHttpError(400, 'no_liquidity'));
     renderForm();
     typeAmount('46');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('nearIntentsNoLiquidity');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'no_liquidity'
+    });
 
     mockRequestQuote.mockRejectedValue(new Error('1Click request failed (400)'));
     typeAmount('47');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'other'
+    });
   });
 
   it('shows a dry quote from the amount alone with a placeholder refund address, and keeps the button disabled', async () => {
@@ -515,6 +561,27 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-submit-error')).toBeInTheDocument();
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('reports a closed 1Click dry quote failure category', async () => {
+    const failures = [
+      ['46', new OneClickHttpError(503), 'upstream'],
+      ['47', new OneClickHttpError(429), 'http_refused'],
+      ['48', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient']
+    ] as const;
+    renderForm();
+
+    for (const [amount, error, category] of failures) {
+      mockRequestQuote.mockRejectedValue(error);
+      typeAmount(amount);
+      await flushQuote();
+
+      expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+      expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: category
+      });
+    }
   });
 
   it('reports an unavailable quote inline', async () => {

@@ -20,6 +20,7 @@ import type { IdbDumpSource } from './idb-dump';
 import { openGuardianPickerFromMeetGuardian } from './meet-guardian';
 import { acknowledgeNetworkNotice } from './network-notice';
 import { openImportTypeScreen } from './onboarding-entry';
+import { NON_OPTION_SEND_TOKEN_IDS, SEND_TOKEN_OPTION_SELECTOR } from './send-flow-scripts';
 import { dismissTelemetryConsent } from './telemetry-consent';
 import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from '../../../src/lib/miden/guardian/private-key-pair';
@@ -56,6 +57,17 @@ export async function authenticateSpendingLimitChallenge(page: Page, password = 
   const challenge = page.locator(SPENDING_LIMIT_CHALLENGE);
   await challenge.locator('#strict-action-password').fill(password);
   await challenge.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+
+export async function fillRecoveryPhraseFields(page: Page, words: readonly string[]): Promise<void> {
+  for (const [index, word] of words.entries()) {
+    try {
+      await page.locator(`#seed-phrase-input-${index}`).fill(word);
+    } catch {
+      // Playwright can include the entered word in the failure call log.
+      throw new Error(`Could not enter recovery phrase word ${index + 1}`);
+    }
+  }
 }
 
 /**
@@ -691,6 +703,8 @@ const MAX_DEVICE_ROLE_ANSWERS = 3;
 export interface GuardianAuthInfo {
   threshold: number;
   signerCommitments: string[];
+  signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+  guardianScheme?: 'ecdsa' | 'falcon' | null;
   procedureThresholds: Record<string, number>;
   /**
    * Active guardian-operator commitment (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) —
@@ -1389,13 +1403,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     }
 
     await this.openImportSeedPhraseScreen();
-
-    for (let i = 0; i < words.length; i++) {
-      // `id="seed-phrase-input-N"` is the component's own stable per-word id
-      // (see ImportSeedPhrase.tsx) — reused as-is rather than adding a
-      // redundant data-testid.
-      await this.page.locator(`#seed-phrase-input-${i}`).fill(words[i]!);
-    }
+    await fillRecoveryPhraseFields(this.page, words);
     await this.page.getByTestId('import-seed-submit').click();
 
     // Extension builds have no hardware-security path (checkHardwareSecurityAvailable
@@ -3400,28 +3408,52 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
   }
 
   /**
-   * In the SelectToken sub-screen, click the first available token row whose
-   * testid is not `send-token-USDCX`. Falls back to the very first row if
-   * USDCX is the only one present.
+   * In the SelectToken sub-screen, wait for real token option rows (excluding
+   * picker chrome and loading skeletons), click the first available row whose
+   * testid is not `send-token-USDCX`, or fall back only to a mounted
+   * `send-token-USDCX` row. Throws if no real option mounts.
    */
   private async clickFirstNonNativeTokenRow(
     scope: Page | ReturnType<Page['getByTestId']>,
     timeoutMs: number
   ): Promise<void> {
-    const rows = scope.locator('[data-testid^="send-token-"]');
-    const total = await rows.count().catch(() => 0);
+    const rows = scope.locator(SEND_TOKEN_OPTION_SELECTOR);
+    const failures: string[] = [];
+    const noteFailure = (stage: string, e: unknown) =>
+      failures.push(`${stage}: ${e instanceof Error ? e.message : String(e)}`);
+    await rows
+      .first()
+      .waitFor({ state: 'attached', timeout: timeoutMs })
+      .catch(e => noteFailure('wait', e));
+
+    const total = await rows.count().catch(e => {
+      noteFailure('count', e);
+      return 0;
+    });
     for (let i = 0; i < total; i++) {
       const row = rows.nth(i);
       const testid = (await row.getAttribute('data-testid').catch(() => '')) ?? '';
-      // Skip the token selector control itself and the USDCX row.
-      if (testid === 'send-token-selector' || testid === 'send-token-search' || testid === 'send-token-USDCX') {
+      if (!testid || NON_OPTION_SEND_TOKEN_IDS.some(id => id === testid) || testid === 'send-token-USDCX') {
         continue;
       }
       await row.click({ timeout: timeoutMs });
       return;
     }
-    // Only USDCX (or no other token rows) - take the first row.
-    await rows.first().click({ timeout: timeoutMs });
+
+    const usdcxRow = scope.getByTestId('send-token-USDCX');
+    const usdcxCount = await usdcxRow.count().catch(e => {
+      noteFailure('usdcxCount', e);
+      return 0;
+    });
+    if (usdcxCount > 0) {
+      await usdcxRow.first().click({ timeout: timeoutMs });
+      return;
+    }
+
+    throw new Error(
+      `WalletPage.clickFirstNonNativeTokenRow: no token row to select` +
+        (failures.length > 0 ? ` (${failures.join('; ')})` : '')
+    );
   }
 
   // ── Balance Waiting ───────────────────────────────────────────────────────

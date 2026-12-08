@@ -130,13 +130,26 @@ function startRefresh(network: string): void {
   refresh(network).catch(() => undefined);
 }
 
-async function load(network: string): Promise<LoadedList> {
+function readListOnce(network: string): Promise<LoadedList> {
   let pending = loaded.get(network);
   if (!pending) {
     pending = readList(network);
     loaded.set(network, pending);
   }
-  const list = await pending;
+  return pending;
+}
+
+/** Prepare the cached list without starting its network refresh. */
+export function preloadTokenList(network: string): void {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return;
+  const pending = readListOnce(network);
+  void pending.catch(() => {
+    if (loaded.get(network) === pending) loaded.delete(network);
+  });
+}
+
+async function load(network: string): Promise<LoadedList> {
+  const list = await readListOnce(network);
   settled.set(network, list);
   // The attempt guard prevents more requests until the next launch.
   startRefresh(network);

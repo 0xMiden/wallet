@@ -70,6 +70,9 @@ jest.mock('app/templates/history/HistoryItem', () => ({
     </div>
   )
 }));
+jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
+  useGuardianSignatureSchemeStatus: () => ({ status: undefined })
+}));
 jest.mock('lib/miden/front', () => ({
   ...jest.requireActual('lib/miden/front'),
   useAccount: () => ({ publicKey: 'account-a' })
@@ -146,6 +149,22 @@ it('renders one active workbench and navigates via the five dock destinations', 
   expect(screen.getAllByTestId('command-shell')).toHaveLength(1);
   expect(screen.getByText('Real swap controller')).toBeInTheDocument();
   expect(screen.queryByText('Real send controller')).not.toBeInTheDocument();
+});
+
+it('inherits the wallet theme without forcing dark mode on Command', () => {
+  const rootClasses = document.documentElement.classList;
+  const wasDark = rootClasses.contains('dark');
+  rootClasses.remove('dark');
+  try {
+    render(
+      <CommandShell scope={scope} route={{ kind: 'flow', action: 'send' }}>
+        <div>Send controller</div>
+      </CommandShell>
+    );
+    expect(screen.getByText('Send controller').closest('.dark')).toBeNull();
+  } finally {
+    rootClasses.toggle('dark', wasDark);
+  }
 });
 
 it.each(['pending', 'failed'])('keeps the workbench usable when the backdrop preference read is %s', state => {

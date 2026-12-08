@@ -1,4 +1,4 @@
-import React, { FC, useRef, useState } from 'react';
+import React, { FC, useEffect, useId, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
@@ -12,6 +12,8 @@ import { Icon, IconName } from 'app/icons/v2';
 import { ReactComponent as ReceiveIcon } from 'app/icons/v2/receive-new.svg';
 import { ReactComponent as SendIcon } from 'app/icons/v2/send-new.svg';
 import History from 'app/templates/history/History';
+import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
+import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { BasketComposition } from 'components/BasketComposition';
 import { NetworkChip } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
@@ -27,26 +29,34 @@ import { Pill, PillTone } from 'components/ui/Pill';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedControl';
 import { Skeleton } from 'components/ui/Skeleton';
+import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
-import { normalizedFaucetId, priceSymbolFor } from 'lib/miden/swap/tokens';
+import { normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
-import { fetchKlineData, pricesLoaded, quotedPrice } from 'lib/prices';
+import { pricesLoaded, quotedPrice } from 'lib/prices';
 import type { BasketComponent, KlinePoint, Timeframe, TokenPriceInfo, TokenPrices } from 'lib/prices';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { basketChange24h, basketKlines } from 'lib/prices/basket';
-import { fetchKlineSeries } from 'lib/prices/feed';
+import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
+import { useDisplayKlines } from 'lib/prices/display-klines';
+import type { PriceProvider } from 'lib/prices/source';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
+import { isRetiredTransferToken } from 'lib/remote-config/token-availability';
 import { midenTokenLabel, testnetTokenInfo } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
-import { useRetryableSWR } from 'lib/swr';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
 import { goBack, navigate } from 'lib/woozie';
@@ -54,6 +64,10 @@ import { EXPLORER_TITLE } from 'screens/generating-transaction/constants';
 import { truncateHash } from 'utils/string';
 
 import { EditTokenDetailsDrawer, TokenDetailsValues } from './EditTokenDetailsDrawer';
+import { TokenDetailPosition } from './TokenDetailPosition';
+
+/** How many of the token's latest rows the page lists before "See all". */
+const RECENT_ACTIVITY_COUNT = 5;
 
 const TIMEFRAMES: Timeframe[] = ['1H', '1D', '1W', '1M', 'YTD'];
 
@@ -84,42 +98,298 @@ type TokenDetailProps = {
   tokenId: string;
 };
 
+type DisplayQuoteState = 'ready' | 'loading' | 'stale' | 'unavailable';
+
+const BALANCE_STATE_KEYS = {
+  unavailable: 'tokenDetailBalanceUnavailable',
+  updating: 'tokenDetailBalanceUpdating',
+  refreshFailed: 'tokenDetailBalanceRefreshFailed'
+} as const;
+
+function findByFaucetId<T>(map: Record<string, T>, tokenId: string, canonicalId: string): T | undefined {
+  if (map[tokenId] !== undefined) return map[tokenId];
+  for (const [id, value] of Object.entries(map)) {
+    if (normalizedFaucetId(id) === canonicalId) return value;
+  }
+  return undefined;
+}
+
+const PROVIDER_LABELS: Record<PriceProvider, string> = {
+  binance: 'Binance',
+  kraken: 'Kraken'
+};
+
+function providerLabel(provider: unknown): string | undefined {
+  for (const [key, label] of Object.entries(PROVIDER_LABELS)) {
+    if (key === provider) return label;
+  }
+  return undefined;
+}
+
+function resolveQuoteContext(
+  state: DisplayQuoteState,
+  quote: TokenPriceInfo | undefined,
+  priceSymbol: string | undefined,
+  networkLabel: string,
+  tokenPricesStatus: 'loading' | 'ready' | 'error' | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): { tone: 'neutral' | 'warning'; role: 'note' | 'status'; title?: string; body: string } | null {
+  if (state === 'loading') return null;
+
+  if (state === 'ready' && quote?.kind === 'fixed' && priceSymbol) {
+    return {
+      tone: 'neutral',
+      role: 'note',
+      body: t('tokenDetailFixedQuoteContext', { symbol: priceSymbol, network: networkLabel })
+    };
+  }
+
+  if (state === 'ready' || state === 'stale') {
+    const isStale = state === 'stale';
+    const meta: { tone: 'neutral' | 'warning'; role: 'note' | 'status'; title?: string } = isStale
+      ? { tone: 'warning', role: 'status', title: t('tokenDetailQuoteStaleTitle') }
+      : { tone: 'neutral', role: 'note' };
+    const retrievedAt =
+      quote?.observedAt !== undefined && Number.isFinite(quote.observedAt)
+        ? new Date(quote.observedAt).toLocaleString()
+        : undefined;
+    const provider = quote?.kind === 'market' ? providerLabel(quote.provider) : undefined;
+
+    if (retrievedAt && quote?.kind === 'market' && provider && priceSymbol) {
+      return {
+        ...meta,
+        body: t(isStale ? 'tokenDetailQuoteStaleMarketBody' : 'tokenDetailMarketQuoteContext', {
+          symbol: priceSymbol,
+          provider,
+          network: networkLabel,
+          retrievedAt
+        })
+      };
+    }
+    if (retrievedAt && quote?.kind === 'basket') {
+      return {
+        ...meta,
+        body: t(isStale ? 'tokenDetailQuoteStaleBasketBody' : 'tokenDetailBasketQuoteContext', {
+          network: networkLabel,
+          retrievedAt
+        })
+      };
+    }
+    if (isStale) {
+      return { ...meta, body: t('tokenDetailQuoteStaleBody') };
+    }
+  }
+
+  if (priceSymbol && tokenPricesStatus === 'error') {
+    return {
+      tone: 'warning',
+      role: 'status',
+      title: t('tokenDetailQuoteUnavailableTitle'),
+      body: t('tokenDetailQuoteLoadError')
+    };
+  }
+
+  return {
+    tone: 'neutral',
+    role: 'status',
+    title: t('tokenDetailQuoteUnavailableTitle'),
+    body: t('tokenDetailQuoteUnavailableBody', { network: networkLabel })
+  };
+}
+
+function resolveSendDisabledReason(params: {
+  retired: boolean;
+  balance: number | null;
+  balanceReadFailed: boolean;
+  scaleIsKnown: boolean;
+  hasPendingNotes: boolean;
+}): { tone: 'neutral' | 'warning'; messageKey: string } | null {
+  if (params.retired) return { tone: 'warning', messageKey: 'tokenDetailSendRetired' };
+  if (params.balance === null) {
+    return params.balanceReadFailed ? { tone: 'warning', messageKey: 'tokenDetailSendBalanceUnavailable' } : null;
+  }
+  if (!params.scaleIsKnown) return { tone: 'neutral', messageKey: 'tokenDetailSendUnknownScale' };
+  if (params.balance <= 0) {
+    return {
+      tone: 'neutral',
+      messageKey: params.hasPendingNotes ? 'tokenDetailSendPendingOnly' : 'tokenDetailSendNoBalance'
+    };
+  }
+  return null;
+}
+
 /** A hairline between two of the page's sections, with the body's 20px either side. */
 const SectionDivider: FC = () => (
   <div aria-hidden="true" className="h-px shrink-0 bg-hairline" data-testid="token-detail-section-divider" />
 );
+
+/**
+ * The summed amount of one token's claim notes in the given states, each note once. A note whose
+ * scale is unknown has no honest amount, so it adds nothing and, if it is the only one, no line.
+ */
+function pendingTotal(
+  items: PendingActivityItem[],
+  statuses: PendingActivityStatus[]
+): { amount: string; symbol: string } | undefined {
+  const seen = new Set<string>();
+  let total = 0n;
+  let decimals = 0;
+  let symbol = '';
+  for (const { note, status } of items) {
+    if (!statuses.includes(status) || seen.has(note.id) || !hasKnownScale(note.metadata)) continue;
+    seen.add(note.id);
+    total += BigInt(note.amount);
+    decimals = note.metadata.decimals;
+    symbol = note.metadata.symbol;
+  }
+  if (seen.size === 0) return undefined;
+  return {
+    amount: formatAmountDisplay(total, {
+      decimals,
+      rounding: 'down',
+      minimumFractionDigits: 2,
+      trimTrailingZeros: false
+    }),
+    symbol
+  };
+}
 
 const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const { t } = useTranslation();
   const { fullPage, sidePanel } = useAppEnv();
   const account = useAccount();
   const scrollParentRef = useRef<HTMLDivElement>(null);
+  const sendReasonId = useId();
   const allTokensMetadata = useAllTokensBaseMetadata();
-  const { data: balances, isLoading: balancesLoading } = useAllBalances(account.publicKey, allTokensMetadata);
+  const {
+    data: balances,
+    isLoading: balancesLoading,
+    readFailed: balanceReadFailed,
+    balanceRefreshFailed,
+    balanceReadInFlight
+  } = useAllBalances(account.publicKey, allTokensMetadata);
+  const { representedItems, listItems, renderPendingItem, isLoadingNotes } = useActivityClaimList('', 'all');
   const tokenPrices = useWalletStore(s => s.tokenPrices);
+  const tokenPricesStatus = useWalletStore(s => s.tokenPricesStatus);
+  const cachedQuotes = useCachedDisplayQuotes();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  const nativeFaucetId = useMidenFaucetId();
 
-  const token = balances?.find(b => b.tokenId === tokenId);
-  const metadata = token?.metadata || allTokensMetadata[tokenId];
+  const canonicalTokenId = normalizedFaucetId(tokenId);
+  const effectiveNetwork = getEffectiveNetworkName();
+  const scopeKey = `${account.publicKey}:${effectiveNetwork}:${canonicalTokenId}`;
+  const token = balances?.find(b => normalizedFaucetId(b.tokenId) === canonicalTokenId);
+  const metadata = token?.metadata ?? findByFaucetId(allTokensMetadata, tokenId, canonicalTokenId);
   const symbol = metadata?.symbol || t('unknown');
   const title = midenTokenLabel(bridgeConfig, tokenId, symbol);
   // No figure until the balances have been read: the page shows the placeholder, not a made-up
   // 0.00. Once read, a token with no entry holds nothing.
   const balance = !balancesLoading && balances ? (token?.balance ?? 0) : null;
-  // The quote of the symbol the feed prices this token under (IETH at ETH), or the nominal $1 a
-  // unit `quotedPrice` gives a token the feed does not quote while the switch is on. A token
-  // without one has no dollar figure and no price section.
+  // The developer-only nominal rate is not an asset valuation.
   const priceSymbol = priceSymbolFor(tokenId, symbol);
-  const quote = quotedPrice(tokenPrices, priceSymbol);
-  const fiatValue = balance === null || !quote ? null : balance * quote.price;
+  const now = Date.now();
+  const displayPrices = selectDisplayQuotes(tokenPrices, cachedQuotes, now);
+  const liveQuote = quotedPrice(tokenPrices, priceSymbol);
+  const selectedQuote = quotedPrice(displayPrices, priceSymbol);
+  const displayQuote =
+    selectedQuote?.kind === 'market' && providerLabel(selectedQuote.provider) === undefined ? liveQuote : selectedQuote;
+  const quote = displayQuote?.kind === 'nominal' ? undefined : displayQuote;
+  const fromCache = quote !== undefined && quote !== liveQuote;
+  const rawQuoteStatus = usdQuoteStatus(quote, now);
+  const verifiedSource = quote?.kind !== 'market' || providerLabel(quote.provider) !== undefined;
+  const quoteReady = rawQuoteStatus === 'ready' && verifiedSource && !fromCache;
+  const quoteStale = verifiedSource && (rawQuoteStatus === 'stale' || (fromCache && rawQuoteStatus === 'ready'));
+  const storedQuote = priceSymbol === undefined ? undefined : cachedQuotes?.[priceSymbol];
+  const observedAt = storedQuote?.observedAt;
+  const retainedObservation =
+    observedAt !== undefined &&
+    storedQuote?.kind === quote?.kind &&
+    observedAt === quote?.observedAt &&
+    observedAt <= now &&
+    now - observedAt <= DISPLAY_QUOTE_MAX_AGE_MS;
+  const showingLastKnown = quoteStale && (fromCache || retainedObservation);
+  const quoteVisible = quoteReady || showingLastKnown;
+  useQuoteClock(quoteReady ? quoteExpiryMs(quote) : undefined);
+
+  const quoteLoading =
+    !quote &&
+    Boolean(priceSymbol) &&
+    tokenPricesStatus !== 'error' &&
+    tokenPricesStatus !== 'ready' &&
+    quoteMayArrive(tokenId, symbol) &&
+    !pricesLoaded(tokenPrices, [priceSymbol]);
+  const displayQuoteState: DisplayQuoteState = quoteReady
+    ? 'ready'
+    : quoteLoading
+      ? 'loading'
+      : quoteStale
+        ? 'stale'
+        : 'unavailable';
+
   // `balance` was divided by the placeholder's guessed decimals upstream, so for
-  // an unresolved faucet it is not this user's holding — and the fiat figure
+  // an unresolved faucet it is not this user's holding -- and the fiat figure
   // below is that same wrong number multiplied by a price. The hero is the most
   // emphatic number in the wallet; an em dash says "not known" where a rendered
   // quantity would say "this is what you have".
   const scaleIsKnown = hasKnownScale(metadata);
+  const rawFiatValue =
+    scaleIsKnown && balance !== null && balance >= 0 && Number.isFinite(balance) && quoteVisible && quote
+      ? balance * quote.price
+      : null;
+  const fiatValue = rawFiatValue !== null && Number.isFinite(rawFiatValue) ? rawFiatValue : null;
+  // Profit and loss is recorded on mainnet only, for a priced token this account holds.
+  const positionHeld =
+    effectiveNetwork === MIDEN_NETWORK_NAME.MAINNET &&
+    scaleIsKnown &&
+    priceSymbol &&
+    !balancesLoading &&
+    token?.balanceBaseUnits !== undefined &&
+    /^\d+$/.test(token.balanceBaseUnits) &&
+    BigInt(token.balanceBaseUnits) > 0n
+      ? BigInt(token.balanceBaseUnits)
+      : undefined;
   const verification = useTokenVerification(tokenId);
   const [unverifiedSheetOpen, setUnverifiedSheetOpen] = useState(false);
+
+  useEffect(() => {
+    setUnverifiedSheetOpen(false);
+  }, [scopeKey]);
+
+  // History hides the consume row of every represented note, so all of them go to it; only this
+  // token's cards are drawn on this page.
+  const isThisToken = (item: PendingActivityItem) => normalizedFaucetId(item.note.faucetId) === canonicalTokenId;
+  const drawnTokenPendingItems = listItems.filter(isThisToken);
+  const toClaim = pendingTotal(representedItems.filter(isThisToken), ['pending', 'failed']);
+  const claiming = pendingTotal(representedItems.filter(isThisToken), ['claiming']);
+  const hasClaimingNote = representedItems.some(item => isThisToken(item) && item.status === 'claiming');
+  // The amount stays the last confirmed one. Before any amount has landed (the skeleton) a failed first
+  // read says so plainly. Once an amount shows, an active refresh reports updating and a failed refresh
+  // warns that the shown figure comes from the last confirmed read.
+  const balanceState =
+    balance === null
+      ? balanceReadFailed
+        ? 'unavailable'
+        : undefined
+      : balanceReadInFlight || hasClaimingNote
+        ? 'updating'
+        : balanceRefreshFailed
+          ? 'refreshFailed'
+          : undefined;
+  const quoteContext = resolveQuoteContext(
+    displayQuoteState,
+    quote,
+    priceSymbol,
+    t(effectiveNetwork),
+    tokenPricesStatus,
+    t
+  );
+  const sendReason = resolveSendDisabledReason({
+    retired: isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId),
+    balance,
+    balanceReadFailed,
+    scaleIsKnown,
+    hasPendingNotes: Boolean(toClaim || claiming)
+  });
 
   const handleBack = () => goBack();
 
@@ -162,15 +432,47 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               />
             }
             value={
-              <TokenAmount amount={scaleIsKnown ? balance : null} animated rounding="down" trimTrailingZeros={false} />
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-caption font-normal text-muted">{t('available')}</span>
+                <TokenAmount
+                  amount={scaleIsKnown ? balance : null}
+                  animated
+                  rounding="down"
+                  trimTrailingZeros={false}
+                />
+              </div>
             }
             subtitle={
-              // The dash while prices load; no line once they have and none quotes this token.
-              scaleIsKnown && (quote || !pricesLoaded(tokenPrices, [priceSymbol])) ? (
+              scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
                 <UsdAmount amount={fiatValue} animated grouping={false} />
               ) : undefined
             }
           />
+
+          {(balanceState || toClaim || claiming) && (
+            // Pending amounts are their own lines, never added to Available.
+            <div className="-mt-3 flex flex-col items-center gap-1 text-caption text-muted">
+              {toClaim && (
+                <p data-testid="token-detail-pending-claim">
+                  {t('tokenDetailToClaim', { amount: toClaim.amount, symbol: toClaim.symbol })}
+                </p>
+              )}
+              {claiming && (
+                <p data-testid="token-detail-pending-claiming">
+                  {t('tokenDetailClaiming', { amount: claiming.amount, symbol: claiming.symbol })}
+                </p>
+              )}
+              {balanceState && (
+                <p
+                  role="status"
+                  className={balanceState === 'refreshFailed' ? 'text-center text-pending-tint-ink' : undefined}
+                  data-testid="token-detail-balance-state"
+                >
+                  {t(BALANCE_STATE_KEYS[balanceState])}
+                </p>
+              )}
+            </div>
+          )}
 
           {verification === 'unverified' && (
             // A token's name and logo are whatever its creator chose; only the list vouches for it. One
@@ -193,6 +495,20 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </div>
           )}
 
+          {quoteContext && (
+            <Notice
+              variant="inline"
+              tone={quoteContext.tone}
+              errorId={null}
+              role={quoteContext.role}
+              title={quoteContext.title}
+              className="-mt-2"
+              data-testid="token-detail-quote-context"
+            >
+              {quoteContext.body}
+            </Notice>
+          )}
+
           <div className="flex gap-2.5">
             {/* The pair names the two flows it opens, so each takes that flow's colour, like the
                 tab bar's icons: Send blue, Receive green. Labels are the 19px bold CTA face, which
@@ -200,6 +516,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             <Button
               variant={ButtonVariant.Primary}
               accent="send"
+              disabled={balance === null || sendReason !== null}
+              aria-describedby={sendReason ? sendReasonId : undefined}
               onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
               data-testid="token-detail-send"
               className="min-w-0 flex-1 max-w-none"
@@ -219,26 +537,42 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </Button>
           </div>
 
-          {/* Only the nominal rate has no price, no move and no line. A basket's value is a dollar figure from its vault.
-              Its move and line follow its tokens. */}
+          {sendReason && (
+            <Notice
+              id={sendReasonId}
+              variant="inline"
+              tone={sendReason.tone}
+              errorId={null}
+              role="status"
+              className="-mt-3"
+              data-testid="token-detail-send-reason"
+            >
+              {t(sendReason.messageKey)}
+            </Notice>
+          )}
+
           <SectionDivider />
 
-          {quote?.kind === 'market' && priceSymbol && (
+          {quoteVisible && quote?.kind === 'market' && priceSymbol && (
             <>
-              <PriceChart symbol={priceSymbol} priceInfo={quote} />
+              <PriceChart key={`${scopeKey}:${priceSymbol}`} symbol={priceSymbol} priceInfo={quote} />
               <SectionDivider />
             </>
           )}
 
           {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
               mix itself follows. */}
-          {quote?.kind === 'basket' && quote.composition && priceSymbol && (
+          {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
             <>
-              <BasketPriceChart
+              <PriceChart
+                key={`${scopeKey}:${priceSymbol}`}
                 symbol={priceSymbol}
                 priceInfo={quote}
-                composition={quote.composition}
-                prices={tokenPrices}
+                basket={{
+                  composition: quote.composition,
+                  prices: showingLastKnown ? displayPrices : tokenPrices,
+                  lastKnown: showingLastKnown
+                }}
               />
               <SectionDivider />
               <BasketComposition components={quote.composition} />
@@ -246,21 +580,51 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </>
           )}
 
-          <TokenInfo key={account.publicKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
+          {positionHeld !== undefined && metadata && (
+            <>
+              <TokenDetailPosition
+                key={scopeKey}
+                accountId={account.publicKey}
+                network={effectiveNetwork}
+                faucetId={canonicalTokenId}
+                held={positionHeld}
+                decimals={metadata.decimals}
+                symbol={metadata.symbol}
+                quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
+              />
+              <SectionDivider />
+            </>
+          )}
+
+          <TokenInfo key={scopeKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
 
           <SectionDivider />
 
           <section data-testid="token-detail-activity">
-            <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+            <SectionHeader
+              size="2xl"
+              tone="muted"
+              className="px-0 pb-3"
+              action={
+                <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                  {t('seeAll')}
+                </TextAction>
+              }
+            >
               {t('recentActivity')}
             </SectionHeader>
             <History
               address={account.publicKey}
               tokenId={tokenId}
               fullHistory={true}
+              numItems={RECENT_ACTIVITY_COUNT}
               // The section's heading names the list; each day is a quiet caption under it.
               dateStyle="caption"
               scrollParentRef={scrollParentRef}
+              pendingItems={representedItems}
+              drawnPendingItems={drawnTokenPendingItems}
+              renderPendingItem={renderPendingItem}
+              externalLoading={isLoadingNotes}
             />
           </section>
         </div>
@@ -286,60 +650,25 @@ function priceChange(percentageChange24h: number): { tone: PillTone; label: stri
   return { tone: 'neutral', label: (0).toFixed(1) };
 }
 
-/** A basket's price section: its net asset value, with the move and line its tokens' candles give it. */
-const BasketPriceChart: FC<{
-  symbol: string;
-  priceInfo: TokenPriceInfo;
-  composition: BasketComponent[];
-  prices: TokenPrices;
-}> = ({ symbol, priceInfo, composition, prices }) => {
-  const change = basketChange24h(composition, prices);
-  const mix = composition.map(c => `${c.priceSymbol}:${c.weight}`).join(',');
-  return (
-    <PriceChart
-      symbol={symbol}
-      priceInfo={{ ...priceInfo, percentageChange24h: change ?? 0 }}
-      showChange={change !== undefined}
-      klines={{
-        key: `basket:${mix}:${priceInfo.price}`,
-        load: async timeframe =>
-          basketKlines(
-            composition,
-            await Promise.all(composition.map(c => fetchKlineSeries(c.priceSymbol, timeframe))),
-            priceInfo.price,
-            prices
-          )
-      }}
-    />
-  );
-};
-
 const PriceChart: FC<{
   symbol: string;
   priceInfo: TokenPriceInfo;
-  /** Hide the 24h pill, for a price with no move to show. */
-  showChange?: boolean;
-  /** Where the line comes from, when it is not the symbol's own candles. */
-  klines?: { key: string; load: (timeframe: Timeframe) => Promise<KlinePoint[]> };
-}> = ({ symbol, priceInfo, showChange = true, klines }) => {
+  basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
+}> = ({ symbol, priceInfo, basket }) => {
   const { t } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
 
-  const { data: klineData } = useRetryableSWR(
-    ['kline', klines?.key ?? symbol, timeframe],
-    () => (klines ? klines.load(timeframe) : fetchKlineData(symbol, timeframe)),
-    {
-      dedupingInterval: 30_000,
-      // Hold the previous timeframe's line while the next one loads, so switching does not flash
-      // the skeleton; only the very first load shows it.
-      keepPreviousData: true
-    }
-  );
-
-  // `fetchKlineData` resolves `[]` on failure or for a token with no market, so `undefined` only
-  // ever means the first load is still in flight.
-  const loading = klineData === undefined;
-  const chartData = klineData ?? [];
+  const symbols = basket ? [...new Set(basket.composition.map(component => component.priceSymbol))].sort() : [symbol];
+  const candles = useDisplayKlines(symbols, timeframe, basket?.prices ?? { [symbol]: priceInfo });
+  const chartData: KlinePoint[] = basket
+    ? basketKlines(
+        basket.composition,
+        basket.composition.flatMap(component => candles?.get(component.priceSymbol) ?? []),
+        priceInfo.price,
+        basket.prices
+      )
+    : (candles?.get(symbol)?.points ?? []);
+  const loading = candles === undefined;
   const hasChartData = chartData.length > 0;
   const yDomain: [number, number] | undefined = hasChartData
     ? (() => {
@@ -351,7 +680,9 @@ const PriceChart: FC<{
       })()
     : undefined;
 
-  const change = priceChange(priceInfo.percentageChange24h);
+  const percentage =
+    basket && !basket.lastKnown ? basketChange24h(basket.composition, basket.prices) : priceInfo.percentageChange24h;
+  const change = percentage !== undefined && Number.isFinite(percentage) ? priceChange(percentage) : undefined;
   // Pinned to the destination so the count keeps one shape.
   const minimumFormatDecimals = PRICE_MINIMUM_DECIMALS[symbol] ?? DEFAULT_PRICE_MINIMUM_DECIMALS;
 
@@ -372,10 +703,10 @@ const PriceChart: FC<{
         />
         {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
             change colour on its way there; the label follows each frame. */}
-        {showChange && (
+        {change && percentage !== undefined && (
           <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
             <AnimatedNumber
-              value={priceInfo.percentageChange24h}
+              value={percentage}
               format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
             />
           </Pill>
@@ -474,13 +805,14 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
   // Testnet iETH is a test asset, not ETH: the wallet says so itself instead of trusting its faucet's words.
   const info = testnetTokenInfo(bridgeConfig, tokenId);
   const description = info ? t(info.descriptionKey) : metadata?.description;
+  const canonicalTokenId = normalizedFaucetId(tokenId);
   const nativeFaucetId = useMidenFaucetId();
   // The native token's chain metadata is authoritative. Until its id is known, no token can be edited.
   const canEdit =
-    nativeFaucetId !== null &&
-    normalizedFaucetId(tokenId) !== normalizedFaucetId(nativeFaucetId) &&
-    canOverrideMetadata(tokenId);
-  const hasOverride = useWalletStore(s => s.tokenMetadataOverrides[tokenId] !== undefined);
+    nativeFaucetId !== null && canonicalTokenId !== normalizedFaucetId(nativeFaucetId) && canOverrideMetadata(tokenId);
+  const hasOverride = useWalletStore(
+    s => findByFaucetId(s.tokenMetadataOverrides, tokenId, canonicalTokenId) !== undefined
+  );
   const edited = canEdit && hasOverride;
   const [editOpen, setEditOpen] = useState(false);
   const [editSession, setEditSession] = useState(0);

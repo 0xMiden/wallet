@@ -124,7 +124,7 @@ describe('parseConfig', () => {
       for (const [token, symbol] of tokens) {
         expect(token).toMatch(/^0x[0-9a-f]{40}$/);
         expect(token).not.toBe(`0x${'0'.repeat(40)}`);
-        expect(symbol).toMatch(/^(usd|[A-Z0-9]{5,20})$/);
+        expect(symbol).toMatch(/^(usd|[A-Z0-9]{1,16}(USDT|USDC))$/);
       }
     }
     expect(DEFAULT_FEE_TOKENS.get(8453)?.get(BASE_USDC)).toBe('usd');
@@ -156,7 +156,7 @@ describe('parseConfig', () => {
     expect(DEFAULT_NATIVE_PRICES.size).toBeGreaterThan(0);
     for (const [chainId, symbol] of DEFAULT_NATIVE_PRICES) {
       expect(Number.isSafeInteger(chainId) && chainId > 0).toBe(true);
-      expect(symbol).toMatch(/^(usd|[A-Z0-9]{5,20})$/);
+      expect(symbol).toMatch(/^(usd|[A-Z0-9]{1,16}(USDT|USDC))$/);
     }
     expect(DEFAULT_NATIVE_PRICES.get(8453)).toBe('ETHUSDT');
     expect(DEFAULT_NATIVE_PRICES.get(137)).toBe('POLUSDT');
@@ -217,11 +217,14 @@ describe('parseConfig', () => {
     expect(parsed?.feeTokens.size).toBe(0);
   });
 
-  it.each(['usd', 'ETHUSDT', 'POLUSDT', 'A1B2C', 'ABCDEFGHIJKLMNOPQRST'])('accepts the price symbol %s', symbol => {
-    const parsed = parseConfig(env({ '1': entry({ nativePrice: symbol, feeTokens: { [USDC]: symbol } }) }));
-    expect(parsed.chains.get(1)?.nativePrice).toBe(symbol);
-    expect(parsed.chains.get(1)?.feeTokens.get(`0x${'aa'.repeat(20)}`)).toBe(symbol);
-  });
+  it.each(['usd', 'ETHUSDT', 'ETHUSDC', 'POLUSDT', 'AUSDT', 'ABCDEFGHIJKLMNOPUSDT'])(
+    'accepts the price symbol %s',
+    symbol => {
+      const parsed = parseConfig(env({ '1': entry({ nativePrice: symbol, feeTokens: { [USDC]: symbol } }) }));
+      expect(parsed.chains.get(1)?.nativePrice).toBe(symbol);
+      expect(parsed.chains.get(1)?.feeTokens.get(`0x${'aa'.repeat(20)}`)).toBe(symbol);
+    }
+  );
 
   it.each([
     ['GAS_MODE absent', { ALLOWED_ORIGINS: '[]', RELAY_CONFIG: relayConfig() }, 'GAS_MODE must be sponsor or deduct.'],
@@ -344,33 +347,48 @@ describe('parseConfig', () => {
       entry({ feeTokens: { [USDC]: 'usd', [USDC.toLowerCase()]: 'usd' } }),
       `${at}.feeTokens.${USDC.toLowerCase()} repeats a token address.`
     ],
-    ...['USD', 'Usd', 'ethusdt', 'ETH', 'ETHUSDTETHUSDTETHUSDT', 'ETH-USDT', 'ETH USDT', ''].map(
-      (symbol): [string, Record<string, unknown>, string] => [
-        `the fee token symbol "${symbol}"`,
-        entry({ feeTokens: { [USDC]: symbol } }),
-        `${at}.feeTokens.${USDC} must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9.`
-      ]
-    ),
+    ...[
+      'USD',
+      'Usd',
+      'ethusdt',
+      'ETH',
+      'ETHBTC',
+      'A1B2C',
+      'ABCDEFGHIJKLMNOPQRST',
+      'ETHUSDTETHUSDTETHUSDT',
+      'ETH-USDT',
+      'ETH USDT',
+      ''
+    ].map((symbol): [string, Record<string, unknown>, string] => [
+      `the fee token symbol "${symbol}"`,
+      entry({ feeTokens: { [USDC]: symbol } }),
+      `${at}.feeTokens.${USDC} must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
+    ]),
     [
       'a numeric fee token symbol',
       entry({ feeTokens: { [USDC]: 1 } }),
-      `${at}.feeTokens.${USDC} must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9.`
+      `${at}.feeTokens.${USDC} must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
     ],
     [
       'a numeric nativePrice',
       entry({ nativePrice: 2000 }),
-      `${at}.nativePrice must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9.`
+      `${at}.nativePrice must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
     ],
     [
       'a null nativePrice',
       entry({ nativePrice: null }),
-      `${at}.nativePrice must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9.`
+      `${at}.nativePrice must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
     ],
     [
       'a lower-case nativePrice',
       entry({ nativePrice: 'ethusdt' }),
-      `${at}.nativePrice must be "usd" or a market symbol of 5 to 20 characters A-Z and 0-9.`
+      `${at}.nativePrice must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
     ],
+    ...['ETHBTC', 'A1B2C', 'ABCDEFGHIJKLMNOPQRST'].map((symbol): [string, Record<string, unknown>, string] => [
+      `the nativePrice "${symbol}", not a USD market`,
+      entry({ nativePrice: symbol }),
+      `${at}.nativePrice must be "usd" or a market symbol ending in USDT or USDC (5 to 20 characters A-Z and 0-9).`
+    ]),
     ['allowedTargets an object', entry({ allowedTargets: {} }), `${at}.allowedTargets must be a non-empty array.`],
     ['allowedTargets null', entry({ allowedTargets: null }), `${at}.allowedTargets must be a non-empty array.`],
     ['an empty allowedTargets', entry({ allowedTargets: [] }), `${at}.allowedTargets must be a non-empty array.`],

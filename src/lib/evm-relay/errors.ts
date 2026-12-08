@@ -1,4 +1,4 @@
-import type { Address, Hex } from 'viem';
+import type { Hex } from 'viem';
 
 import type { RelayJobRef } from './types';
 
@@ -72,21 +72,6 @@ export class RelayApiError extends Error {
     this.status = status;
     this.retryAfter = retryAfter;
     this.id = id;
-  }
-}
-
-/**
- * A fee refusal from a relay that supplies a new fee. The caller must show the new fee for review.
- */
-export class RelayFeeTooLowError extends RelayApiError {
-  readonly required: bigint;
-  readonly token: Address;
-
-  constructor(status: number, message: string, required: bigint, token: Address) {
-    super('fee_too_low', status, message);
-    this.name = 'RelayFeeTooLowError';
-    this.required = required;
-    this.token = token;
   }
 }
 

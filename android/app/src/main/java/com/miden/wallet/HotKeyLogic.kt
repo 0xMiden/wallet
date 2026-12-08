@@ -45,6 +45,14 @@ object HotKeyLogic {
     const val TAG_SUFFIX_BYTES = 16
     const val RSA_PAYLOAD_BYTES = 256
     const val MAX_CIPHERTEXT_CHARS = 512
+    const val FALCON_PREFIX = "falcon:"
+    const val FALCON_KEY_ALIAS_PREFIX = KEY_ALIAS_PREFIX + "falcon."
+    const val FALCON_SECRET_BYTES = 1281
+    const val FALCON_NONCE_BYTES = 12
+    const val FALCON_AUTH_TAG_BYTES = 16
+    private const val FALCON_PAYLOAD_BYTES = RSA_PAYLOAD_BYTES + FALCON_NONCE_BYTES +
+        FALCON_SECRET_BYTES + FALCON_AUTH_TAG_BYTES
+    private const val MAX_FALCON_CIPHERTEXT_CHARS = 2200
 
     /// Stable reject codes shared by the sign/reveal error mapping — see
     /// HotKeyPlugin.rejectClassified for the JS-facing messages:
@@ -59,16 +67,15 @@ object HotKeyLogic {
     ///   GENERIC          — everything else (no stable code attached)
     enum class RejectCode { BAD_CIPHERTEXT, UNWRAP_FAILED, KEY_INVALIDATED, HARDWARE_UNAVAILABLE, GENERIC }
 
-    /// Strict wire-format parse: "<24-char b64 of 16-byte tag>:<b64 of exactly
-    /// 256-byte RSA-2048 payload>", bounded before any decode. Throws
-    /// IllegalArgumentException on anything else. `decodeB64` must throw
-    /// IllegalArgumentException on malformed base64 (android.util.Base64 and
-    /// java.util.Base64 both do).
+    /// Parse the ECDSA or Falcon wire format and bound allocations before decoding.
+    /// The scheme picks an independent alias namespace and payload length.
     fun parseCiphertext(ct: String, decodeB64: (String) -> ByteArray): Pair<String, ByteArray> {
-        if (ct.length > MAX_CIPHERTEXT_CHARS) {
+        val falcon = ct.startsWith(FALCON_PREFIX)
+        val maxChars = if (falcon) MAX_FALCON_CIPHERTEXT_CHARS else MAX_CIPHERTEXT_CHARS
+        if (ct.length > maxChars) {
             throw IllegalArgumentException("Hot-key ciphertext too large")
         }
-        val parts = ct.split(":", limit = 2)
+        val parts = ct.removePrefix(FALCON_PREFIX).split(":", limit = 2)
         if (parts.size != 2 || parts[0].isEmpty()) {
             throw IllegalArgumentException("Malformed hot-key ciphertext")
         }
@@ -77,10 +84,11 @@ object HotKeyLogic {
             throw IllegalArgumentException("Malformed hot-key ciphertext tag")
         }
         val payload = decodeB64(parts[1])
-        if (payload.size != RSA_PAYLOAD_BYTES) {
+        val expectedSize = if (falcon) FALCON_PAYLOAD_BYTES else RSA_PAYLOAD_BYTES
+        if (payload.size != expectedSize) {
             throw IllegalArgumentException("Malformed hot-key ciphertext payload")
         }
-        val alias = KEY_ALIAS_PREFIX + parts[0]
+        val alias = (if (falcon) FALCON_KEY_ALIAS_PREFIX else KEY_ALIAS_PREFIX) + parts[0]
         return alias to payload
     }
 

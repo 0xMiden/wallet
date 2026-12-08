@@ -1,4 +1,4 @@
-import React, { FC, useState } from 'react';
+import React, { FC, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -16,16 +16,18 @@ interface SwapTokenInfoSheetProps {
   onOpenChange: (open: boolean) => void;
   label: string;
   info: TestnetTokenInfo;
+  anchorRef: React.RefObject<HTMLElement | null>;
 }
 
 /** What a swap token is and where its swap executes, opened from the "i" on the token (#477). */
-const SwapTokenInfoSheet: FC<SwapTokenInfoSheetProps> = ({ open, onOpenChange, label, info }) => {
+const SwapTokenInfoSheet: FC<SwapTokenInfoSheetProps> = ({ open, onOpenChange, label, info, anchorRef }) => {
   const { t } = useTranslation();
   return (
     <AcknowledgeSheet
       open={open}
       onOpenChange={onOpenChange}
       screenKey="swap-token-info"
+      anchorRef={anchorRef}
       testId="swap-token-info-sheet"
       title={label}
       description={t(info.descriptionKey)}
@@ -58,12 +60,14 @@ interface SwapTokenInfoButtonProps {
 export const SwapTokenInfoButton: FC<SwapTokenInfoButtonProps> = ({ faucetId, label }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const info = testnetTokenInfo(bridgeConfig, faucetId);
   if (!info) return null;
   return (
     <>
       <InfoHintTrigger
+        ref={buttonRef}
         data-testid="swap-token-info-button"
         label={t('tokenInfoLabel', { token: label })}
         aria-haspopup="dialog"
@@ -73,7 +77,7 @@ export const SwapTokenInfoButton: FC<SwapTokenInfoButtonProps> = ({ faucetId, la
           setOpen(true);
         }}
       />
-      <SwapTokenInfoSheet open={open} onOpenChange={setOpen} label={label} info={info} />
+      <SwapTokenInfoSheet open={open} onOpenChange={setOpen} label={label} info={info} anchorRef={buttonRef} />
     </>
   );
 };

@@ -152,6 +152,24 @@ it('keeps the launcher mounted off screen when no dApp is in the foreground', ()
   expect(screen.queryByTestId('dapp-launcher')).not.toBeNull();
 });
 
+it('keeps the launcher committed across an unchanged render', () => {
+  mockMode = 'launcher';
+  const { rerender, unmount } = render(view(true));
+  expect(mockLauncherCommit).toHaveBeenLastCalledWith(true);
+
+  mockLauncherCommit.mockClear();
+  rerender(view(true));
+  expect(mockLauncherCommit).not.toHaveBeenCalled();
+
+  rerender(view(false));
+  expect(mockLauncherCommit).toHaveBeenLastCalledWith(false);
+
+  rerender(view(true));
+  expect(mockLauncherCommit).toHaveBeenLastCalledWith(true);
+  unmount();
+  expect(mockLauncherCommit).toHaveBeenLastCalledWith(false);
+});
+
 describe('on the extension', () => {
   beforeEach(() => {
     mockExtension = true;
