@@ -79,6 +79,15 @@ function parseQueryOrderInit(search: string): {
   }
 }
 
+function parsePositiveDecimal(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const bn = new BigNumber(trimmed);
+  if (!bn.isFinite() || bn.lte(0)) return null;
+  const num = bn.toNumber();
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export interface PerpsOrderEntryProps {
   coin: string;
 }
@@ -179,9 +188,13 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const usesLimitPrice = orderType === 'limit' || orderType === 'stopLimit';
   const usesTriggerPrice = orderType === 'stopMarket' || orderType === 'stopLimit';
 
-  const effectivePriceStr = usesLimitPrice && Number(limitPriceStr) > 0 ? limitPriceStr : markPxStr;
+  const parsedLimitPrice = parsePositiveDecimal(limitPriceStr);
+  const parsedTriggerPrice = parsePositiveDecimal(triggerPriceStr);
+  const parsedRawSize = parsePositiveDecimal(sizeStr);
+  const quantizedSize = market && parsedRawSize !== null ? quantizePerpsSize(sizeStr.trim(), market.szDecimals) : '0';
+  const effectivePriceStr = usesLimitPrice && parsedLimitPrice !== null ? limitPriceStr.trim() : markPxStr;
   const effectivePriceNum = Number(effectivePriceStr);
-  const sizeNum = Number(sizeStr);
+  const sizeNum = Number(quantizedSize);
 
   const availableMarginNum = useMemo(() => {
     if (!burnerSnapshot) return 0;
@@ -280,8 +293,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const insufficientMargin = !reduceOnly && hasValidSize && requiredMarginBn.gt(availableMarginNum);
   const staleBlocked = feedStale && !reduceOnly;
-  const triggerMissing = usesTriggerPrice && (!triggerPriceStr || Number(triggerPriceStr) <= 0);
-  const limitMissing = usesLimitPrice && (!limitPriceStr || Number(limitPriceStr) <= 0);
+  const triggerMissing = usesTriggerPrice && parsedTriggerPrice === null;
+  const limitMissing = usesLimitPrice && parsedLimitPrice === null;
 
   const canSubmit =
     !closeOnly &&

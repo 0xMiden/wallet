@@ -353,4 +353,41 @@ describe('PerpsOrderEntry', () => {
     fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '' } });
     expect(screen.getByTestId('perps-order-swipe')).not.toBeDisabled();
   });
+
+  it('disables submit for non-finite limit/trigger prices, sub-step zero-lot sizes, and sub-min-notional rounded sizes', () => {
+    usePerpsStore.setState({
+      proMode: true,
+      markets: [{ ...BTC_MARKET, szDecimals: 2 }],
+      mids: { BTC: '99000' }
+    });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
+    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+      fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: invalidPrice } });
+      expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    }
+
+    fireEvent.click(screen.getByText('perpsOrderTypeStopMarket'));
+    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+      fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: invalidPrice } });
+      expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    }
+
+    // Back to market order: reduceOnly with raw 0.005 rounds to '0' at szDecimals=2 -> disabled.
+    fireEvent.click(screen.getByText('perpsOrderTypeMarket'));
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+
+    // Non-reduceOnly with raw size passing $10 ($10.395 at 99000) whose quantized size ($9.90) falls below $10 min notional -> disabled.
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, szDecimals: 4 }],
+      mids: { BTC: '99000' }
+    });
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.000105' } });
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+  });
 });
