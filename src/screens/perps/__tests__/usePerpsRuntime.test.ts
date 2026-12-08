@@ -395,4 +395,124 @@ describe('usePerpsRuntime', () => {
       jest.useRealTimers();
     }
   });
+
+  it('forwards lowercase burnerScope, polls O(N) on sequential activations, deduplicates in-flight fill polls, and advances sinceMs', async () => {
+    mockAccountPublicKey = 'mid1acct';
+    const A1 = '0x111111111111111111111111111111111111AaAa' as const;
+    const A2 = '0x222222222222222222222222222222222222BbBb' as const;
+    const A3 = '0x333333333333333333333333333333333333CcCc' as const;
+
+    mockPerpsListBurners.mockResolvedValueOnce([
+      { index: 0, address: A1, alias: 'One', createdAt: 1 },
+      { index: 1, address: A2, alias: 'Two', createdAt: 2 },
+      { index: 2, address: A3, alias: 'Three', createdAt: 3 }
+    ]);
+
+    const releaseSnapshotByAddr: Record<string, () => void> = {};
+    mockFetchClearinghouseState.mockImplementation(
+      (address: string) =>
+        new Promise(resolve => {
+          releaseSnapshotByAddr[address.toLowerCase()] = () =>
+            resolve({
+              marginSummary: {
+                accountValue: '100',
+                totalNtlPos: '0',
+                totalRawUsd: '0',
+                totalMarginUsed: '0'
+              },
+              crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+              crossMaintenanceMarginUsed: '0',
+              withdrawable: '100',
+              assetPositions: []
+            });
+        })
+    );
+    mockFetchUserRole.mockResolvedValue('user');
+
+    jest.useFakeTimers();
+    const startMs = Date.now();
+    const fillTime = startMs + 50_000;
+    mockFetchUserFillsByTime.mockImplementation(async (address: string) =>
+      address.toLowerCase() === A1.toLowerCase()
+        ? [
+            {
+              coin: 'BTC',
+              px: '95000',
+              sz: '0.01',
+              side: 'B',
+              time: fillTime,
+              startPosition: '0',
+              dir: 'Open Long',
+              closedPnl: '0',
+              hash: '0xfill',
+              oid: 1,
+              crossed: true,
+              fee: '0.1',
+              tid: 101
+            }
+          ]
+        : []
+    );
+
+    try {
+      renderHook(() => usePerpsRuntime());
+
+      await waitFor(() => {
+        expect(releaseSnapshotByAddr[A1.toLowerCase()]).toBeDefined();
+        expect(releaseSnapshotByAddr[A2.toLowerCase()]).toBeDefined();
+        expect(releaseSnapshotByAddr[A3.toLowerCase()]).toBeDefined();
+      });
+
+      // Hydrate the 3 active burners sequentially: should only emit 3 O(N) fill polls, NOT 6 O(N^2) polls.
+      for (const addr of [A1, A2, A3]) {
+        await act(async () => {
+          releaseSnapshotByAddr[addr.toLowerCase()]!();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      }
+
+      await waitFor(() => {
+        expect(usePerpsStore.getState().burnerSnapshots[2]?.activated).toBe(true);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(3);
+      expect(mockEvaluateClearinghouse).toHaveBeenCalledWith(expect.anything(), expect.anything(), A1.toLowerCase());
+
+      // Periodic 15s tick advances sinceMs past fillTime (50_000) and deduplicates while in-flight.
+      mockFetchUserFillsByTime.mockClear();
+      let resolveA1Poll!: () => void;
+      mockFetchUserFillsByTime.mockImplementation((address: string) =>
+        address.toLowerCase() === A1.toLowerCase()
+          ? new Promise<[]>(res => {
+              resolveA1Poll = () => res([]);
+            })
+          : Promise.resolve([])
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(A1, fillTime + 1);
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(3);
+
+      // Next 15s tick while A1 poll is still pending skips A1 (2 polls instead of 3).
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(5);
+
+      await act(async () => {
+        resolveA1Poll();
+        await Promise.resolve();
+      });
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(8);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

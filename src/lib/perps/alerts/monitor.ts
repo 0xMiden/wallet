@@ -11,7 +11,7 @@ export interface PerpsAlertPayload {
 }
 
 export interface PerpsAlertMonitor {
-  evaluateClearinghouse: (state: ClearinghouseState, mids: Record<string, string>) => void;
+  evaluateClearinghouse: (state: ClearinghouseState, mids: Record<string, string>, burnerScope?: string) => void;
   evaluateFills: (fills: PerpsUserFill[]) => void;
   reset: () => void;
 }
@@ -19,6 +19,7 @@ export interface PerpsAlertMonitor {
 const CAUTION_DISTANCE_PCT = 15;
 const URGENT_DISTANCE_PCT = 8;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
+const MAX_SEEN_FILL_IDS = 2_000;
 
 function resolveAlertCopy(translate: (key: string) => string, key: string, fallback: string): string {
   const translated = translate(key);
@@ -38,7 +39,7 @@ export function buildPerpsAlertMonitor(deps: {
   const seenFillIds = new Set<number>();
 
   return {
-    evaluateClearinghouse(state, mids) {
+    evaluateClearinghouse(state, mids, burnerScope = 'default') {
       const now = getNow();
       for (const entry of state.assetPositions) {
         const pos = entry.position;
@@ -48,20 +49,21 @@ export function buildPerpsAlertMonitor(deps: {
         const distPct = computeDistanceToLiqPct(mark, pos.liquidationPx, szi > 0);
         if (distPct === null) continue;
 
+        const key = `${burnerScope}:${pos.coin}`;
         const tier: 'caution' | 'urgent' | null =
           distPct < URGENT_DISTANCE_PCT ? 'urgent' : distPct < CAUTION_DISTANCE_PCT ? 'caution' : null;
         if (!tier) {
-          lastAlertByKey.delete(pos.coin);
+          lastAlertByKey.delete(key);
           continue;
         }
 
-        const prev = lastAlertByKey.get(pos.coin);
+        const prev = lastAlertByKey.get(key);
         const escalated = prev?.tier === 'caution' && tier === 'urgent';
         if (prev && !escalated && now - prev.at < cooldownMs) {
           continue;
         }
 
-        lastAlertByKey.set(pos.coin, { tier, at: now });
+        lastAlertByKey.set(key, { tier, at: now });
         // Privacy lockscreen redaction: ZERO dollar amounts, percentages, or addresses.
         deps.notify({
           idOffset: tier === 'urgent' ? 1 : 2,
@@ -80,6 +82,12 @@ export function buildPerpsAlertMonitor(deps: {
       for (const fill of fills) {
         if (seenFillIds.has(fill.tid)) continue;
         seenFillIds.add(fill.tid);
+        if (seenFillIds.size > MAX_SEEN_FILL_IDS) {
+          const oldest = seenFillIds.values().next();
+          if (!oldest.done) {
+            seenFillIds.delete(oldest.value);
+          }
+        }
         deps.notify({
           idOffset: 10 + (Math.abs(fill.tid) % 100),
           kind: 'fill',

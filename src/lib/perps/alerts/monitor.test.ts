@@ -153,4 +153,56 @@ describe('perps privacy-preserving alert monitor', () => {
     expect(fallbackAlert.title).toBe('Position health warning');
     expect(fallbackAlert.body).toBe('Open Miden Wallet to review margin health.');
   });
+
+  it('isolates liquidation cooldowns per burnerScope and caps seenFillIds FIFO', () => {
+    let now = 2_000_000;
+    const notify = jest.fn();
+    const monitor = buildPerpsAlertMonitor({
+      notify,
+      getNow: () => now
+    });
+    // Burner A triggers BTC caution; Burner B must still trigger its own BTC caution without suppression.
+    monitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' }, '0xaaa');
+    expect(notify).toHaveBeenCalledTimes(1);
+    monitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' }, '0xbbb');
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    // Safe BTC on Burner B must NOT clear Burner A's cooldown; within cooldown Burner A stays suppressed.
+    monitor.evaluateClearinghouse(makeClearinghouse('55'), { BTC: '100' }, '0xbbb');
+    now += 60_000;
+    monitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' }, '0xaaa');
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    // Safe BTC on Burner A clears only Burner A's cooldown, so re-entering caution notifies for A.
+    monitor.evaluateClearinghouse(makeClearinghouse('55'), { BTC: '100' }, '0xaaa');
+    monitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' }, '0xaaa');
+    expect(notify).toHaveBeenCalledTimes(3);
+
+    // FIFO seenFillIds eviction: feeding > cap fills evicts the oldest tid while keeping the newest tid seen.
+    notify.mockClear();
+    const batchSize = 2_001;
+    const batch: PerpsUserFill[] = Array.from({ length: batchSize }, (_, i) => ({
+      coin: 'BTC',
+      px: '95000',
+      sz: '0.01',
+      side: 'B',
+      time: now + i,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: `0x${i.toString(16)}`,
+      oid: i + 1,
+      crossed: true,
+      fee: '0.1',
+      tid: i + 1
+    }));
+    monitor.evaluateFills(batch);
+    expect(notify).toHaveBeenCalledTimes(batchSize);
+
+    // Newest tid (2001) is still retained (deduplicated), whereas oldest tid (1) was evicted FIFO and re-notifies.
+    monitor.evaluateFills([batch[batchSize - 1]!]);
+    expect(notify).toHaveBeenCalledTimes(batchSize);
+    monitor.evaluateFills([batch[0]!]);
+    expect(notify).toHaveBeenCalledTimes(batchSize + 1);
+  });
 });

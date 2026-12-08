@@ -284,6 +284,9 @@ export function usePerpsRuntime(): PerpsRuntimeState {
     const monitor = alertMonitorRef.current;
     if (!accountPublicKey || !monitor) return undefined;
     let cancelled = false;
+    const polledActivatedBurners = new Set<string>();
+    const inFlightFillBurners = new Set<string>();
+    const sinceByBurner = new Map<string, number>();
 
     const evaluateSnapshotsClearinghouse = (
       snapshots: Record<number, PerpsBurnerAccountSnapshot>,
@@ -291,25 +294,41 @@ export function usePerpsRuntime(): PerpsRuntimeState {
     ) => {
       for (const snap of Object.values(snapshots)) {
         if (snap.activated && snap.clearinghouse) {
-          monitor.evaluateClearinghouse(snap.clearinghouse, mids);
+          monitor.evaluateClearinghouse(snap.clearinghouse, mids, snap.address.toLowerCase());
         }
       }
     };
 
-    const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot) => {
+    const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false) => {
       if (!infoClient || !snap.activated) return;
-      void infoClient
-        .fetchUserFillsByTime(snap.address, alertSinceRef.current)
-        .then(fills => {
-          if (!cancelled) {
-            monitor.evaluateFills(fills);
-          }
-        })
-        .catch(() => undefined);
+      const burnerKey = snap.address.toLowerCase();
+      if (!force && polledActivatedBurners.has(burnerKey)) return;
+      if (inFlightFillBurners.has(burnerKey)) return;
+      polledActivatedBurners.add(burnerKey);
+      inFlightFillBurners.add(burnerKey);
+
+      const prevSince = sinceByBurner.get(burnerKey) ?? alertSinceRef.current;
+      const pollStartedAt = Date.now();
+      void (async () => {
+        try {
+          const fills = await infoClient.fetchUserFillsByTime(snap.address, prevSince);
+          if (cancelled) return;
+          const maxFillTime = fills.reduce((max, fill) => Math.max(max, fill.time), -1);
+          const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
+          sinceByBurner.set(burnerKey, nextSince);
+          monitor.evaluateFills(fills);
+        } catch {
+          // Ignore transient fill polling failures; next interval will retry.
+        } finally {
+          inFlightFillBurners.delete(burnerKey);
+        }
+      })();
     };
 
-    const evaluateActiveFills = (snapshots: Record<number, PerpsBurnerAccountSnapshot>) => {
-      Object.values(snapshots).forEach(pollBurnerFills);
+    const evaluateActiveFills = (snapshots: Record<number, PerpsBurnerAccountSnapshot>, force = false) => {
+      for (const snap of Object.values(snapshots)) {
+        pollBurnerFills(snap, force);
+      }
     };
 
     const initialState = usePerpsStore.getState();
@@ -335,7 +354,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
     const fillsTimer = setInterval(() => {
       if (!cancelled) {
-        evaluateActiveFills(usePerpsStore.getState().burnerSnapshots);
+        evaluateActiveFills(usePerpsStore.getState().burnerSnapshots, true);
       }
     }, PERPS_RECONCILE_INTERVAL_MS);
 
