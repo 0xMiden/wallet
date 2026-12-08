@@ -19,11 +19,17 @@ import {
 import { quantizeOutcomePrice } from 'lib/predictions/precision';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOrderTif, PredictionSideIndex } from 'lib/predictions/types';
-import type { UserVisibleErrorId } from 'lib/telemetry/user-visible-error-contract';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';
 
-import { formatOutcomeCents, formatProbabilityPct, formatScalarValue, formatSharesCount } from './formatters';
+import {
+  formatCentStep,
+  formatOutcomeCents,
+  formatProbabilityPct,
+  formatScalarValue,
+  formatSharesCount
+} from './formatters';
 import { PredictionsOnboarding } from './PredictionsOnboarding';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
 
@@ -82,7 +88,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   });
   const [sharesInput, setSharesInput] = useState('10');
   const [submitting, setSubmitting] = useState(false);
-  const [errorId, setErrorId] = useState<UserVisibleErrorId | null>(null);
+  const [errorId, setErrorId] = useState<UserErrorId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
 
@@ -437,7 +443,12 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             <span className="text-badge text-muted tabular-nums">{formatProbabilityPct(parsedLimitPx)}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant={ButtonVariant.Secondary} title="-1¢" onClick={() => handleStepCents(-1)} />
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              title={formatCentStep(-1)}
+              onClick={() => handleStepCents(-1)}
+            />
             <input
               type="number"
               min={1}
@@ -448,7 +459,12 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
               data-testid="predictions-limit-price-input"
               className="w-16 rounded-xl border border-hairline bg-page px-2 py-1.5 text-center text-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
             />
-            <Button size="sm" variant={ButtonVariant.Secondary} title="+1¢" onClick={() => handleStepCents(1)} />
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              title={formatCentStep(1)}
+              onClick={() => handleStepCents(1)}
+            />
           </div>
         </Card>
       )}

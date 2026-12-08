@@ -127,3 +127,8 @@ for (const path of [resolve('public/sw.js'), resolve(built, 'background.js')]) {
     assert.equal(opened.length, 1);
   });
 }
+
+test('built background service worker excludes lightweight-charts', () => {
+  const bg = readFileSync(resolve(built, 'background.js'), 'utf8');
+  assert.doesNotMatch(bg, /lightweight-charts/);
+});

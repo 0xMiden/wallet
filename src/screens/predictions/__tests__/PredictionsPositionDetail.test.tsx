@@ -46,7 +46,7 @@ describe('PredictionsPositionDetail', () => {
     mockCloseOnly = false;
     act(() => {
       usePredictionsStore.setState({
-        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' }],
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         settledOutcomes: {},
         markets: [
@@ -121,6 +121,7 @@ describe('PredictionsPositionDetail', () => {
                 side: 'A',
                 limitPx: '0.8',
                 sz: '10',
+                origSz: '10',
                 oid: 777,
                 timestamp: 1000
               }

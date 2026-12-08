@@ -97,7 +97,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
         slippageBps: 500,
-        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' }],
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         burnerSnapshots: {
           0: {

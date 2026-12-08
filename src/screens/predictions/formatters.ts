@@ -82,3 +82,8 @@ export function formatExpiryCountdown(closeTimeMs?: number, nowMs = Date.now()):
   if (days <= 14) return `${days}d`;
   return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(closeTimeMs));
 }
+
+/** Formats a signed cent tick increment (`-1¢` / `+1¢`). */
+export function formatCentStep(delta: number): string {
+  return `${delta > 0 ? '+' : ''}${delta}¢`;
+}

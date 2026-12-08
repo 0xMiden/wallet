@@ -87,7 +87,7 @@ describe('PredictionsOrderEntry', () => {
         acceptedTermsVersion: '1',
         slippageBps: 500,
         builderFeeConsentedBps: 10,
-        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' }],
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         burnerSnapshots: {
           0: {
@@ -100,7 +100,7 @@ describe('PredictionsOrderEntry', () => {
             perpAccountValueUsd: '0',
             outcomeSharesValueUsd: '0',
             clearinghouse: null,
-            spotBalances: [{ coin: 'USDC', total: '50', hold: '0' }],
+            spotBalances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }],
             holdings: [
               {
                 outcomeId: 101,

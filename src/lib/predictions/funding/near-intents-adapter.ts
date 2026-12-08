@@ -7,10 +7,7 @@ import { getPredictionsNearIntentsConfig } from 'lib/one-click/config';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
 import type { OneClickAsset } from 'lib/one-click/types';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
-import {
-  PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD,
-  PREDICTIONS_WITHDRAW3_MIN_USD
-} from 'lib/predictions/config';
+import { PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD, PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
 import { formatPredictionsDecimal } from 'lib/predictions/precision';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import type { PredictionsNearIntentsFundingConfig } from 'lib/remote-config/schema';
@@ -113,10 +110,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
       return getConfig(snapshot, { allowCloseOnly: direction === 'withdraw' }) !== null;
     },
 
-    getMinWithdrawUsd(snapshot) {
-      const cfg = getConfig(snapshot, { allowCloseOnly: true });
-      return cfg?.minWithdrawUsd ?? PREDICTIONS_WITHDRAW3_MIN_USD;
-    },
+    getMinWithdrawUsd: () => PREDICTIONS_WITHDRAW3_MIN_USD,
 
     async quoteDeposit(input: PredictionsFundingDepositInput) {
       const cfg = requireConfig({ snapshot: input.snapshot, allowCloseOnly: false });

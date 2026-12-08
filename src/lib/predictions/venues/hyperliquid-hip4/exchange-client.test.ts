@@ -78,13 +78,21 @@ describe('HIP-4 exchange client and order action construction', () => {
           agentName: 'Bread',
           nonce: 1
         },
-        signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 as const },
+        signature: {
+          r: `0x${'11'.repeat(32)}` as `0x${string}`,
+          s: `0x${'22'.repeat(32)}` as `0x${string}`,
+          v: 27 as const
+        },
         nonce: 1,
         alreadyApproved: false
       })),
       predictionsMarkAgentApproved: jest.fn(async () => {}),
       predictionsSignL1Action: jest.fn(async () => ({
-        signature: { r: `0x${'33'.repeat(32)}`, s: `0x${'44'.repeat(32)}`, v: 28 as const },
+        signature: {
+          r: `0x${'33'.repeat(32)}` as `0x${string}`,
+          s: `0x${'44'.repeat(32)}` as `0x${string}`,
+          v: 28 as const
+        },
         nonce: 2,
         rawHex: '0x01' as const,
         agentAddress: AGENT
@@ -108,7 +116,8 @@ describe('HIP-4 exchange client and order action construction', () => {
 
     const storageData: Record<string, unknown> = {};
     const storage = {
-      get: async (keys: string[]) => Object.fromEntries(keys.filter(k => k in storageData).map(k => [k, storageData[k]])),
+      get: async (keys: string[]) =>
+        Object.fromEntries(keys.filter(k => k in storageData).map(k => [k, storageData[k]])),
       set: async (items: Record<string, unknown>) => {
         Object.assign(storageData, items);
       },
@@ -148,5 +157,22 @@ describe('HIP-4 exchange client and order action construction', () => {
     expect(reportOperation).toHaveBeenCalledWith(
       expect.objectContaining({ operation: 'predictions_order', result: 'completed' })
     );
+
+    const cancelRes = await exchange.cancelOrders({
+      accountPublicKey: 'pk1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      cancels: [{ outcomeId: 5, side: 0, oid: 99 }]
+    });
+    expect(Array.isArray(cancelRes)).toBe(true);
+    const lastPayload = JSON.parse(
+      String(((fetchImpl as unknown as jest.Mock).mock.calls.at(-1)?.[1] as RequestInit | undefined)?.body ?? '{}')
+    ) as {
+      action?: { type?: string; cancels?: Array<{ a: number; o: number }> };
+    };
+    expect(lastPayload.action).toEqual({
+      type: 'cancel',
+      cancels: [{ a: 100_000_050, o: 99 }]
+    });
   });
 });

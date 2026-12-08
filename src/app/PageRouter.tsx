@@ -104,6 +104,7 @@ interface RouteContext {
   hydrated: boolean;
   finishingOnboarding: boolean;
   command: boolean;
+  search: string;
   perps: PerpsAvailabilityState;
   predictions: PredictionsAvailability;
 }
@@ -823,7 +824,13 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     onlyReady(({ outcomeId }, ctx) => {
       if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
       if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
-      if (ctx.predictions.closeOnly) return <Woozie.Redirect to="/predictions" />;
+      if (ctx.predictions.closeOnly) {
+        const searchStr = ctx.search.startsWith('?') ? ctx.search.slice(1) : ctx.search;
+        const params = new URLSearchParams(searchStr);
+        if (params.get('action') !== 'sell') {
+          return <Woozie.Redirect to="/predictions" />;
+        }
+      }
       const id = decodeNonNegativeInt(outcomeId);
       if (id === undefined) return <Woozie.Redirect to="/predictions" />;
       return ctx.command ? (
@@ -936,10 +943,21 @@ const PageRouter: FC = () => {
       hydrated: miden.hydrated,
       finishingOnboarding,
       command: commandEnabled,
+      search: location.search ?? '',
       perps,
       predictions
     }),
-    [appEnv.popup, appEnv.sidePanel, appEnv.fullPage, miden, finishingOnboarding, commandEnabled, perps, predictions]
+    [
+      appEnv.popup,
+      appEnv.sidePanel,
+      appEnv.fullPage,
+      miden,
+      finishingOnboarding,
+      commandEnabled,
+      location.search,
+      perps,
+      predictions
+    ]
   );
   // Once the hold is on screen its safety clock must run, however long the holder's registration still takes.
   useEffect(() => {

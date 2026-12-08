@@ -43,8 +43,9 @@ import { resolveRootView } from './root-view';
 // Mutable mock state (prefixed `mock*` so the jest hoister lets factories close
 // over them). Each render reads pathname/trigger/env/miden from these objects.
 // ---------------------------------------------------------------------------
-const mockLocation: { pathname: string; trigger: string | null } = {
+const mockLocation: { pathname: string; search: string; trigger: string | null } = {
   pathname: '/',
+  search: '',
   trigger: null
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
@@ -442,7 +443,9 @@ type Ctx = {
 };
 
 function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null) {
-  mockLocation.pathname = pathname;
+  const qIdx = pathname.indexOf('?');
+  mockLocation.pathname = qIdx >= 0 ? pathname.slice(0, qIdx) : pathname;
+  mockLocation.search = qIdx >= 0 ? pathname.slice(qIdx) : '';
   mockLocation.trigger = trigger;
   mockEnv.popup = ctx.popup ?? false;
   mockEnv.fullPage = ctx.fullPage ?? false;
@@ -1442,6 +1445,11 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     const { unmount: unmountTrade } = renderAt('/predictions/trade/101', ready);
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
     unmountTrade();
+
+    const { unmount: unmountSell } = renderAt('/predictions/trade/101?side=0&action=sell', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-trade'));
+    expect(screen.getByTestId('predictions-trade')).toHaveAttribute('data-outcome-id', '101');
+    unmountSell();
 
     const { unmount: unmountWithdraw } = renderAt('/predictions/withdraw', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-withdraw'));

@@ -160,7 +160,7 @@ describe('PredictionsRoot', () => {
       usePredictionsStore.setState({
         loaded: true,
         burnerLoadError: null,
-        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' }],
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         burnerSnapshots: {
           0: {

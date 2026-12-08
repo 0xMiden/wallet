@@ -1,4 +1,4 @@
-import type { UserVisibleErrorId } from 'lib/telemetry/user-visible-error-contract';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 
 export type PredictionsErrorCode =
   | 'VALIDATION'
@@ -17,7 +17,7 @@ export type PredictionsErrorCode =
 export class PredictionsError extends Error {
   constructor(
     readonly code: PredictionsErrorCode,
-    readonly userErrorId: UserVisibleErrorId,
+    readonly userErrorId: UserErrorId,
     message: string,
     readonly retryable = false,
     readonly rawDetail?: string
@@ -29,7 +29,7 @@ export class PredictionsError extends Error {
 
 export function classifyPredictionsError(
   raw: unknown,
-  fallbackId: UserVisibleErrorId = 'predictionsOrderSubmitFailed'
+  fallbackId: UserErrorId = 'predictionsOrderSubmitFailed'
 ): PredictionsError {
   if (raw instanceof PredictionsError) return raw;
   const text =

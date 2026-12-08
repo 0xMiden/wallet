@@ -262,7 +262,10 @@ export function buildHip4ExchangeClient(opts: {
           return await executeOnce(false);
         } catch (err) {
           const classified = classifyPredictionsError(err, fallbackErrKey);
-          if (!effSignal.aborted && (classified.code === 'AGENT_UNAPPROVED' || isAgentMissingError(classified.message))) {
+          if (
+            !effSignal.aborted &&
+            (classified.code === 'AGENT_UNAPPROVED' || isAgentMissingError(classified.message))
+          ) {
             approvedAgentCache.delete(`${accountPublicKey.toLowerCase()}:${burnerIndex}`);
             return executeOnce(true);
           }
@@ -363,7 +366,9 @@ export function buildHip4ExchangeClient(opts: {
               reportOperation({
                 operation: 'predictions_order',
                 result: 'completed',
-                durationMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt)
+                durationMs: Math.round(
+                  (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+                )
               });
               const statuses: ExchangeOrderStatusItem[] = [
                 fillHit
@@ -389,8 +394,8 @@ export function buildHip4ExchangeClient(opts: {
 
     cancelOrders(input) {
       const cancels = input.cancels.map(c => ({
-        a: outcomeAssetId(encodeOutcome(c.outcomeId, c.side)),
-        o: c.oid
+        asset: outcomeAssetId(encodeOutcome(c.outcomeId, c.side)),
+        oid: c.oid
       }));
       return runLockedL1(
         input.accountPublicKey,
