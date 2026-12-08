@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -26,6 +26,7 @@ jest.mock('lib/ui/drawer', () => ({
 }));
 
 let mockCloseOnly = false;
+const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
     closeOnly: mockCloseOnly,
@@ -42,7 +43,7 @@ jest.mock('../usePerpsRuntime', () => ({
     accountPublicKey: 'mid1acct',
     infoClient: {},
     exchangeClient: { placeOrder: jest.fn(), updateIsolatedMargin: jest.fn() },
-    refreshSnapshot: jest.fn().mockResolvedValue(undefined)
+    refreshSnapshot: mockRefreshSnapshot
   })
 }));
 
@@ -136,5 +137,13 @@ describe('PerpsPositionDetail', () => {
 
     expect(screen.getByTestId('perps-position-reverse-btn')).toBeDisabled();
     expect(screen.getByTestId('perps-position-close-btn')).not.toBeDisabled();
+  });
+
+  it('refreshes active burner snapshot on mount so position PnL and telemetry stay current under shared PerpsRuntimeProvider', async () => {
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+    });
   });
 });

@@ -16,6 +16,7 @@ import { goBack } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
 import { usePerpsRuntime } from './usePerpsRuntime';
+import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
 /**
  * Perpetuals withdrawal screen enforcing HyperCore $2 minimum / $1 Arbitrum fee and supporting
@@ -34,15 +35,11 @@ export const PerpsWithdraw: FC = () => {
   const slippageBps = usePerpsStore(state => state.slippageBps);
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
-  const activeBurnerIdx = activeBurner?.index;
   const burnerSnap = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const withdrawableStr = burnerSnap?.withdrawableUsd ?? '0';
   const spotUsdcStr = burnerSnap?.spotUsdcUsd ?? '0';
 
-  useEffect(() => {
-    if (activeBurnerIdx === undefined) return;
-    void refreshSnapshot(activeBurnerIdx);
-  }, [activeBurnerIdx, refreshSnapshot]);
+  useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
   const [amountUsd, setAmountUsd] = useState('25');
   const [quote, setQuote] = useState<PerpsFundingQuote | null>(null);
