@@ -2459,6 +2459,7 @@
   "depositFlowOverCapTitle": "關於存款上限",
   "depositFlowOverCapBody": "在 Partner Mainnet 中，存款後您的錢包餘額上限為約 $cap$。",
   "depositFlowSlideToShowAddress": "滑動以顯示存款地址",
+  "depositFlowYouSendFrom": "您從 $network$ 發送 <b>$amount$</b>",
   "depositFlowHighFeeTitle": "手續費為該筆存款的 $percent$%",
   "depositFlowHighFeeBody": "存款金額越大，損失的比例越小。",
   "depositFlowAmountCopied": "複製的金額",

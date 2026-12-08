@@ -11467,6 +11467,18 @@
     "message": "滑動以顯示存款地址",
     "englishSource": "Slide to show deposit address"
   },
+  "depositFlowYouSendFrom": {
+    "message": "您從 $network$ 發送 <b>$amount$</b>",
+    "englishSource": "You send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "depositFlowHighFeeTitle": {
     "message": "手續費為該筆存款的 $percent$%",
     "englishSource": "The fee is $percent$% of this deposit",
