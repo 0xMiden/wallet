@@ -3737,11 +3737,6 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         }
         setBridgeTxId(tracked.id);
         setRelayStep('processing');
-        if (tracked.extraInputs?.phase === 'ready' || tracked.extraInputs?.phase === 'received') {
-          void removePendingRelayDeposit(deposit.accountPublicKey, deposit.id).catch(err =>
-            console.warn('[EvmBridgeDepositScreen] the settled deposit could not be removed from the pending list', err)
-          );
-        }
       })
       .catch(err => {
         console.warn('[EvmBridgeDepositScreen] the pending deposit read failed', err);
@@ -4441,7 +4436,15 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}
-            feeSymbol={pendingDeposit.token.symbol}
+            onSettled={() => {
+              if (bridgeTxId !== pendingDeposit.id) return;
+              void removePendingRelayDeposit(pendingDeposit.accountPublicKey, pendingDeposit.id).catch(err =>
+                console.warn(
+                  '[EvmBridgeDepositScreen] the settled deposit could not be removed from the pending list',
+                  err
+                )
+              );
+            }}
             slow={pendingRoute === 'agglayer'}
             onDone={onExit}
             onDepositAgain={handleDepositAgain}

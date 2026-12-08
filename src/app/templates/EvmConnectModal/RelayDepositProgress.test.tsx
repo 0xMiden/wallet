@@ -107,7 +107,6 @@ describe('RelayDepositProgress', () => {
         received={{ value: { amount: '1.49' }, symbol: 'ETH', rounding: 'down' }}
         networkName="Base"
         routeName="Agglayer"
-        feeSymbol="ETH"
         slow={false}
         onDone={jest.fn()}
         onDepositAgain={jest.fn()}

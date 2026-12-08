@@ -31,8 +31,6 @@ const success = (overrides: Partial<DepositSuccessViewProps> = {}): DepositSucce
   received: { value: { amount: '1.5' }, symbol: 'ETH', rounding: 'down' },
   networkName: 'Base',
   routeName: 'Agglayer',
-  deducted: { kind: 'none' },
-  feeSymbol: 'ETH',
   onDone: jest.fn(),
   onDepositAgain: jest.fn(),
   ...overrides
@@ -92,7 +90,7 @@ describe('DepositProcessingView', () => {
 
 describe('DepositSuccessView', () => {
   it('shows the check, the title, the badge and the details', () => {
-    render(<DepositSuccessView {...success({ deducted: { kind: 'amount', value: { amount: '0.0045' } } })} />);
+    render(<DepositSuccessView {...success({ difference: { amount: '0.0045' } })} />);
 
     expect(screen.getByRole('heading', { name: 'depositFlowArrivedTitle' })).toBeInTheDocument();
     const facts = screen.getByTestId('deposit-success-facts');

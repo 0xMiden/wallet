@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
-import { formatUnits, parseUnits } from 'viem';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
+import { convertUnits } from 'lib/epoch/send-amount-search';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
@@ -18,7 +18,7 @@ import {
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
-import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types';
+import type { DepositAmountValue } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 /** What the screen shows of a tracked deposit row. */
@@ -88,16 +88,18 @@ function failureIdOf(inputs: IBridgedReceiveExtraInputs | undefined): UserErrorI
   return isUserErrorId(inputs.errorId) ? inputs.errorId : 'raw_bridge_deposit_failed';
 }
 
-function deductedFromTrackedOutput(
+function fundedDifference(
   sent: DepositAmountValue | undefined,
-  outputAmount: string | undefined
-): DepositFee | undefined {
-  if (typeof sent?.amount !== 'bigint' || outputAmount === undefined) return undefined;
+  credited: DepositAmountValue | undefined
+): DepositAmountValue | undefined {
+  if (typeof sent?.amount !== 'bigint' || typeof credited?.amount !== 'bigint') return undefined;
 
   try {
-    const fee = sent.amount - parseUnits(outputAmount, sent.decimals);
-    if (fee < 0n) return undefined;
-    return fee > 0n ? { kind: 'amount', value: { amount: fee, decimals: sent.decimals } } : { kind: 'none' };
+    const decimals = Math.max(sent.decimals, credited.decimals);
+    const amount =
+      convertUnits(sent.amount, sent.decimals, decimals, 'down') -
+      convertUnits(credited.amount, credited.decimals, decimals, 'down');
+    return amount > 0n ? { amount, decimals } : undefined;
   } catch {
     return undefined;
   }
@@ -110,7 +112,7 @@ export interface RelayDepositProgressProps {
   received: DepositBadgeSide;
   networkName: string;
   routeName: string;
-  feeSymbol: string;
+  onSettled?: () => void;
   /** The route takes about 30 minutes (Agglayer). */
   slow: boolean;
   onDone: () => void;
@@ -127,7 +129,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   received,
   networkName,
   routeName,
-  feeSymbol,
+  onSettled,
   slow,
   onDone,
   onDepositAgain
@@ -138,6 +140,15 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   const assetsMetadata = useWalletStore(state => state.assetsMetadata);
   const matchingRow = row?.id === txId ? row : undefined;
   const inputs: IBridgedReceiveExtraInputs | undefined = matchingRow?.extraInputs;
+  const settled = inputs?.phase === 'ready' || inputs?.phase === 'received';
+  const reportedSettlement = useRef<string | null>(null);
+  useEffect(() => {
+    if (settled && onSettled && reportedSettlement.current !== txId) {
+      reportedSettlement.current = txId;
+      onSettled();
+    }
+  }, [settled, txId, onSettled]);
+
   const progress = relayDepositProgressOf(inputs?.phase);
   const trackedReceived =
     inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
@@ -145,18 +156,17 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   switch (progress.kind) {
     case 'success': {
       const metadata = resolveDisplayMetadata(matchingRow?.faucetId, assetsMetadata, nativeFaucetId);
-      const outputAmount =
+      const credited =
         matchingRow?.amount !== undefined && hasKnownScale(metadata)
-          ? formatUnits(matchingRow.amount, metadata.decimals)
+          ? { amount: matchingRow.amount, decimals: metadata.decimals }
           : undefined;
       return (
         <DepositSuccessView
           sent={sent}
-          received={{ ...received, value: outputAmount === undefined ? undefined : { amount: outputAmount } }}
+          received={{ ...received, value: credited }}
           networkName={networkName}
           routeName={routeName}
-          deducted={deductedFromTrackedOutput(sent.value, outputAmount)}
-          feeSymbol={feeSymbol}
+          difference={fundedDifference(sent.value, credited)}
           onDone={onDone}
           onDepositAgain={onDepositAgain}
         />
