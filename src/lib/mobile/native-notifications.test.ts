@@ -55,6 +55,11 @@ jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
 }));
 
+const mockGetMessage = jest.fn((key: string) => key);
+jest.mock('lib/i18n/core', () => ({
+  getMessage: (key: string) => mockGetMessage(key)
+}));
+
 const mockIsMobile = isMobile as jest.MockedFunction<typeof isMobile>;
 const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 
@@ -63,6 +68,7 @@ describe('native-notifications', () => {
     jest.clearAllMocks();
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
+    mockGetMessage.mockImplementation((key: string) => key);
   });
 
   describe('clearNoteReceivedNotification', () => {
@@ -402,6 +408,35 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(LocalNotifications.createChannel).not.toHaveBeenCalled();
+    });
+
+    it('resolves Perps alert channel name and description through getMessage with safe fallback', async () => {
+      (LocalNotifications.checkPermissions as jest.Mock).mockResolvedValue({ display: 'granted' });
+      mockGetMessage.mockImplementation((key: string) => {
+        if (key === 'perpsNotificationChannelName') return 'Alertas Perps';
+        if (key === 'perpsNotificationChannelDescription') return 'Alertas privadas de margen y órdenes';
+        return key;
+      });
+
+      await initNativeNotifications();
+
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'miden_perps_alerts',
+          name: 'Alertas Perps',
+          description: 'Alertas privadas de margen y órdenes'
+        })
+      );
+
+      mockGetMessage.mockImplementation((key: string) => key);
+      await initNativeNotifications();
+      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'miden_perps_alerts',
+          name: 'Perps Alerts',
+          description: 'Privacy-preserving margin and order execution alerts'
+        })
+      );
     });
   });
 });

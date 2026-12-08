@@ -2747,5 +2747,12 @@
   "perpsRecoveryScanning": "Skanowanie adresów…",
   "perpsRecoveryFoundCount": "Znaleziono $count$ aktywnych adresów",
   "perpsRecoveryNoneFound": "Brak aktywnych adresów w przeskanowanym zakresie.",
-  "perpsRecoveryScannedRange": "Przeskanowano indeksy 0 – $highest$"
+  "perpsRecoveryScannedRange": "Przeskanowano indeksy 0 – $highest$",
+  "perpsAlertUrgentTitle": "Pilny alert pozycji",
+  "perpsAlertCautionTitle": "Ostrzeżenie o stanie pozycji",
+  "perpsAlertMarginBody": "Otwórz Miden Wallet, aby sprawdzić stan depozytu.",
+  "perpsAlertFillTitle": "Zlecenie zrealizowane",
+  "perpsAlertFillBody": "Otwórz Miden Wallet, aby zobaczyć zaktualizowaną aktywność.",
+  "perpsNotificationChannelName": "Alerty Perps",
+  "perpsNotificationChannelDescription": "Prywatne powiadomienia o depozycie i realizacji zleceń"
 }

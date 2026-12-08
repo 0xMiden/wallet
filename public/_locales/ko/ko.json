@@ -2752,5 +2752,12 @@
   "perpsRecoveryScanning": "주소 스캔 중…",
   "perpsRecoveryFoundCount": "활성 주소 $count$개 발견",
   "perpsRecoveryNoneFound": "스캔 범위 내 활성 주소가 없습니다.",
-  "perpsRecoveryScannedRange": "인덱스 0 – $highest$ 스캔 완료"
+  "perpsRecoveryScannedRange": "인덱스 0 – $highest$ 스캔 완료",
+  "perpsAlertUrgentTitle": "긴급 포지션 알림",
+  "perpsAlertCautionTitle": "포지션 상태 경고",
+  "perpsAlertMarginBody": "마진 상태를 확인하려면 Miden Wallet을 여세요.",
+  "perpsAlertFillTitle": "주문 체결됨",
+  "perpsAlertFillBody": "업데이트된 활동을 보려면 Miden Wallet을 여세요.",
+  "perpsNotificationChannelName": "Perps 알림",
+  "perpsNotificationChannelDescription": "개인정보를 보호하는 마진 및 주문 체결 알림"
 }

@@ -2752,5 +2752,12 @@
   "perpsRecoveryScanning": "アドレスをスキャン中…",
   "perpsRecoveryFoundCount": "$count$ 件の有効アドレスを検出",
   "perpsRecoveryNoneFound": "範囲内に有効な取引アドレスが見つかりませんでした。",
-  "perpsRecoveryScannedRange": "インデックス 0 – $highest$ をスキャン済"
+  "perpsRecoveryScannedRange": "インデックス 0 – $highest$ をスキャン済",
+  "perpsAlertUrgentTitle": "緊急ポジション通知",
+  "perpsAlertCautionTitle": "ポジション健全性の警告",
+  "perpsAlertMarginBody": "Miden Walletを開いて証拠金の状況を確認してください。",
+  "perpsAlertFillTitle": "注文約定",
+  "perpsAlertFillBody": "Miden Walletを開いて最新の履歴を確認してください。",
+  "perpsNotificationChannelName": "Perps通知",
+  "perpsNotificationChannelDescription": "プライバシー保護された証拠金・注文約定の通知"
 }

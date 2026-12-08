@@ -2752,5 +2752,12 @@
   "perpsRecoveryScanning": "正在掃描地址…",
   "perpsRecoveryFoundCount": "發現 $count$ 個已啟用地址",
   "perpsRecoveryNoneFound": "掃描範圍內未發現已啟用地址。",
-  "perpsRecoveryScannedRange": "已掃描索引 0 – $highest$"
+  "perpsRecoveryScannedRange": "已掃描索引 0 – $highest$",
+  "perpsAlertUrgentTitle": "緊急倉位警報",
+  "perpsAlertCautionTitle": "倉位健康度警告",
+  "perpsAlertMarginBody": "請開啟 Miden Wallet 檢視保證金健康狀況。",
+  "perpsAlertFillTitle": "訂單已成交",
+  "perpsAlertFillBody": "請開啟 Miden Wallet 檢視最新活動紀錄。",
+  "perpsNotificationChannelName": "Perps 警報",
+  "perpsNotificationChannelDescription": "保護隱私的保證金與訂單成交警報"
 }

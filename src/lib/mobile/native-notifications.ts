@@ -2,6 +2,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 
 import { InAppBrowser } from '@miden/dapp-browser';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
+import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isAndroid, isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -30,6 +31,11 @@ const NOTE_CHANNEL_ID = 'miden_notes';
 // 5 = IMPORTANCE_MAX - same as HIGH but also uses full-screen intent
 const IMPORTANCE_HIGH = 4;
 
+function resolveNotificationCopy(key: string, fallback: string): string {
+  const translated = getMessage(key);
+  return translated && translated !== key ? translated : fallback;
+}
+
 /**
  * Create Android notification channel with high importance for heads-up notifications.
  * Must be called before scheduling notifications on Android.
@@ -49,8 +55,11 @@ async function createNotificationChannel(): Promise<void> {
     });
     await LocalNotifications.createChannel({
       id: PERPS_CHANNEL_ID,
-      name: 'Perps Alerts',
-      description: 'Privacy-preserving margin and order execution alerts',
+      name: resolveNotificationCopy('perpsNotificationChannelName', 'Perps Alerts'),
+      description: resolveNotificationCopy(
+        'perpsNotificationChannelDescription',
+        'Privacy-preserving margin and order execution alerts'
+      ),
       importance: IMPORTANCE_HIGH,
       visibility: 0, // VISIBILITY_PRIVATE: redact sensitive details on lockscreen
       vibration: true,

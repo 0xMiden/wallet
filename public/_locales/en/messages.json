@@ -12900,5 +12900,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Urgent position alert",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Position health warning",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Open Miden Wallet to review margin health.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Order executed",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Open Miden Wallet to view updated activity.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Perps Alerts",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Privacy-preserving margin and order execution alerts",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

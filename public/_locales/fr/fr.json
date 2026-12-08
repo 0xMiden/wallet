@@ -2747,5 +2747,12 @@
   "perpsRecoveryScanning": "Scan en cours…",
   "perpsRecoveryFoundCount": "$count$ adresses activées trouvées",
   "perpsRecoveryNoneFound": "Aucune adresse active trouvée dans cette plage.",
-  "perpsRecoveryScannedRange": "Indices 0 – $highest$ scannés"
+  "perpsRecoveryScannedRange": "Indices 0 – $highest$ scannés",
+  "perpsAlertUrgentTitle": "Alerte urgente de position",
+  "perpsAlertCautionTitle": "Avertissement de santé de position",
+  "perpsAlertMarginBody": "Ouvrez Miden Wallet pour vérifier l’état de votre marge.",
+  "perpsAlertFillTitle": "Ordre exécuté",
+  "perpsAlertFillBody": "Ouvrez Miden Wallet pour consulter l’activité mise à jour.",
+  "perpsNotificationChannelName": "Alertes Perps",
+  "perpsNotificationChannelDescription": "Alertes confidentielles de marge et d’exécution d’ordres"
 }

@@ -12908,5 +12908,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Alerta urgente de posição",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Aviso de saúde da posição",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Abra o Miden Wallet para revisar a saúde da margem.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Ordem executada",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Abra o Miden Wallet para ver a atividade atualizada.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Alertas de Perps",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Alertas privados de margem e execução de ordens",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

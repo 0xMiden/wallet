@@ -2750,5 +2750,12 @@
   "perpsRecoveryScanning": "Adresler taranıyor…",
   "perpsRecoveryFoundCount": "$count$ aktif adres bulundu",
   "perpsRecoveryNoneFound": "Taranan aralıkta aktif işlem adresi bulunamadı.",
-  "perpsRecoveryScannedRange": "0 – $highest$ indeksleri tarandı"
+  "perpsRecoveryScannedRange": "0 – $highest$ indeksleri tarandı",
+  "perpsAlertUrgentTitle": "Acil pozisyon uyarısı",
+  "perpsAlertCautionTitle": "Pozisyon sağlığı uyarısı",
+  "perpsAlertMarginBody": "Teminat durumunu incelemek için Miden Wallet’ı açın.",
+  "perpsAlertFillTitle": "Emir gerçekleşti",
+  "perpsAlertFillBody": "Güncel etkinliği görmek için Miden Wallet’ı açın.",
+  "perpsNotificationChannelName": "Perps Uyarıları",
+  "perpsNotificationChannelDescription": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları"
 }

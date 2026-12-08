@@ -1,3 +1,4 @@
+import { getMessage } from 'lib/i18n/core';
 import { computeDistanceToLiqPct } from 'lib/perps/margin';
 import type { ClearinghouseState, PerpsUserFill } from 'lib/perps/types';
 
@@ -19,13 +20,20 @@ const CAUTION_DISTANCE_PCT = 15;
 const URGENT_DISTANCE_PCT = 8;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
 
+function resolveAlertCopy(translate: (key: string) => string, key: string, fallback: string): string {
+  const translated = translate(key);
+  return translated && translated !== key ? translated : fallback;
+}
+
 export function buildPerpsAlertMonitor(deps: {
   notify: (payload: PerpsAlertPayload) => void;
   cooldownMs?: number;
   getNow?: () => number;
+  translate?: (key: string) => string;
 }): PerpsAlertMonitor {
   const cooldownMs = deps.cooldownMs ?? DEFAULT_COOLDOWN_MS;
   const getNow = deps.getNow ?? (() => Date.now());
+  const translate = deps.translate ?? ((key: string) => getMessage(key));
   const lastAlertByKey = new Map<string, { tier: 'caution' | 'urgent'; at: number }>();
   const seenFillIds = new Set<number>();
 
@@ -58,8 +66,11 @@ export function buildPerpsAlertMonitor(deps: {
         deps.notify({
           idOffset: tier === 'urgent' ? 1 : 2,
           kind: tier === 'urgent' ? 'liquidation-urgent' : 'liquidation-caution',
-          title: tier === 'urgent' ? 'Urgent position alert' : 'Position health warning',
-          body: 'Open Miden Wallet to review margin health.',
+          title:
+            tier === 'urgent'
+              ? resolveAlertCopy(translate, 'perpsAlertUrgentTitle', 'Urgent position alert')
+              : resolveAlertCopy(translate, 'perpsAlertCautionTitle', 'Position health warning'),
+          body: resolveAlertCopy(translate, 'perpsAlertMarginBody', 'Open Miden Wallet to review margin health.'),
           route: `/perps/position/${pos.coin}`
         });
       }
@@ -72,8 +83,8 @@ export function buildPerpsAlertMonitor(deps: {
         deps.notify({
           idOffset: 10 + (Math.abs(fill.tid) % 100),
           kind: 'fill',
-          title: 'Order executed',
-          body: 'Open Miden Wallet to view updated activity.',
+          title: resolveAlertCopy(translate, 'perpsAlertFillTitle', 'Order executed'),
+          body: resolveAlertCopy(translate, 'perpsAlertFillBody', 'Open Miden Wallet to view updated activity.'),
           route: `/perps/market/${fill.coin}`
         });
       }

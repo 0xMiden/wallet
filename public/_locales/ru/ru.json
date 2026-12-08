@@ -2746,5 +2746,12 @@
   "perpsRecoveryScanning": "Сканирование…",
   "perpsRecoveryFoundCount": "Найдено активных адресов: $count$",
   "perpsRecoveryNoneFound": "Активные адреса в диапазоне не найдены.",
-  "perpsRecoveryScannedRange": "Проверены индексы 0 – $highest$"
+  "perpsRecoveryScannedRange": "Проверены индексы 0 – $highest$",
+  "perpsAlertUrgentTitle": "Срочное уведомление о позиции",
+  "perpsAlertCautionTitle": "Предупреждение о состоянии позиции",
+  "perpsAlertMarginBody": "Откройте Miden Wallet, чтобы проверить уровень маржи.",
+  "perpsAlertFillTitle": "Ордер исполнен",
+  "perpsAlertFillBody": "Откройте Miden Wallet, чтобы просмотреть обновлённую активность.",
+  "perpsNotificationChannelName": "Уведомления перпов",
+  "perpsNotificationChannelDescription": "Конфиденциальные уведомления о марже и исполнении ордеров"
 }

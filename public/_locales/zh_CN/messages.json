@@ -12900,5 +12900,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "紧急仓位警报",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "仓位健康度警告",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "请打开 Miden Wallet 查看保证金健康状况。",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "订单已成交",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "请打开 Miden Wallet 查看最新活动记录。",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Perps 警报",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "保护隐私的保证金与订单成交警报",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

@@ -12902,5 +12902,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Acil pozisyon uyarısı",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Pozisyon sağlığı uyarısı",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Teminat durumunu incelemek için Miden Wallet’ı açın.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Emir gerçekleşti",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Güncel etkinliği görmek için Miden Wallet’ı açın.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Perps Uyarıları",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

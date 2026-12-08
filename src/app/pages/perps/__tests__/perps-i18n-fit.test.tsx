@@ -36,7 +36,7 @@ describe('perps i18n parity and 360px slot character budgets', () => {
   const perpsKeys = Object.keys(en).filter(key => key.startsWith('perps') || key.startsWith('authReasonPerps'));
 
   it('includes all English perps keys in de and ru with matching placeholders', () => {
-    expect(perpsKeys.length).toBe(222);
+    expect(perpsKeys.length).toBe(229);
 
     for (const key of perpsKeys) {
       const enTokens = extractPlaceholders(en[key]!);

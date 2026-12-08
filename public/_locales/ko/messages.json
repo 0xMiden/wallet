@@ -12900,5 +12900,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "긴급 포지션 알림",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "포지션 상태 경고",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "마진 상태를 확인하려면 Miden Wallet을 여세요.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "주문 체결됨",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "업데이트된 활동을 보려면 Miden Wallet을 여세요.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Perps 알림",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "개인정보를 보호하는 마진 및 주문 체결 알림",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

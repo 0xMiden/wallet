@@ -12902,5 +12902,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Термінове сповіщення про позицію",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Попередження про стан позиції",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Відкрийте Miden Wallet, щоб перевірити рівень маржі.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Ордер виконано",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Відкрийте Miden Wallet, щоб переглянути оновлену активність.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Сповіщення Perps",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Приватні сповіщення про маржу та виконання ордерів",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

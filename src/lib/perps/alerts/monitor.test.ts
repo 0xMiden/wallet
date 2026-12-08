@@ -85,4 +85,72 @@ describe('perps privacy-preserving alert monitor', () => {
     monitor.evaluateFills([fill]);
     expect(notify).toHaveBeenCalledTimes(4);
   });
+
+  it('resolves alert copy through custom translate callback and falls back to redacted defaults', () => {
+    const notify = jest.fn();
+    const translations: Record<string, string> = {
+      perpsAlertUrgentTitle: 'Alerta urgente',
+      perpsAlertCautionTitle: 'Advertencia de margen',
+      perpsAlertMarginBody: 'Abre Miden Wallet para revisar el margen.',
+      perpsAlertFillTitle: 'Orden ejecutada',
+      perpsAlertFillBody: 'Abre Miden Wallet para ver actividad.'
+    };
+    const translatedMonitor = buildPerpsAlertMonitor({
+      notify,
+      translate: (key: string) => translations[key] ?? ''
+    });
+
+    translatedMonitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' });
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'liquidation-caution',
+        title: 'Advertencia de margen',
+        body: 'Abre Miden Wallet para revisar el margen.'
+      })
+    );
+
+    translatedMonitor.evaluateClearinghouse(makeClearinghouse('95'), { BTC: '100' });
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'liquidation-urgent',
+        title: 'Alerta urgente',
+        body: 'Abre Miden Wallet para revisar el margen.'
+      })
+    );
+
+    translatedMonitor.evaluateFills([
+      {
+        coin: 'ETH',
+        px: '3000',
+        sz: '0.1',
+        side: 'B',
+        time: 1000,
+        startPosition: '0',
+        dir: 'Open Long',
+        closedPnl: '0',
+        hash: '0xdef',
+        oid: 2,
+        crossed: true,
+        fee: '0.1',
+        tid: 7
+      }
+    ]);
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'fill',
+        title: 'Orden ejecutada',
+        body: 'Abre Miden Wallet para ver actividad.'
+      })
+    );
+
+    // Raw key or empty return falls back to default redacted copy without numbers or addresses.
+    const fallbackMonitor = buildPerpsAlertMonitor({
+      notify,
+      translate: (key: string) => key
+    });
+    fallbackMonitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' });
+    const fallbackAlert = notify.mock.calls[notify.mock.calls.length - 1]![0];
+    expect(fallbackAlert.title).toBe('Position health warning');
+    expect(fallbackAlert.body).toBe('Open Miden Wallet to review margin health.');
+  });
 });

@@ -2752,5 +2752,12 @@
   "perpsRecoveryScanning": "Scanning addresses…",
   "perpsRecoveryFoundCount": "Discovered $count$ activated addresses",
   "perpsRecoveryNoneFound": "No activated trading addresses found in scanned range.",
-  "perpsRecoveryScannedRange": "Scanned indices 0 – $highest$"
+  "perpsRecoveryScannedRange": "Scanned indices 0 – $highest$",
+  "perpsAlertUrgentTitle": "Urgent position alert",
+  "perpsAlertCautionTitle": "Position health warning",
+  "perpsAlertMarginBody": "Open Miden Wallet to review margin health.",
+  "perpsAlertFillTitle": "Order executed",
+  "perpsAlertFillBody": "Open Miden Wallet to view updated activity.",
+  "perpsNotificationChannelName": "Perps Alerts",
+  "perpsNotificationChannelDescription": "Privacy-preserving margin and order execution alerts"
 }

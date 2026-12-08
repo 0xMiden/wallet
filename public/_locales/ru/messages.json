@@ -12906,5 +12906,33 @@
         "content": "$1"
       }
     }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Срочное уведомление о позиции",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Предупреждение о состоянии позиции",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Откройте Miden Wallet, чтобы проверить уровень маржи.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Ордер исполнен",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Откройте Miden Wallet, чтобы просмотреть обновлённую активность.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Уведомления перпов",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Конфиденциальные уведомления о марже и исполнении ордеров",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
   }
 }

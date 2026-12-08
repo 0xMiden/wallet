@@ -2752,5 +2752,12 @@
   "perpsRecoveryScanning": "正在扫描地址…",
   "perpsRecoveryFoundCount": "发现 $count$ 个已激活地址",
   "perpsRecoveryNoneFound": "扫描范围内未发现已激活地址。",
-  "perpsRecoveryScannedRange": "已扫描索引 0 – $highest$"
+  "perpsRecoveryScannedRange": "已扫描索引 0 – $highest$",
+  "perpsAlertUrgentTitle": "紧急仓位警报",
+  "perpsAlertCautionTitle": "仓位健康度警告",
+  "perpsAlertMarginBody": "请打开 Miden Wallet 查看保证金健康状况。",
+  "perpsAlertFillTitle": "订单已成交",
+  "perpsAlertFillBody": "请打开 Miden Wallet 查看最新活动记录。",
+  "perpsNotificationChannelName": "Perps 警报",
+  "perpsNotificationChannelDescription": "保护隐私的保证金与订单成交警报"
 }

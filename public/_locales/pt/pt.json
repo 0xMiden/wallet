@@ -2744,5 +2744,12 @@
   "perpsRecoveryScanning": "Escaneando endereços…",
   "perpsRecoveryFoundCount": "$count$ endereços ativados encontrados",
   "perpsRecoveryNoneFound": "Nenhum endereço ativado encontrado neste intervalo.",
-  "perpsRecoveryScannedRange": "Índices 0 – $highest$ escaneados"
+  "perpsRecoveryScannedRange": "Índices 0 – $highest$ escaneados",
+  "perpsAlertUrgentTitle": "Alerta urgente de posição",
+  "perpsAlertCautionTitle": "Aviso de saúde da posição",
+  "perpsAlertMarginBody": "Abra o Miden Wallet para revisar a saúde da margem.",
+  "perpsAlertFillTitle": "Ordem executada",
+  "perpsAlertFillBody": "Abra o Miden Wallet para ver a atividade atualizada.",
+  "perpsNotificationChannelName": "Alertas de Perps",
+  "perpsNotificationChannelDescription": "Alertas privados de margem e execução de ordens"
 }
