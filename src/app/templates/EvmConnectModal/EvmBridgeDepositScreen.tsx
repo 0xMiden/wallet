@@ -1799,10 +1799,9 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         reserveUnits: relayReserves[feeRoute],
         relays: relayCountOf(feeRoute, sourceTokenAddress),
         texts: relayFeeTexts,
-        prepared: arrivalFees?.route === feeRoute ? arrivalFees.fee : undefined,
-        preparedAmountChangedText: feeRoute === 'usdcx' ? t('depositFlowTermsChanged') : undefined
+        prepared: arrivalFees?.route === feeRoute ? arrivalFees.fee : undefined
       }),
-    [arrivalFees, feeTokenDecimals, gasMode, relayFeeTexts, relayReserves, sourceTokenAddress, t]
+    [arrivalFees, feeTokenDecimals, gasMode, relayFeeTexts, relayReserves, sourceTokenAddress]
   );
 
   // Circle's display quote follows the amount the user settled on, not every keystroke. It is quoted on every route

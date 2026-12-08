@@ -859,6 +859,20 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       expect(burn.args?.[0]).toBe(AMOUNT - 32_000n - FEE);
     });
 
+    // The burn is fixed by the fee of the pricing. A lower fee at the send leaves the difference at the address.
+    it('sends with a lower relay fee when the quote of the pricing is past its time at the send', async () => {
+      mockQuoteRelayFee
+        .mockResolvedValueOnce({ ...checkedQuote(30_000n), validUntil: 1 })
+        .mockResolvedValueOnce(checkedQuote(20_000n));
+      await depositArrives(AMOUNT);
+
+      expect(failedWrites()).toEqual([]);
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
+      expect(reviewedFees).toEqual([20_000n]);
+      const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+      expect(burn.args?.[0]).toBe(AMOUNT - 30_000n - FEE);
+    });
+
     it('signs and sends nothing when the quoted fee is above the reserve', async () => {
       const events: string[] = [];
       relayAnswers(async () => MINED, events);
