@@ -11,6 +11,7 @@ import {
 } from './use-perps-exposure-bootstrap';
 
 const B0 = '0x1111111111111111111111111111111111111111' as Address;
+const B2_ADDR = '0x2222222222222222222222222222222222222222' as Address;
 
 const mockPerpsListBurners = jest.fn();
 const mockFetchClearinghouseState = jest.fn();
@@ -82,6 +83,7 @@ describe('usePerpsExposureBootstrap', () => {
       hasAnyExposure: false,
       totalExposureUsd: 0,
       acceptedTermsVersion: undefined,
+      hasRestoredBurners: false,
       exposureChecking: true
     });
   });
@@ -639,5 +641,41 @@ describe('usePerpsExposureBootstrap', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('hydrates restored Close-Only burners across locks/reloads when acceptedTermsVersion is unset and hasRestoredBurners is persisted', async () => {
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, hasRestoredBurners: true }
+    });
+    mockPerpsListBurners.mockResolvedValueOnce([
+      { index: 0, address: B0, alias: 'Main', createdAt: 1 },
+      { index: 2, address: B2_ADDR, alias: 'Trading 3', createdAt: 2 }
+    ]);
+    mockFetchClearinghouseState.mockImplementation(async (addr: Address) => ({
+      marginSummary: {
+        accountValue: addr === B2_ADDR ? '125.0' : '0',
+        totalNtlPos: '0',
+        totalRawUsd: '0',
+        totalMarginUsed: '0'
+      },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: addr === B2_ADDR ? '125.0' : '0',
+      assetPositions: [],
+      time: 1
+    }));
+    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+    mockFetchFrontendOpenOrders.mockResolvedValue([]);
+    mockFetchUserRole.mockResolvedValue('missing');
+
+    renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().exposureChecking).toBe(false);
+    });
+    expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
+    expect(usePerpsStore.getState().hasRestoredBurners).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+    expect(usePerpsStore.getState().burnerSnapshots[2]?.accountValueUsd).toBe('125.0');
   });
 });

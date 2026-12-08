@@ -14,6 +14,7 @@ export interface PerpsPersistedPrefs {
   slippageBps: number;
   builderFeeConsentedBps: number;
   acceptedTermsVersion?: string;
+  hasRestoredBurners?: boolean;
 }
 
 const activeWsResetHooks = new Set<() => void>();
@@ -63,6 +64,16 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<void> {
   }
 }
 
+function persistCurrentPrefs(state: PerpsStoreState): void {
+  void persistPrefs({
+    proMode: state.proMode,
+    slippageBps: state.slippageBps,
+    builderFeeConsentedBps: state.builderFeeConsentedBps,
+    acceptedTermsVersion: state.acceptedTermsVersion,
+    hasRestoredBurners: state.hasRestoredBurners
+  });
+}
+
 export type PerpsBurnerLoadError = 'no-evm-key' | 'load-failed';
 
 export interface PerpsStoreState {
@@ -85,6 +96,7 @@ export interface PerpsStoreState {
   slippageBps: number;
   builderFeeConsentedBps: number;
   acceptedTermsVersion?: string;
+  hasRestoredBurners: boolean;
   wsStatus: 'disconnected' | 'connecting' | 'connected';
   lastMidUpdateAt: number | null;
   feedStale: boolean;
@@ -105,6 +117,7 @@ export interface PerpsStoreState {
   setSlippageBps: (slippageBps: number) => void;
   setBuilderFeeConsent: (bps: number) => void;
   acceptTerms: (version: string) => void;
+  setHasRestoredBurners: (hasRestoredBurners: boolean) => void;
   setWsStatus: (status: 'disconnected' | 'connecting' | 'connected') => void;
   setFeedStale: (stale: boolean) => void;
   setCloseOnly: (closeOnly: boolean) => void;
@@ -135,6 +148,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
     builderFeeConsentedBps: 0,
     acceptedTermsVersion: undefined,
+    hasRestoredBurners: false,
     wsStatus: 'disconnected',
     lastMidUpdateAt: null,
     feedStale: false,
@@ -154,7 +168,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
             : {}),
           ...(typeof prefs.acceptedTermsVersion === 'string'
             ? { acceptedTermsVersion: prefs.acceptedTermsVersion }
-            : {})
+            : {}),
+          ...(typeof prefs.hasRestoredBurners === 'boolean' ? { hasRestoredBurners: prefs.hasRestoredBurners } : {})
         });
       } catch {
         // Keep defaults
@@ -245,46 +260,27 @@ export const usePerpsStore = create<PerpsStoreState>()(
 
     setProMode(proMode) {
       set({ proMode });
-      const s = get();
-      void persistPrefs({
-        proMode,
-        slippageBps: s.slippageBps,
-        builderFeeConsentedBps: s.builderFeeConsentedBps,
-        acceptedTermsVersion: s.acceptedTermsVersion
-      });
+      persistCurrentPrefs(get());
     },
 
     setSlippageBps(slippageBps) {
       set({ slippageBps });
-      const s = get();
-      void persistPrefs({
-        proMode: s.proMode,
-        slippageBps,
-        builderFeeConsentedBps: s.builderFeeConsentedBps,
-        acceptedTermsVersion: s.acceptedTermsVersion
-      });
+      persistCurrentPrefs(get());
     },
 
     setBuilderFeeConsent(builderFeeConsentedBps) {
       set({ builderFeeConsentedBps });
-      const s = get();
-      void persistPrefs({
-        proMode: s.proMode,
-        slippageBps: s.slippageBps,
-        builderFeeConsentedBps,
-        acceptedTermsVersion: s.acceptedTermsVersion
-      });
+      persistCurrentPrefs(get());
     },
 
     acceptTerms(acceptedTermsVersion) {
       set({ acceptedTermsVersion });
-      const s = get();
-      void persistPrefs({
-        proMode: s.proMode,
-        slippageBps: s.slippageBps,
-        builderFeeConsentedBps: s.builderFeeConsentedBps,
-        acceptedTermsVersion
-      });
+      persistCurrentPrefs(get());
+    },
+
+    setHasRestoredBurners(hasRestoredBurners) {
+      set({ hasRestoredBurners });
+      persistCurrentPrefs(get());
     },
 
     setWsStatus(wsStatus) {

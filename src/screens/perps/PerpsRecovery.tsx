@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
@@ -22,6 +22,7 @@ export const PerpsRecovery: FC = () => {
   const { t } = useTranslation();
   const { accountPublicKey, infoClient, refreshSnapshot } = usePerpsRuntime();
   const hydrateBurners = usePerpsStore(state => state.hydrateBurners);
+  const setHasRestoredBurners = usePerpsStore(state => state.setHasRestoredBurners);
 
   const [scanning, setScanning] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredBurnerDetail[]>([]);
@@ -29,6 +30,26 @@ export const PerpsRecovery: FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const addressCacheRef = useRef<Map<number, Address>>(new Map());
+
+  useEffect(() => {
+    addressCacheRef.current.clear();
+    setDiscovered([]);
+    setHighestScanned(null);
+    setErrorMsg(null);
+  }, [accountPublicKey]);
+
+  const hydrateRecoveredBurners = async (
+    signer: ReturnType<typeof buildWalletPerpsSigner>,
+    recovered: DiscoveredBurnerDetail[]
+  ) => {
+    if (recovered.length === 0) return;
+    setHasRestoredBurners(true);
+    if (typeof signer.perpsListBurners === 'function') {
+      const latest = await signer.perpsListBurners(accountPublicKey).catch(() => null);
+      if (latest) hydrateBurners(latest);
+    }
+    await Promise.allSettled(recovered.map(item => refreshSnapshot(item.index)));
+  };
 
   const deriveAddress = useCallback(
     async (index: number): Promise<Address> => {
@@ -63,11 +84,7 @@ export const PerpsRecovery: FC = () => {
       });
       setDiscovered(result.discovered);
       setHighestScanned(result.highestScannedIndex);
-      if (result.discovered.length > 0 && typeof signer.perpsListBurners === 'function') {
-        const latest = await signer.perpsListBurners(accountPublicKey).catch(() => null);
-        if (latest) hydrateBurners(latest);
-        await refreshSnapshot();
-      }
+      await hydrateRecoveredBurners(signer, result.discovered);
     } catch {
       setErrorMsg(t('perpsRecoveryFailed'));
     } finally {
@@ -96,6 +113,7 @@ export const PerpsRecovery: FC = () => {
         return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
       });
       setHighestScanned(result.highestScannedIndex);
+      await hydrateRecoveredBurners(signer, result.discovered);
     } catch {
       setErrorMsg(t('perpsRecoveryFailed'));
     } finally {

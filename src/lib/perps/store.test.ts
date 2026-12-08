@@ -131,7 +131,7 @@ describe('usePerpsStore', () => {
     expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
   });
 
-  it('tracks exposureHydrated and hydratedApiUrl independently from loaded and resets both on resetOnLock', () => {
+  it('tracks exposureHydrated and hydratedApiUrl independently from loaded and resets both on resetOnLock', async () => {
     jest.isolateModules(() => {
       const { usePerpsStore: freshStore } = require('./store') as typeof import('./store');
       expect(freshStore.getState().exposureHydrated).toBe(false);
@@ -191,6 +191,14 @@ describe('usePerpsStore', () => {
     expect(usePerpsStore.getState().burnerLoadError).toBeNull();
 
     store.setBurnerLoadError('load-failed');
+    store.setHasRestoredBurners(true);
+    expect(usePerpsStore.getState().hasRestoredBurners).toBe(true);
+    // Sibling preference setters must preserve hasRestoredBurners in persisted storage (run setProMode last so it cannot mask bugs).
+    store.setSlippageBps(75);
+    store.setBuilderFeeConsent(5);
+    store.acceptTerms('v2');
+    store.setProMode(true);
+
     usePerpsStore.getState().resetOnLock();
     expect(usePerpsStore.getState()).toMatchObject({
       loaded: false,
@@ -200,7 +208,14 @@ describe('usePerpsStore', () => {
       hasAnyExposure: false,
       hydratedAccountPublicKey: null,
       hydratedApiUrl: null,
-      burnerLoadError: null
+      burnerLoadError: null,
+      hasRestoredBurners: true
     });
+
+    // Clear in-memory state and re-hydrate persisted preferences from storage.
+    usePerpsStore.setState({ proMode: false, hasRestoredBurners: false });
+    await usePerpsStore.getState().hydratePrefs();
+    expect(usePerpsStore.getState().proMode).toBe(true);
+    expect(usePerpsStore.getState().hasRestoredBurners).toBe(true);
   });
 });

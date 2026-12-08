@@ -219,11 +219,11 @@ export function usePerpsExposureBootstrap(
         const activeTransfers = await syncActivePerpsTransfers(accountPublicKey);
         if (cancelled) return;
 
-        const { acceptedTermsVersion, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
+        const { acceptedTermsVersion, hasRestoredBurners, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
           usePerpsStore.getState();
         if (
           cancelled ||
-          (!acceptedTermsVersion && !activeTransfers) ||
+          (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) ||
           (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl)
         ) {
           return;
