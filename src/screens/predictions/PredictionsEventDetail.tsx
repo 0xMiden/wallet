@@ -331,7 +331,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-badge text-muted">
-            <Pill size="tag" tone="page">
+            <Pill size="tag" tone="neutral">
               {getPredictionCategoryLabel(outcome.category, t)}
             </Pill>
             <span className="tabular-nums">{`${t('predictionsVolume24h')} ${formatCompactVolume(outcome.dayNtlVlm)}`}</span>

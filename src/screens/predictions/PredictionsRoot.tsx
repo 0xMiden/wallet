@@ -416,8 +416,6 @@ export const PredictionsRoot: FC = () => {
       onBack={handleBack}
       headerActions={!command ? toolbarActions : undefined}
     >
-      {command && <div className="flex items-center justify-end gap-1.5">{toolbarActions}</div>}
-
       {burnerLoadError && (
         <Notice
           tone="warning"
@@ -467,18 +465,21 @@ export const PredictionsRoot: FC = () => {
               </span>
             )}
           </div>
-          {activeBurner && (
-            <button
-              type="button"
-              data-testid="predictions-burner-address"
-              data-address={activeBurner.address}
-              onClick={() => setSwitcherOpen(true)}
-              className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted hover:text-ink"
-            >
-              <span>{truncateAddress(activeBurner.address, false, 4)}</span>
-              <Icon name={IconName.ChevronDown} size="xs" />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeBurner && (
+              <button
+                type="button"
+                data-testid="predictions-burner-address"
+                data-address={activeBurner.address}
+                onClick={() => setSwitcherOpen(true)}
+                className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted hover:text-ink"
+              >
+                <span>{truncateAddress(activeBurner.address, false, 4)}</span>
+                <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
+              </button>
+            )}
+            {command && toolbarActions}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">

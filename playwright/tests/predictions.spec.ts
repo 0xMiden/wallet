@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
@@ -48,23 +48,53 @@ async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1);
 }
 
-async function waitForChartCanvas(page: Page): Promise<void> {
-  const chart = page.getByTestId('predictions-candlestick-chart');
+function activeLayer(page: Page, pathname: string): Locator {
+  return page.locator(`[data-page-layer="${pathname}"]:not([aria-hidden="true"])`).last();
+}
+
+async function waitForMobileLayer(page: Page, pathname: string): Promise<Locator> {
+  const layer = activeLayer(page, pathname);
+  await expect(layer).toBeVisible({ timeout: 15_000 });
+  await page.waitForFunction(path => {
+    const nodes = document.querySelectorAll(`[data-page-layer="${path}"]:not([aria-hidden="true"])`);
+    const el = nodes.item(nodes.length - 1);
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return Math.abs(rect.x) <= 2 && rect.width > 0;
+  }, pathname);
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(anim => anim instanceof CSSTransition)
+        .map(anim => anim.finished.catch(() => undefined))
+    )
+  );
+  return layer;
+}
+
+async function waitForChartCanvas(page: Page, pathname: string): Promise<void> {
+  const layer = activeLayer(page, pathname);
+  const chart = layer.getByTestId('predictions-candlestick-chart');
   await expect(chart).toBeVisible({ timeout: 15_000 });
   const canvas = chart.locator('canvas').first();
   await expect(canvas).toBeVisible({ timeout: 15_000 });
-  await page.waitForFunction(() => {
-    const el = document.querySelector('[data-testid="predictions-candlestick-chart"] canvas');
+  await page.waitForFunction(path => {
+    const nodes = document.querySelectorAll(`[data-page-layer="${path}"]:not([aria-hidden="true"])`);
+    const layerEl = nodes.item(nodes.length - 1);
+    const el = layerEl?.querySelector('[data-testid="predictions-candlestick-chart"] canvas');
     if (!el) return false;
     const rect = el.getBoundingClientRect();
     return rect.width >= 100 && rect.height >= 100;
-  });
+  }, pathname);
 }
 
 async function waitForDarkSurface(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     if (!document.documentElement.classList.contains('dark')) return false;
-    const root = document.querySelector('[data-testid="predictions-root"]');
+    const root =
+      document.querySelector('[data-page-layer="/predictions"]:not([aria-hidden="true"]) [data-testid="predictions-root"]') ??
+      document.querySelector('[data-testid="predictions-root"]');
     if (!root) return false;
     const bg = getComputedStyle(root).backgroundColor;
     const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
@@ -186,8 +216,8 @@ async function openExtensionPage(
   return page;
 }
 
-async function confirmSwipe(page: Page, testId: string): Promise<void> {
-  const track = page.getByTestId(testId);
+async function confirmSwipe(scope: Page | Locator, testId: string): Promise<void> {
+  const track = scope.getByTestId(testId);
   await expect(track).toBeEnabled({ timeout: 15_000 });
   await track.focus();
   await track.press('Enter');
@@ -249,7 +279,8 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await expect(sidepanel.getByTestId('predictions-explore-card')).toBeVisible();
   await expect(sidepanel.getByTestId('explore-empty')).toHaveCount(0);
   await exploreInput.press('Enter');
-  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  const mobileRoot = await waitForMobileLayer(sidepanel, '/predictions');
+  await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -270,7 +301,7 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await snap(page, '03b-markets-root-desktop-groups.png');
 
   // Mobile markets root light + dark via real sidepanel shell (390x844)
-  await expect(sidepanel.getByTestId('predictions-market-card-101')).toBeVisible({ timeout: 15_000 });
+  await expect(mobileRoot.getByTestId('predictions-market-card-101')).toBeVisible({ timeout: 15_000 });
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '04-markets-root-mobile-light.png');
   await sidepanel.evaluate(() => document.documentElement.classList.add('dark'));
@@ -283,11 +314,12 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/event/103`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-detail-probability')).toContainText('$98,400', { timeout: 15_000 });
-  await expect(sidepanel.getByTestId('predictions-scalar-implied-card')).toContainText('$80,000');
-  await expect(sidepanel.getByTestId('predictions-scalar-implied-card')).toContainText('$120,000');
-  await expect(sidepanel.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
-  await waitForChartCanvas(sidepanel);
+  const scalarLayer = await waitForMobileLayer(sidepanel, '/predictions/event/103');
+  await expect(scalarLayer.getByTestId('predictions-detail-probability')).toContainText('$98,400', { timeout: 15_000 });
+  await expect(scalarLayer.getByTestId('predictions-scalar-implied-card')).toContainText('$80,000');
+  await expect(scalarLayer.getByTestId('predictions-scalar-implied-card')).toContainText('$120,000');
+  await expect(scalarLayer.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
+  await waitForChartCanvas(sidepanel, '/predictions/event/103');
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '07-event-detail-scalar-mobile.png');
 
@@ -295,14 +327,15 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/event/101`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-detail-buy-yes')).toBeVisible({ timeout: 15_000 });
-  await waitForChartCanvas(sidepanel);
+  const binaryLayer = await waitForMobileLayer(sidepanel, '/predictions/event/101');
+  await expect(binaryLayer.getByTestId('predictions-detail-buy-yes')).toBeVisible({ timeout: 15_000 });
+  await waitForChartCanvas(sidepanel, '/predictions/event/101');
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '06-event-detail-binary-mobile.png');
 
   // 3. First Buy click opens Onboarding; credit Spot USDC -> accept terms -> place Max/shares Buy order
   await postControl('/_control/credit', { address: burnerAddress, amount: '100' });
-  await sidepanel.getByTestId('predictions-detail-buy-yes').click();
+  await binaryLayer.getByTestId('predictions-detail-buy-yes').click();
   await expect(sidepanel.getByTestId('predictions-onboarding')).toBeVisible({ timeout: 10_000 });
   const onboardingCta = sidepanel.getByTestId('predictions-onboarding-continue');
   await expect
@@ -327,15 +360,17 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await sidepanel.getByTestId('predictions-onboarding-consent').click();
   await onboardingCta.click();
 
-  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
-  await sidepanel.getByTestId('predictions-shares-input').fill('50');
+  const buyOrderLayer = await waitForMobileLayer(sidepanel, '/predictions/trade/101');
+  await expect(buyOrderLayer.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  await buyOrderLayer.getByTestId('predictions-shares-input').fill('50');
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '09-order-entry-buy-mobile.png');
-  await confirmSwipe(sidepanel, 'predictions-order-submit');
+  await confirmSwipe(buyOrderLayer, 'predictions-order-submit');
 
   // Position appears on Portfolio, Position Detail, and Desktop Home Strip
-  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  const positionRow = sidepanel.getByTestId('predictions-position-row-1010');
+  const rootAfterBuy = await waitForMobileLayer(sidepanel, '/predictions');
+  await expect(rootAfterBuy.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  const positionRow = rootAfterBuy.getByTestId('predictions-position-row-1010');
   await expect(positionRow).toBeVisible({ timeout: 15_000 });
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -351,26 +386,30 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/position/1010`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 15_000 });
+  const posLayer = await waitForMobileLayer(sidepanel, '/predictions/position/1010');
+  await expect(posLayer.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 15_000 });
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '11-position-detail-live-mobile.png');
-  await sidepanel.getByTestId('predictions-position-sell-btn').click();
-  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
-  await sidepanel.getByTestId('predictions-shares-input').fill('20');
-  await confirmSwipe(sidepanel, 'predictions-order-submit');
+  await posLayer.getByTestId('predictions-position-sell-btn').click();
+  const sellOrderLayer = await waitForMobileLayer(sidepanel, '/predictions/trade/101');
+  await expect(sellOrderLayer.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  await sellOrderLayer.getByTestId('predictions-shares-input').fill('20');
+  await confirmSwipe(sellOrderLayer, 'predictions-order-submit');
 
-  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await waitForMobileLayer(sidepanel, '/predictions');
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/history`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-history')).toContainText('BTC', { timeout: 15_000 });
+  const historyLayer = await waitForMobileLayer(sidepanel, '/predictions/history');
+  await expect(historyLayer.getByTestId('predictions-history')).toContainText('BTC', { timeout: 15_000 });
 
   // 5. SettledPositionReceipt deep-link fallback on settled outcome 104
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/position/1040`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-settled-receipt')).toBeVisible({ timeout: 15_000 });
-  await expect(sidepanel.getByTestId('predictions-settled-receipt')).toContainText('$1.00');
+  const settledLayer = await waitForMobileLayer(sidepanel, '/predictions/position/1040');
+  await expect(settledLayer.getByTestId('predictions-settled-receipt')).toBeVisible({ timeout: 15_000 });
+  await expect(settledLayer.getByTestId('predictions-settled-receipt')).toContainText('$1.00');
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '12-settled-receipt-mobile.png');
 
@@ -387,37 +426,41 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
   });
   await forgetFixtureConfig(sidepanel, 'testnet');
   await sidepanel.reload({ waitUntil: 'domcontentloaded' });
-  await expect(sidepanel.getByTestId('predictions-close-only-banner')).toBeVisible({ timeout: 20_000 });
+  const closeOnlyRootLayer = await waitForMobileLayer(sidepanel, '/predictions');
+  await expect(closeOnlyRootLayer.getByTestId('predictions-close-only-banner')).toBeVisible({ timeout: 20_000 });
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '13-close-only-mobile.png');
 
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/deposit`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await expect(await waitForMobileLayer(sidepanel, '/predictions')).toBeVisible({ timeout: 15_000 });
 
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/trade/101`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await expect(await waitForMobileLayer(sidepanel, '/predictions')).toBeVisible({ timeout: 15_000 });
 
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/trade/101?side=0&action=sell`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
+  const closeOnlySellLayer = await waitForMobileLayer(sidepanel, '/predictions/trade/101');
+  await expect(closeOnlySellLayer.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
 
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/withdraw`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-withdraw')).toBeVisible({ timeout: 15_000 });
+  const withdrawLayer = await waitForMobileLayer(sidepanel, '/predictions/withdraw');
+  await expect(withdrawLayer.getByTestId('predictions-withdraw')).toBeVisible({ timeout: 15_000 });
 
   // 7. Recovery scanner finds funded burner
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/recovery`, {
     waitUntil: 'domcontentloaded'
   });
-  await expect(sidepanel.getByTestId('predictions-recovery')).toBeVisible({ timeout: 15_000 });
-  await sidepanel.getByTestId('predictions-recovery-scan').click();
-  await expect(sidepanel.getByTestId('predictions-recovered-burner-0')).toBeVisible({ timeout: 65_000 });
+  const recoveryLayer = await waitForMobileLayer(sidepanel, '/predictions/recovery');
+  await expect(recoveryLayer.getByTestId('predictions-recovery')).toBeVisible({ timeout: 15_000 });
+  await recoveryLayer.getByTestId('predictions-recovery-scan').click();
+  await expect(recoveryLayer.getByTestId('predictions-recovered-burner-0')).toBeVisible({ timeout: 65_000 });
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '14-recovery-mobile.png');
   await sidepanel.close();

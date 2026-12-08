@@ -245,7 +245,11 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     void refreshMarkets();
     return () => {
       try {
-        venueClient.dispose?.();
+        if (typeof venueClient.dispose === 'function') {
+          venueClient.dispose();
+        } else {
+          venueClient.getWsConnection().reset();
+        }
       } catch {
         // Ignore teardown error
       }

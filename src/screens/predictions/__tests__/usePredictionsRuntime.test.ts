@@ -48,6 +48,7 @@ jest.mock('lib/predictions/signing', () => ({
 }));
 
 const mockResetWs = jest.fn();
+let mockDispose: jest.Mock | undefined;
 const mockFetchMarkets = jest.fn().mockResolvedValue({
   outcomes: [
     {
@@ -109,13 +110,15 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
     fetchUserRole: jest.fn().mockResolvedValue('user'),
     fetchSettledOutcomesForHoldings: jest.fn().mockResolvedValue({}),
     fetchUserFillsByTime: jest.fn().mockResolvedValue([]),
-    getWsConnection: () => ({ reset: mockResetWs })
+    getWsConnection: () => ({ reset: mockResetWs }),
+    ...(mockDispose ? { dispose: mockDispose } : {})
   })
 }));
 
 describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDispose = undefined;
     act(() => {
       usePredictionsStore.setState({
         loaded: false,
@@ -137,5 +140,15 @@ describe('usePredictionsRuntime', () => {
     expect(result.current.canOpenPredictions).toBe(true);
     unmount();
     expect(mockResetWs).toHaveBeenCalled();
+  });
+
+  it('prefers client.dispose() on unmount when provided', async () => {
+    mockDispose = jest.fn();
+    const { unmount } = renderHook(() => usePredictionsRuntime());
+
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+    unmount();
+    expect(mockDispose).toHaveBeenCalled();
+    expect(mockResetWs).not.toHaveBeenCalled();
   });
 });
