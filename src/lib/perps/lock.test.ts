@@ -1,5 +1,62 @@
 import { __resetWebLocksSupportForTests, withPerpsMutex } from './lock';
 
+function installMockWebLocks() {
+  const activeLocks = new Set<string>();
+  const waitQueues = new Map<string, Array<() => void>>();
+  const originalNav = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      locks: {
+        request: (name: string, options: { signal?: AbortSignal }, cb: () => Promise<unknown>) =>
+          new Promise((resolve, reject) => {
+            const tryRun = () => {
+              if (options.signal?.aborted) {
+                reject(options.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                return;
+              }
+              activeLocks.add(name);
+              Promise.resolve()
+                .then(cb)
+                .then(
+                  val => {
+                    activeLocks.delete(name);
+                    waitQueues.get(name)?.shift()?.();
+                    resolve(val);
+                  },
+                  err => {
+                    activeLocks.delete(name);
+                    waitQueues.get(name)?.shift()?.();
+                    reject(err);
+                  }
+                );
+            };
+            if (!activeLocks.has(name)) {
+              tryRun();
+            } else {
+              const q = waitQueues.get(name) ?? [];
+              const entry = () => {
+                options.signal?.removeEventListener('abort', onAbort);
+                tryRun();
+              };
+              const onAbort = () => {
+                const idx = q.indexOf(entry);
+                if (idx >= 0) q.splice(idx, 1);
+                reject(options.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+              };
+              options.signal?.addEventListener('abort', onAbort, { once: true });
+              q.push(entry);
+              waitQueues.set(name, q);
+            }
+          })
+      }
+    },
+    configurable: true
+  });
+  return () => {
+    Object.defineProperty(globalThis, 'navigator', { value: originalNav, configurable: true });
+  };
+}
+
 describe('perps lock mutex', () => {
   beforeEach(() => {
     __resetWebLocksSupportForTests();
@@ -49,5 +106,214 @@ describe('perps lock mutex', () => {
     await expect(withPerpsMutex('slow', () => new Promise(resolve => setTimeout(resolve, 200)), 25)).rejects.toThrow(
       /timed out/i
     );
+  });
+
+  it('prevents concurrent execution when local queue holder times out and times out queued waiters', async () => {
+    const events: string[] = [];
+    let releaseHolder!: () => void;
+    const holderDone = new Promise<void>(resolve => {
+      releaseHolder = resolve;
+    });
+
+    const p1 = withPerpsMutex(
+      'overlap-key',
+      async () => {
+        events.push('p1-start');
+        await holderDone;
+        events.push('p1-end');
+        return 1;
+      },
+      25
+    );
+    const p2 = withPerpsMutex(
+      'overlap-key',
+      async () => {
+        events.push('p2-start');
+        events.push('p2-end');
+        return 2;
+      },
+      200
+    );
+
+    await expect(p1).rejects.toThrow(/timed out/i);
+    // p2 MUST NOT have entered yet while p1's fn is still running!
+    await new Promise(r => setTimeout(r, 30));
+    expect(events).toEqual(['p1-start']);
+
+    releaseHolder();
+    await expect(p2).resolves.toBe(2);
+    expect(events).toEqual(['p1-start', 'p1-end', 'p2-start', 'p2-end']);
+
+    // Queued waiter waiting behind an active holder times out without executing its fn()
+    let releaseSecond!: () => void;
+    const secondDone = new Promise<void>(resolve => {
+      releaseSecond = resolve;
+    });
+    const holder = withPerpsMutex('wait-timeout', () => secondDone, 500);
+    const skippedFn = jest.fn(async () => 'never');
+    const queued = withPerpsMutex('wait-timeout', skippedFn, 20);
+    await expect(queued).rejects.toThrow(/timed out/i);
+    releaseSecond();
+    await holder;
+    expect(skippedFn).not.toHaveBeenCalled();
+  });
+
+  it('rejects active callback timeout under navigator.locks while holding lock until fn settles', async () => {
+    const restore = installMockWebLocks();
+
+    try {
+      const events: string[] = [];
+      let finishSlow!: () => void;
+      const slow = withPerpsMutex(
+        'web-lock-key',
+        async () => {
+          events.push('slow-start');
+          await new Promise<void>(r => {
+            finishSlow = r;
+          });
+          events.push('slow-end');
+          return 'slow';
+        },
+        25
+      );
+      const next = withPerpsMutex(
+        'web-lock-key',
+        async () => {
+          events.push('next-start');
+          return 'next';
+        },
+        200
+      );
+
+      await expect(slow).rejects.toThrow(/timed out/i);
+      await new Promise(r => setTimeout(r, 25));
+      expect(events).toEqual(['slow-start']);
+
+      finishSlow();
+      await expect(next).resolves.toBe('next');
+      expect(events).toEqual(['slow-start', 'slow-end', 'next-start']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('aborts queued waiter under navigator.locks before entry without invoking fn', async () => {
+    const restore = installMockWebLocks();
+
+    try {
+      let releaseHolder!: () => void;
+      const holderDone = new Promise<void>(resolve => {
+        releaseHolder = resolve;
+      });
+      const holder = withPerpsMutex('web-lock-queue', () => holderDone, 500);
+      const skippedFn = jest.fn(async () => 'never');
+      const queued = withPerpsMutex('web-lock-queue', skippedFn, 20);
+
+      await expect(queued).rejects.toThrow(/timed out/i);
+      expect(skippedFn).not.toHaveBeenCalled();
+
+      const after = withPerpsMutex('web-lock-queue', async () => 'after', 200);
+      releaseHolder();
+      await expect(holder).resolves.toBeUndefined();
+      await expect(after).resolves.toBe('after');
+      expect(skippedFn).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it('enforces single combined deadline across queue wait and fn execution in local queue', async () => {
+    let releaseHolder!: () => void;
+    const holderDone = new Promise<void>(resolve => {
+      releaseHolder = resolve;
+    });
+    const holder = withPerpsMutex('combined-deadline', () => holderDone, 500);
+    // Wait ~25ms behind holder, then run fn for ~25ms -> exceeds 35ms total deadline
+    const waiter = withPerpsMutex(
+      'combined-deadline',
+      async () => {
+        await new Promise(r => setTimeout(r, 25));
+        return 'late';
+      },
+      35
+    );
+
+    await new Promise(r => setTimeout(r, 20));
+    releaseHolder();
+    await holder;
+    await expect(waiter).rejects.toThrow(/timed out/i);
+  });
+
+  it('does not trigger unhandled rejection when timed-out fn later rejects in local queue or navigator.locks', async () => {
+    let failLocal!: (err: Error) => void;
+    const localTimedOut = withPerpsMutex(
+      'reject-after-timeout-local',
+      () =>
+        new Promise((_, reject) => {
+          failLocal = reject;
+        }),
+      20
+    );
+    await expect(localTimedOut).rejects.toThrow(/timed out/i);
+    failLocal(new Error('late local failure'));
+    await expect(withPerpsMutex('reject-after-timeout-local', async () => 'ok', 200)).resolves.toBe('ok');
+
+    const restore = installMockWebLocks();
+    try {
+      let failWebLock!: (err: Error) => void;
+      const webLockTimedOut = withPerpsMutex(
+        'reject-after-timeout-weblock',
+        () =>
+          new Promise((_, reject) => {
+            failWebLock = reject;
+          }),
+        20
+      );
+      await expect(webLockTimedOut).rejects.toThrow(/timed out/i);
+      failWebLock(new Error('late weblock failure'));
+      await expect(withPerpsMutex('reject-after-timeout-weblock', async () => 'ok', 200)).resolves.toBe('ok');
+    } finally {
+      restore();
+    }
+  });
+
+  it('propagates non-timeout fn rejection under navigator.locks and skips late callback if signal was ignored', async () => {
+    const restore = installMockWebLocks();
+    try {
+      await expect(
+        withPerpsMutex('weblock-fn-error', async () => {
+          throw new Error('boom');
+        })
+      ).rejects.toThrow('boom');
+      await expect(withPerpsMutex('weblock-fn-error', async () => 'recovered')).resolves.toBe('recovered');
+    } finally {
+      restore();
+    }
+
+    const originalNav = globalThis.navigator;
+    const lateFn = jest.fn(async () => 'late');
+    let callbackDone!: Promise<unknown>;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        locks: {
+          request: (_name: string, _options: unknown, cb: () => Promise<unknown>) => {
+            callbackDone = new Promise(resolve => {
+              setTimeout(() => {
+                resolve(cb().catch(e => e));
+              }, 30);
+            });
+            return callbackDone;
+          }
+        }
+      },
+      configurable: true
+    });
+    try {
+      await expect(withPerpsMutex('late-grant-ignore', lateFn, 10)).rejects.toThrow(/timed out/i);
+      await callbackDone;
+      expect(lateFn).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: originalNav, configurable: true });
+    }
   });
 });

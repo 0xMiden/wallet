@@ -21,22 +21,59 @@ async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: 
   const chained = prev.then(() => current);
   localQueues.set(key, chained);
 
-  await prev;
+  const timeoutError = () => new Error(`Perps lock "${key}" timed out after ${timeoutMs}ms`);
+  const deadline = Date.now() + timeoutMs;
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error(`Perps lock "${key}" timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      fn().then(resolve, reject);
-    });
-  } finally {
-    if (timer !== null) clearTimeout(timer);
+  const cleanup = () => {
     release();
     if (localQueues.get(key) === chained) {
       localQueues.delete(key);
     }
+  };
+
+  let waitTimer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      prev,
+      new Promise<never>((_, reject) => {
+        waitTimer = setTimeout(
+          () => {
+            reject(timeoutError());
+          },
+          Math.max(0, deadline - Date.now())
+        );
+      })
+    ]);
+  } catch (err) {
+    void prev.finally(cleanup);
+    throw err;
+  } finally {
+    if (waitTimer !== null) clearTimeout(waitTimer);
+  }
+
+  let fnPromise: Promise<T>;
+  try {
+    fnPromise = Promise.resolve(fn());
+  } catch (err) {
+    fnPromise = Promise.reject(err);
+  }
+  void fnPromise.finally(cleanup).catch(() => undefined);
+
+  let runTimer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      fnPromise,
+      new Promise<never>((_, reject) => {
+        runTimer = setTimeout(
+          () => {
+            reject(timeoutError());
+          },
+          Math.max(0, deadline - Date.now())
+        );
+      })
+    ]);
+  } finally {
+    if (runTimer !== null) clearTimeout(runTimer);
   }
 }
 
@@ -50,19 +87,40 @@ export async function withPerpsMutex<T>(key: string, fn: () => Promise<T>, timeo
     return runInLocalQueue(key, fn, timeoutMs);
   }
 
+  const timeoutError = () => new Error(`Perps lock "${key}" timed out after ${timeoutMs}ms`);
   const controller = new AbortController();
+  let entered = false;
+  let timedOut = false;
+  let rejectTimeout!: (err: Error) => void;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    rejectTimeout = reject;
+  });
+
   const timer = setTimeout(() => {
-    controller.abort(new Error(`Perps lock "${key}" timed out after ${timeoutMs}ms`));
+    timedOut = true;
+    const err = timeoutError();
+    if (!entered) {
+      controller.abort(err);
+    }
+    rejectTimeout(err);
   }, timeoutMs);
 
-  let entered = false;
-  let result!: T;
-  try {
+  const requestPromise = (async (): Promise<T> => {
+    let result!: T;
     await locks.request(key, { signal: controller.signal }, async () => {
+      if (timedOut || controller.signal.aborted) {
+        throw timeoutError();
+      }
       entered = true;
       result = await fn();
     });
     return result;
+  })();
+
+  void requestPromise.catch(() => undefined);
+
+  try {
+    return await Promise.race([requestPromise, timeoutPromise]);
   } catch (err) {
     if (!entered && isWebLockUnsupportedError(err)) {
       webLocksDisabled = true;
