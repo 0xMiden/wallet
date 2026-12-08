@@ -175,4 +175,232 @@ describe('PerpsRecovery', () => {
     expect(mockPerpsPreviewBurnerAddresses).toHaveBeenCalledTimes(2);
     expect(mockPerpsPreviewBurnerAddresses).toHaveBeenLastCalledWith('mid2acct', 0, 20);
   });
+
+  it('aborts in-flight scan and ignores stale store/UI updates across account switches and unmount', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveOldScan!: (value: unknown) => void;
+    (scanPerpsBurners as jest.Mock).mockImplementationOnce(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise(resolve => {
+          capturedSignal = signal;
+          resolveOldScan = resolve;
+        })
+    );
+
+    const { rerender, unmount } = render(<PerpsRecovery />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(screen.getByTestId('perps-recovery-run-scan')).toBeDisabled();
+
+    // Switching accountPublicKey aborts the old scan and immediately enables scanning on the new account.
+    mockAccountPublicKey = 'mid2acct';
+    rerender(<PerpsRecovery />);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(screen.getByTestId('perps-recovery-run-scan')).not.toBeDisabled();
+
+    await act(async () => {
+      resolveOldScan({
+        discovered: [
+          {
+            index: 2,
+            address: '0x3333333333333333333333333333333333333333',
+            activatedOnHyperCore: true,
+            accountValueUsd: '42.50',
+            spotUsdcUsd: '0',
+            hasOpenPositionsOrOrders: false
+          }
+        ],
+        highestScannedIndex: 7,
+        stoppedByGapLimit: true
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(usePerpsStore.getState().hasRestoredBurners).toBe(false);
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(screen.queryByText('$42.50')).not.toBeInTheDocument();
+
+    // Starting scanNextBatch on mid2acct and unmounting before resolve aborts and discards late writes.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+    expect(screen.getByTestId('perps-recovery-scan-next')).toBeInTheDocument();
+    usePerpsStore.setState({ burners: [], hasRestoredBurners: false });
+    mockPerpsListBurners.mockClear();
+    mockRefreshSnapshot.mockClear();
+
+    let nextSignal: AbortSignal | undefined;
+    let resolveNext!: (value: unknown) => void;
+    (scanNextPerpsBurnerBatch as jest.Mock).mockImplementationOnce(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise(resolve => {
+          nextSignal = signal;
+          resolveNext = resolve;
+        })
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-scan-next'));
+    });
+    unmount();
+    expect(nextSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolveNext({
+        discovered: [
+          {
+            index: 9,
+            address: '0x9999999999999999999999999999999999999999',
+            activatedOnHyperCore: true,
+            accountValueUsd: '15.00',
+            spotUsdcUsd: '0',
+            hasOpenPositionsOrOrders: false
+          }
+        ],
+        highestScannedIndex: 17,
+        stoppedByGapLimit: false
+      });
+      await Promise.resolve();
+    });
+
+    expect(usePerpsStore.getState().hasRestoredBurners).toBe(false);
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale perpsListBurners and perpsPreviewBurnerAddresses results after accountPublicKey changes', async () => {
+    let resolveListBurners!: (value: unknown) => void;
+    mockPerpsListBurners.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveListBurners = resolve;
+        })
+    );
+
+    const { rerender } = render(<PerpsRecovery />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
+    mockAccountPublicKey = 'mid2acct';
+    rerender(<PerpsRecovery />);
+
+    await act(async () => {
+      resolveListBurners([
+        { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+        { index: 2, address: '0x3333333333333333333333333333333333333333', alias: 'Trading 3', createdAt: 2 }
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+    // Account switch while perpsPreviewBurnerAddresses is in flight must not populate addressCacheRef or allow post-switch deriveAddress calls.
+    let resolvePreview!: (value: Array<{ index: number; address: string }>) => void;
+    mockPerpsPreviewBurnerAddresses.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePreview = resolve;
+        })
+    );
+    let capturedDerive!: (index: number) => Promise<string>;
+    (scanPerpsBurners as jest.Mock).mockImplementationOnce(async ({ deriveAddress }) => {
+      capturedDerive = deriveAddress;
+      await expect(deriveAddress(0)).rejects.toThrow();
+      return { discovered: [], highestScannedIndex: -1, stoppedByGapLimit: false };
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+      await Promise.resolve();
+    });
+
+    mockAccountPublicKey = 'mid3acct';
+    rerender(<PerpsRecovery />);
+
+    const previewCallsAfterSwitch = mockPerpsPreviewBurnerAddresses.mock.calls.length;
+    await expect(capturedDerive(1)).rejects.toThrow(/cancelled/i);
+    expect(mockPerpsPreviewBurnerAddresses).toHaveBeenCalledTimes(previewCallsAfterSwitch);
+
+    await act(async () => {
+      resolvePreview([{ index: 0, address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }]);
+      await Promise.resolve();
+    });
+
+    mockPerpsPreviewBurnerAddresses.mockResolvedValueOnce([
+      { index: 0, address: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }
+    ]);
+    let derivedForMid3: string | undefined;
+    (scanPerpsBurners as jest.Mock).mockImplementationOnce(async ({ deriveAddress }) => {
+      derivedForMid3 = await deriveAddress(0);
+      return { discovered: [], highestScannedIndex: 0, stoppedByGapLimit: false };
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+
+    expect(capturedDerive).toBeDefined();
+    expect(derivedForMid3).toBe('0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+
+    // Late rejection from old scan must neither clear a newer active scan's scanning spinner nor set perpsRecoveryFailed.
+    let rejectOldScan!: (err: Error) => void;
+    (scanPerpsBurners as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectOldScan = reject;
+        })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+    mockAccountPublicKey = 'mid4acct';
+    rerender(<PerpsRecovery />);
+
+    let resolveNewScan!: (value: unknown) => void;
+    (scanPerpsBurners as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveNewScan = resolve;
+        })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+    expect(screen.getByTestId('perps-recovery-run-scan')).toBeDisabled();
+
+    await act(async () => {
+      rejectOldScan(new Error('stale scan error'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-recovery-run-scan')).toBeDisabled();
+
+    await act(async () => {
+      resolveNewScan({ discovered: [], highestScannedIndex: 4, stoppedByGapLimit: true });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('perps-recovery-run-scan')).not.toBeDisabled();
+
+    // Active scan failure on current account still surfaces perpsRecoveryFailed and re-enables scan button.
+    (scanPerpsBurners as jest.Mock).mockRejectedValueOnce(new Error('active scan error'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('perpsRecoveryFailed');
+    expect(screen.getByTestId('perps-recovery-run-scan')).not.toBeDisabled();
+  });
 });

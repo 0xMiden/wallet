@@ -3,6 +3,7 @@ import type { Address } from 'viem';
 import { MAX_PERPS_BURNER_INDEX } from 'lib/miden/perps-key/derive';
 import { PERPS_DUST_EXPOSURE_USD, PERPS_GAP_LIMIT, PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
+import { throwIfAborted } from 'lib/perps/lock';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { ClearinghouseState, SpotClearinghouseState } from 'lib/perps/types';
 import type { PerpsDiscoveredBurnerInput } from 'lib/shared/types';
@@ -25,6 +26,57 @@ export interface ScanBurnersResult {
 const USER_ROLE_WINDOW_MS = 15_000;
 const MAX_USER_ROLE_CALLS_PER_WINDOW = 2;
 
+function throwIfScanAborted(signal?: AbortSignal): void {
+  throwIfAborted(signal, message => {
+    const err = new Error(/abort/i.test(message) ? message : `Scan aborted: ${message}`);
+    err.name = 'AbortError';
+    return err;
+  });
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      try {
+        throwIfScanAborted(signal);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function awaitSleep(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    await sleep(ms);
+    return;
+  }
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      try {
+        throwIfScanAborted(signal);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms), abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 function hasClearinghouseActivity(ch: ClearinghouseState): boolean {
   if (Math.abs(Number(ch.marginSummary.accountValue)) > PERPS_DUST_EXPOSURE_USD) return true;
   if (Math.abs(Number(ch.withdrawable)) > PERPS_DUST_EXPOSURE_USD) return true;
@@ -35,7 +87,7 @@ function spotUsdcOf(spot: SpotClearinghouseState): string {
   return spot.balances.find(b => b.coin === 'USDC')?.total ?? '0';
 }
 
-function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Promise<void>) {
+function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Promise<void>, signal?: AbortSignal) {
   const timestamps: number[] = [];
   return async () => {
     const current = now();
@@ -45,7 +97,7 @@ function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Pro
     if (timestamps.length >= MAX_USER_ROLE_CALLS_PER_WINDOW) {
       const earliest = timestamps[0]!;
       const waitMs = Math.max(0, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
-      if (waitMs > 0) await sleep(waitMs);
+      if (waitMs > 0) await awaitSleep(sleep, waitMs, signal);
       const after = now();
       while (timestamps.length > 0 && after - timestamps[0]! >= USER_ROLE_WINDOW_MS) {
         timestamps.shift();
@@ -59,13 +111,15 @@ async function inspectBurnerIndex(
   index: number,
   deriveAddress: (index: number) => Address | Promise<Address>,
   infoClient: PerpsInfoClient,
-  throttleUserRole: () => Promise<void>
+  throttleUserRole: () => Promise<void>,
+  signal?: AbortSignal
 ): Promise<DiscoveredBurnerDetail> {
   const address = await deriveAddress(index);
+  throwIfScanAborted(signal);
   const [ch, spot, openOrders] = await Promise.all([
-    infoClient.fetchClearinghouseState(address),
-    infoClient.fetchSpotClearinghouseState(address),
-    infoClient.fetchFrontendOpenOrders(address)
+    infoClient.fetchClearinghouseState(address, signal),
+    infoClient.fetchSpotClearinghouseState(address, signal),
+    infoClient.fetchFrontendOpenOrders(address, signal)
   ]);
 
   const spotUsd = spotUsdcOf(spot);
@@ -85,7 +139,7 @@ async function inspectBurnerIndex(
 
   // Only inspect throttled userRole (<= 2 calls / 15s) when zero Weight-4 funds/orders exist
   await throttleUserRole();
-  const role = await infoClient.fetchUserRole(address);
+  const role = await infoClient.fetchUserRole(address, signal);
   return {
     index,
     address,
@@ -103,6 +157,51 @@ function toPersistInputs(items: DiscoveredBurnerDetail[]): PerpsDiscoveredBurner
   }));
 }
 
+async function runBurnerScan(opts: {
+  accountPublicKey: string;
+  startIndex: number;
+  endIndex: number;
+  gapLimit?: number;
+  deriveAddress: (index: number) => Address | Promise<Address>;
+  infoClient: PerpsInfoClient;
+  signer?: Pick<PerpsSignerPort, 'perpsRestoreBurners'>;
+  signal?: AbortSignal;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<ScanBurnersResult> {
+  const now = opts.now ?? (() => Date.now());
+  const sleep = opts.sleep ?? (ms => defaultSleep(ms, opts.signal));
+  const throttle = createUserRoleRateLimiter(now, sleep, opts.signal);
+
+  const discovered: DiscoveredBurnerDetail[] = [];
+  let consecutiveEmpty = 0;
+  let highestScannedIndex = opts.startIndex - 1;
+  let stoppedByGapLimit = false;
+
+  for (let idx = opts.startIndex; idx <= opts.endIndex; idx += 1) {
+    throwIfScanAborted(opts.signal);
+    highestScannedIndex = idx;
+    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.infoClient, throttle, opts.signal);
+    if (detail.activatedOnHyperCore) {
+      discovered.push(detail);
+      consecutiveEmpty = 0;
+    } else if (opts.gapLimit !== undefined) {
+      consecutiveEmpty += 1;
+      if (consecutiveEmpty >= opts.gapLimit) {
+        stoppedByGapLimit = true;
+        break;
+      }
+    }
+  }
+
+  throwIfScanAborted(opts.signal);
+  if (opts.signer && discovered.length > 0) {
+    await opts.signer.perpsRestoreBurners(opts.accountPublicKey, toPersistInputs(discovered));
+  }
+
+  return { discovered, highestScannedIndex, stoppedByGapLimit };
+}
+
 export async function scanPerpsBurners(opts: {
   accountPublicKey: string;
   deriveAddress: (index: number) => Address | Promise<Address>;
@@ -116,38 +215,19 @@ export async function scanPerpsBurners(opts: {
   sleep?: (ms: number) => Promise<void>;
 }): Promise<ScanBurnersResult> {
   const startIndex = opts.startIndex ?? 0;
-  const gapLimit = opts.gapLimit ?? PERPS_GAP_LIMIT;
   const maxIndex = Math.min(opts.maxIndex ?? MAX_PERPS_BURNER_INDEX, MAX_PERPS_BURNER_INDEX);
-  const now = opts.now ?? (() => Date.now());
-  const sleep = opts.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const throttle = createUserRoleRateLimiter(now, sleep);
-
-  const discovered: DiscoveredBurnerDetail[] = [];
-  let consecutiveEmpty = 0;
-  let highestScannedIndex = startIndex - 1;
-  let stoppedByGapLimit = false;
-
-  for (let idx = startIndex; idx <= maxIndex; idx += 1) {
-    if (opts.signal?.aborted) break;
-    highestScannedIndex = idx;
-    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.infoClient, throttle);
-    if (detail.activatedOnHyperCore) {
-      discovered.push(detail);
-      consecutiveEmpty = 0;
-    } else {
-      consecutiveEmpty += 1;
-      if (consecutiveEmpty >= gapLimit) {
-        stoppedByGapLimit = true;
-        break;
-      }
-    }
-  }
-
-  if (opts.signer && discovered.length > 0) {
-    await opts.signer.perpsRestoreBurners(opts.accountPublicKey, toPersistInputs(discovered));
-  }
-
-  return { discovered, highestScannedIndex, stoppedByGapLimit };
+  return runBurnerScan({
+    accountPublicKey: opts.accountPublicKey,
+    startIndex,
+    endIndex: maxIndex,
+    gapLimit: opts.gapLimit ?? PERPS_GAP_LIMIT,
+    deriveAddress: opts.deriveAddress,
+    infoClient: opts.infoClient,
+    signer: opts.signer,
+    signal: opts.signal,
+    now: opts.now,
+    sleep: opts.sleep
+  });
 }
 
 export async function scanNextPerpsBurnerBatch(opts: {
@@ -163,25 +243,15 @@ export async function scanNextPerpsBurnerBatch(opts: {
 }): Promise<ScanBurnersResult> {
   const batchSize = opts.batchSize ?? PERPS_RECOVERY_BATCH_SIZE;
   const endIndex = Math.min(opts.startIndex + batchSize - 1, MAX_PERPS_BURNER_INDEX);
-  const now = opts.now ?? (() => Date.now());
-  const sleep = opts.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const throttle = createUserRoleRateLimiter(now, sleep);
-
-  const discovered: DiscoveredBurnerDetail[] = [];
-  let highestScannedIndex = opts.startIndex - 1;
-
-  for (let idx = opts.startIndex; idx <= endIndex; idx += 1) {
-    if (opts.signal?.aborted) break;
-    highestScannedIndex = idx;
-    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.infoClient, throttle);
-    if (detail.activatedOnHyperCore) {
-      discovered.push(detail);
-    }
-  }
-
-  if (opts.signer && discovered.length > 0) {
-    await opts.signer.perpsRestoreBurners(opts.accountPublicKey, toPersistInputs(discovered));
-  }
-
-  return { discovered, highestScannedIndex, stoppedByGapLimit: false };
+  return runBurnerScan({
+    accountPublicKey: opts.accountPublicKey,
+    startIndex: opts.startIndex,
+    endIndex,
+    deriveAddress: opts.deriveAddress,
+    infoClient: opts.infoClient,
+    signer: opts.signer,
+    signal: opts.signal,
+    now: opts.now,
+    sleep: opts.sleep
+  });
 }
