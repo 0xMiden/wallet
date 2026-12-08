@@ -6,13 +6,13 @@ import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
-import { reconcilePerpsTransfers } from 'lib/perps/funding/reconciler';
 import { buildPerpsInfoClient, type PerpsInfoClient } from 'lib/perps/info-client';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
+import { runSharedPerpsTransferReconcile } from 'lib/perps/use-perps-transfer-reconciler';
 import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
@@ -185,7 +185,6 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   }, [accountPublicKey, activeBurnerIndex, burners.length, infoClient, refreshSnapshot]);
 
   // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
-  const reconcileInFlightRef = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     if (!infoClient || !exchangeClient || !accountPublicKey) return undefined;
     let cancelled = false;
@@ -193,24 +192,15 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
     const runReconcile = () => {
       if (cancelled) return;
-      if (!reconcileInFlightRef.current) {
-        const task = reconcilePerpsTransfers({
-          accountId: accountPublicKey,
-          network,
-          closeOnly,
-          adapters: fundingAdapters,
-          infoClient,
-          exchangeClient,
-          snapshot
-        })
-          .catch(() => undefined)
-          .finally(() => {
-            if (reconcileInFlightRef.current === task) {
-              reconcileInFlightRef.current = null;
-            }
-          });
-        reconcileInFlightRef.current = task;
-      }
+      void runSharedPerpsTransferReconcile({
+        accountId: accountPublicKey,
+        network,
+        closeOnly,
+        adapters: fundingAdapters,
+        infoClient,
+        exchangeClient,
+        snapshot
+      }).catch(() => undefined);
 
       const currentBurners = usePerpsStore.getState().burners;
       for (const burner of currentBurners) {

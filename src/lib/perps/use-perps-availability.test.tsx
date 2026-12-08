@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -77,7 +77,7 @@ describe('usePerpsAvailability', () => {
     expect(result.current.configResolved).toBe(true);
   });
 
-  it('activates Close-Only Safe Mode when geolocked with exposure while keeping recovery available', () => {
+  it('activates Close-Only Safe Mode when geolocked with exposure or active transfers while keeping recovery available', () => {
     usePerpsStore.setState({ hasAnyExposure: true });
     jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
       mockSnapshot({
@@ -92,5 +92,21 @@ describe('usePerpsAvailability', () => {
     expect(result.current.closeOnly).toBe(true);
     expect(result.current.canOpenPerps).toBe(true);
     expect(result.current.recoveryAvailable).toBe(true);
+
+    // Cold resetOnLock() holds exposureChecking=true so geolocked configResolved stays false until bootstrap settles.
+    act(() => {
+      usePerpsStore.getState().resetOnLock();
+    });
+    expect(renderHook(() => usePerpsAvailability()).result.current.configResolved).toBe(false);
+
+    // Active non-terminal funding transfers also preserve Close-Only access even with $0 burner balance.
+    act(() => {
+      usePerpsStore.getState().setExposureChecking(false);
+      usePerpsStore.getState().setHasActiveTransfers(true);
+    });
+    const activeTransferResult = renderHook(() => usePerpsAvailability()).result.current;
+    expect(activeTransferResult.closeOnly).toBe(true);
+    expect(activeTransferResult.canOpenPerps).toBe(true);
+    expect(activeTransferResult.configResolved).toBe(true);
   });
 });

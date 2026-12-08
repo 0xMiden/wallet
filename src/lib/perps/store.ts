@@ -71,6 +71,7 @@ export interface PerpsStoreState {
   burners: PerpsBurnerMetadata[];
   activeBurnerIndex: number;
   burnerSnapshots: Record<number, PerpsBurnerAccountSnapshot>;
+  hasActiveTransfers: boolean;
   hasAnyExposure: boolean;
   totalExposureUsd: number;
   markets: PerpsMarket[];
@@ -105,6 +106,7 @@ export interface PerpsStoreState {
   setFeedStale: (stale: boolean) => void;
   setCloseOnly: (closeOnly: boolean) => void;
   setExposureChecking: (checking: boolean) => void;
+  setHasActiveTransfers: (active: boolean) => void;
   resetOnLock: () => void;
 }
 
@@ -117,6 +119,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     burners: [],
     activeBurnerIndex: 0,
     burnerSnapshots: {},
+    hasActiveTransfers: false,
     hasAnyExposure: false,
     totalExposureUsd: 0,
     markets: [],
@@ -131,7 +134,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     lastMidUpdateAt: null,
     feedStale: false,
     closeOnly: false,
-    exposureChecking: false,
+    exposureChecking: true,
 
     async hydratePrefs() {
       try {
@@ -186,7 +189,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
           loaded: true,
           burners,
           burnerSnapshots: nextSnapshots,
-          hasAnyExposure: rollup.hasAnyExposure,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
           totalExposureUsd: rollup.totalExposureUsd,
           activeBurnerIndex: activeStillValid ? state.activeBurnerIndex : (burners[0]?.index ?? 0)
         };
@@ -204,7 +207,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         return {
           loaded: true,
           burnerSnapshots: nextSnapshots,
-          hasAnyExposure: rollup.hasAnyExposure,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
           totalExposureUsd: rollup.totalExposureUsd
         };
       });
@@ -294,6 +297,13 @@ export const usePerpsStore = create<PerpsStoreState>()(
       set({ exposureChecking });
     },
 
+    setHasActiveTransfers(hasActiveTransfers) {
+      set(state => ({
+        hasActiveTransfers,
+        hasAnyExposure: rollupExposure(state.burnerSnapshots).hasAnyExposure || hasActiveTransfers
+      }));
+    },
+
     resetOnLock() {
       for (const hook of activeWsResetHooks) {
         try {
@@ -310,6 +320,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         burners: [],
         activeBurnerIndex: 0,
         burnerSnapshots: {},
+        hasActiveTransfers: false,
         hasAnyExposure: false,
         totalExposureUsd: 0,
         mids: {},
@@ -318,7 +329,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         wsStatus: 'disconnected',
         lastMidUpdateAt: null,
         feedStale: false,
-        exposureChecking: false
+        exposureChecking: true
       });
     }
   }))

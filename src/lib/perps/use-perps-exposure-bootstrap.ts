@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
+import type { PerpsTransferStatus } from 'lib/miden/db/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import * as Repo from 'lib/miden/repo';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 
@@ -14,6 +16,29 @@ const USER_ROLE_WINDOW_MS = 15_000;
 const USER_ROLE_MAX_CALLS_PER_WINDOW = 2;
 const MAX_BOOTSTRAP_RETRIES = 3;
 const INITIAL_BOOTSTRAP_RETRY_DELAY_MS = 2_000;
+const ACTIVE_PERPS_TRANSFER_STATUSES = new Set<PerpsTransferStatus>(['pending', 'submitted', 'settling']);
+
+/** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
+export async function syncActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+  try {
+    const activeRows = await Repo.perpsTransfers
+      .filter(
+        row =>
+          row.accountId === accountPublicKey &&
+          !row.restoredFromBackup &&
+          ACTIVE_PERPS_TRANSFER_STATUSES.has(row.status)
+      )
+      .toArray();
+    const active = activeRows.length > 0;
+    const latest = usePerpsStore.getState();
+    if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
+      latest.setHasActiveTransfers(active);
+    }
+    return active;
+  } catch {
+    return undefined;
+  }
+}
 
 const userRoleCallTimestamps: number[] = [];
 
@@ -181,11 +206,16 @@ export function usePerpsExposureBootstrap(
       let shouldRetry = false;
       try {
         await usePerpsStore.getState().hydratePrefs();
+        if (cancelled) return;
+
+        const activeTransfers = await syncActivePerpsTransfers(accountPublicKey);
+        if (cancelled) return;
+
         const { acceptedTermsVersion, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
           usePerpsStore.getState();
         if (
           cancelled ||
-          !acceptedTermsVersion ||
+          (!acceptedTermsVersion && !activeTransfers) ||
           (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl)
         ) {
           return;
@@ -236,9 +266,10 @@ export function usePerpsExposureBootstrap(
         shouldRetry = !cancelled;
       } finally {
         if (!cancelled) {
-          usePerpsStore.getState().setExposureChecking(false);
-          if (shouldRetry) {
+          if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
             scheduleRetry(attempt);
+          } else {
+            usePerpsStore.getState().setExposureChecking(false);
           }
         }
       }

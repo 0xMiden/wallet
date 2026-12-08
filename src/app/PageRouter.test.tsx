@@ -53,6 +53,7 @@ const mockAccount = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
 const mockPerpsAvailability = {
+  snapshot: { status: 'ready', network: 'mainnet', config: null, derived: null, lastFetch: null },
   canOpenPerps: false,
   closeOnly: false,
   tradeAvailable: false,
@@ -308,6 +309,10 @@ jest.mock('lib/perps/use-perps-availability', () => ({
 }));
 jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
   usePerpsExposureBootstrap: jest.fn()
+}));
+const mockUsePerpsTransferReconciler = jest.fn();
+jest.mock('lib/perps/use-perps-transfer-reconciler', () => ({
+  usePerpsTransferReconciler: (...args: unknown[]) => mockUsePerpsTransferReconciler(...args)
 }));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
 jest.mock('screens/perps/PerpsMarketDetail', () => ({
@@ -1306,5 +1311,24 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     renderAt('/perps/market/ETH', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-market'));
     expect(screen.getByTestId('perps-market')).toHaveAttribute('data-coin', 'ETH');
+  });
+
+  it('wires root transfer reconciler and keeps /perps* in suspense while configResolved is false', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.closeOnly = false;
+    mockPerpsAvailability.configResolved = false;
+
+    for (const path of ['/perps', '/perps/market/BTC', '/perps/trade/BTC', '/perps/position/BTC']) {
+      const { unmount } = renderAt(path, ready);
+      expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+      expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
+      unmount();
+    }
+
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
+
+    mockUsePerpsTransferReconciler.mockClear();
+    renderAt('/perps', { ready: true, locked: true, hydrated: true });
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), false);
   });
 });

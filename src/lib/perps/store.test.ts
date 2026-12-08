@@ -136,22 +136,40 @@ describe('usePerpsStore', () => {
       const { usePerpsStore: freshStore } = require('./store') as typeof import('./store');
       expect(freshStore.getState().exposureHydrated).toBe(false);
       expect(freshStore.getState().hydratedApiUrl).toBeNull();
+      expect(freshStore.getState().exposureChecking).toBe(true);
+      expect(freshStore.getState().hasActiveTransfers).toBe(false);
     });
 
     const store = usePerpsStore.getState();
     expect(store.exposureHydrated).toBe(false);
     expect(store.hydratedApiUrl).toBeNull();
+    expect(store.exposureChecking).toBe(true);
+    expect(store.hasActiveTransfers).toBe(false);
 
     // First burner snapshot sets loaded=true without falsely marking exposureHydrated=true.
     store.hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
     store.applyBurnerSnapshot(makeSnapshot(0, B0, '0'));
     expect(usePerpsStore.getState().loaded).toBe(true);
     expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
+
+    // Active non-terminal funding transfers maintain hasAnyExposure even with $0 HyperCore balance.
+    store.setHasActiveTransfers(true);
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+    store.hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+    store.applyBurnerSnapshot(makeSnapshot(0, B0, '0'));
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+    store.setHasActiveTransfers(false);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
 
     store.setHydratedAccountPublicKey('acct-a', 'https://api.hyperliquid-testnet.xyz');
     store.setExposureHydrated(true);
+    store.setExposureChecking(false);
     expect(usePerpsStore.getState()).toMatchObject({
       exposureHydrated: true,
+      exposureChecking: false,
       hydratedAccountPublicKey: 'acct-a',
       hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
     });
@@ -164,10 +182,14 @@ describe('usePerpsStore', () => {
 
     store.setHydratedAccountPublicKey('acct-a', 'https://api.hyperliquid-testnet.xyz');
     store.setExposureHydrated(true);
+    store.setHasActiveTransfers(true);
     usePerpsStore.getState().resetOnLock();
     expect(usePerpsStore.getState()).toMatchObject({
       loaded: false,
       exposureHydrated: false,
+      exposureChecking: true,
+      hasActiveTransfers: false,
+      hasAnyExposure: false,
       hydratedAccountPublicKey: null,
       hydratedApiUrl: null
     });
