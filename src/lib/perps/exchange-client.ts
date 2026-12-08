@@ -370,13 +370,14 @@ export function buildPerpsExchangeClient(opts: {
 
   async function reconcileByCloids(
     user: Address,
-    entries: PendingCloidEntry[]
+    entries: PendingCloidEntry[],
+    signal?: AbortSignal
   ): Promise<ExchangeOrderStatusItem[] | null> {
     if (entries.length === 0) return null;
     const minStart = Math.min(...entries.map(e => e.submittedAt)) - 5_000;
     const [openOrders, fills] = await Promise.all([
-      opts.infoClient.fetchFrontendOpenOrders(user),
-      opts.infoClient.fetchUserFillsByTime(user, Math.max(0, minStart))
+      opts.infoClient.fetchFrontendOpenOrders(user, signal),
+      opts.infoClient.fetchUserFillsByTime(user, Math.max(0, minStart), undefined, signal)
     ]);
     const matchedStatuses: ExchangeOrderStatusItem[] = [];
     for (const entry of entries) {
@@ -399,11 +400,12 @@ export function buildPerpsExchangeClient(opts: {
   async function resolveBuilder(
     burnerAddress: Address,
     orders: HyperliquidWireOrder[],
-    builder?: { address: Address; feeBps: number } | null
+    builder?: { address: Address; feeBps: number } | null,
+    signal?: AbortSignal
   ): Promise<{ address: Address; feeBps: number } | null> {
     if (!builder || builder.feeBps <= 0 || orders.some(o => o.r)) return null;
     try {
-      const approvedTenths = await opts.infoClient.fetchMaxBuilderFee(burnerAddress, builder.address);
+      const approvedTenths = await opts.infoClient.fetchMaxBuilderFee(burnerAddress, builder.address, signal);
       if (approvedTenths >= Math.round(builder.feeBps * 10)) {
         return builder;
       }
@@ -440,7 +442,7 @@ export function buildPerpsExchangeClient(opts: {
           submittedAt: now
         }));
 
-        const effectiveBuilder = await resolveBuilder(input.burnerAddress, wireOrders, input.builder);
+        const effectiveBuilder = await resolveBuilder(input.burnerAddress, wireOrders, input.builder, signal);
         throwIfAborted(signal);
         const action = buildOrderAction({
           orders: wireOrders,
@@ -461,6 +463,9 @@ export function buildPerpsExchangeClient(opts: {
           if (firstError) {
             throw classifyHyperliquidError(firstError);
           }
+          if (signal.aborted) {
+            throwIfAborted(signal);
+          }
           await clearPendingCloids(journalEntries.map(e => e.cloid));
           return { ok: true, reconciled: false, statuses };
         } catch (err) {
@@ -470,7 +475,10 @@ export function buildPerpsExchangeClient(opts: {
           }
           if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
             try {
-              const reconciled = await reconcileByCloids(input.burnerAddress, journalEntries);
+              const reconciled = await reconcileByCloids(input.burnerAddress, journalEntries, signal);
+              if (signal.aborted) {
+                throw classified;
+              }
               if (reconciled) {
                 const matchedCloids = extractMatchedCloids(reconciled);
                 if (matchedCloids.length > 0) {

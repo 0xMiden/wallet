@@ -1530,4 +1530,223 @@ describe('perps exchange-client', () => {
     expect(isAmbiguousHyperliquidError(caughtMidSign)).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('forwards mutex AbortSignal into resolveBuilder and reconcileByCloids so stalled /info calls release perps-tx at 15s and skip post-abort clearPendingCloids', async () => {
+    jest.useFakeTimers();
+    try {
+      const storage = createMemoryStorage();
+      let maxBuilderFetchCalls = 0;
+      let cancelExchangeCalls = 0;
+      const infoSignals: Array<AbortSignal | undefined> = [];
+
+      const fetchMock = jest.fn((url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (url.endsWith('/info')) {
+          infoSignals.push(init?.signal ?? undefined);
+          if (body.type === 'maxBuilderFee') {
+            maxBuilderFetchCalls += 1;
+          }
+          return new Promise<Response>((_resolve, reject) => {
+            if (init?.signal?.aborted) {
+              reject(new Error('Aborted'));
+              return;
+            }
+            init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+          });
+        }
+        if (url.endsWith('/exchange')) {
+          if (body.action?.type === 'cancel') {
+            cancelExchangeCalls += 1;
+          }
+          return Promise.resolve(jsonRes({ status: 'ok', response: { type: 'default' } }));
+        }
+        return Promise.resolve(jsonRes([]));
+      });
+
+      const infoClient = buildPerpsInfoClient({
+        apiUrl: 'https://hl.test',
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+      const client = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient,
+        signer: makeSigner(),
+        storage,
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+
+      // 1. Stalled fetchMaxBuilderFee aborts at 15s (halting retries before 3rd attempt) and releases perps-tx immediately for cancelOrders.
+      const builderOrder = client.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        builder: { address: BUILDER, feeBps: 5 },
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '100000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      });
+      await Promise.all([expect(builderOrder).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      expect(maxBuilderFetchCalls).toBe(2);
+      expect(infoSignals.every(s => s?.aborted)).toBe(true);
+
+      // Subsequent cancelOrders must settle immediately without waiting ~37s for /info retries to drain.
+      const cancelPromise = client.cancelOrders(ACC, 0, BURNER, [{ asset: 0, oid: 1 }]);
+      await jest.advanceTimersByTimeAsync(20);
+      await expect(cancelPromise).resolves.toMatchObject({ status: 'ok' });
+      expect(cancelExchangeCalls).toBe(1);
+
+      // 2. Stalled error-path reconcileByCloids after NETWORK error aborts /info at 15s, retains CLOID, and releases lock.
+      let frontendCalls = 0;
+      let fillsCalls = 0;
+      const cloidRec = ('0x' + 'ab'.repeat(16)) as Hex;
+      const reconcileFetchMock = jest.fn((url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (url.endsWith('/exchange')) {
+          if (body.action?.type === 'approveAgent' || body.action?.type === 'cancel') {
+            return Promise.resolve(jsonRes({ status: 'ok', response: { type: 'default' } }));
+          }
+          return Promise.resolve(jsonRes({ error: 'Server Error' }, 500));
+        }
+        if (url.endsWith('/info')) {
+          if (body.type === 'frontendOpenOrders') frontendCalls += 1;
+          if (body.type === 'userFillsByTime') fillsCalls += 1;
+          infoSignals.push(init?.signal ?? undefined);
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+          });
+        }
+        return Promise.resolve(jsonRes([]));
+      });
+      const reconcileClient = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: buildPerpsInfoClient({
+          apiUrl: 'https://hl.test',
+          fetchImpl: reconcileFetchMock as unknown as typeof fetch
+        }),
+        signer: makeSigner(),
+        storage,
+        fetchImpl: reconcileFetchMock as unknown as typeof fetch
+      });
+      const netFailOrder = reconcileClient.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '100000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } },
+            cloid: cloidRec
+          }
+        ]
+      });
+      await Promise.all([expect(netFailOrder).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      expect(frontendCalls).toBe(2);
+      expect(fillsCalls).toBe(2);
+      expect(infoSignals.every(s => s?.aborted)).toBe(true);
+      const pendingBefore = await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+      expect(
+        (pendingBefore[PERPS_PENDING_CLOIDS_STORAGE_KEY] as Array<{ cloid: string }>).some(e => e.cloid === cloidRec)
+      ).toBe(true);
+
+      const postTimeoutCancel = reconcileClient.cancelOrders(ACC, 0, BURNER, [{ asset: 0, oid: 2 }]);
+      await jest.advanceTimersByTimeAsync(20);
+      await expect(postTimeoutCancel).resolves.toMatchObject({ status: 'ok' });
+
+      // 3. Post-timeout resolution on success, definitive error, or matched reconcile must NOT clearPendingCloids.
+      for (const lateOutcome of ['ok', 'err', 'reconcile-match'] as const) {
+        const storageCase = createMemoryStorage();
+        const cloidCase = ('0x' +
+          (lateOutcome === 'ok' ? 'c1' : lateOutcome === 'err' ? 'c2' : 'c3').repeat(16)) as Hex;
+        let releaseLateExchange!: () => void;
+        let releaseLateInfo!: () => void;
+        const lateFetch = jest.fn((url: string, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? '{}'));
+          if (url.endsWith('/exchange')) {
+            if (body.action?.type === 'approveAgent') {
+              return Promise.resolve(jsonRes({ status: 'ok', response: { type: 'default' } }));
+            }
+            return new Promise<Response>(resolve => {
+              releaseLateExchange = () => {
+                if (lateOutcome === 'ok') {
+                  resolve(
+                    jsonRes({
+                      status: 'ok',
+                      response: { type: 'order', data: { statuses: [{ resting: { oid: 9 } }] } }
+                    })
+                  );
+                } else if (lateOutcome === 'err') {
+                  resolve(jsonRes({ status: 'err', response: 'Invalid price' }));
+                } else {
+                  resolve(jsonRes({ error: 'Bad Gateway' }, 502));
+                }
+              };
+            });
+          }
+          if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+            return new Promise<Response>(resolve => {
+              releaseLateInfo = () => resolve(jsonRes([{ oid: 9, cloid: cloidCase, coin: 'BTC', side: 'B' }]));
+            });
+          }
+          return Promise.resolve(jsonRes([]));
+        });
+        const lateClient = buildPerpsExchangeClient({
+          apiUrl: 'https://hl.test',
+          infoClient: buildPerpsInfoClient({
+            apiUrl: 'https://hl.test',
+            fetchImpl: lateFetch as unknown as typeof fetch
+          }),
+          signer: makeSigner(),
+          storage: storageCase,
+          fetchImpl: lateFetch as unknown as typeof fetch
+        });
+        const lateOrder = lateClient.placeOrder({
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          orders: [
+            {
+              asset: 0,
+              coin: 'BTC',
+              isBuy: true,
+              price: '100000',
+              size: '0.01',
+              reduceOnly: false,
+              orderType: { limit: { tif: 'Gtc' } },
+              cloid: cloidCase
+            }
+          ]
+        });
+        if (lateOutcome === 'reconcile-match') {
+          await jest.advanceTimersByTimeAsync(10);
+          releaseLateExchange();
+        }
+        await Promise.all([expect(lateOrder).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+        if (lateOutcome === 'reconcile-match') {
+          releaseLateInfo();
+        } else {
+          releaseLateExchange();
+        }
+        for (let i = 0; i < 10; i += 1) {
+          await Promise.resolve();
+        }
+        const stored = await storageCase.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+        expect(stored[PERPS_PENDING_CLOIDS_STORAGE_KEY]).toHaveLength(1);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
