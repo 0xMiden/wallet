@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import DeviceSettings from './DeviceSettings';
 
@@ -64,6 +64,20 @@ it('marks this device and offers revocation only for the other signer', () => {
   expect(screen.getByText('currentDevice')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'revokeDevice' })).toHaveLength(1);
   expect(screen.getByText('deviceRecoveryStored')).toBeInTheDocument();
+});
+
+// The E2E drivers identify a device by the element under this test id, so it holds the full commitment and
+// nothing else on every row; the other devices' shortened form is display only, beside it.
+it('tags exactly the full commitment of each device, with the short form shown outside the tag', () => {
+  render(<DeviceSettings />);
+
+  const tagged = screen.getAllByTestId('device-signer-commitment');
+  expect(tagged.map(element => element.textContent)).toEqual([`0x${'1'.repeat(64)}`, otherDeviceCommitment]);
+  // The other device's key as drawn: its first 10 and last 6 characters, hidden from screen readers, which
+  // read the full key in the tag instead.
+  const shown = within(screen.getAllByTestId('device-signer-row')[1]!).getByText(`0x22222222…222222`);
+  expect(shown).toHaveAttribute('aria-hidden', 'true');
+  expect(shown.contains(tagged[1]!)).toBe(false);
 });
 
 it('explains the phrase prompt when the phrase is absent and queues the selected commitment', async () => {

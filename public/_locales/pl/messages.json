@@ -2190,6 +2190,10 @@
     "message": "Status",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Otrzymałeś",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Klucz prywatny",
     "englishSource": "Private Key"
@@ -4519,6 +4523,19 @@
     "message": "Guardian zmieniony",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardiana zmieniono na",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "z $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Zmiana Guardiana wysłana",
     "englishSource": "Guardian switch submitted"
@@ -5259,6 +5276,51 @@
   "swapOrderCreated": {
     "message": "Zlecenie swapowe zostało utworzone!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "Wymień $offer$ na około $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Przesuń, aby wymienić",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Zlecenie wymiany utworzone",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "za około $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "W realizacji",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Płacisz",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Otrzymasz (szac.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Zwykle realizuje się w około 30 sekund.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "Zarabiasz!",
@@ -6094,8 +6156,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Wkrótce w Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "Wkrótce w Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Nowe aplikacje pojawią się tutaj, gdy tylko wystartują w Miden.",
@@ -6122,12 +6184,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Twoje pieniądze są domyślnie prywatne",
-    "englishSource": "Your money, private by default"
+    "message": "Zainwestuj swoje pieniądze",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Handluj, płać i otrzymuj płatności za pomocą aplikacji opartych na platformie Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Wszystkie aplikacje Miden są domyślnie prywatne.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Polecane",
@@ -6593,12 +6655,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Koszt",
-    "englishSource": "Cost"
+    "message": "Wartość w momencie przybycia",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Średni koszt",
-    "englishSource": "Average cost"
+    "message": "Średnia wartość w momencie przybycia",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ za $symbol$",
@@ -6622,8 +6684,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "Od $date$ r., na podstawie płatności zarejestrowanych na tym urządzeniu",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "Od $date$. Wykorzystuje wartość w USD z momentu otrzymania tokenów, na podstawie płatności zarejestrowanych na tym urządzeniu.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6635,8 +6697,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Część tego salda wpłynęła, zanim to urządzenie zaczęło rejestrować koszty, lub nie została tutaj zarejestrowana. Zyski i straty pojawiają się dopiero po wydaniu tej części środków.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Saldo to może różnić się od aktywności zarejestrowanej przez to urządzenie lub może brakować ceny w USD w momencie przybycia.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Nie ma aktualnej ceny tego tokenu.",

@@ -2189,6 +2189,10 @@
     "message": "Status",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "You received",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Private Key",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian switched",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian switched to",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "from $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian switch submitted",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "Swap Order Created!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "Swap $offer$ for about $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Swipe to swap",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Swap order created",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "for about $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Filling",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Paying",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Receiving (est.)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "It usually fills in about 30 seconds.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "You're Earning!",
@@ -6092,8 +6154,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Coming soon to Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "Coming soon to Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "New apps show up here as they launch on Miden.",
@@ -6120,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Your money, private by default",
-    "englishSource": "Your money, private by default"
+    "message": "Put your money to work",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Trade, pay and get paid with apps built on Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "All Miden apps are private by default.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "Featured",
@@ -6591,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Cost",
-    "englishSource": "Cost"
+    "message": "Value at arrival",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Average cost",
-    "englishSource": "Average cost"
+    "message": "Average value at arrival",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ per $symbol$",
@@ -6620,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "Since $date$, from payments recorded on this device",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6633,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "There is no current price for this token.",

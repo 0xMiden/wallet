@@ -2189,6 +2189,10 @@
     "message": "狀態",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "您收到",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "私鑰",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian 已切換",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian 已切換至",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "來自 $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "已提交 Guardian 更換",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "掉期訂單已建立！",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "將 $offer$ 兌換為約 $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "滑動以兌換",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "兌換訂單已建立",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "約 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "成交中",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "支付",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "收到（預估）",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "通常約 30 秒內成交。",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "您正在賺錢！",
@@ -6092,8 +6154,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "即將登陸 Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "即將登陸 Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "新應用程式在 Miden 上線後會顯示在這裡。",
@@ -6120,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "您的資金，預設為私有",
-    "englishSource": "Your money, private by default"
+    "message": "讓您的資金發揮效益",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "透過基於 Miden 建置的應用程式進行交易、付款及收款。",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "所有 Miden 應用程式預設皆為私有模式。",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "精選",
@@ -6591,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "成本",
-    "englishSource": "Cost"
+    "message": "到帳價值",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "平均成本",
-    "englishSource": "Average cost"
+    "message": "到貨時的平均價值",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "每 $amount$ 的 $symbol$",
@@ -6620,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "自 $date$ 起，根據本裝置記錄的付款資料",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "自 $date$ 起。根據本裝置記錄的付款資料，採用代幣到帳時的美元價值。",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6633,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "這筆餘額的一部分是在本裝置開始記錄成本之前已到帳，或未在此處記錄。待該部分款項被支出後，損益才會顯示。",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "此餘額可能與本裝置記錄的活動有所不同，或可能缺少到帳時的美元價格。",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "此代幣目前尚無現貨價格。",

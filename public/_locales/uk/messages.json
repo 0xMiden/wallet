@@ -2189,6 +2189,10 @@
     "message": "Статус",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "Ви отримали",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "Приватний ключ",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardian змінено",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardian перейшов на",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "від $from$",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Зміну Guardian надіслано",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "Замовлення на обмін створено!",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "Обміняти $offer$ приблизно на $request$",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "Проведіть, щоб обміняти",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "Ордер на обмін створено",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "приблизно за $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "Виконується",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "Ви платите",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "Ви отримаєте (оцінка)",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "Зазвичай виконується приблизно за 30 секунд.",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "Ви заробляєте!",
@@ -6094,8 +6156,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Незабаром у Miden",
-    "englishSource": "Coming soon to Miden"
+    "message": "Незабаром у Bread",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Нові застосунки з’являтимуться тут, щойно вони запрацюють у Miden.",
@@ -6122,12 +6184,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "Ваші гроші — приватні за замовчуванням",
-    "englishSource": "Your money, private by default"
+    "message": "Заставте свої гроші працювати",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Торгуйте, платіть та отримуйте оплату за допомогою додатків, створених на базі Miden.",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "Усі додатки Miden за замовчуванням є приватними.",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "У центрі уваги",
@@ -6593,12 +6655,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "Вартість",
-    "englishSource": "Cost"
+    "message": "Вартість на момент надходження",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "Середня вартість",
-    "englishSource": "Average cost"
+    "message": "Середнє значення на момент надходження",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ за $symbol$",
@@ -6622,8 +6684,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "З $date$ року, за даними про платежі, зареєстровані на цьому пристрої",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "З $date$. Використовує вартість у доларах США на момент надходження токенів, виходячи з платежів, зареєстрованих на цьому пристрої.",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6635,8 +6697,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "Частина цього залишку надійшла до того, як цей пристрій почав фіксувати витрати, або не була зафіксована тут. Прибуток і збиток відображаються після того, як ця частина була витрачена.",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "Цей баланс може відрізнятися від записаної активності цього пристрою, або ціна в доларах США на момент надходження може бути відсутньою.",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "Цей токен наразі не має ринкової ціни.",

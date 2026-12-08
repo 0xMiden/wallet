@@ -120,6 +120,8 @@ export type { PopoverProps, PopoverAlign } from './Popover';
 
 export { Spinner } from './Spinner';
 export type { SpinnerProps, SpinnerSize } from './Spinner';
+export { SwipeToConfirm } from './SwipeToConfirm';
+export type { SwipeToConfirmProps } from './SwipeToConfirm';
 
 export { Skeleton } from './Skeleton';
 export type { SkeletonProps, SkeletonTone } from './Skeleton';
