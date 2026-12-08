@@ -1,3 +1,4 @@
+import BigNumber from 'bignumber.js';
 import type { Address, Hex } from 'viem';
 
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
@@ -66,6 +67,7 @@ export interface ExchangeOrderResult {
   ok: true;
   reconciled: boolean;
   statuses: ExchangeOrderStatusItem[];
+  partialErrors?: Array<{ index: number; error: string }>;
 }
 
 interface RawExchangeEnvelope {
@@ -388,10 +390,28 @@ export function buildPerpsExchangeClient(opts: {
         matchedStatuses.push({ resting: { oid: open.oid, cloid: open.cloid } });
         continue;
       }
-      const fill = fills.find(f => f.cloid?.toLowerCase() === target);
-      if (fill) {
+      const matchedFills = fills.filter(f => {
+        if (f.cloid?.toLowerCase() !== target) return false;
+        const sz = new BigNumber(f.sz);
+        const px = new BigNumber(f.px);
+        return sz.isFinite() && px.isFinite() && sz.gt(0);
+      });
+      if (matchedFills.length > 0) {
+        const firstFill = matchedFills[0]!;
+        let totalSz = new BigNumber(0);
+        let totalNotional = new BigNumber(0);
+        for (const fill of matchedFills) {
+          const sz = new BigNumber(fill.sz);
+          totalSz = totalSz.plus(sz);
+          totalNotional = totalNotional.plus(sz.times(fill.px));
+        }
         matchedStatuses.push({
-          filled: { totalSz: fill.sz, avgPx: fill.px, oid: fill.oid, cloid: fill.cloid }
+          filled: {
+            totalSz: matchedFills.length === 1 ? firstFill.sz : totalSz.toFixed(),
+            avgPx: matchedFills.length === 1 ? firstFill.px : totalNotional.div(totalSz).toFixed(),
+            oid: firstFill.oid,
+            cloid: firstFill.cloid
+          }
         });
       }
     }
@@ -460,15 +480,26 @@ export function buildPerpsExchangeClient(opts: {
             signal
           );
           const statuses = typeof resp.response === 'object' ? (resp.response.data?.statuses ?? []) : [];
-          const firstError = statuses.find(s => typeof s.error === 'string' && s.error.length > 0)?.error;
-          if (firstError) {
-            throw classifyHyperliquidError(firstError);
+          const partialErrors: Array<{ index: number; error: string }> = [];
+          statuses.forEach((s, index) => {
+            if (typeof s.error === 'string' && s.error.length > 0) {
+              partialErrors.push({ index, error: s.error });
+            }
+          });
+          const hasSucceededLeg = statuses.some(s => Boolean(s.filled || s.resting));
+          if (!hasSucceededLeg && partialErrors.length > 0) {
+            throw classifyHyperliquidError(partialErrors[0]!.error);
           }
           if (signal.aborted) {
             throwIfAborted(signal);
           }
           await clearPendingCloids(journalEntries.map(e => e.cloid));
-          return { ok: true, reconciled: false, statuses };
+          return {
+            ok: true,
+            reconciled: false,
+            statuses,
+            ...(partialErrors.length > 0 ? { partialErrors } : {})
+          };
         } catch (err) {
           const classified = classifyHyperliquidError(err);
           if (signal.aborted) {

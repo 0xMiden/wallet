@@ -311,4 +311,46 @@ describe('PerpsOrderEntry', () => {
       mockRuntime.perpsConfig = prevConfig;
     }
   });
+
+  it('refreshes snapshot and prevents duplicate submission when multi-leg placeOrder returns partialErrors', async () => {
+    const { goBack } = jest.requireMock('lib/woozie') as { goBack: jest.Mock };
+    mockPlaceOrder.mockResolvedValueOnce({
+      ok: true,
+      reconciled: false,
+      statuses: [
+        { filled: { totalSz: '0.002', avgPx: '100000', oid: 88 } },
+        { error: 'Reduce only order would increase position.' }
+      ],
+      partialErrors: [{ index: 1, error: 'Reduce only order would increase position.' }]
+    });
+
+    usePerpsStore.setState({
+      markets: [
+        BTC_MARKET,
+        { ...BTC_MARKET, assetIndex: 1, coin: 'ETH', markPx: '3500', oraclePx: '3500', midPx: '3500' }
+      ],
+      mids: { BTC: '100000', ETH: '3500' }
+    });
+    const { rerender } = render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '110000' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+    });
+    expect(goBack).not.toHaveBeenCalled();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+
+    // Navigating to a different market resets partialSubmitted so the new market can be traded.
+    rerender(<PerpsOrderEntry coin="ETH" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '' } });
+    expect(screen.getByTestId('perps-order-swipe')).not.toBeDisabled();
+  });
 });

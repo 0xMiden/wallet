@@ -149,7 +149,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [slStr, setSlStr] = useState(() => initialDraft?.stopLoss ?? '');
   const [fundingOpen, setFundingOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPartialSubmitted(false);
+  }, [coin, accountPublicKey, activeBurner?.index]);
 
   useEffect(() => {
     if (market?.onlyIsolated && marginMode !== 'isolated') {
@@ -282,6 +287,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     !closeOnly &&
     !staleBlocked &&
     !submitting &&
+    !partialSubmitted &&
     Boolean(market && exchangeClient && activeBurner && accountPublicKey) &&
     hasValidSize &&
     !belowMinNotional &&
@@ -424,7 +430,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           ? { address: perpsConfig.builderAddress as Address, feeBps: perpsConfig.maxBuilderFeeBps }
           : null;
 
-      await exchangeClient.placeOrder({
+      const res = await exchangeClient.placeOrder({
         accountPublicKey,
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
@@ -432,6 +438,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         grouping,
         builder
       });
+
+      if (res?.partialErrors?.length) {
+        reportOperation({
+          operation: 'perps_order',
+          result: 'errored',
+          errorKind: classifyError(res.partialErrors[0]?.error),
+          durationMs: Math.round(performance.now() - startedAt)
+        });
+        setPartialSubmitted(true);
+        setSubmitError(t('perpsOrderSubmitFailed'));
+        await refreshSnapshot(activeBurner.index);
+        return;
+      }
 
       reportOperation({
         operation: 'perps_order',

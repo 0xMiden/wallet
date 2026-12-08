@@ -261,4 +261,37 @@ describe('Perps position management drawers', () => {
       );
     });
   });
+
+  it('EditTpSlDrawer refreshes snapshot via onSuccess and keeps drawer open on partialErrors', async () => {
+    const onSuccess = jest.fn().mockResolvedValue(undefined);
+    const onOpenChange = jest.fn();
+    const placeOrder = jest.fn().mockResolvedValue({
+      ok: true,
+      reconciled: false,
+      statuses: [{ resting: { oid: 91 } }, { error: 'Invalid SL trigger' }],
+      partialErrors: [{ index: 1, error: 'Invalid SL trigger' }]
+    });
+
+    render(
+      <EditTpSlDrawer
+        {...commonProps}
+        onSuccess={onSuccess}
+        open
+        onOpenChange={onOpenChange}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+
+    fireEvent.change(screen.getByTestId('perps-edit-tp-input'), { target: { value: '110000' } });
+    fireEvent.change(screen.getByTestId('perps-edit-sl-input'), { target: { value: '90000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-tpsl-drawer-submit'));
+    });
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsPositionActionFailed');
+    });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
 });

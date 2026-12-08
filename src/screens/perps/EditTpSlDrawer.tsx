@@ -95,7 +95,7 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
         });
       }
 
-      await exchangeClient.placeOrder({
+      const res = await exchangeClient.placeOrder({
         accountPublicKey,
         burnerIndex,
         burnerAddress,
@@ -103,6 +103,10 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
         grouping: 'positionTpsl'
       });
       await onSuccess();
+      if (res?.partialErrors?.length) {
+        setErrorMsg(t('perpsPositionActionFailed'));
+        return;
+      }
       onOpenChange(false);
     } catch {
       setErrorMsg(t('perpsPositionActionFailed'));

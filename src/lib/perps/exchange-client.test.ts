@@ -1803,4 +1803,148 @@ describe('perps exchange-client', () => {
     expect((caughtPostFetch as PerpsError).code).toBe('NETWORK');
     expect(isAmbiguousHyperliquidError(caughtPostFetch)).toBe(true);
   });
+
+  it('preserves succeeded legs on partial multi-leg placeOrder batches and aggregates multi-fill CLOIDs in reconcileByCloids', async () => {
+    const storage = createMemoryStorage();
+    const cloidA = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as Hex;
+    const cloidB = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as Hex;
+    const cloidMultiFill = '0xcccccccccccccccccccccccccccccccc' as Hex;
+    let pureErrorOrder = false;
+
+    const partialFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'extraAgents') {
+        return jsonRes([{ address: AGENT, name: 'miden-perps-0', validUntil: Date.now() + 3_600_000 }]);
+      }
+      if (url.endsWith('/exchange') && body.action?.type === 'order') {
+        if (pureErrorOrder) {
+          return jsonRes({
+            status: 'ok',
+            response: { type: 'order', data: { statuses: [{ error: 'Invalid price' }] } }
+          });
+        }
+        const firstCloid = body.action?.orders?.[0]?.c as Hex;
+        if (firstCloid === cloidMultiFill) {
+          throw new Error('network drop');
+        }
+        return jsonRes({
+          status: 'ok',
+          response: {
+            type: 'order',
+            data: {
+              statuses: [
+                { filled: { totalSz: '0.01', avgPx: '95000', oid: 1, cloid: cloidA } },
+                { error: 'Reduce only order would increase position.' }
+              ]
+            }
+          }
+        });
+      }
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        return jsonRes([]);
+      }
+      if (url.endsWith('/info') && body.type === 'userFillsByTime') {
+        return jsonRes([
+          { coin: 'BTC', px: '95000', sz: '0.004', side: 'B', time: Date.now(), cloid: cloidMultiFill },
+          { coin: 'BTC', px: '96000', sz: '0.006', side: 'B', time: Date.now(), cloid: cloidMultiFill }
+        ]);
+      }
+      return jsonRes([]);
+    });
+
+    const client = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient: buildPerpsInfoClient({
+        apiUrl: 'https://hl.test',
+        fetchImpl: partialFetch as unknown as typeof fetch
+      }),
+      signer: makeSigner(),
+      storage,
+      fetchImpl: partialFetch as unknown as typeof fetch
+    });
+
+    const partialRes = await client.placeOrder({
+      accountPublicKey: ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      grouping: 'normalTpsl',
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '96000',
+          size: '0.01',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'FrontendMarket' } },
+          cloid: cloidA
+        },
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: false,
+          price: '99000',
+          size: '0.01',
+          reduceOnly: true,
+          orderType: { trigger: { isMarket: true, triggerPx: '99000', tpsl: 'tp' } },
+          cloid: cloidB
+        }
+      ]
+    });
+
+    expect(partialRes.ok).toBe(true);
+    expect(partialRes.reconciled).toBe(false);
+    expect(partialRes.statuses).toHaveLength(2);
+    expect(partialRes.statuses[0]?.filled?.oid).toBe(1);
+    expect((partialRes as { partialErrors?: Array<{ index: number; error: string }> }).partialErrors).toEqual([
+      { index: 1, error: 'Reduce only order would increase position.' }
+    ]);
+    const storedAfterPartial = await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+    expect(storedAfterPartial[PERPS_PENDING_CLOIDS_STORAGE_KEY]).toBeUndefined();
+
+    const multiFillRes = await client.placeOrder({
+      accountPublicKey: ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '96000',
+          size: '0.01',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'FrontendMarket' } },
+          cloid: cloidMultiFill
+        }
+      ]
+    });
+    expect(multiFillRes.reconciled).toBe(true);
+    expect(multiFillRes.statuses[0]?.filled).toMatchObject({
+      totalSz: '0.01',
+      avgPx: '95600',
+      cloid: cloidMultiFill
+    });
+
+    // Pure-error batch with zero succeeded legs still rejects with typed PerpsError.
+    pureErrorOrder = true;
+    await expect(
+      client.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '96000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'FrontendMarket' } }
+          }
+        ]
+      })
+    ).rejects.toThrow(PerpsError);
+  });
 });
