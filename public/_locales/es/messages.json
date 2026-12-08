@@ -7393,6 +7393,10 @@
     "message": "Ejecutando…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Para completar este depósito de Circle, se necesita que se cubran las comisiones de gas. Este servicio no está disponible en este momento.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "La transferencia se ejecutó en $network$. A la espera de que Circle certifique el depósito antes de que se acuñen USDCx en Miden.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",

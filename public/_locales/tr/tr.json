@@ -1609,6 +1609,7 @@
   "usdcxExecuteNeeded": "Circle, transferi onayladı. Miden için USDC'yi xReserve'e yatırmak üzere bunu $network$ üzerinde gerçekleştirin. Bunun için $network$ üzerinde az miktarda gaz gereklidir.",
   "usdcxExecuteOnNetwork": "$network$ üzerinde yürüt",
   "usdcxExecuting": "Yürütülüyor…",
+  "usdcxRelayExecuteNeedsSponsorship": "Bu Circle yatırma işlemini tamamlamak için gas ücretinin karşılanması gerekiyor. Sponsorluk şu anda kullanılamıyor.",
   "usdcxExecuteSubmitted": "Transfer, $network$ üzerinde gerçekleştirildi. Miden'de USDCx basılmadan önce Circle'ın yatırımı onaylamasını bekliyoruz.",
   "usdcxForwardingPending": "Yakma işlemi onaylandı. Circle, transferi onaylar ve $network$ üzerinde gerçekleştirir; bu işlem sonucunda USDC, Miden adına xReserve'e yatırılır.",
   "usdcxForwardFee": "$fee$ USDC Circle ücreti",

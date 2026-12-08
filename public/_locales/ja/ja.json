@@ -1610,6 +1610,7 @@
   "usdcxExecuteNeeded": "Circleがこの送金を承認しました。$network$上でこれを実行し、MidenのxReserveにUSDCを入金してください。これには$network$上で少量のガス代が必要です。",
   "usdcxExecuteOnNetwork": "$network$上で実行",
   "usdcxExecuting": "実行中…",
+  "usdcxRelayExecuteNeedsSponsorship": "このCircle入金を完了するには、ガス代の負担が必要です。現在、ガス代のスポンサーは利用できません。",
   "usdcxExecuteSubmitted": "送金は$network$上で実行されました。Miden上でUSDCxが鋳造される前に、Circleによる入金の認証を待っています。",
   "usdcxForwardingPending": "バーンが確認されました。Circleは送金を認証し、$network$上で実行します。これにより、USDCがMidenのxReserveに預け入れられます。",
   "usdcxForwardFee": "$fee$ USDC Circle手数料",

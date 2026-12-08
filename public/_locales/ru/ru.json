@@ -1604,6 +1604,7 @@
   "usdcxExecuteNeeded": "Circle подтвердила перевод. Выполните его в сети $network$, чтобы внести USDC в xReserve для Miden. Для этого потребуется небольшое количество газа в сети $network$.",
   "usdcxExecuteOnNetwork": "Выполнить на $network$",
   "usdcxExecuting": "Выполняется…",
+  "usdcxRelayExecuteNeedsSponsorship": "Для завершения этого депозита Circle необходимо, чтобы спонсор оплатил комиссию за газ. Сейчас спонсирование недоступно.",
   "usdcxExecuteSubmitted": "Перевод был выполнен в сети $network$. Ожидается подтверждение депозита со стороны Circle перед выпуском USDCx на Miden.",
   "usdcxForwardingPending": "Сжигание подтверждено. Circle подтверждает перевод и выполняет его в сети $network$, которая зачисляет USDC в xReserve для Miden.",
   "usdcxForwardFee": "$fee$ — комиссия Circle за USDC",

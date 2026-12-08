@@ -1610,6 +1610,7 @@
   "usdcxExecuteNeeded": "Circle이 이 이체를 인증했습니다. $network$에서 이 거래를 실행하여 Miden을 위한 xReserve에 USDC를 입금하십시오. 이를 위해서는 $network$에서 소량의 가스 비용이 필요합니다.",
   "usdcxExecuteOnNetwork": "$network$에서 실행",
   "usdcxExecuting": "실행 중…",
+  "usdcxRelayExecuteNeedsSponsorship": "이 Circle 입금을 완료하려면 가스비 지원이 필요합니다. 현재 가스비 지원을 이용할 수 없습니다.",
   "usdcxExecuteSubmitted": "이체는 $network$에서 실행되었습니다. Miden에서 USDCx가 발행되기 전에 Circle이 입금을 인증할 때까지 대기 중입니다.",
   "usdcxForwardingPending": "소각이 확인되었습니다. Circle은 이 이체를 인증하고 $network$에서 이를 실행하며, 이를 통해 USDC가 Miden을 위해 xReserve에 입금됩니다.",
   "usdcxForwardFee": "$fee$ USDC Circle 수수료",

@@ -1610,6 +1610,7 @@
   "usdcxExecuteNeeded": "Circle 已確認此筆轉帳。請在 $network$ 上執行此操作，將 USDC 存入 Miden 的 xReserve 帳戶。此操作在 $network$ 上需消耗少量 gas 費用。",
   "usdcxExecuteOnNetwork": "在 $network$ 上執行",
   "usdcxExecuting": "執行中……",
+  "usdcxRelayExecuteNeedsSponsorship": "完成這筆 Circle 存款需要有人代付 Gas 費。目前無法代付。",
   "usdcxExecuteSubmitted": "該筆轉帳已於 $network$ 上執行。目前正在等待 Circle 確認存款，之後才會於 Miden 上鑄造 USDCx。",
   "usdcxForwardingPending": "銷毀已確認。Circle 驗證該轉帳並於 $network$ 上執行，將 USDC 存入 Miden 的 xReserve 帳戶中。",
   "usdcxForwardFee": "$fee$ USDC Circle 手續費",

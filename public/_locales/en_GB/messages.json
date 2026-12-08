@@ -7387,6 +7387,10 @@
     "message": "Executing…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
