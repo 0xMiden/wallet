@@ -106,6 +106,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
+  const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
   const feedStale = usePerpsStore(state => state.feedStale);
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -416,7 +417,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
       const grouping: HyperliquidOrderGrouping = hasTpsl ? 'normalTpsl' : 'na';
       const builder =
-        perpsConfig?.maxBuilderFeeBps && perpsConfig.maxBuilderFeeBps > 0 && perpsConfig.builderAddress
+        perpsConfig?.maxBuilderFeeBps &&
+        perpsConfig.maxBuilderFeeBps > 0 &&
+        perpsConfig.builderAddress &&
+        builderFeeConsentedBps >= perpsConfig.maxBuilderFeeBps
           ? { address: perpsConfig.builderAddress as Address, feeBps: perpsConfig.maxBuilderFeeBps }
           : null;
 

@@ -270,4 +270,45 @@ describe('PerpsOrderEntry', () => {
       );
     });
   });
+
+  it('forwards builder only when builderFeeConsentedBps meets perpsConfig.maxBuilderFeeBps', async () => {
+    const builderAddress = '0x3333333333333333333333333333333333333333';
+    const prevConfig = mockRuntime.perpsConfig;
+    (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+      ...prevConfig,
+      maxBuilderFeeBps: 5,
+      builderAddress
+    };
+
+    try {
+      usePerpsStore.setState({ builderFeeConsentedBps: 0 });
+      const { unmount } = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(expect.objectContaining({ builder: null }));
+      });
+
+      unmount();
+      mockPlaceOrder.mockClear();
+
+      usePerpsStore.setState({ builderFeeConsentedBps: 5 });
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ builder: { address: builderAddress, feeBps: 5 } })
+        );
+      });
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+    }
+  });
 });
