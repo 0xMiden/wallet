@@ -1,26 +1,13 @@
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
+
+export { awaitWithAbort, throwIfAborted };
+
 const localQueues = new Map<string, Promise<void>>();
 let webLocksDisabled = false;
 
 export function __resetWebLocksSupportForTests(): void {
   webLocksDisabled = false;
   localQueues.clear();
-}
-
-export function throwIfAborted(signal?: AbortSignal, toError?: (message: string) => Error): void {
-  if (!signal?.aborted) return;
-  const reason = signal.reason;
-  const message =
-    reason instanceof Error
-      ? reason.message
-      : typeof reason === 'string' && reason.length > 0
-        ? reason
-        : 'Operation aborted';
-  if (toError) {
-    throw toError(message);
-  }
-  const err = new Error(message);
-  err.name = 'AbortError';
-  throw err;
 }
 
 /**

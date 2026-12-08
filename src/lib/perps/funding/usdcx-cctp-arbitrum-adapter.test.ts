@@ -5,6 +5,7 @@ import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
 import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
+import { withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
@@ -1403,6 +1404,85 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       }
       expect(initiateBurn).not.toHaveBeenCalled();
       expect(savedRows[0]!.status).toBe('failed');
+
+      // Forwarding signal into initiateBurn aborts mid-flight burns at 15s, marks pending row failed, and releases the lock.
+      let capturedBurnSignal: AbortSignal | undefined;
+      const hangRows: IPerpsTransfer[] = [];
+      const hangBurnAdapter = buildUsdcxCctpArbitrumAdapter({
+        estimateBurnFee: jest.fn(async () => ({
+          outcome: 'measured' as const,
+          faucetId: FAUCET_ID,
+          reserve: 1000n,
+          scope: 'public' as const
+        })),
+        initiateBurn: jest.fn(
+          input =>
+            new Promise<string>((_resolve, reject) => {
+              capturedBurnSignal = (input as { signal?: AbortSignal }).signal;
+              capturedBurnSignal?.addEventListener('abort', () => reject(new Error('burn aborted')), { once: true });
+            })
+        ),
+        getUsdcxFaucetId: () => FAUCET_ID,
+        signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+        exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+        transferStore: {
+          add: async row => {
+            hangRows.push({ ...row });
+          },
+          update: async (id, patch) => {
+            const idx = hangRows.findIndex(r => r.id === id);
+            if (idx >= 0) hangRows[idx] = { ...hangRows[idx]!, ...patch };
+          },
+          listNonTerminalByBurner: async () =>
+            hangRows.filter(r => r.status !== 'completed' && r.status !== 'failed' && r.status !== 'refunded')
+        }
+      });
+      const slowBurnDep = hangBurnAdapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '50',
+        slippageBps: 50
+      });
+      await Promise.all([expect(slowBurnDep).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(capturedBurnSignal).toBeDefined();
+      expect(capturedBurnSignal?.aborted).toBe(true);
+      expect(hangRows[0]!.status).toBe('failed');
+
+      // A hung estimateBurnFee on one executeDeposit must also release perps-relay:<burner> immediately on timeout.
+      const danglingFeeAdapter = buildUsdcxCctpArbitrumAdapter({
+        estimateBurnFee: jest.fn(() => new Promise<never>(() => undefined)),
+        initiateBurn: jest.fn(async () => 'tx-after-timeout'),
+        getUsdcxFaucetId: () => FAUCET_ID,
+        signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+        exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+        transferStore: {
+          add: async () => undefined,
+          update: async () => undefined,
+          listNonTerminalByBurner: async () => []
+        }
+      });
+      const danglingDep = danglingFeeAdapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '50',
+        slippageBps: 50
+      });
+      await Promise.all([expect(danglingDep).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+      // Lock was released immediately on abort rather than hanging until the 15s wait expires on a subsequent operation.
+      const quickLock = withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'lock-free', 100);
+      await expect(quickLock).resolves.toBe('lock-free');
 
       const slowWd = fastFeeAdapter.executeWithdraw({
         snapshot: snap,

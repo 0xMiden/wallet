@@ -18,7 +18,7 @@ import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
-import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
+import { awaitWithAbort, throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import { perpsTradeAvailability } from 'lib/remote-config/availability';
@@ -651,7 +651,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         if (active.length > 0) {
           throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
         }
-        const feeEst = await estimateBurnFee(input.accountPublicKey, cctp.chainId);
+        const feeEst = await awaitWithAbort(estimateBurnFee(input.accountPublicKey, cctp.chainId), signal);
         if (feeEst.outcome !== 'measured') {
           throw new Error('Miden USDCx burn fee reserve unavailable');
         }
@@ -693,7 +693,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
               faucetId: feeEst.faucetId,
               maxAmount: feeEst.reserve.toString(),
               scope: feeEst.scope
-            }
+            },
+            signal
           });
         } catch (err) {
           await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
