@@ -1085,9 +1085,9 @@ export async function importDb(dump: string): Promise<void> {
         await transactions.clear();
         await transactions.bulkAdd(transactionsToImport);
       }
-      if (perpsToImport) {
-        await perpsTransfers.clear();
-        if (perpsToImport.length > 0) await perpsTransfers.bulkAdd(perpsToImport);
+      await perpsTransfers.clear();
+      if (perpsToImport && perpsToImport.length > 0) {
+        await perpsTransfers.bulkAdd(perpsToImport);
       }
     });
   }

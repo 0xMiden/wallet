@@ -924,7 +924,10 @@ describe('miden repo export/import', () => {
 
     const populatedDump = JSON.parse(await exportDb()) as Record<string, unknown>;
     expect(Array.isArray(populatedDump[Table.PerpsTransfers])).toBe(true);
-    await db.table(Table.PerpsTransfers).clear();
+
+    // Importing a backup without Table.PerpsTransfers (such as emptyDump) must clear pre-existing perpsTransfers rows.
+    await importDb(JSON.stringify(emptyDump));
+    await expect(db.table(Table.PerpsTransfers).toArray()).resolves.toEqual([]);
   });
 });
 
