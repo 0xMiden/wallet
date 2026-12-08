@@ -23,12 +23,24 @@ const mockCreateChart = jest.fn(() => ({
   remove: mockRemove
 }));
 
+let mockImportError: Error | null = null;
+
 jest.mock(
   'lightweight-charts',
-  () => ({
-    CandlestickSeries: 'CandlestickSeriesMarker',
-    createChart: mockCreateChart
-  }),
+  () => {
+    const mod = {
+      CandlestickSeries: 'CandlestickSeriesMarker',
+      createChart: mockCreateChart
+    };
+    Object.defineProperty(mod, '__esModule', {
+      configurable: true,
+      get() {
+        if (mockImportError) throw mockImportError;
+        return false;
+      }
+    });
+    return mod;
+  },
   { virtual: true }
 );
 
@@ -72,6 +84,7 @@ const SAMPLE_CANDLES: CandleBar[] = [
 describe('CandlestickChart', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockImportError = null;
   });
 
   it('renders emptyLabel when candles list is empty without loading lightweight-charts', () => {
@@ -107,5 +120,32 @@ describe('CandlestickChart', () => {
 
     unmount();
     expect(mockRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders emptyLabel fallback without unhandled rejection when lightweight-charts chunk import fails', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    mockImportError = new Error('ChunkLoadError: loading lightweight-charts failed');
+    try {
+      const { rerender } = render(
+        <CandlestickChart candles={SAMPLE_CANDLES} emptyLabel="No chart data" loadingLabel="Loading chart" />
+      );
+
+      await waitFor(() => expect(screen.getByText('No chart data')).toBeInTheDocument());
+      expect(screen.queryByText('Loading chart')).not.toBeInTheDocument();
+      expect(unhandled).toHaveLength(0);
+
+      // Recovery on prop transition clears loadFailed and retries import
+      mockImportError = null;
+      rerender(<CandlestickChart candles={[]} emptyLabel="No chart data" loadingLabel="Loading chart" />);
+      rerender(<CandlestickChart candles={SAMPLE_CANDLES} emptyLabel="No chart data" loadingLabel="Loading chart" />);
+      await waitFor(() => expect(mockCreateChart).toHaveBeenCalledTimes(1));
+    } finally {
+      mockImportError = null;
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

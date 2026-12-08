@@ -74,10 +74,12 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const [ready, setReady] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const hasCandles = candles.length > 0;
 
   useEffect(() => {
+    setLoadFailed(false);
     if (!hasCandles) return undefined;
     const container = containerRef.current;
     if (!container) return undefined;
@@ -85,63 +87,70 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     let cancelled = false;
     let observer: ResizeObserver | null = null;
 
-    void import('lightweight-charts').then(lc => {
-      if (cancelled || !containerRef.current) return;
+    void import('lightweight-charts')
+      .then(lc => {
+        if (cancelled || !containerRef.current) return;
 
-      const style =
-        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-          ? window.getComputedStyle(document.documentElement)
-          : null;
+        const style =
+          typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+            ? window.getComputedStyle(document.documentElement)
+            : null;
 
-      const textColor = readThemeVar(style, '--ds-muted', 'rgba(107, 107, 107, 1)');
-      const hairlineColor = readThemeVar(style, '--ds-hairline', 'rgba(63, 63, 63, 0.1)');
-      const upColor = readThemeVar(style, '--ds-positive-ink', 'rgba(61, 122, 52, 1)');
-      const downColor = readThemeVar(style, '--ds-negative-ink', 'rgba(198, 58, 0, 1)');
+        const textColor = readThemeVar(style, '--ds-muted', 'rgba(107, 107, 107, 1)');
+        const hairlineColor = readThemeVar(style, '--ds-hairline', 'rgba(63, 63, 63, 0.1)');
+        const upColor = readThemeVar(style, '--ds-positive-ink', 'rgba(61, 122, 52, 1)');
+        const downColor = readThemeVar(style, '--ds-negative-ink', 'rgba(198, 58, 0, 1)');
 
-      const chart = lc.createChart(container, {
-        width: container.clientWidth || 320,
-        height,
-        layout: {
-          attributionLogo: false,
-          background: { color: 'transparent' },
-          textColor
-        },
-        grid: {
-          vertLines: { color: hairlineColor },
-          horzLines: { color: hairlineColor }
-        },
-        rightPriceScale: {
-          borderColor: hairlineColor
-        },
-        timeScale: {
-          borderColor: hairlineColor,
-          timeVisible: true,
-          secondsVisible: false
-        }
-      });
-
-      const series = chart.addSeries(lc.CandlestickSeries, {
-        upColor,
-        downColor,
-        wickUpColor: upColor,
-        wickDownColor: downColor,
-        borderVisible: false
-      });
-
-      chartRef.current = chart;
-      seriesRef.current = series;
-      setReady(true);
-
-      if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(entries => {
-          const width = entries[0]?.contentRect.width ?? container.clientWidth;
-          if (width > 0) {
-            chart.applyOptions({ width, height });
+        const chart = lc.createChart(container, {
+          width: container.clientWidth || 320,
+          height,
+          layout: {
+            attributionLogo: false,
+            background: { color: 'transparent' },
+            textColor
+          },
+          grid: {
+            vertLines: { color: hairlineColor },
+            horzLines: { color: hairlineColor }
+          },
+          rightPriceScale: {
+            borderColor: hairlineColor
+          },
+          timeScale: {
+            borderColor: hairlineColor,
+            timeVisible: true,
+            secondsVisible: false
           }
         });
-        observer.observe(container);
-      }
-    });
+
+        const series = chart.addSeries(lc.CandlestickSeries, {
+          upColor,
+          downColor,
+          wickUpColor: upColor,
+          wickDownColor: downColor,
+          borderVisible: false
+        });
+
+        chartRef.current = chart;
+        seriesRef.current = series;
+        setReady(true);
+
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(entries => {
+            const width = entries[0]?.contentRect.width ?? container.clientWidth;
+            if (width > 0) {
+              chart.applyOptions({ width, height });
+            }
+          });
+          observer.observe(container);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setReady(false);
+          setLoadFailed(true);
+        }
+      });
 
     return () => {
       cancelled = true;
@@ -199,7 +208,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     chart.timeScale().fitContent();
   }, [ready, candles, entryPx, liquidationPx, entryLabel, liquidationLabel]);
 
-  if (!hasCandles) {
+  if (!hasCandles || loadFailed) {
     return (
       <div
         className={cn('flex w-full items-center justify-center rounded-2xl bg-fill text-caption text-muted', className)}
