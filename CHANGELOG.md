@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] Let submitted Guardian sends finish syncing before queued background note refreshes (#2578).
 - [CHANGE][ios] Distinguish transaction-details edge swipes in opt-in screen visit analytics (#1969).
 - [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
 - [FIX][all] Look up Send review recipients without scanning unrelated transaction history (#2567).
