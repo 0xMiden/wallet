@@ -78,6 +78,7 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
     phase === 'delivering' &&
     !!cctp &&
     !cctp.executeTxHash &&
+    !cctp.executeRelayJob &&
     cctpAllowsManualExecution(cctp) &&
     !!cctp.message &&
     !!cctp.attestation;
