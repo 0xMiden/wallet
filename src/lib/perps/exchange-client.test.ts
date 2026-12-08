@@ -1,5 +1,6 @@
 import type { Address, Hex } from 'viem';
 
+import { PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
 import { buildPerpsExchangeClient } from './exchange-client';
 import { buildPerpsInfoClient } from './info-client';
 import type { PerpsSignerPort } from './signing';
@@ -219,5 +220,578 @@ describe('perps exchange-client', () => {
     expect(signer.perpsEnsureAgent).toHaveBeenCalledWith(ACC, 0, { forceRotate: true });
     const finalOrder = sentActions.filter(a => a.type === 'order').pop()!;
     expect(finalOrder.builder).toBeUndefined();
+  });
+
+  it('retains pending CLOIDs on unresolved NETWORK and RATE_LIMITED errors for later reconcilePendingOrders', async () => {
+    const storage = createMemoryStorage();
+    const signer = makeSigner();
+    let mode: 'network-open-throws' | 'rate-limit-open-empty' | 'open-settled' = 'network-open-throws';
+    const seenCloids: Hex[] = [];
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'extraAgents') {
+        return jsonRes([{ address: AGENT, name: 'miden-perps-0', validUntil: Date.now() + 3_600_000 }]);
+      }
+      if (url.endsWith('/info') && body.type === 'maxBuilderFee') {
+        return jsonRes(0);
+      }
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        if (mode === 'network-open-throws') {
+          throw new Error('info endpoint unavailable');
+        }
+        if (mode === 'rate-limit-open-empty') {
+          return jsonRes([]);
+        }
+        return jsonRes(seenCloids.map((cloid, idx) => ({ oid: 500 + idx, cloid, coin: 'BTC', side: 'B' })));
+      }
+      if (url.endsWith('/exchange')) {
+        if (body.action.type === 'approveAgent') {
+          return jsonRes({ status: 'ok', response: { type: 'default' } });
+        }
+        if (body.action.type === 'order') {
+          const cloid = body.action.orders?.[0]?.c as Hex;
+          if (cloid && !seenCloids.includes(cloid)) seenCloids.push(cloid);
+          if (mode === 'network-open-throws') {
+            throw new Error('network socket hang up');
+          }
+          return jsonRes({ error: '429 Too Many Requests' }, 429);
+        }
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer,
+      storage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    await expect(
+      exchangeClient.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '95000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      })
+    ).rejects.toThrow();
+
+    const afterNetwork = (await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+      | Array<{ cloid: Hex }>
+      | undefined;
+    expect(afterNetwork).toHaveLength(1);
+
+    mode = 'rate-limit-open-empty';
+    await expect(
+      exchangeClient.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: false,
+            price: '96000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      })
+    ).rejects.toThrow();
+
+    const afterRateLimit = (await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+      | Array<{ cloid: Hex }>
+      | undefined;
+    expect(afterRateLimit).toHaveLength(2);
+
+    mode = 'open-settled';
+    const reconciled = await exchangeClient.reconcilePendingOrders(BURNER);
+    expect(reconciled).toEqual({ matched: seenCloids, remaining: 0 });
+    const afterReconcile = await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+    expect(afterReconcile[PERPS_PENDING_CLOIDS_STORAGE_KEY]).toBeUndefined();
+  });
+
+  it('clears only matched CLOIDs on partial normalTpsl reconciliation match', async () => {
+    const storage = createMemoryStorage();
+    const signer = makeSigner();
+    let legCloids: Hex[] = [];
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'extraAgents') {
+        return jsonRes([{ address: AGENT, name: 'miden-perps-0', validUntil: Date.now() + 3_600_000 }]);
+      }
+      if (url.endsWith('/info') && body.type === 'maxBuilderFee') {
+        return jsonRes(0);
+      }
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        return jsonRes(legCloids.length > 0 ? [{ oid: 88, cloid: legCloids[0], coin: 'BTC', side: 'B' }] : []);
+      }
+      if (url.endsWith('/exchange')) {
+        if (body.action.type === 'approveAgent') {
+          return jsonRes({ status: 'ok', response: { type: 'default' } });
+        }
+        if (body.action.type === 'order') {
+          legCloids = (body.action.orders as Array<{ c: Hex }>).map(o => o.c);
+          throw new Error('network timeout');
+        }
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer,
+      storage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    const res = await exchangeClient.placeOrder({
+      accountPublicKey: ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      grouping: 'normalTpsl',
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '95000',
+          size: '0.01',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Gtc' } }
+        },
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: false,
+          price: '99000',
+          size: '0.01',
+          reduceOnly: true,
+          orderType: { limit: { tif: 'Gtc' } }
+        }
+      ]
+    });
+
+    expect(res.reconciled).toBe(true);
+    expect(legCloids).toHaveLength(2);
+    const remaining = (await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+      | Array<{ cloid: Hex }>
+      | undefined;
+    expect(remaining?.map(r => r.cloid)).toEqual([legCloids[1]]);
+  });
+
+  it('serializes CLOID journal read-modify-write and shares perps-agent lock across sendL1WithAgentRecovery', async () => {
+    const backing = createMemoryStorage();
+    const slowStorage = {
+      async get(keys: string[]) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.get(keys);
+      },
+      async set(values: Record<string, unknown>) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.set(values);
+      },
+      async remove(keys: string[]) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.remove(keys);
+      }
+    };
+
+    const agentEvents: string[] = [];
+    let releaseFirstAgent!: () => void;
+    let firstAgentCall = true;
+    const signer = makeSigner({
+      perpsEnsureAgent: jest.fn(async () => {
+        if (firstAgentCall) {
+          firstAgentCall = false;
+          agentEvents.push('ensure-1-start');
+          await new Promise<void>(r => {
+            releaseFirstAgent = r;
+          });
+          agentEvents.push('ensure-1-end');
+        } else {
+          agentEvents.push('ensure-2');
+        }
+        return {
+          agentAddress: AGENT,
+          approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 1 },
+          signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+          nonce: 1,
+          alreadyApproved: false
+        };
+      })
+    });
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'extraAgents') {
+        return jsonRes([]);
+      }
+      if (url.endsWith('/info') && body.type === 'maxBuilderFee') {
+        return jsonRes(0);
+      }
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        return jsonRes([]);
+      }
+      if (url.endsWith('/exchange')) {
+        if (body.action.type === 'approveAgent') {
+          return jsonRes({ status: 'ok', response: { type: 'default' } });
+        }
+        if (body.action.type === 'order') {
+          throw new Error('network down');
+        }
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer,
+      storage: slowStorage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    // Hold perps-agent:ACC:0 via ensureAgentApproved; concurrent placeOrder on burnerIndex 0 must wait.
+    const agentBoot = exchangeClient.ensureAgentApproved(ACC, 0);
+    await new Promise(r => setTimeout(r, 10));
+    const sameAgentOrder = exchangeClient
+      .placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'ETH',
+            isBuy: true,
+            price: '3000',
+            size: '0.1',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      })
+      .catch(() => 'failed');
+
+    // Wait past slowStorage.get+set (30ms) so sameAgentOrder reaches sendL1WithAgentRecovery.
+    await new Promise(r => setTimeout(r, 60));
+    try {
+      expect(agentEvents).toEqual(['ensure-1-start']);
+    } finally {
+      releaseFirstAgent();
+    }
+    await Promise.all([agentBoot, sameAgentOrder]);
+    expect(agentEvents).toEqual(['ensure-1-start', 'ensure-1-end', 'ensure-2']);
+
+    // Concurrent failed orders on distinct perps-tx locks must serialize RMW on PERPS_PENDING_CLOIDS_STORAGE_KEY.
+    await backing.remove([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+    await Promise.all([
+      exchangeClient
+        .placeOrder({
+          accountPublicKey: ACC,
+          burnerIndex: 1,
+          burnerAddress: BURNER,
+          orders: [
+            {
+              asset: 0,
+              coin: 'BTC',
+              isBuy: true,
+              price: '95000',
+              size: '0.01',
+              reduceOnly: false,
+              orderType: { limit: { tif: 'Gtc' } }
+            }
+          ]
+        })
+        .catch(() => undefined),
+      exchangeClient
+        .placeOrder({
+          accountPublicKey: ACC,
+          burnerIndex: 2,
+          burnerAddress: BURNER,
+          orders: [
+            {
+              asset: 0,
+              coin: 'ETH',
+              isBuy: true,
+              price: '3000',
+              size: '0.1',
+              reduceOnly: false,
+              orderType: { limit: { tif: 'Gtc' } }
+            }
+          ]
+        })
+        .catch(() => undefined)
+    ]);
+
+    const stored = (await backing.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+      | Array<{ cloid: Hex }>
+      | undefined;
+    expect(stored).toHaveLength(2);
+  });
+
+  it('clears pending CLOIDs on definitive non-ambiguous order rejection', async () => {
+    const storage = createMemoryStorage();
+    const signer = makeSigner();
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'extraAgents') {
+        return jsonRes([{ address: AGENT, name: 'miden-perps-0', validUntil: Date.now() + 3_600_000 }]);
+      }
+      if (url.endsWith('/info') && body.type === 'maxBuilderFee') {
+        return jsonRes(0);
+      }
+      if (url.endsWith('/exchange')) {
+        if (body.action.type === 'approveAgent') {
+          return jsonRes({ status: 'ok', response: { type: 'default' } });
+        }
+        if (body.action.type === 'order') {
+          return jsonRes({
+            status: 'ok',
+            response: { type: 'order', data: { statuses: [{ error: 'Insufficient margin to open order' }] } }
+          });
+        }
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer,
+      storage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    await expect(
+      exchangeClient.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '95000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      })
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_MARGIN' });
+
+    const stored = await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]);
+    expect(stored[PERPS_PENDING_CLOIDS_STORAGE_KEY]).toBeUndefined();
+  });
+
+  it('acquires perps-agent lock on forceRotate recovery and serializes reconcilePendingOrders with placeOrder', async () => {
+    const backing = createMemoryStorage();
+    const slowStorage = {
+      async get(keys: string[]) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.get(keys);
+      },
+      async set(values: Record<string, unknown>) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.set(values);
+      },
+      async remove(keys: string[]) {
+        await new Promise(r => setTimeout(r, 15));
+        return backing.remove(keys);
+      }
+    };
+
+    const agentEvents: string[] = [];
+    let releaseExternalAgent!: () => void;
+    let holdExternalEnsure = false;
+    let firstOrderRejected = false;
+    let openOrdersReady = false;
+    let openOrdersHold: (() => void) | null = null;
+    const seenCloids: Hex[] = [];
+
+    const signer = makeSigner({
+      perpsEnsureAgent: jest.fn(async (_acc, _idx, opts) => {
+        if (opts?.forceRotate) {
+          agentEvents.push('force-rotate');
+          return {
+            agentAddress: AGENT,
+            approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 2 },
+            signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+            nonce: 2,
+            alreadyApproved: false
+          };
+        }
+        if (holdExternalEnsure) {
+          holdExternalEnsure = false;
+          agentEvents.push('external-start');
+          await new Promise<void>(r => {
+            releaseExternalAgent = r;
+          });
+          agentEvents.push('external-end');
+          return {
+            agentAddress: AGENT,
+            approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 3 },
+            signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+            nonce: 3,
+            alreadyApproved: false
+          };
+        }
+        if (agentEvents.length === 0) {
+          agentEvents.push('initial-cached');
+        }
+        return {
+          agentAddress: AGENT,
+          approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 1 },
+          signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+          nonce: 1,
+          alreadyApproved: true
+        };
+      })
+    });
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'maxBuilderFee') {
+        return jsonRes(0);
+      }
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        if (openOrdersHold) {
+          const release = openOrdersHold;
+          openOrdersHold = null;
+          await new Promise<void>(r => {
+            setTimeout(() => {
+              release();
+              r();
+            }, 30);
+          });
+        }
+        return jsonRes(
+          openOrdersReady ? seenCloids.slice(0, 1).map(cloid => ({ oid: 700, cloid, coin: 'BTC', side: 'B' })) : []
+        );
+      }
+      if (url.endsWith('/exchange')) {
+        if (body.action.type === 'approveAgent') {
+          return jsonRes({ status: 'ok', response: { type: 'default' } });
+        }
+        if (body.action.type === 'order') {
+          const cloid = body.action.orders?.[0]?.c as Hex;
+          if (cloid && !seenCloids.includes(cloid)) seenCloids.push(cloid);
+          if (!firstOrderRejected) {
+            firstOrderRejected = true;
+            // Hold external ensureAgentApproved on perps-agent:ACC:0 before returning agent-missing error.
+            holdExternalEnsure = true;
+            void exchangeClient.ensureAgentApproved(ACC, 0, undefined);
+            await new Promise(r => setTimeout(r, 10));
+            return jsonRes({ status: 'err', response: 'User or API Wallet does not exist' });
+          }
+          throw new Error('network timeout');
+        }
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer,
+      storage: slowStorage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    const orderPromise = exchangeClient.placeOrder({
+      accountPublicKey: ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '95000',
+          size: '0.01',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Gtc' } }
+        }
+      ]
+    });
+
+    await new Promise(r => setTimeout(r, 80));
+    try {
+      expect(agentEvents).toEqual(['initial-cached', 'external-start']);
+    } finally {
+      releaseExternalAgent();
+    }
+    await expect(orderPromise).rejects.toThrow();
+    expect(agentEvents).toEqual(['initial-cached', 'external-start', 'external-end', 'force-rotate']);
+
+    // Now seed one unresolved CLOID and verify reconcilePendingOrders + concurrent placeOrder share perps-cloid-journal.
+    openOrdersReady = true;
+    openOrdersHold = () => {};
+    const reconcilePromise = exchangeClient.reconcilePendingOrders(BURNER);
+    const secondOrderPromise = exchangeClient
+      .placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 1,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'ETH',
+            isBuy: true,
+            price: '3000',
+            size: '0.1',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      })
+      .catch(() => undefined);
+
+    const [reconcileResult] = await Promise.all([reconcilePromise, secondOrderPromise]);
+    expect(reconcileResult).toEqual({ matched: [seenCloids[0]], remaining: 0 });
+    const afterAll = (await backing.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+      | Array<{ cloid: Hex }>
+      | undefined;
+    expect(afterAll?.map(e => e.cloid)).toEqual([seenCloids[1]]);
   });
 });
