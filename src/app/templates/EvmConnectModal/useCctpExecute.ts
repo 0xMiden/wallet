@@ -10,6 +10,7 @@ import {
   recordCctpExecutionHash,
   reserveCctpExecution
 } from 'lib/bridge/providers/xreserve/manual-execute';
+import { RelayRefusedError } from 'lib/evm-relay/errors';
 import { buildRelayProvider, findRelaySource, type RelaySource, relayServesChain } from 'lib/evm-relay/source';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import { updateBridgedReceivePhase } from 'lib/miden/activity';
@@ -134,6 +135,8 @@ export function useCctpExecute(): CctpExecute {
             }
           });
       } catch (cause) {
+        if (cause instanceof RelayRefusedError && cause.reason === 'no-reviewed-fee')
+          throw new UsdcxBurnError('usdcxRelayExecuteNeedsSponsorship');
         if (!owned) throw cause;
         const id = nativeSigningErrorId(cause);
         throw new UsdcxBurnError(
