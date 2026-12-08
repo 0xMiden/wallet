@@ -837,6 +837,31 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
   });
 
+  it('opens the tracked deposit when its pending record is still present', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+    const lookup = jest.mocked(Repo.transactions.get);
+    lookup.mockImplementationOnce(() => Dexie.Promise.resolve(mockRow));
+
+    await renderRelay(pending.id);
+
+    expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+  });
+
   it('does not start again on a remount or on a second open page', async () => {
     mockPending = [storedEthDeposit()];
     mockRelayBalance = ETH_DEPOSIT;
