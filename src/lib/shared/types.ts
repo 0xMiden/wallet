@@ -228,6 +228,11 @@ export interface SerializedVaultAsset {
   };
 }
 
+export interface BalanceVaultSnapshotDto {
+  accountNonce: string;
+  vaultAssets: SerializedVaultAsset[];
+}
+
 export interface SyncData {
   notes: SerializedConsumableNote[];
   vaultAssets: SerializedVaultAsset[];

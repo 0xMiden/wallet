@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -211,6 +212,34 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/if: \$\{\{ always\(\) \}\}/g) ?? []).length, 2);
   assert.equal((source.match(/if-no-files-found: error/g) ?? []).length, 3);
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
+});
+
+test('Xcode archive and export log checks distinguish warnings from errors', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const sharedPattern = source.match(/^ +xcode_errors='([^']+)'$/m)?.[1];
+  const filters = [...source.matchAll(/grep -Eiq (?:'([^']+)'|"\$xcode_errors") "\$RUNNER_TEMP\/ios-(archive|export)\.log"/g)];
+  assert.deepEqual(filters.map(([, , phase]) => phase), ['archive', 'export']);
+
+  const warnings = [
+    '145 |         if context.canEvaluatePolicy(policy, error: &error) {',
+    'App.swift:147:13: warning: this will be an error in a future Swift language mode'
+  ];
+  const errors = [
+    'App.swift:147:13: error: switch must be exhaustive',
+    'error: exportArchive No profiles found',
+    'xcodebuild: error: Unable to load the workspace',
+    'clang: fatal error: input file not found'
+  ];
+
+  for (const [, literal, phase] of filters) {
+    const pattern = literal ?? sharedPattern;
+    assert.ok(pattern, `The Xcode ${phase} log must have an error filter`);
+    for (const [lines, status] of [[warnings, 1], [errors, 0]]) {
+      for (const input of lines) {
+        assert.equal(spawnSync('grep', ['-Eiq', pattern], { input: `${input}\n` }).status, status, `${phase}: ${input}`);
+      }
+    }
+  }
 });
 
 test('PRs touching store publishing scripts run the store regression suite', () => {

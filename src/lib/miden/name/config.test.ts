@@ -2,12 +2,19 @@ import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
 import { MIDEN_NAME_REGISTER_SCRIPT_ROOT, getMidenNameConfig, isMidenNameSupported } from './config';
+import { setMidenNameDeployment } from './deployment';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: jest.fn()
+  getEffectiveNetworkName: jest.fn(),
+  getEffectiveRpcUrl: () => 'https://rpc-a.example'
 }));
 
 const mockNetwork = jest.mocked(getEffectiveNetworkName);
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+});
 
 describe('getMidenNameConfig', () => {
   it('returns the testnet deployment', () => {
@@ -34,6 +41,17 @@ describe('getMidenNameConfig', () => {
     mockNetwork.mockReturnValue(MIDEN_NETWORK_NAME.TESTNET);
     expect(getMidenNameConfig()?.network).toBe(MIDEN_NETWORK_NAME.TESTNET);
     expect(isMidenNameSupported()).toBe(true);
+  });
+
+  it('enables Mainnet independently of Testnet', () => {
+    setMidenNameDeployment(MIDEN_NETWORK_NAME.TESTNET, { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false });
+    setMidenNameDeployment(MIDEN_NETWORK_NAME.MAINNET, TESTNET_MIDEN_NAME_DEPLOYMENT);
+    try {
+      expect(getMidenNameConfig(MIDEN_NETWORK_NAME.TESTNET)).toBeUndefined();
+      expect(getMidenNameConfig(MIDEN_NETWORK_NAME.MAINNET)?.network).toBe(MIDEN_NETWORK_NAME.MAINNET);
+    } finally {
+      setMidenNameDeployment(MIDEN_NETWORK_NAME.MAINNET, undefined);
+    }
   });
 
   it('exposes the register script root', () => {

@@ -10,6 +10,7 @@ import {
   removePendingRelayDeposit
 } from 'lib/evm-relay/pending-deposit';
 import { fetchFromStorage, inStorageTurn } from 'lib/miden/front/storage';
+import * as Repo from 'lib/miden/repo';
 
 import type { DepositToken } from './deposit-token';
 
@@ -109,6 +110,15 @@ export function decodeRelayDepositForm(form: Record<string, string> | undefined)
  * deposit was not there (`gone`: another page started it, or the user removed it).
  */
 export type PendingDepositStart = 'started' | 'not-started' | 'gone';
+
+export async function trackedRelayDeposit(deposit: PendingRelayDeposit) {
+  const row = await Repo.transactions.get(deposit.id);
+  if (row === undefined) return undefined;
+  if (row.type !== 'bridged-receive' || row.accountId !== deposit.accountPublicKey) {
+    throw new Error('Pending relay deposit does not match its tracking row');
+  }
+  return row;
+}
 
 /**
  * Runs `start` for the pending deposit `id` of an account as one named storage turn, under the Web Lock of that name,

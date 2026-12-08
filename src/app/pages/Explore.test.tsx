@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import BigNumber from 'bignumber.js';
 
 import { resetHiddenTokens, useHiddenTokens } from 'app/hooks/useHiddenTokens';
+import { homeReveal } from 'lib/animation';
 import {
   TEST_BRIDGE_CONFIG_SNAPSHOT,
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
@@ -26,6 +27,7 @@ import { setHideDustTokensSetting } from 'lib/settings/dust';
 // utils/miden.isHexAddress is a pure `startsWith('0x')` helper with no imports —
 // used for real so the redirect branch reflects production behaviour.
 import Explore from './Explore';
+import { armHomeReveal, takeHomeReveal } from './home-reveal';
 
 // The testnet document's swap registry (IETH priced at ETH), in place of the one the wallet used to compile in.
 beforeAll(() => _setSwapTokensForTest(TEST_SWAP_TOKENS));
@@ -106,6 +108,12 @@ const mockRequestSWTransactionProcessing = jest.fn();
 const mockStartBackgroundTransactionProcessing = jest.fn();
 const mockNavigate = jest.fn();
 const mockClearNoteReceivedNotification = jest.fn();
+
+const mockReducedMotion = { value: false };
+jest.mock('framer-motion', () => ({
+  ...jest.requireActual('framer-motion'),
+  useReducedMotion: () => mockReducedMotion.value
+}));
 
 jest.mock('react-i18next', () => ({
   // Interpolations are appended to the key, so a test can read the count or name a label was given.
@@ -2241,6 +2249,97 @@ describe('Explore', () => {
       });
 
       expect(screen.getByTestId('accounts-drawer')).toBeInTheDocument();
+    });
+  });
+
+  describe('Home load-in reveal', () => {
+    let originalAnimate: typeof HTMLElement.prototype.animate;
+    let animateMock: jest.Mock;
+    let cancelMocks: jest.Mock[];
+
+    beforeEach(() => {
+      originalAnimate = HTMLElement.prototype.animate;
+      cancelMocks = [];
+      animateMock = jest.fn(() => {
+        const cancel = jest.fn();
+        cancelMocks.push(cancel);
+        return { cancel } as unknown as Animation;
+      });
+      HTMLElement.prototype.animate = animateMock;
+      mockReducedMotion.value = false;
+      takeHomeReveal();
+    });
+
+    afterEach(() => {
+      HTMLElement.prototype.animate = originalAnimate;
+      mockReducedMotion.value = false;
+      takeHomeReveal();
+    });
+
+    it('plays once when armed, never replays on re-render or Back remount, and plays again after re-arming', async () => {
+      armHomeReveal();
+      const first = await renderExplore();
+
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      const delays = animateMock.mock.calls.map(call => (call[1] as KeyframeAnimationOptions).delay);
+      expect(delays).toEqual([0, 1, 2, 3, 4].map(i => i * homeReveal.staggerMs));
+
+      // Same mount re-render must not replay.
+      act(() => {
+        first.rerender(<Explore />);
+      });
+      expect(animateMock).toHaveBeenCalledTimes(5);
+
+      // Navigating away cancels in-flight animations; a Back remount without Unlock must not replay.
+      first.unmount();
+      cancelMocks.forEach(cancel => expect(cancel).toHaveBeenCalledTimes(1));
+      animateMock.mockClear();
+
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+
+      // Re-arming (next Unlock mount) reveals once on the next Home mount.
+      armHomeReveal();
+      const afterUnlock = await renderExplore();
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      afterUnlock.unmount();
+    });
+
+    it('skips animating under reduced motion and consumes the armed reveal so turning it off later does not replay', async () => {
+      mockReducedMotion.value = true;
+      armHomeReveal();
+      const first = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      first.unmount();
+
+      mockReducedMotion.value = false;
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+    });
+
+    it('skips animating when cached Home is already painted and consumes the armed reveal', async () => {
+      const cachedHome = document.createElement('main');
+      cachedHome.dataset.sidebarCachedHome = '';
+      document.body.appendChild(cachedHome);
+      try {
+        armHomeReveal();
+        const first = await renderExplore();
+        expect(animateMock).not.toHaveBeenCalled();
+        first.unmount();
+      } finally {
+        cachedHome.remove();
+      }
+
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+
+      armHomeReveal();
+      const afterUnlock = await renderExplore();
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      afterUnlock.unmount();
     });
   });
 });

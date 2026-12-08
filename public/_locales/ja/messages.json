@@ -2189,6 +2189,10 @@
     "message": "ステータス",
     "englishSource": "Status"
   },
+  "youReceived": {
+    "message": "あなたは受け取りました",
+    "englishSource": "You received"
+  },
   "privateKey": {
     "message": "秘密鍵",
     "englishSource": "Private Key"
@@ -4518,6 +4522,19 @@
     "message": "Guardianを切り替えました",
     "englishSource": "Guardian switched"
   },
+  "guardianSwitchedTo": {
+    "message": "Guardianは",
+    "englishSource": "Guardian switched to"
+  },
+  "guardianSwitchFrom": {
+    "message": "$from$より",
+    "englishSource": "from $from$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      }
+    }
+  },
   "guardianSwitchSubmittedRowTitle": {
     "message": "Guardian の変更を送信しました",
     "englishSource": "Guardian switch submitted"
@@ -5258,6 +5275,51 @@
   "swapOrderCreated": {
     "message": "スワップ注文が作成されました！",
     "englishSource": "Swap Order Created!"
+  },
+  "swapReviewHeadline": {
+    "message": "$offer$ を約 $request$ にスワップ",
+    "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swipeToSwap": {
+    "message": "スワイプしてスワップ",
+    "englishSource": "Swipe to swap"
+  },
+  "swapOrderCreatedHeadline": {
+    "message": "スワップ注文を作成しました",
+    "englishSource": "Swap order created"
+  },
+  "swapForAbout": {
+    "message": "約 $amount$",
+    "englishSource": "for about $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "swapStatusFilling": {
+    "message": "約定中",
+    "englishSource": "Filling"
+  },
+  "swapPaying": {
+    "message": "支払い",
+    "englishSource": "Paying"
+  },
+  "swapReceivingEstimate": {
+    "message": "受取（概算）",
+    "englishSource": "Receiving (est.)"
+  },
+  "swapFillsInAbout": {
+    "message": "通常、約30秒で約定します。",
+    "englishSource": "It usually fills in about 30 seconds."
   },
   "youreEarning": {
     "message": "収入が増えています！",
@@ -6092,8 +6154,8 @@
     "englishSource": "Open"
   },
   "exploreComingSoonTitle": {
-    "message": "Midenに近日登場",
-    "englishSource": "Coming soon to Miden"
+    "message": "Breadに近日登場",
+    "englishSource": "Coming soon to Bread"
   },
   "exploreComingSoonDescription": {
     "message": "Midenで公開された新しいアプリがここに表示されます。",
@@ -6120,12 +6182,12 @@
     "englishSource": "Finance on Miden"
   },
   "exploreFinanceHeroTitle": {
-    "message": "あなたの資金は、デフォルトで非公開です",
-    "englishSource": "Your money, private by default"
+    "message": "資金を有効活用しましょう",
+    "englishSource": "Put your money to work"
   },
   "exploreFinanceHeroDescription": {
-    "message": "Miden上に構築されたアプリを使って、取引、支払い、入金を行ってください。",
-    "englishSource": "Trade, pay and get paid with apps built on Miden."
+    "message": "すべてのMidenアプリは、デフォルトで非公開設定となっています。",
+    "englishSource": "All Miden apps are private by default."
   },
   "exploreFeatured": {
     "message": "注目記事",
@@ -6591,12 +6653,12 @@
     "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
-    "message": "コスト",
-    "englishSource": "Cost"
+    "message": "到着時の価値",
+    "englishSource": "Value at arrival"
   },
   "tokenDetailPnlAverageCost": {
-    "message": "平均コスト",
-    "englishSource": "Average cost"
+    "message": "到着時の平均値",
+    "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlAverageCostValue": {
     "message": "$amount$ あたり $symbol$",
@@ -6620,8 +6682,8 @@
     }
   },
   "tokenDetailPnlSince": {
-    "message": "$date$以降、このデバイスに記録された支払いのうち",
-    "englishSource": "Since $date$, from payments recorded on this device",
+    "message": "$date$以降。このデバイスに記録された支払いに基づき、トークンが到着した時点の米ドル（USD）価値を使用します。",
+    "englishSource": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
     "placeholders": {
       "date": {
         "content": "$1"
@@ -6633,8 +6695,8 @@
     "englishSource": "Not known"
   },
   "tokenDetailPnlIncompleteBody": {
-    "message": "この残高の一部は、本デバイスがコストの記録を開始する前に到着したか、あるいはここに記録されていませんでした。その部分が支出されると、損益に反映されます。",
-    "englishSource": "Part of this balance arrived before this device began recording costs, or was not recorded here. Profit and loss shows once that part has been spent."
+    "message": "この残高は、本端末に記録された取引履歴と異なる場合があり、また、到着時の米ドル価格が欠落している場合があります。",
+    "englishSource": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   },
   "tokenDetailPnlNoPriceBody": {
     "message": "このトークンには現在の価格はありません。",
@@ -11363,6 +11425,10 @@
   "depositFlowBridgeFee": {
     "message": "ブリッジ手数料",
     "englishSource": "Bridge fee"
+  },
+  "depositFlowFundedMinusReceived": {
+    "message": "入金額から受取額を差し引いた額",
+    "englishSource": "Funded minus received"
   },
   "depositFlowChange": {
     "message": "変更",

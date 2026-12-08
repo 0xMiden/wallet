@@ -44,6 +44,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate, Redirect } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
+import { SwapPairBadge, SwapPairHero, useSwapSides } from 'screens/swap-flow/SwapPairHero';
 
 import { TransactionHeroIcon, TransactionStepRow } from './components';
 import {
@@ -79,6 +80,14 @@ import type {
 import { useTransactionRow } from './useTransactionRow';
 
 export type { GeneratingTransactionPageProps, GeneratingTransactionProps } from './types';
+
+/** The swap pair's badge for each state of the page's hero. */
+const SWAP_BADGE: Record<TransactionHeroState, SwapPairBadge> = {
+  processing: 'pending',
+  success: 'success',
+  failed: 'failed',
+  unconfirmed: 'unconfirmed'
+};
 
 export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ txId, keepOpen = false }) => {
   const { t } = useTranslation();
@@ -407,6 +416,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const command = useFlowPresentation() === 'command';
   const maxNetworkFee = useNetworkFeeEstimate();
   const transactionSummaryBadgeContent = useTransactionSummaryBadgeContent(activeTransaction);
+  const swapSides = useSwapSides(activeTransaction ?? completedTransaction);
   // The step set and per-step durations derive only from the account flow and
   // the persisted per-stage timestamps — never from live `stage` observation
   // (a Dexie liveQuery coalesces rapid stage writes, dropping a step's timing).
@@ -567,11 +577,15 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
 
   // Processing wears the flow's accent: blue for a send, the swap/earn/receive colors for theirs.
   const accent = accentForTransactionType(activeType ?? completedTransaction?.type);
+  // A swap keeps the review's frame: no header, the pair as the hero with its status on the token
+  // received, and its two sides in a line, so the receipt can take over around the same pair.
+  const isSwap = (activeType ?? completedTransaction?.type) === 'swap';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       <FlowLayout
         title={processingTitle}
+        hideHeader={isSwap}
         onClose={onDoneClick}
         commandFooter={command}
         footer={
@@ -668,17 +682,34 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
           </div>
         }
       >
-        <section className="flex w-full flex-col items-center pt-6">
-          <div className="tx-stage-hero">
-            <TransactionHeroIcon state={heroState} accent={accent} />
-          </div>
+        <section className={classNames('flex w-full flex-col items-center', isSwap ? 'pt-10' : 'pt-6')}>
+          {isSwap ? (
+            <>
+              <SwapPairHero
+                offerFaucetId={swapSides.offerFaucetId}
+                requestFaucetId={swapSides.requestedFaucetId}
+                badge={SWAP_BADGE[heroState]}
+                fromReview
+              />
+              {/* Settled, a swap keeps its title for the moment before the receipt replaces it. */}
+              <h2 className="mt-4 w-full px-1 text-center text-hero-name text-ink">
+                {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
+              </h2>
+            </>
+          ) : (
+            <>
+              <div className="tx-stage-hero">
+                <TransactionHeroIcon state={heroState} accent={accent} />
+              </div>
 
-          <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
-            {visibleTitle}
-          </h2>
+              <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
+                {visibleTitle}
+              </h2>
 
-          {transactionSummaryBadgeContent && (
-            <TransactionSummaryBadge {...transactionSummaryBadgeContent} className="mt-4" />
+              {transactionSummaryBadgeContent && (
+                <TransactionSummaryBadge {...transactionSummaryBadgeContent} className="mt-4" />
+              )}
+            </>
           )}
 
           {/* Earn's steps sit on the outline surface, in Nunito throughout, like the rest of its flow. */}

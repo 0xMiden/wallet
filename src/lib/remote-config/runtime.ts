@@ -4,6 +4,7 @@ import {
   putToStorage,
   type StorageChangeSubscription
 } from 'lib/miden/front/storage';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { BoundedJsonFailure } from 'lib/remote-json';
@@ -68,6 +69,8 @@ interface NetworkState {
   refreshing: Promise<void> | null;
   stored: StoredBridgeConfig | null;
   derived: DerivedBridgeConfig | null;
+  // Newest raw document version whose name section this realm applied.
+  publishedNameVersion: number | null;
   lastFetch: BridgeConfigSnapshot['lastFetch'];
   // A refresh has settled, so a missing document is an answer rather than a wait.
   attempted: boolean;
@@ -104,6 +107,7 @@ function stateFor(network: string): NetworkState {
     refreshing: null,
     stored: null,
     derived: null,
+    publishedNameVersion: null,
     lastFetch: null,
     attempted: false,
     checkedAt: 0,
@@ -137,6 +141,14 @@ function logUnavailable(state: NetworkState): void {
   }
 }
 
+// The newest raw document's name section, disabled or omitted included. A version below the one already applied
+// leaves that section in place. Any other version is recorded and then applied, so the same version may reapply it.
+function publishName(state: NetworkState, version: number, section: BridgeConfig['midenName']): void {
+  if (state.publishedNameVersion !== null && version < state.publishedNameVersion) return;
+  state.publishedNameVersion = version;
+  setMidenNameDeployment(state.network, section);
+}
+
 function publish(state: NetworkState): void {
   state.snapshot = {
     network: state.network,
@@ -150,6 +162,8 @@ function publish(state: NetworkState): void {
   // The Guardian operators follow the accepted document. With no document there is nothing to follow, so a list this
   // realm already took stays.
   if (state.stored) setDocumentGuardians(state.network, state.stored.config.guardians);
+  // The name section follows the newest raw document. With no document, a name whose high-water is set stays.
+  if (state.stored) publishName(state, state.stored.config.version, state.stored.config.midenName);
   logUnavailable(state);
   listeners.forEach(listener => listener());
   arm();
@@ -183,7 +197,10 @@ async function readPair(network: string): Promise<Pick<NetworkState, 'stored' | 
 }
 
 function forgetAll(): void {
-  states.forEach(state => state.subscriptions.forEach(unsubscribe => unsubscribe()));
+  states.forEach(state => {
+    state.subscriptions.forEach(unsubscribe => unsubscribe());
+    setMidenNameDeployment(state.network, undefined);
+  });
   states.clear();
   clearTimer();
   listeners.forEach(listener => listener());
@@ -210,13 +227,15 @@ function hydrate(state: NetworkState): Promise<void> {
   return state.hydration;
 }
 
-// Another realm's commit. Its document is taken only together with its own derivation, and only when it is newer
+// Another realm's commit. The name section follows the newest raw document before derivation arrives and the bridge
+// snapshot still waits. Its document is taken only together with its own derivation, and only when it is newer
 // than this realm's; a document whose derivation has not landed yet waits for it. Values this realm read for the same
 // version are kept as a re-derivation here keeps them. A removal is ignored: the document is network configuration,
 // not wallet data, and the copy in memory stays valid until a newer version replaces it.
 async function rehydrate(state: NetworkState): Promise<void> {
   await state.hydration;
   const { stored, derived } = await readPair(state.network);
+  if (stored) publishName(state, stored.config.version, stored.config.midenName);
   if (!stored || !derived) return;
   const current = state.stored;
   if (current && stored.config.version < current.config.version) return;
@@ -349,6 +368,9 @@ async function refresh(state: NetworkState): Promise<void> {
   const target = fetched
     ? newer(fetched, state.stored)
     : newer(await readStoredBridgeConfig(state.network), state.stored);
+  if (target && states.get(state.network) === state) {
+    publishName(state, target.config.version, target.config.midenName);
+  }
   const result = target ? await derive(target.config, midenRpcUrl) : null;
   // What another realm read for this version and stored counts as read here, so storing this run never loses it.
   const storedDerived = target && result ? await readDerived(state.network, target.config.version) : null;

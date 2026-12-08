@@ -149,8 +149,6 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
             received={received}
             networkName={chainName}
             routeName={routeName}
-            bridgeFee={bridgeFee}
-            feeSymbol={origin.symbol}
             onDone={goHome}
             onDepositAgain={() => navigate(DEPOSIT_SCREEN_PATH)}
           />

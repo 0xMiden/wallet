@@ -339,7 +339,8 @@ describe('NearIntentsDepositPage after the address', () => {
     expect(screen.getByTestId('deposit-success')).toBeInTheDocument();
     expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('45.95 USDCx');
     expect(screen.getByTestId('deposit-success-facts')).toHaveTextContent('Ethereum');
-    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('$0.08');
+    // The shared receipt shows a funded-minus-received row only for amounts in one token: this page gives none.
+    expect(screen.queryByTestId('deposit-success-fee')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('deposit-success-done'));
     expect(mockNavigate).toHaveBeenLastCalledWith('/');
     fireEvent.click(screen.getByTestId('deposit-success-again'));
@@ -365,13 +366,12 @@ describe('NearIntentsDepositPage after the address', () => {
     expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('transactionErrorDescription');
   });
 
-  it('shows an unknown fee when 1Click gave no USD values', () => {
+  it('shows an unknown fee on the address screen when 1Click gave no USD values', () => {
     showRow({
-      phase: 'delivered',
       quote: { ...nearTrackingFixture().quote, quote: { ...nearTrackingFixture().quote.quote, amountInUsd: '' } }
     });
     renderPage();
-    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('unknown');
+    expect(screen.getByTestId('deposit-address-facts')).toHaveTextContent('unknown');
   });
 });
 

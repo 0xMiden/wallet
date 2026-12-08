@@ -27,15 +27,20 @@ import { useOncePerLocation } from './useOncePerLocation';
 export const useBackWithFallback = (fallbackPath = '/') => {
   const claim = useOncePerLocation();
 
-  return useCallback(() => {
-    if (!claim()) return;
-    if (createLocationState().historyPosition > 0) {
-      goBack();
-    } else {
-      // Replace, not push: going "back" must not leave an entry that sends the
-      // user forward into the screen they just left. Both existing back owners
-      // (PageLayout's toolbar handler and MobileBackBridge) replace here.
-      navigate(fallbackPath, HistoryAction.Replace);
-    }
-  }, [claim, fallbackPath]);
+  return useCallback(
+    (trigger?: unknown) => {
+      if (!claim()) return;
+      if (createLocationState().historyPosition > 0) {
+        if (trigger === 'edge_swipe') goBack(trigger);
+        else goBack();
+      } else {
+        // Replace, not push: going "back" must not leave an entry that sends the
+        // user forward into the screen they just left. Both existing back owners
+        // (PageLayout's toolbar handler and MobileBackBridge) replace here.
+        if (trigger === 'edge_swipe') navigate(fallbackPath, HistoryAction.Replace, trigger);
+        else navigate(fallbackPath, HistoryAction.Replace);
+      }
+    },
+    [claim, fallbackPath]
+  );
 };

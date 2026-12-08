@@ -8,7 +8,7 @@ import {
 
 import type { TokenBalanceData } from './front/balance';
 
-/** Captured under the WASM lock from the SAME account object as its vault assets. */
+/** Captured under the WASM lock for the account state that supplied the vault assets. */
 export interface BalanceSnapshot {
   network: string;
   /** Set only while a saved endpoint-free network choice held for the whole read; readers take it as that network. */
@@ -22,12 +22,11 @@ export interface BalanceSnapshot {
 }
 
 /**
- * Call immediately before the account read. The returned function builds the snapshot once the read
- * has returned and the hold is still the caller's (the nonce is a WASM call on the account); an
- * endpoint that changed in between labels the read `changed`.
+ * Capture scope before reading the account state. Finalize while the caller still owns the hold.
+ * The caller supplies the account handle or the nonce already paired with the returned vault.
  */
 export function beginBalanceSnapshot(): (
-  account: { nonce(): { asInt(): bigint } } | null | undefined
+  accountOrNonce: { nonce(): { asInt(): bigint } } | string | null | undefined
 ) => BalanceSnapshot {
   const override = getActiveOverride();
   const overridden = override !== null;
@@ -35,13 +34,13 @@ export function beginBalanceSnapshot(): (
   const selectedNetwork = override && isNetworkChoiceOverride(override) ? readNetwork : undefined;
   const network = overridden ? 'override' : readNetwork;
   const rpc = getEffectiveRpcUrl();
-  return account => {
+  return accountOrNonce => {
     const currentOverride = getActiveOverride();
     const sameRpc = getEffectiveRpcUrl() === rpc;
     const sameNetwork = getEffectiveNetworkName() === readNetwork;
     return {
       network: sameRpc && sameNetwork && (currentOverride !== null) === overridden ? network : 'changed',
-      accountNonce: account ? account.nonce().asInt().toString() : undefined,
+      accountNonce: typeof accountOrNonce === 'string' ? accountOrNonce : accountOrNonce?.nonce().asInt().toString(),
       ...(sameRpc && sameNetwork && { rpcUrl: rpc, effectiveNetwork: readNetwork, capturedAt: Date.now() }),
       ...(selectedNetwork &&
       sameRpc &&

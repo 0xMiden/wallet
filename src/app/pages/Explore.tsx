@@ -1,6 +1,6 @@
-import React, { FC, RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { FC, RefObject, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
@@ -8,6 +8,7 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
+import { takeHomeReveal } from 'app/pages/home-reveal';
 import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
@@ -18,7 +19,7 @@ import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
-import { springs, useMotion, usePreset } from 'lib/animation';
+import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -75,6 +76,15 @@ interface PullGesture {
 
 const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => {
   const { t } = useTranslation();
+  // The load-in: Home's pieces rise into place, top to bottom, on the first mount after an unlock
+  // (see `home-reveal.ts`), played on the compositor (`lib/animation/home-reveal`).
+  const reduceMotion = useReducedMotion();
+  const [reveal] = useState(() => {
+    const armed = takeHomeReveal();
+    const cachedHome = typeof document !== 'undefined' && document.querySelector('[data-sidebar-cached-home]') !== null;
+    // Cached Home is already settled on screen; rising the pieces on handoff shifts layout.
+    return armed && !reduceMotion && !cachedHome;
+  });
   const isMobileApp = isMobile();
   const account = useAccount();
   const midenFaucetId = useMidenFaucetId();
@@ -401,6 +411,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             hiddenReady={hiddenReady}
             visibilityKey={visibilityKey}
             balanceAction={balanceAction}
+            reveal={reveal}
             claimableNotes={manuallyClaimableNotes}
             // A faucet baseline has to be a LIVE list: the hook serves the list
             // saved last session first, and a native note newer than that cache
@@ -431,6 +442,8 @@ interface HomeOverviewProps {
   hiddenReady: boolean;
   visibilityKey: string | null;
   balanceAction?: React.ReactNode;
+  /** Play the load-in: each piece rises into place in turn. */
+  reveal: boolean;
   claimableNotes: readonly PendingNoteValue[] | undefined;
   fundingNotes: readonly PendingNoteValue[] | undefined;
 }
@@ -538,11 +551,21 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   hiddenReady,
   visibilityKey,
   balanceAction,
+  reveal,
   claimableNotes,
   fundingNotes
 }) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const { t } = useTranslation();
+  // The pieces of the load-in, in order: each element marked `data-home-reveal` in this column.
+  const firstPieceRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const column = firstPieceRef.current?.parentElement;
+    if (!reveal || !column) return undefined;
+    return playHomeReveal(Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]')));
+    // Once, on the mount that took the reveal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Undefined on a network with no Miden Name deployment.
   const ownedMidenName = useOwnedMidenName(address);
   // Handed to HiddenAssets so an unhide that empties the section can still land focus somewhere.
@@ -567,66 +590,71 @@ const HomeOverview: FC<HomeOverviewProps> = ({
     : livePricesReady;
   return (
     <>
-      <Balance>
-        {(balance, change) => (
-          <>
-            {balance !== null && totalReady && !balancesLoading && (
-              <SidebarHomePublisher accountId={account.publicKey} balances={balances} visibilityKey={visibilityKey} />
-            )}
-            <BalanceCard
-              accountNumber={truncateAddress(address, false, 8)}
-              accountId={address}
-              accountName={account.name}
-              accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
-              // The dash when there is no total to show: the live feed has not loaded and a cached
-              // total is not ready (balances still loading, hidden tokens unread, or the rows are
-              // not this account's snapshot), or tokens are held and none can be valued (Balance
-              // hands null). Once any live price lands (stale-but-real via keepPreviousData
-              // counts), the total shows.
-              amount={
-                balance !== null && totalReady ? (
-                  // Keyed by the account: a switch lands on the new account's total instead of
-                  // counting from the old one's (AnimatedNumber counts only within one subject).
-                  <TokenAmount
-                    key={address}
-                    amount={balance.toNumber()}
-                    animated
-                    grouping
-                    trimTrailingZeros={false}
-                    separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
-                  />
-                ) : (
-                  '—'
-                )
-              }
-              // Until the first balance read lands the store has no entry for this
-              // address and `useAllBalances` hands back a zero placeholder, so the
-              // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
-              state={balancesLoading ? 'loading' : 'default'}
-              currency="USD"
-              // The total's 24h move from the same quotes the asset rows show theirs with.
-              delta={
-                change &&
-                totalReady &&
-                !awaitingQuote &&
-                Number.isFinite(change.absolute) &&
-                Number.isFinite(change.percentage)
-                  ? {
-                      absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
-                        separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                      })}`,
-                      percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
-                    }
-                  : undefined
-              }
-              onMore={() => setAccountsOpen(true)}
-              balanceAction={balanceAction}
-            />
-          </>
-        )}
-      </Balance>
+      <div ref={firstPieceRef} data-home-reveal="">
+        <Balance>
+          {(balance, change) => (
+            <>
+              {balance !== null && totalReady && !balancesLoading && (
+                <SidebarHomePublisher accountId={account.publicKey} balances={balances} visibilityKey={visibilityKey} />
+              )}
+              <BalanceCard
+                accountNumber={truncateAddress(address, false, 8)}
+                accountId={address}
+                accountName={account.name}
+                accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
+                // The dash when there is no total to show: the live feed has not loaded and a cached
+                // total is not ready (balances still loading, hidden tokens unread, or the rows are
+                // not this account's snapshot), or tokens are held and none can be valued (Balance
+                // hands null). Once any live price lands (stale-but-real via keepPreviousData
+                // counts), the total shows.
+                amount={
+                  balance !== null && totalReady ? (
+                    // Keyed by the account: a switch lands on the new account's total instead of
+                    // counting from the old one's (AnimatedNumber counts only within one subject).
+                    <TokenAmount
+                      key={address}
+                      amount={balance.toNumber()}
+                      animated
+                      grouping
+                      trimTrailingZeros={false}
+                      separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
+                    />
+                  ) : (
+                    '—'
+                  )
+                }
+                // Until the first balance read lands the store has no entry for this
+                // address and `useAllBalances` hands back a zero placeholder, so the
+                // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
+                state={balancesLoading ? 'loading' : 'default'}
+                currency="USD"
+                // The total's 24h move from the same quotes the asset rows show theirs with.
+                delta={
+                  change &&
+                  totalReady &&
+                  !awaitingQuote &&
+                  Number.isFinite(change.absolute) &&
+                  Number.isFinite(change.percentage)
+                    ? {
+                        absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
+                          separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                        })}`,
+                        percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
+                      }
+                    : undefined
+                }
+                onMore={() => setAccountsOpen(true)}
+                balanceAction={balanceAction}
+              />
+            </>
+          )}
+        </Balance>
+      </div>
 
-      <HomeMoveActions />
+      {/* `empty:hidden`: a piece that renders nothing must not leave a gap in the column. */}
+      <div data-home-reveal="" className="empty:hidden">
+        <HomeMoveActions />
+      </div>
 
       {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
       <PendingDepositHomeRow accountPublicKey={address} />
@@ -642,15 +670,18 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         tokenPrices={tokenPrices}
       />
 
-      <ArcadeBanner />
+      <div data-home-reveal="" className="empty:hidden">
+        <ArcadeBanner />
+      </div>
 
-      <div className="-mb-1.5 flex items-center justify-between pt-2">
+      <div data-home-reveal="" className="-mb-1.5 flex items-center justify-between pt-2">
         <span id={assetsHeadingId} className="font-heading text-2xl font-extrabold text-text-primary-token">
           {t('assets')}
         </span>
       </div>
 
       <div
+        data-home-reveal=""
         className="flex flex-col divide-y divide-rule-default"
         data-testid="asset-list"
         role="group"

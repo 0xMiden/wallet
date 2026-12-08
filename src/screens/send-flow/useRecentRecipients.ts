@@ -3,7 +3,12 @@ import { useEffect, useState } from 'react';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { hasTransactionIndex } from 'lib/miden/db/index-query';
-import { type IBridgedSendExtraInputs, type ITransaction, nearIntentsSendTrackingOf } from 'lib/miden/db/types';
+import {
+  type IBridgedSendExtraInputs,
+  type ITransaction,
+  nearIntentsSendTrackingOf,
+  storedSendRecipientAddress
+} from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { type AddressChain, detectAddressChain } from 'utils/miden';
 
@@ -22,38 +27,26 @@ const EMPTY_RECENTS: RecentRecipient[] = [];
  * recipient comes from `extraInputs.destinationAddress` instead.
  */
 export const recipientOf = (row: ITransaction): { address: string; networkName?: string } | undefined => {
-  // A NEAR Intents send (a `bridged-send` row, or a `send` row of an older build) pays a 1Click deposit address on
-  // Miden, which is used once and must never be offered again. The recipient the user chose is the quote's
-  // `recipient`, on the chain the config names. A row whose two recipient fields disagree gives no entry.
+  const address = storedSendRecipientAddress(row);
+  if (!address) return undefined;
+
+  const extraInputs: IBridgedSendExtraInputs | undefined = row.type === 'bridged-send' ? row.extraInputs : undefined;
   const oneClick = nearIntentsSendTrackingOf(row);
   if (oneClick) {
-    if (oneClick.direction !== 'miden-to-evm') return undefined;
-    const address = oneClick.request.recipient?.trim();
-    if (!address) return undefined;
-    const extraInputs: IBridgedSendExtraInputs | undefined = row.type === 'bridged-send' ? row.extraInputs : undefined;
-    if (row.type === 'bridged-send' && extraInputs?.destinationAddress?.trim() !== address) return undefined;
-    const chainId = oneClick.destinationAsset.blockchain;
+    const chainId = oneClick.destinationAsset?.blockchain;
     const chains = Array.isArray(oneClick.config?.chains) ? oneClick.config.chains : [];
     return {
       address,
       networkName: chains.find(chain => chain.id === chainId)?.name ?? extraInputs?.destinationChain?.name
     };
   }
-  if (row.type === 'send') {
-    const address = row.secondaryAccountId?.trim();
-    return address ? { address } : undefined;
-  }
 
   if (row.type === 'bridged-send') {
-    const extraInputs: IBridgedSendExtraInputs | undefined = row.extraInputs;
-    const address = extraInputs?.destinationAddress?.trim();
-    if (!address) return undefined;
-    // Only a numeric chain id is stored on EVM bridge rows; 1Click non-EVM or unmapped chains keep `destinationChain`.
     const network = BRIDGE_NETWORKS.find(n => n.chainId === extraInputs?.destinationNetwork);
     return { address, networkName: network?.name ?? extraInputs?.destinationChain?.name };
   }
 
-  return undefined;
+  return { address };
 };
 
 /**

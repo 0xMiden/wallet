@@ -13,15 +13,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
 import { compareAccountIds } from 'lib/miden/activity/utils';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
 
 import { isMidenNameSupported } from './config';
 import { isMidenNameAbortedError } from './errors';
 import { fetchDomainRecordAccount } from './resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from './scope';
 
 export type MidenNameRecordState =
   /** The read did not finish yet, or failed. */
@@ -34,8 +30,6 @@ export type MidenNameRecordState =
   | 'none';
 
 export const MIDEN_NAME_RECORD_POLL_MS = 15_000;
-
-const getRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), getEffectiveRpcUrl()]);
 
 interface RecordSnapshot {
   accountId: string | undefined;
@@ -82,8 +76,8 @@ export function useMidenNameRecord(
   refreshKey: string = ''
 ): MidenNameRecordState {
   const active = usePageActive();
-  const scope = useSyncExternalStore(subscribeEffectiveEndpoints, getRegistryScope, getRegistryScope);
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const fallbackState = defaultRecordState(accountId, label, supported);
   const [snapshot, setSnapshot] = useState<RecordSnapshot>(() => ({
     accountId,

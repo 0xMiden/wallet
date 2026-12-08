@@ -31,7 +31,7 @@ export const TransactionFailureCard: FC<{
   const { t } = useTranslation();
 
   return (
-    <DetailSection title={isUnconfirmed ? t('notConfirmed') : isCancelled ? t('cancelled') : t('error')}>
+    <DetailSection showTitle title={isUnconfirmed ? t('notConfirmed') : isCancelled ? t('cancelled') : t('error')}>
       {/* One child, not two: `DetailCard` draws a hairline between every child it's given
           (`divide-y`), and the message + the disclosure toggle are one body, not two rows. */}
       <div className="px-4 py-3">

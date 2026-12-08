@@ -240,7 +240,10 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
   const expected = {
     gain: ['+$586.42 (+23.45%)'],
     loss: ['-$513.58 (-14.26%)'],
-    incomplete: ['Not known', 'Profit and loss shows once that part has been spent.']
+    incomplete: [
+      'Not known',
+      "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
+    ]
   };
   for (const state of ['gain', 'loss', 'incomplete'] as const) {
     const query = [`pnl=${state}`, 'sidePanel'];

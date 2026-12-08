@@ -7,6 +7,7 @@ import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import SimplePageLayout from 'app/layouts/SimplePageLayout';
+import { armHomeReveal } from 'app/pages/home-reveal';
 import { Button, ButtonVariant } from 'components/Button';
 import { Input } from 'components/Input';
 import { PasscodeScreen } from 'components/PasscodeScreen';
@@ -105,6 +106,10 @@ interface UnlockProps {
 }
 
 const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
+  // The wallet is locked: Home plays its load-in again on the next unlock.
+  useEffect(() => {
+    armHomeReveal();
+  }, []);
   const { t } = useTranslation();
   const { unlock, platformUnlock } = useMidenContext();
   const { compact, sidePanel, confirmWindow } = useAppEnv();
