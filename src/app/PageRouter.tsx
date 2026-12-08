@@ -823,7 +823,8 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
-  const perpsRuntimeActive = walletOpen && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
+  const perpsRuntimeActive =
+    walletOpen && Boolean(accountId) && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';

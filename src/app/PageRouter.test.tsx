@@ -49,7 +49,7 @@ const mockLocation: { pathname: string; trigger: string | null } = {
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
 var mockExtension = { value: false };
-const mockAccount = { publicKey: 'account-a' };
+let mockAccount: { publicKey: string } | null = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
 const mockPerpsAvailability = {
@@ -121,7 +121,7 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockExtension?.value ?? false
 }));
 jest.mock('lib/store', () => ({
-  useWalletStore: (select: (state: { currentAccount: { publicKey: string } }) => unknown) =>
+  useWalletStore: (select: (state: { currentAccount: { publicKey: string } | null }) => unknown) =>
     select({ currentAccount: mockAccount })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
@@ -1406,7 +1406,23 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPerpsAvailability.configResolved = false;
     mockPerpsRuntimeProvider.mockClear();
-    renderAt('/perps', ready);
+    const { unmount: unmountUnresolved } = renderAt('/perps', ready);
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountUnresolved();
+
+    mockPerpsAvailability.configResolved = true;
+    mockPerpsRuntimeProvider.mockClear();
+    try {
+      mockAccount = null;
+      const { unmount: unmountOnboarding } = renderAt('/', { ready: false, locked: false, hydrated: true });
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+      unmountOnboarding();
+
+      mockPerpsRuntimeProvider.mockClear();
+      renderAt('/perps', ready);
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    } finally {
+      mockAccount = { publicKey: 'account-a' };
+    }
   });
 });

@@ -10,7 +10,6 @@ import {
   useRef
 } from 'react';
 
-import { useAccount } from 'lib/miden/front';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
@@ -27,6 +26,7 @@ import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
+import { useWalletStore } from 'lib/store';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
@@ -105,8 +105,7 @@ function usePerpsRuntimeInternal({
   active = true,
   skipTransferReconcile = false
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
-  const account = useAccount();
-  const accountPublicKey = account.publicKey;
+  const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
   const { snapshot, closeOnly, tradeAvailable, configResolved } = usePerpsAvailability();

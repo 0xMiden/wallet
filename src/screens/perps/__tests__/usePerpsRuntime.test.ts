@@ -4,6 +4,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
+import { useWalletStore } from 'lib/store';
 
 import * as RuntimeModule from '../usePerpsRuntime';
 
@@ -30,10 +31,20 @@ const mockBuildPerpsWsManager = jest.fn(() => ({
   subscribe: () => jest.fn(),
   reset: mockWsReset
 }));
-let mockAccountPublicKey = 'mid1acct';
+let mockAccountPublicKey: string | null = 'mid1acct';
+
+function setMockAccountPublicKey(key: string | null): void {
+  mockAccountPublicKey = key;
+  useWalletStore.setState({ currentAccount: key ? ({ publicKey: key } as never) : null });
+}
 
 jest.mock('lib/miden/front', () => ({
-  useAccount: () => ({ publicKey: mockAccountPublicKey })
+  useAccount: () => {
+    if (!mockAccountPublicKey) {
+      throw new Error('No account selected');
+    }
+    return { publicKey: mockAccountPublicKey };
+  }
 }));
 
 let mockAvailabilityValue = {
@@ -165,7 +176,7 @@ describe('usePerpsRuntime', () => {
     mockBuildDefaultPerpsFundingAdapters.mockReturnValue([]);
     mockShowPerpsAlertNotification.mockResolvedValue(undefined);
     capturedAlertNotify = null;
-    mockAccountPublicKey = 'mid1acct';
+    setMockAccountPublicKey('mid1acct');
     mockAvailabilityValue = {
       closeOnly: false,
       configResolved: true,
@@ -399,9 +410,9 @@ describe('usePerpsRuntime', () => {
     });
 
     // Switch accountPublicKey to Account 2 and reset store state as on account switch.
-    mockAccountPublicKey = 'mid2acct';
     mockPerpsListBurners.mockResolvedValueOnce([{ index: 0, address: B_ACC2, alias: 'Acc2', createdAt: 10 }]);
     act(() => {
+      setMockAccountPublicKey('mid2acct');
       usePerpsStore.getState().resetOnLock();
     });
     mockFetchClearinghouseState.mockClear();
@@ -426,7 +437,7 @@ describe('usePerpsRuntime', () => {
   });
 
   it('deduplicates overlapping runReconcile invocations until an in-flight pass finishes', async () => {
-    mockAccountPublicKey = 'mid1acct';
+    setMockAccountPublicKey('mid1acct');
     jest.useFakeTimers();
     let rejectFirstReconcile!: (err: Error) => void;
     try {
@@ -469,7 +480,7 @@ describe('usePerpsRuntime', () => {
   });
 
   it('forwards lowercase burnerScope, polls O(N) on sequential activations, deduplicates in-flight fill polls, and advances sinceMs', async () => {
-    mockAccountPublicKey = 'mid1acct';
+    setMockAccountPublicKey('mid1acct');
     const A1 = '0x111111111111111111111111111111111111AaAa' as const;
     const A2 = '0x222222222222222222222222222222222222BbBb' as const;
     const A3 = '0x333333333333333333333333333333333333CcCc' as const;
@@ -589,7 +600,7 @@ describe('usePerpsRuntime', () => {
   });
 
   it('preserves prior snapshot instead of writing synthetic $0 on transient refreshSnapshot errors and bypasses fetchUserRole for funded burners', async () => {
-    mockAccountPublicKey = 'mid1acct';
+    setMockAccountPublicKey('mid1acct');
     const { result } = renderHook(() => usePerpsRuntime());
 
     await waitFor(() => {
@@ -661,7 +672,9 @@ describe('usePerpsRuntime', () => {
 
       // Switching accountPublicKey disposes old AlertRuntimeSession via monitor.reset() and starts a clean session.
       expect(mockMonitorReset).not.toHaveBeenCalled();
-      mockAccountPublicKey = 'mid2acct';
+      act(() => {
+        setMockAccountPublicKey('mid2acct');
+      });
       rerender();
 
       await waitFor(() => {
@@ -739,18 +752,22 @@ describe('usePerpsRuntime', () => {
       expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
     });
 
-    mockAccountPublicKey = 'mid2acct';
     mockPerpsListBurners.mockRejectedValueOnce(new Error('Vault locked'));
+    act(() => {
+      setMockAccountPublicKey('mid2acct');
+    });
     rerender();
 
     await waitFor(() => {
       expect(usePerpsStore.getState().burnerLoadError).toBe('load-failed');
     });
 
-    mockAccountPublicKey = 'mid3acct';
     mockPerpsListBurners.mockResolvedValueOnce([
       { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }
     ]);
+    act(() => {
+      setMockAccountPublicKey('mid3acct');
+    });
     rerender();
 
     await waitFor(() => {
@@ -935,6 +952,52 @@ describe('usePerpsRuntime', () => {
       )
     );
     expect(mockWsReset).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('stays inert without throwing when currentAccount is null during onboarding, lock, or reset', async () => {
+    setMockAccountPublicKey(null);
+    const observed: Array<ReturnType<typeof usePerpsRuntime>> = [];
+    const Probe: React.FC = () => {
+      observed.push(usePerpsRuntime());
+      return React.createElement('div', { 'data-testid': 'probe-ok' }, 'ok');
+    };
+
+    const { rerender, unmount } = render(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: false, skipTransferReconcile: true },
+        React.createElement(Probe)
+      )
+    );
+
+    expect(observed.at(-1)?.accountPublicKey).toBe('');
+    expect(observed.at(-1)?.infoClient).toBeNull();
+    expect(observed.at(-1)?.exchangeClient).toBeNull();
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockBuildPerpsWsManager).not.toHaveBeenCalled();
+
+    const { result, unmount: unmountHook } = renderHook(() => usePerpsRuntime());
+    expect(result.current.accountPublicKey).toBe('');
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    unmountHook();
+
+    // Completing onboarding / selecting an account and activating the provider transitions cleanly.
+    act(() => {
+      setMockAccountPublicKey('mid1acct');
+    });
+    rerender(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: true, skipTransferReconcile: true },
+        React.createElement(Probe)
+      )
+    );
+
+    await waitFor(() => {
+      expect(observed.at(-1)?.accountPublicKey).toBe('mid1acct');
+      expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
+    });
     unmount();
   });
 });
