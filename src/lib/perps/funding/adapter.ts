@@ -51,9 +51,12 @@ export interface PerpsFundingPollResult {
   errorMessage?: string;
 }
 
+const TERMINAL_CCTP_STATUSES = new Set<PerpsTransferStatus>(['completed', 'failed', 'refunded', 'restored']);
+
 export interface PerpsTransferStore {
   add: (row: IPerpsTransfer) => Promise<void>;
   update: (id: string, patch: Partial<IPerpsTransfer>) => Promise<void>;
+  listNonTerminalByBurner?: (accountId: string, burnerAddress: string) => Promise<IPerpsTransfer[]>;
 }
 
 export function buildDexiePerpsTransferStore(): PerpsTransferStore {
@@ -63,6 +66,19 @@ export function buildDexiePerpsTransferStore(): PerpsTransferStore {
     },
     async update(id, patch) {
       await Repo.perpsTransfers.update(id, patch);
+    },
+    async listNonTerminalByBurner(accountId, burnerAddress) {
+      const normalizedBurner = burnerAddress.toLowerCase();
+      return Repo.perpsTransfers
+        .filter(
+          row =>
+            row.accountId === accountId &&
+            row.burnerAddress.toLowerCase() === normalizedBurner &&
+            row.rail === 'usdcx-cctp' &&
+            !TERMINAL_CCTP_STATUSES.has(row.status) &&
+            row.restoredFromBackup !== true
+        )
+        .toArray();
     }
   };
 }

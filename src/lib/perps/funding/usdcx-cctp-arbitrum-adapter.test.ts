@@ -569,15 +569,17 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(quotedCallBatches).toHaveLength(2);
     expect(quotedCallBatches[1]).toEqual(signedCallBatches[0]!.slice(0, 2));
 
-    // If clamping pushes burnAmount below 1 USDC in deduct or sponsor mode, skip signing/submitting.
+    // If clamping pushes burnAmount below 1 USDC after arrival in deduct or sponsor mode, fail terminally.
     balance = 1_030_000n;
     await expect(adapter.pollTransferStatus({ ...baseRow, amountUsd: '1.03' }, snap)).resolves.toEqual({
-      status: 'submitted'
+      status: 'failed',
+      errorMessage: expect.any(String)
     });
     relayMode = 'sponsor';
     balance = 1_010_000n;
     await expect(adapter.pollTransferStatus({ ...baseRow, amountUsd: '1.01' }, snap)).resolves.toEqual({
-      status: 'submitted'
+      status: 'failed',
+      errorMessage: expect.any(String)
     });
     expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(1);
     expect(submitRelayFn).toHaveBeenCalledTimes(1);
@@ -598,5 +600,348 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       adapter.pollTransferStatus({ ...baseRow, status: 'submitted', restoredFromBackup: true, externalId: jobId }, snap)
     ).resolves.toEqual({ status: 'completed', externalId: jobId, txHash });
     expect(fetchRelayJobFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('enforces fee-aware minimums, per-burner CCTP exclusivity, expectedNetUsd withdraw cap, and minArrivalUnits waiting', async () => {
+    const snap = makeSnapshot();
+    const rows: IPerpsTransfer[] = [];
+    let balance = parseUnits('50', 6);
+    let relayMode: 'sponsor' | 'deduct' = 'sponsor';
+    const signedCalls: Array<Array<{ to: Address; value: string; data: Hex }>> = [];
+    const perpsSignBurnerEvmOp = jest.fn(async (_acc, _idx, req) => {
+      if (req.op === 'batch') signedCalls.push(req.calls);
+      return {
+        op: 'batch' as const,
+        digest: `0x${'33'.repeat(32)}` as Hex,
+        signature: `0x${'44'.repeat(65)}` as Hex
+      };
+    });
+    const submitRelayFn = jest.fn(async () => ({
+      id: `0x${'ab'.repeat(32)}` as Hex,
+      state: 'succeeded' as const,
+      txHash: `0x${'cd'.repeat(32)}` as Hex
+    }));
+    const initiateBurn = jest.fn(async () => 'miden-tx-new');
+    const withdraw3 = jest.fn(async () => ({ status: 'ok' }));
+    const fetchCctpQuote = jest.fn(async () => ({
+      signedQuote: '0x1234' as Hex,
+      feeTotalAmount: 20_000n
+    }));
+    const fetchRelayQuote = jest.fn(async () => ({
+      chainId: 42161,
+      token: ARB_USDC,
+      recipient: EXECUTOR,
+      fee: 25_000n,
+      gas: 120_000n,
+      sequence: 0n,
+      validUntil: Math.floor(Date.now() / 1000) + 600,
+      signature: '0x55' as Hex
+    }));
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn,
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote,
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: relayMode,
+        executor: EXECUTOR,
+        feeRecipient: relayMode === 'deduct' ? EXECUTOR : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance }]
+      })),
+      fetchRelayQuote,
+      submitRelayFn,
+      transferStore: {
+        add: async r => {
+          rows.push(r);
+        },
+        update: async (id, patch) => {
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async (accountId, burnerAddress) =>
+          rows.filter(
+            r =>
+              r.accountId === accountId &&
+              r.burnerAddress.toLowerCase() === burnerAddress.toLowerCase() &&
+              r.rail === 'usdcx-cctp' &&
+              r.status !== 'completed' &&
+              r.status !== 'failed' &&
+              r.status !== 'restored'
+          )
+      },
+      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex
+    });
+
+    // Fee-aware minimums: $1.5 deposit and $2 withdraw must both be rejected; $2 deposit and $2.5 withdraw succeed.
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '1.5',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/2/);
+    await expect(
+      adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '1',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/2/);
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '2',
+        slippageBps: 50
+      })
+    ).resolves.toMatchObject({ inputAmountUsd: '2' });
+
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/2\.5/);
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/2\.5/);
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2.5',
+        slippageBps: 50
+      })
+    ).resolves.toMatchObject({ inputAmountUsd: '2.5' });
+
+    // Per-burner active CCTP exclusivity blocks overlapping executeDeposit / executeWithdraw.
+    const dep = await adapter.executeDeposit({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '50',
+      slippageBps: 50
+    });
+    expect(initiateBurn).toHaveBeenCalledTimes(1);
+
+    await expect(
+      adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/pending|active|in progress|wait/i);
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/pending|active|in progress|wait/i);
+    expect(initiateBurn).toHaveBeenCalledTimes(1);
+    expect(withdraw3).not.toHaveBeenCalled();
+
+    // Waiting on minArrivalUnits: $1.50 residual balance must NOT sweep a $50 deposit prematurely.
+    balance = 1_500_000n;
+    await expect(adapter.pollTransferStatus(dep.transfer, snap)).resolves.toEqual({ status: 'submitted' });
+    expect(perpsSignBurnerEvmOp).not.toHaveBeenCalled();
+    expect(submitRelayFn).not.toHaveBeenCalled();
+
+    // Multi-row cross-sweep guard: an earlier or settling sibling row blocks relaying another row.
+    balance = parseUnits('50', 6);
+    const settlingDeposit: IPerpsTransfer = {
+      id: 'dep-settling',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'settling',
+      amountUsd: '5',
+      createdAt: dep.transfer.createdAt + 100,
+      updatedAt: dep.transfer.createdAt + 100
+    };
+    rows.push(settlingDeposit);
+    await expect(adapter.pollTransferStatus(dep.transfer, snap)).resolves.toEqual({ status: 'submitted' });
+    expect(perpsSignBurnerEvmOp).not.toHaveBeenCalled();
+    rows.pop();
+
+    // Same-timestamp, same-direction tiebreaker: lexicographically smaller id runs first; later id waits.
+    const sameTsEarlier: IPerpsTransfer = { ...dep.transfer, id: 'aaa-same-ts' };
+    rows.push(sameTsEarlier);
+    await expect(adapter.pollTransferStatus(dep.transfer, snap)).resolves.toEqual({ status: 'submitted' });
+    expect(perpsSignBurnerEvmOp).not.toHaveBeenCalled();
+    rows.pop();
+
+    const earlierWithdraw: IPerpsTransfer = {
+      id: 'wd-earlier',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'withdraw',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '10',
+      expectedNetUsd: '9',
+      createdAt: dep.transfer.createdAt - 10,
+      updatedAt: dep.transfer.createdAt - 10
+    };
+    rows.push(earlierWithdraw);
+    await expect(adapter.pollTransferStatus(dep.transfer, snap)).resolves.toEqual({ status: 'submitted' });
+    expect(perpsSignBurnerEvmOp).not.toHaveBeenCalled();
+
+    // Remove the deposit so only the withdrawal remains.
+    rows.splice(0, 1);
+
+    // Withdrawal waits while Arbitrum balance is still below expectedNetUsd (9 USDC), then caps sweep to 9 USDC once arrived.
+    balance = parseUnits('5', 6);
+    await expect(adapter.pollTransferStatus(earlierWithdraw, snap)).resolves.toEqual({ status: 'submitted' });
+    expect(perpsSignBurnerEvmOp).not.toHaveBeenCalled();
+
+    balance = parseUnits('50', 6);
+    const polledWd = await adapter.pollTransferStatus(earlierWithdraw, snap);
+    expect(polledWd.status).toBe('completed');
+    const [, approvedCap] = decodeFunctionData({
+      abi: erc20Abi,
+      data: signedCalls[0]![0]!.data
+    }).args as [Address, bigint];
+    expect(approvedCap).toBeLessThanOrEqual(parseUnits('9', 6));
+
+    // Legacy withdrawal without expectedNetUsd falls back to amountUsd - $1 fee; if < $1 post-fee, fails terminally.
+    const legacySmallWd: IPerpsTransfer = {
+      ...earlierWithdraw,
+      id: 'wd-legacy-small',
+      amountUsd: '1.5',
+      expectedNetUsd: undefined
+    };
+    rows.splice(0, 1, legacySmallWd);
+    await expect(adapter.pollTransferStatus(legacySmallWd, snap)).resolves.toEqual({
+      status: 'failed',
+      errorMessage: expect.any(String)
+    });
+
+    // Deduct mode: fails terminally when totalFee >= availableUnits or when fee increases exceed availableUnits across clamps.
+    relayMode = 'deduct';
+    balance = 1_500_000n;
+    const smallWd: IPerpsTransfer = {
+      ...earlierWithdraw,
+      id: 'wd-deduct-totalfee',
+      amountUsd: '2.5',
+      expectedNetUsd: '1.5'
+    };
+    rows.splice(0, 1, smallWd);
+    fetchCctpQuote.mockResolvedValueOnce({ signedQuote: '0x1234' as Hex, feeTotalAmount: 900_000n });
+    fetchRelayQuote.mockResolvedValueOnce({
+      chainId: 42161,
+      token: ARB_USDC,
+      recipient: EXECUTOR,
+      fee: 700_000n,
+      gas: 120_000n,
+      sequence: 0n,
+      validUntil: Math.floor(Date.now() / 1000) + 600,
+      signature: '0x55' as Hex
+    });
+    await expect(adapter.pollTransferStatus(smallWd, snap)).resolves.toEqual({
+      status: 'failed',
+      errorMessage: expect.any(String)
+    });
+
+    balance = 2_000_000n;
+    const clampSpikeWd: IPerpsTransfer = { ...smallWd, id: 'wd-deduct-spike', amountUsd: '3', expectedNetUsd: '2' };
+    rows.splice(0, 1, clampSpikeWd);
+    fetchRelayQuote
+      .mockResolvedValueOnce({
+        chainId: 42161,
+        token: ARB_USDC,
+        recipient: EXECUTOR,
+        fee: 100_000n,
+        gas: 120_000n,
+        sequence: 0n,
+        validUntil: Math.floor(Date.now() / 1000) + 600,
+        signature: '0x55' as Hex
+      })
+      .mockResolvedValueOnce({
+        chainId: 42161,
+        token: ARB_USDC,
+        recipient: EXECUTOR,
+        fee: 150_000n,
+        gas: 120_000n,
+        sequence: 0n,
+        validUntil: Math.floor(Date.now() / 1000) + 600,
+        signature: '0x55' as Hex
+      })
+      .mockResolvedValueOnce({
+        chainId: 42161,
+        token: ARB_USDC,
+        recipient: EXECUTOR,
+        fee: 250_000n,
+        gas: 120_000n,
+        sequence: 0n,
+        validUntil: Math.floor(Date.now() / 1000) + 600,
+        signature: '0x55' as Hex
+      });
+    await expect(adapter.pollTransferStatus(clampSpikeWd, snap)).resolves.toEqual({
+      status: 'failed',
+      errorMessage: expect.any(String)
+    });
+
+    // Sponsor mode: fails terminally when CCTP fee rises during re-quote so burnAmount + feeTotalAmount exceeds availableUnits.
+    relayMode = 'sponsor';
+    fetchCctpQuote
+      .mockResolvedValueOnce({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })
+      .mockResolvedValueOnce({ signedQuote: '0x1234' as Hex, feeTotalAmount: 40_000n });
+    await expect(adapter.pollTransferStatus(clampSpikeWd, snap)).resolves.toEqual({
+      status: 'failed',
+      errorMessage: expect.any(String)
+    });
   });
 });
