@@ -316,4 +316,88 @@ describe('perps lock mutex', () => {
       Object.defineProperty(globalThis, 'navigator', { value: originalNav, configurable: true });
     }
   });
+
+  it('aborts callback AbortSignal immediately on timeout in both local queue and navigator.locks while preserving mutual exclusion until settlement', async () => {
+    const originalNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        locks: {
+          request: jest.fn(async () => {
+            throw new DOMException('SecurityError: The operation is insecure.', 'SecurityError');
+          })
+        }
+      },
+      configurable: true
+    });
+
+    try {
+      let localSignal: AbortSignal | undefined;
+      let releaseLocal!: () => void;
+      const localGate = new Promise<void>(resolve => {
+        releaseLocal = resolve;
+      });
+      const events: string[] = [];
+
+      const firstLocal = withPerpsMutex(
+        'abort-local',
+        async signal => {
+          localSignal = signal;
+          events.push('local-1-start');
+          await localGate;
+          events.push('local-1-end');
+          return 'late';
+        },
+        20
+      );
+      const secondLocal = withPerpsMutex('abort-local', async () => {
+        events.push('local-2-start');
+        return 'next';
+      });
+
+      await expect(firstLocal).rejects.toThrow(/timed out/i);
+      expect(localSignal?.aborted).toBe(true);
+      expect(events).toEqual(['local-1-start']);
+      releaseLocal();
+      await expect(secondLocal).resolves.toBe('next');
+      expect(events).toEqual(['local-1-start', 'local-1-end', 'local-2-start']);
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: originalNav, configurable: true });
+    }
+
+    __resetWebLocksSupportForTests();
+    const restore = installMockWebLocks();
+    try {
+      let webSignal: AbortSignal | undefined;
+      let releaseWeb!: () => void;
+      const webGate = new Promise<void>(resolve => {
+        releaseWeb = resolve;
+      });
+      const events: string[] = [];
+
+      const firstWeb = withPerpsMutex(
+        'abort-weblock',
+        async signal => {
+          webSignal = signal;
+          events.push('web-1-start');
+          await webGate;
+          events.push('web-1-end');
+          return 'late';
+        },
+        20
+      );
+      const secondWeb = withPerpsMutex('abort-weblock', async () => {
+        events.push('web-2-start');
+        return 'next';
+      });
+
+      await expect(firstWeb).rejects.toThrow(/timed out/i);
+      expect(webSignal?.aborted).toBe(true);
+      expect(events).toEqual(['web-1-start']);
+      releaseWeb();
+      await expect(secondWeb).resolves.toBe('next');
+      expect(events).toEqual(['web-1-start', 'web-1-end', 'web-2-start']);
+    } finally {
+      restore();
+    }
+  });
 });

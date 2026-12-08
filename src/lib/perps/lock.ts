@@ -12,7 +12,7 @@ function isWebLockUnsupportedError(err: unknown): boolean {
   return name === 'SecurityError' || name === 'NotSupportedError' || name === 'TypeError';
 }
 
-async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: number): Promise<T> {
+async function runInLocalQueue<T>(key: string, fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
   const prev = localQueues.get(key) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>(resolve => {
@@ -21,6 +21,7 @@ async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: 
   const chained = prev.then(() => current);
   localQueues.set(key, chained);
 
+  const controller = new AbortController();
   const timeoutError = () => new Error(`Perps lock "${key}" timed out after ${timeoutMs}ms`);
   const deadline = Date.now() + timeoutMs;
 
@@ -53,7 +54,7 @@ async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: 
 
   let fnPromise: Promise<T>;
   try {
-    fnPromise = Promise.resolve(fn());
+    fnPromise = Promise.resolve(fn(controller.signal));
   } catch (err) {
     fnPromise = Promise.reject(err);
   }
@@ -66,7 +67,9 @@ async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: 
       new Promise<never>((_, reject) => {
         runTimer = setTimeout(
           () => {
-            reject(timeoutError());
+            const err = timeoutError();
+            controller.abort(err);
+            reject(err);
           },
           Math.max(0, deadline - Date.now())
         );
@@ -81,7 +84,11 @@ async function runInLocalQueue<T>(key: string, fn: () => Promise<T>, timeoutMs: 
  * Acquires a per-key mutually exclusive execution slot. Uses browser Web Locks when available,
  * automatically falling back to an in-process FIFO queue when WKWebView throws `SecurityError`.
  */
-export async function withPerpsMutex<T>(key: string, fn: () => Promise<T>, timeoutMs = 15_000): Promise<T> {
+export async function withPerpsMutex<T>(
+  key: string,
+  fn: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 15_000
+): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? navigator?.locks : undefined;
   if (webLocksDisabled || !locks || typeof locks.request !== 'function') {
     return runInLocalQueue(key, fn, timeoutMs);
@@ -99,9 +106,7 @@ export async function withPerpsMutex<T>(key: string, fn: () => Promise<T>, timeo
   const timer = setTimeout(() => {
     timedOut = true;
     const err = timeoutError();
-    if (!entered) {
-      controller.abort(err);
-    }
+    controller.abort(err);
     rejectTimeout(err);
   }, timeoutMs);
 
@@ -112,7 +117,7 @@ export async function withPerpsMutex<T>(key: string, fn: () => Promise<T>, timeo
         throw timeoutError();
       }
       entered = true;
-      result = await fn();
+      result = await fn(controller.signal);
     });
     return result;
   })();

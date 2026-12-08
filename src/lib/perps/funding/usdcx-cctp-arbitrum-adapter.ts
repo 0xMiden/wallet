@@ -81,18 +81,21 @@ export interface UsdcxCctpArbitrumAdapterDeps {
     chain: RelayChainConfig,
     address: Address,
     tokens: Address[],
-    relayConfig: RelayConfig
+    relayConfig: RelayConfig,
+    signal?: AbortSignal
   ) => Promise<Awaited<ReturnType<typeof fetchRelayAccount>>>;
   fetchRelayQuote?: (
     chain: RelayChainConfig,
     address: Address,
     feeToken: Address,
     calls: BatchCall[],
-    relayConfig: RelayConfig
+    relayConfig: RelayConfig,
+    signal?: AbortSignal
   ) => Promise<Awaited<ReturnType<typeof fetchRelayQuote>>>;
   submitRelayFn?: (
     submission: Parameters<typeof submitRelay>[0],
-    relayConfig: RelayConfig
+    relayConfig: RelayConfig,
+    signal?: AbortSignal
   ) => Promise<Awaited<ReturnType<typeof submitRelay>>>;
   fetchRelayJobFn?: (
     query: Parameters<typeof fetchRelayJob>[0],
@@ -184,6 +187,14 @@ function resolveArbitrumWithdrawExecutorSource(
   };
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  throw reason instanceof Error
+    ? reason
+    : new Error(typeof reason === 'string' && reason.length > 0 ? reason : 'Operation aborted');
+}
+
 export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps): PerpsFundingAdapter {
   const estimateBurnFee = deps.estimateBurnFee ?? estimateUsdcxBurnFeeReserve;
   const initiateBurn = deps.initiateBurn ?? initiateUsdcxBurn;
@@ -203,15 +214,44 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         hookData: params.hookData,
         fast: true
       }));
-  const readRelayAccount =
-    deps.fetchRelayAccount ??
-    ((chain, address, tokens, relay) =>
-      fetchRelayAccount({ chainId: chain.chainId, address, tokens }, { baseUrl: relay.baseUrl }));
-  const readRelayQuote =
-    deps.fetchRelayQuote ??
-    ((chain, address, feeToken, calls, relay) =>
-      fetchRelayQuote({ chainId: chain.chainId, evmAddress: address, feeToken, calls }, { baseUrl: relay.baseUrl }));
-  const postRelay = deps.submitRelayFn ?? ((sub, relay) => submitRelay(sub, { baseUrl: relay.baseUrl }));
+  const readRelayAccount = (
+    chain: RelayChainConfig,
+    address: Address,
+    tokens: Address[],
+    relay: RelayConfig,
+    signal?: AbortSignal
+  ) => {
+    throwIfAborted(signal);
+    return deps.fetchRelayAccount
+      ? deps.fetchRelayAccount(chain, address, tokens, relay, signal)
+      : fetchRelayAccount({ chainId: chain.chainId, address, tokens }, { baseUrl: relay.baseUrl, signal });
+  };
+  const readRelayQuote = (
+    chain: RelayChainConfig,
+    address: Address,
+    feeToken: Address,
+    calls: BatchCall[],
+    relay: RelayConfig,
+    signal?: AbortSignal
+  ) => {
+    throwIfAborted(signal);
+    return deps.fetchRelayQuote
+      ? deps.fetchRelayQuote(chain, address, feeToken, calls, relay, signal)
+      : fetchRelayQuote(
+          { chainId: chain.chainId, evmAddress: address, feeToken, calls },
+          { baseUrl: relay.baseUrl, signal }
+        );
+  };
+  const postRelay = (submission: Parameters<typeof submitRelay>[0], relay: RelayConfig, signal?: AbortSignal) => {
+    throwIfAborted(signal);
+    return deps.submitRelayFn
+      ? deps.submitRelayFn(submission, relay, signal)
+      : submitRelay(submission, { baseUrl: relay.baseUrl, signal });
+  };
+  const signBurnerOp = (accountId: string, burnerIndex: number, req: RelaySignRequest, signal?: AbortSignal) => {
+    throwIfAborted(signal);
+    return deps.signer.perpsSignBurnerEvmOp(accountId, burnerIndex, req);
+  };
   const readRelayJob = deps.fetchRelayJobFn ?? ((query, relay) => fetchRelayJob(query, { baseUrl: relay.baseUrl }));
 
   async function pollRelayJobReadOnly(
@@ -237,7 +277,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   async function relayArbitrumBatchUnlocked(
     row: IPerpsTransfer,
     snapshot: BridgeConfigSnapshot,
-    mode: 'deposit' | 'withdraw'
+    mode: 'deposit' | 'withdraw',
+    signal: AbortSignal
   ): Promise<PerpsFundingPollResult> {
     const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
@@ -254,7 +295,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       return { status: row.status };
     }
 
-    const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay);
+    const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay, signal);
     const balance = account.balances[0]?.balance ?? 0n;
     const requestedUnits =
       mode === 'withdraw'
@@ -370,7 +411,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     let finalCalls: BatchCall[] = [current.approveCall, current.burnCall];
 
     if (account.mode === 'deduct') {
-      relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay);
+      relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay, signal);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const totalSpend = burnAmount + current.feeTotalAmount + relayQuote.fee;
         if (totalSpend <= availableUnits) break;
@@ -391,7 +432,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         burnAmount = clampedBurn;
         current = await burnBaseCalls(burnAmount);
         finalCalls = [current.approveCall, current.burnCall];
-        relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay);
+        relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay, signal);
       }
       if (burnAmount + current.feeTotalAmount + relayQuote.fee > availableUnits) {
         return {
@@ -435,11 +476,16 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
 
     let authorization: RelayAuthorization | undefined;
     if (account.needsAuthorization) {
-      const authRes = await deps.signer.perpsSignBurnerEvmOp(row.accountId, row.burnerIndex, {
-        op: 'authorization',
-        chainId: cctp.chainId,
-        nonce: account.authorizationNonce
-      });
+      const authRes = await signBurnerOp(
+        row.accountId,
+        row.burnerIndex,
+        {
+          op: 'authorization',
+          chainId: cctp.chainId,
+          nonce: account.authorizationNonce
+        },
+        signal
+      );
       if (authRes.op !== 'authorization') throw new Error('Expected authorization signature');
       authorization = authRes.authorization;
     }
@@ -454,7 +500,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       salt: account.salt,
       deadline: deadlineSec
     };
-    const signedBatch = await deps.signer.perpsSignBurnerEvmOp(row.accountId, row.burnerIndex, signBatchReq);
+    const signedBatch = await signBurnerOp(row.accountId, row.burnerIndex, signBatchReq, signal);
     if (signedBatch.op !== 'batch') throw new Error('Expected batch signature');
 
     const job = await postRelay(
@@ -469,7 +515,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         ...(authorization ? { authorization } : {}),
         ...(relayQuote ? { quote: relayQuote } : {})
       },
-      relay
+      relay,
+      signal
     );
 
     return {
@@ -489,8 +536,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     snapshot: BridgeConfigSnapshot,
     mode: 'deposit' | 'withdraw'
   ): Promise<PerpsFundingPollResult> {
-    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, () =>
-      relayArbitrumBatchUnlocked(row, snapshot, mode)
+    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, signal =>
+      relayArbitrumBatchUnlocked(row, snapshot, mode, signal)
     );
   }
 
@@ -542,7 +589,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_DEPOSIT_USD)) {
         throw new RangeError(`Minimum Arbitrum deposit is $${PERPS_CCTP_MIN_DEPOSIT_USD}`);
       }
-      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async () => {
+      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async signal => {
         const active =
           (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
         if (active.length > 0) {
@@ -552,6 +599,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         if (feeEst.outcome !== 'measured') {
           throw new Error('Miden USDCx burn fee reserve unavailable');
         }
+        throwIfAborted(signal);
         const faucetId = getUsdcxFaucetId();
         const amountBase = parseUnits(input.amountUsd, 6);
         const now = getNow();
@@ -578,6 +626,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
 
         let midenTxId: string;
         try {
+          throwIfAborted(signal);
           midenTxId = await initiateBurn({
             senderPublicKey: input.accountPublicKey,
             faucetId,
@@ -636,7 +685,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_WITHDRAW_USD)) {
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_CCTP_MIN_WITHDRAW_USD}`);
       }
-      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async () => {
+      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async signal => {
         const active =
           (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
         if (active.length > 0) {
@@ -662,7 +711,10 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         };
         await transferStore.add(pendingRow);
 
+        let withdrawStarted = false;
         try {
+          throwIfAborted(signal);
+          withdrawStarted = true;
           await deps.exchangeClient.withdraw3(
             network,
             input.accountPublicKey,
@@ -673,7 +725,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
             input.credential
           );
         } catch (err) {
-          if (!isAmbiguousHyperliquidError(err)) {
+          if (!withdrawStarted || !isAmbiguousHyperliquidError(err)) {
             await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
           }
           throw err;

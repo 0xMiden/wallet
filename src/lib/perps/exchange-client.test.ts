@@ -915,4 +915,385 @@ describe('perps exchange-client', () => {
       nowSpy.mockRestore();
     }
   });
+
+  it('halts abandoned placeOrder and withdraw3 writes after withPerpsMutex timeout without signing or posting /exchange', async () => {
+    jest.useFakeTimers();
+    try {
+      const storage = createMemoryStorage();
+      const fetchMock = jest.fn(async () =>
+        jsonRes({ status: 'ok', response: { type: 'order', data: { statuses: [] } } })
+      );
+      const infoClient = {
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserFillsByTime: jest.fn(async () => []),
+        fetchMaxBuilderFee: jest.fn(async () => 0)
+      } as unknown as ReturnType<typeof buildPerpsInfoClient>;
+
+      let releaseEnsureAgent!: () => void;
+      let releaseWithdrawSign!: () => void;
+      const perpsSignL1Action = jest.fn(async () => ({
+        signature: { r: `0x${'33'.repeat(32)}` as Hex, s: `0x${'44'.repeat(32)}` as Hex, v: 27 as const },
+        nonce: 10,
+        rawHex: '0x01' as Hex,
+        agentAddress: AGENT
+      }));
+      const perpsEnsureAgent = jest.fn(
+        () =>
+          new Promise<{
+            agentAddress: Address;
+            approveAgentAction: { type: 'approveAgent'; agentAddress: Address; nonce: number };
+            signature: { r: Hex; s: Hex; v: 27 };
+            nonce: number;
+            alreadyApproved: boolean;
+          }>(resolve => {
+            releaseEnsureAgent = () =>
+              resolve({
+                agentAddress: AGENT,
+                approveAgentAction: { type: 'approveAgent', agentAddress: AGENT, nonce: 1 },
+                signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+                nonce: 1,
+                alreadyApproved: true
+              });
+          })
+      );
+      const perpsSignUserAction = jest.fn<
+        ReturnType<PerpsSignerPort['perpsSignUserAction']>,
+        Parameters<PerpsSignerPort['perpsSignUserAction']>
+      >(
+        (_acc, _idx, action) =>
+          new Promise(resolve => {
+            releaseWithdrawSign = () =>
+              resolve({
+                action,
+                nonce: 20,
+                signature: { r: `0x${'55'.repeat(32)}` as Hex, s: `0x${'66'.repeat(32)}` as Hex, v: 27 as const },
+                rawHex: '0x02' as Hex,
+                burnerAddress: BURNER
+              });
+          })
+      );
+
+      const client = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient,
+        signer: makeSigner({ perpsEnsureAgent, perpsSignL1Action, perpsSignUserAction }),
+        storage,
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+
+      const orderPromise = client.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '100000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      });
+      // Advance just enough for storage queues to reach perpsEnsureAgent, then trip 15s mutex timeout.
+      await Promise.all([expect(orderPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseEnsureAgent();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(perpsSignL1Action).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const wdPromise = client.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
+      await Promise.all([expect(wdPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseWithdrawSign();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Stalling inside fetchMaxBuilderFee halts before addPendingCloids or perpsEnsureAgent.
+      let releaseBuilderFee!: () => void;
+      const slowBuilderInfoClient = {
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserFillsByTime: jest.fn(async () => []),
+        fetchMaxBuilderFee: jest.fn(
+          () =>
+            new Promise<number>(resolve => {
+              releaseBuilderFee = () => resolve(1);
+            })
+        )
+      } as unknown as ReturnType<typeof buildPerpsInfoClient>;
+      const fastEnsure = jest.fn(async () => ({
+        agentAddress: AGENT,
+        approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 1 },
+        signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+        nonce: 1,
+        alreadyApproved: true
+      }));
+      let releaseSignL1!: () => void;
+      const slowSignL1 = jest.fn(
+        () =>
+          new Promise<{ signature: { r: Hex; s: Hex; v: 27 }; nonce: number; rawHex: Hex; agentAddress: Address }>(
+            resolve => {
+              releaseSignL1 = () =>
+                resolve({
+                  signature: { r: `0x${'33'.repeat(32)}` as Hex, s: `0x${'44'.repeat(32)}` as Hex, v: 27 as const },
+                  nonce: 10,
+                  rawHex: '0x01' as Hex,
+                  agentAddress: AGENT
+                });
+            }
+          )
+      );
+      const storage2 = createMemoryStorage();
+      const storage2SetSpy = jest.spyOn(storage2, 'set');
+      const client2 = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: slowBuilderInfoClient,
+        signer: makeSigner({ perpsEnsureAgent: fastEnsure, perpsSignL1Action: slowSignL1 }),
+        storage: storage2,
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+
+      const builderOrder = client2.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        builder: { address: BUILDER, feeBps: 1 },
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '100000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      });
+      await Promise.all([expect(builderOrder).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseBuilderFee();
+      for (let i = 0; i < 25; i += 1) {
+        await Promise.resolve();
+      }
+      await jest.advanceTimersByTimeAsync(10);
+      expect(storage2SetSpy).not.toHaveBeenCalled();
+      expect(await storage2.get([PERPS_PENDING_CLOIDS_STORAGE_KEY])).toEqual({});
+      expect(fastEnsure).not.toHaveBeenCalled();
+
+      // Remaining L1 & user actions propagate timeout signal cleanly and abort before POST /exchange.
+      const slowSignUserDelay = jest.fn<
+        ReturnType<PerpsSignerPort['perpsSignUserAction']>,
+        Parameters<PerpsSignerPort['perpsSignUserAction']>
+      >(async (_acc, _idx, action) => {
+        await new Promise(resolve => setTimeout(resolve, 5_000));
+        return {
+          action,
+          nonce: 21,
+          signature: { r: `0x${'55'.repeat(32)}` as Hex, s: `0x${'66'.repeat(32)}` as Hex, v: 27 as const },
+          rawHex: '0x02' as Hex,
+          burnerAddress: BURNER
+        };
+      });
+      let capturedFetchSignal: AbortSignal | undefined;
+      const slowFetchMock = jest.fn((_url: string, init?: RequestInit) => {
+        capturedFetchSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      });
+      const clientPost = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: slowBuilderInfoClient,
+        signer: makeSigner({ perpsEnsureAgent: fastEnsure, perpsSignUserAction: slowSignUserDelay }),
+        storage: storage2,
+        fetchImpl: slowFetchMock as unknown as typeof fetch
+      });
+      const slowPostWd = clientPost.withdraw3('mainnet', ACC, 0, BURNER, BURNER, '10');
+      await Promise.all([expect(slowPostWd).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      expect(capturedFetchSignal?.aborted).toBe(true);
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+
+      let releaseSlowUser!: () => void;
+      const clientUserAbort = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: slowBuilderInfoClient,
+        signer: makeSigner({
+          perpsEnsureAgent: fastEnsure,
+          perpsSignUserAction: jest.fn<
+            ReturnType<PerpsSignerPort['perpsSignUserAction']>,
+            Parameters<PerpsSignerPort['perpsSignUserAction']>
+          >(
+            (_acc, _idx, action) =>
+              new Promise(resolve => {
+                releaseSlowUser = () =>
+                  resolve({
+                    action,
+                    nonce: 22,
+                    signature: { r: `0x${'55'.repeat(32)}` as Hex, s: `0x${'66'.repeat(32)}` as Hex, v: 27 as const },
+                    rawHex: '0x02' as Hex,
+                    burnerAddress: BURNER
+                  });
+              })
+          )
+        }),
+        storage: storage2,
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+      for (const invoke of [
+        () => client2.cancelByCloid(ACC, 0, BURNER, [{ asset: 0, cloid: `0x${'11'.repeat(16)}` }]),
+        () => client2.updateLeverage(ACC, 0, BURNER, 0, true, 5),
+        () => client2.updateIsolatedMargin(ACC, 0, BURNER, 0, true, 1000)
+      ]) {
+        const p = invoke();
+        await Promise.all([expect(p).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+        releaseSignL1();
+        await jest.advanceTimersByTimeAsync(10);
+      }
+      for (const invoke of [
+        () => clientUserAbort.usdClassTransfer('mainnet', ACC, 0, BURNER, '5', true),
+        () => clientUserAbort.spotSend('mainnet', ACC, 0, BURNER, AGENT, 'USDC', '5'),
+        () => clientUserAbort.approveBuilderFee('mainnet', ACC, 0, BURNER, BUILDER, 1)
+      ]) {
+        const p = invoke();
+        await Promise.all([expect(p).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+        releaseSlowUser();
+        await jest.advanceTimersByTimeAsync(10);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // cancelOrders stalling inside perpsSignL1Action halts before POST /exchange.
+      const cancelPromise = client2.cancelOrders(ACC, 0, BURNER, [{ asset: 0, oid: 1 }]);
+      await Promise.all([expect(cancelPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseSignL1();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // placeOrder stalling in perpsSignL1Action skips reconcileByCloids on abort and prevents POST.
+      (slowBuilderInfoClient.fetchMaxBuilderFee as jest.Mock).mockResolvedValue(1);
+      const signAbortOrder = client2.placeOrder({
+        accountPublicKey: ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        orders: [
+          {
+            asset: 0,
+            coin: 'BTC',
+            isBuy: true,
+            price: '100000',
+            size: '0.01',
+            reduceOnly: false,
+            orderType: { limit: { tif: 'Gtc' } }
+          }
+        ]
+      });
+      await Promise.all([expect(signAbortOrder).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseSignL1();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(slowBuilderInfoClient.fetchFrontendOpenOrders).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Agent-missing rotation propagates outer timeout into inner perps-agent mutex before retry signing.
+      let releaseRotateEnsure!: () => void;
+      let signCalls = 0;
+      const client3 = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: slowBuilderInfoClient,
+        signer: makeSigner({
+          perpsEnsureAgent: jest.fn(async (_acc, _idx, opts) => {
+            if (opts?.forceRotate) {
+              return new Promise(resolve => {
+                releaseRotateEnsure = () =>
+                  resolve({
+                    agentAddress: AGENT,
+                    approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 2 },
+                    signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+                    nonce: 2,
+                    alreadyApproved: true
+                  });
+              });
+            }
+            return {
+              agentAddress: AGENT,
+              approveAgentAction: { type: 'approveAgent' as const, agentAddress: AGENT, nonce: 1 },
+              signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+              nonce: 1,
+              alreadyApproved: true
+            };
+          }),
+          perpsSignL1Action: jest.fn(async () => {
+            signCalls += 1;
+            return {
+              signature: { r: `0x${'33'.repeat(32)}` as Hex, s: `0x${'44'.repeat(32)}` as Hex, v: 27 as const },
+              nonce: 10,
+              rawHex: '0x01' as Hex,
+              agentAddress: AGENT
+            };
+          })
+        }),
+        storage,
+        fetchImpl: jest.fn(async () =>
+          jsonRes({ status: 'err', response: 'User or API wallet does not exist' })
+        ) as unknown as typeof fetch
+      });
+      const rotatePromise = client3.cancelOrders(ACC, 0, BURNER, [{ asset: 0, oid: 1 }]);
+      await Promise.all([expect(rotatePromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      releaseRotateEnsure();
+      await jest.advanceTimersByTimeAsync(10);
+      expect(signCalls).toBe(1);
+
+      // Late agent-missing response after perps-tx timeout aborts forceRotate ensureAgentApprovedInner before perpsEnsureAgent.
+      let releaseLateMissingFetch!: () => void;
+      let ensureCalls = 0;
+      const client4 = buildPerpsExchangeClient({
+        apiUrl: 'https://hl.test',
+        infoClient: slowBuilderInfoClient,
+        signer: makeSigner({
+          perpsEnsureAgent: jest.fn(async (_acc, _idx, opts) => {
+            ensureCalls += 1;
+            return {
+              agentAddress: AGENT,
+              approveAgentAction: {
+                type: 'approveAgent' as const,
+                agentAddress: AGENT,
+                nonce: opts?.forceRotate ? 2 : 1
+              },
+              signature: { r: `0x${'11'.repeat(32)}` as Hex, s: `0x${'22'.repeat(32)}` as Hex, v: 27 as const },
+              nonce: opts?.forceRotate ? 2 : 1,
+              alreadyApproved: true
+            };
+          }),
+          perpsSignL1Action: jest.fn(async () => ({
+            signature: { r: `0x${'33'.repeat(32)}` as Hex, s: `0x${'44'.repeat(32)}` as Hex, v: 27 as const },
+            nonce: 10,
+            rawHex: '0x01' as Hex,
+            agentAddress: AGENT
+          }))
+        }),
+        storage,
+        fetchImpl: jest.fn(
+          () =>
+            new Promise<Response>(resolve => {
+              releaseLateMissingFetch = () =>
+                resolve(jsonRes({ status: 'err', response: 'User or API wallet does not exist' }));
+            })
+        ) as unknown as typeof fetch
+      });
+      const lateRotatePromise = client4.cancelOrders(ACC, 0, BURNER, [{ asset: 0, oid: 1 }]);
+      await Promise.all([
+        expect(lateRotatePromise).rejects.toThrow(/timed out/i),
+        jest.advanceTimersByTimeAsync(15_050)
+      ]);
+      releaseLateMissingFetch();
+      for (let i = 0; i < 20; i += 1) {
+        await Promise.resolve();
+      }
+      await jest.advanceTimersByTimeAsync(10);
+      expect(ensureCalls).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

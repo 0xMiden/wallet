@@ -218,9 +218,11 @@ export function buildPerpsExchangeClient(opts: {
     await withPerpsMutex('perps-cloid-journal', () => clearPendingCloidsInner(cloids));
   }
 
-  async function postExchange(body: unknown): Promise<RawExchangeEnvelope> {
+  async function postExchange(body: unknown, signal?: AbortSignal): Promise<RawExchangeEnvelope> {
+    throwIfAborted(signal);
     const res = await postPerpsJson<RawExchangeEnvelope>(exchangeUrl, body, {
       retryable: false,
+      signal,
       fetchImpl: opts.fetchImpl
     });
     if (!res || typeof res !== 'object') {
@@ -229,48 +231,102 @@ export function buildPerpsExchangeClient(opts: {
     return res;
   }
 
+  function throwIfAborted(signal?: AbortSignal): void {
+    if (!signal?.aborted) return;
+    const reason = signal.reason;
+    const message =
+      reason instanceof Error
+        ? reason.message
+        : typeof reason === 'string' && reason.length > 0
+          ? reason
+          : 'Request aborted';
+    throw new PerpsError('NETWORK', 'perpsErrorNetwork', message, true);
+  }
+
+  function withLinkedSignal<T>(
+    outerSignal: AbortSignal | undefined,
+    innerSignal: AbortSignal,
+    fn: (linkedSignal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    if (!outerSignal) return fn(innerSignal);
+    const controller = new AbortController();
+    const abortFrom = (source: AbortSignal) => {
+      if (!controller.signal.aborted) {
+        controller.abort(source.reason);
+      }
+    };
+    if (outerSignal.aborted) abortFrom(outerSignal);
+    if (innerSignal.aborted) abortFrom(innerSignal);
+    const onOuterAbort = () => abortFrom(outerSignal);
+    const onInnerAbort = () => abortFrom(innerSignal);
+    if (!controller.signal.aborted) {
+      outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+      innerSignal.addEventListener('abort', onInnerAbort, { once: true });
+    }
+    return fn(controller.signal).finally(() => {
+      outerSignal.removeEventListener('abort', onOuterAbort);
+      innerSignal.removeEventListener('abort', onInnerAbort);
+    });
+  }
+
   async function ensureAgentApprovedInner(
     accountPublicKey: string,
     burnerIndex: number,
-    options?: { forceRotate?: boolean }
+    options?: { forceRotate?: boolean },
+    outerSignal?: AbortSignal
   ): Promise<Address> {
-    return withPerpsMutex(`perps-agent:${accountPublicKey}:${burnerIndex}`, async () => {
-      const ensured = await opts.signer.perpsEnsureAgent(accountPublicKey, burnerIndex, options);
-      if (!ensured.alreadyApproved) {
-        const resp = await postExchange({
-          action: ensured.approveAgentAction,
-          nonce: ensured.nonce,
-          signature: wireSignatureToHexJson(ensured.signature)
-        });
-        if (resp.status === 'err') {
-          throw classifyHyperliquidError(resp.response);
+    return withPerpsMutex(`perps-agent:${accountPublicKey}:${burnerIndex}`, innerSignal =>
+      withLinkedSignal(outerSignal, innerSignal, async signal => {
+        throwIfAborted(signal);
+        const ensured = await opts.signer.perpsEnsureAgent(accountPublicKey, burnerIndex, options);
+        if (!ensured.alreadyApproved) {
+          const resp = await postExchange(
+            {
+              action: ensured.approveAgentAction,
+              nonce: ensured.nonce,
+              signature: wireSignatureToHexJson(ensured.signature)
+            },
+            signal
+          );
+          if (resp.status === 'err') {
+            throw classifyHyperliquidError(resp.response);
+          }
+          await opts.signer.perpsMarkAgentApproved(accountPublicKey, burnerIndex, ensured.agentAddress);
         }
-        await opts.signer.perpsMarkAgentApproved(accountPublicKey, burnerIndex, ensured.agentAddress);
-      }
-      return ensured.agentAddress;
-    });
+        return ensured.agentAddress;
+      })
+    );
+  }
+
+  async function signAndPostL1(
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<RawExchangeEnvelope> {
+    throwIfAborted(signal);
+    const signed = await opts.signer.perpsSignL1Action(accountPublicKey, burnerIndex, action);
+    return postExchange(
+      {
+        action,
+        nonce: signed.nonce,
+        signature: wireSignatureToHexJson(signed.signature)
+      },
+      signal
+    );
   }
 
   async function sendL1WithAgentRecovery(
     accountPublicKey: string,
     burnerIndex: number,
-    action: Record<string, unknown>
+    action: Record<string, unknown>,
+    signal?: AbortSignal
   ): Promise<RawExchangeEnvelope> {
-    await ensureAgentApprovedInner(accountPublicKey, burnerIndex);
-    const signed = await opts.signer.perpsSignL1Action(accountPublicKey, burnerIndex, action);
-    const resp = await postExchange({
-      action,
-      nonce: signed.nonce,
-      signature: wireSignatureToHexJson(signed.signature)
-    });
+    await ensureAgentApprovedInner(accountPublicKey, burnerIndex, undefined, signal);
+    const resp = await signAndPostL1(accountPublicKey, burnerIndex, action, signal);
     if (resp.status === 'err' && typeof resp.response === 'string' && isAgentMissingError(resp.response)) {
-      await ensureAgentApprovedInner(accountPublicKey, burnerIndex, { forceRotate: true });
-      const retrySigned = await opts.signer.perpsSignL1Action(accountPublicKey, burnerIndex, action);
-      const retryResp = await postExchange({
-        action,
-        nonce: retrySigned.nonce,
-        signature: wireSignatureToHexJson(retrySigned.signature)
-      });
+      await ensureAgentApprovedInner(accountPublicKey, burnerIndex, { forceRotate: true }, signal);
+      const retryResp = await signAndPostL1(accountPublicKey, burnerIndex, action, signal);
       if (retryResp.status === 'err') {
         throw classifyHyperliquidError(retryResp.response);
       }
@@ -280,6 +336,40 @@ export function buildPerpsExchangeClient(opts: {
       throw classifyHyperliquidError(resp.response);
     }
     return resp;
+  }
+
+  function runLockedL1(
+    accountPublicKey: string,
+    burnerIndex: number,
+    burnerAddress: Address,
+    action: unknown
+  ): Promise<RawExchangeEnvelope> {
+    return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, signal =>
+      sendL1WithAgentRecovery(accountPublicKey, burnerIndex, action as Record<string, unknown>, signal)
+    );
+  }
+
+  function runLockedUserAction(
+    accountPublicKey: string,
+    burnerIndex: number,
+    burnerAddress: Address,
+    draft: Parameters<PerpsSignerPort['perpsSignUserAction']>[2],
+    signOpts?: { credential?: string; authPurpose?: AuthPurpose }
+  ): Promise<RawExchangeEnvelope> {
+    return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async signal => {
+      throwIfAborted(signal);
+      const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft, signOpts);
+      const resp = await postExchange(
+        {
+          action: signed.action,
+          nonce: signed.nonce,
+          signature: wireSignatureToHexJson(signed.signature)
+        },
+        signal
+      );
+      if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
+      return resp;
+    });
   }
 
   async function reconcileByCloids(
@@ -333,7 +423,7 @@ export function buildPerpsExchangeClient(opts: {
     },
 
     async placeOrder(input) {
-      return withPerpsMutex(`perps-tx:${input.burnerAddress.toLowerCase()}`, async () => {
+      return withPerpsMutex(`perps-tx:${input.burnerAddress.toLowerCase()}`, async signal => {
         const wireOrders: HyperliquidWireOrder[] = input.orders.map(leg =>
           buildOrderWire({
             asset: leg.asset,
@@ -355,6 +445,7 @@ export function buildPerpsExchangeClient(opts: {
         }));
 
         const effectiveBuilder = await resolveBuilder(input.burnerAddress, wireOrders, input.builder);
+        throwIfAborted(signal);
         const action = buildOrderAction({
           orders: wireOrders,
           grouping: input.grouping ?? 'na',
@@ -366,7 +457,8 @@ export function buildPerpsExchangeClient(opts: {
           const resp = await sendL1WithAgentRecovery(
             input.accountPublicKey,
             input.burnerIndex,
-            action as unknown as Record<string, unknown>
+            action as unknown as Record<string, unknown>,
+            signal
           );
           const statuses = typeof resp.response === 'object' ? (resp.response.data?.statuses ?? []) : [];
           const firstError = statuses.find(s => typeof s.error === 'string' && s.error.length > 0)?.error;
@@ -377,6 +469,9 @@ export function buildPerpsExchangeClient(opts: {
           return { ok: true, reconciled: false, statuses };
         } catch (err) {
           const classified = classifyHyperliquidError(err);
+          if (signal.aborted) {
+            throw classified;
+          }
           if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
             try {
               const reconciled = await reconcileByCloids(input.burnerAddress, journalEntries);
@@ -399,95 +494,55 @@ export function buildPerpsExchangeClient(opts: {
     },
 
     cancelOrders(accountPublicKey, burnerIndex, burnerAddress, cancels) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const action = buildCancelAction(cancels);
-        return sendL1WithAgentRecovery(accountPublicKey, burnerIndex, action as unknown as Record<string, unknown>);
-      });
+      return runLockedL1(accountPublicKey, burnerIndex, burnerAddress, buildCancelAction(cancels));
     },
 
     cancelByCloid(accountPublicKey, burnerIndex, burnerAddress, cancels) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const action = buildCancelByCloidAction(cancels);
-        return sendL1WithAgentRecovery(accountPublicKey, burnerIndex, action as unknown as Record<string, unknown>);
-      });
+      return runLockedL1(accountPublicKey, burnerIndex, burnerAddress, buildCancelByCloidAction(cancels));
     },
 
     updateLeverage(accountPublicKey, burnerIndex, burnerAddress, asset, isCross, leverage) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const action = buildUpdateLeverageAction(asset, isCross, leverage);
-        return sendL1WithAgentRecovery(accountPublicKey, burnerIndex, action as unknown as Record<string, unknown>);
-      });
+      return runLockedL1(
+        accountPublicKey,
+        burnerIndex,
+        burnerAddress,
+        buildUpdateLeverageAction(asset, isCross, leverage)
+      );
     },
 
     updateIsolatedMargin(accountPublicKey, burnerIndex, burnerAddress, asset, isBuy, ntliMicroUsd) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const action = buildUpdateIsolatedMarginAction(asset, isBuy, ntliMicroUsd);
-        return sendL1WithAgentRecovery(accountPublicKey, burnerIndex, action as unknown as Record<string, unknown>);
-      });
+      return runLockedL1(
+        accountPublicKey,
+        burnerIndex,
+        burnerAddress,
+        buildUpdateIsolatedMarginAction(asset, isBuy, ntliMicroUsd)
+      );
     },
 
     usdClassTransfer(network, accountPublicKey, burnerIndex, burnerAddress, amount, toPerp) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const draft = buildUsdClassTransferAction(network, amount, toPerp, getNow());
-        const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft);
-        const resp = await postExchange({
-          action: signed.action,
-          nonce: signed.nonce,
-          signature: wireSignatureToHexJson(signed.signature)
-        });
-        if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
-        return resp;
-      });
+      const draft = buildUsdClassTransferAction(network, amount, toPerp, getNow());
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft);
     },
 
     withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, destination, amount, credential) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const authPurpose: AuthPurpose = 'perps-withdraw';
-        const draft = buildWithdraw3Action(network, destination, amount, getNow());
-        const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft, {
-          credential,
-          authPurpose
-        });
-        const resp = await postExchange({
-          action: signed.action,
-          nonce: signed.nonce,
-          signature: wireSignatureToHexJson(signed.signature)
-        });
-        if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
-        return resp;
+      const draft = buildWithdraw3Action(network, destination, amount, getNow());
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, {
+        credential,
+        authPurpose: 'perps-withdraw'
       });
     },
 
     spotSend(network, accountPublicKey, burnerIndex, burnerAddress, destination, token, amount, credential) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const authPurpose: AuthPurpose = 'perps-spot-send';
-        const draft = buildSpotSendAction(network, destination, token, amount, getNow());
-        const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft, {
-          credential,
-          authPurpose
-        });
-        const resp = await postExchange({
-          action: signed.action,
-          nonce: signed.nonce,
-          signature: wireSignatureToHexJson(signed.signature)
-        });
-        if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
-        return resp;
+      const draft = buildSpotSendAction(network, destination, token, amount, getNow());
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, {
+        credential,
+        authPurpose: 'perps-spot-send'
       });
     },
 
     approveBuilderFee(network, accountPublicKey, burnerIndex, burnerAddress, builder, feeBps) {
-      return withPerpsMutex(`perps-tx:${burnerAddress.toLowerCase()}`, async () => {
-        const draft = buildApproveBuilderFeeAction(network, builder, feeBps, getNow());
-        const signed = await opts.signer.perpsSignUserAction(accountPublicKey, burnerIndex, draft);
-        const resp = await postExchange({
-          action: signed.action,
-          nonce: signed.nonce,
-          signature: wireSignatureToHexJson(signed.signature)
-        });
-        if (resp.status === 'err') throw classifyHyperliquidError(resp.response);
-        return resp;
-      });
+      const draft = buildApproveBuilderFeeAction(network, builder, feeBps, getNow());
+      return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft);
     },
 
     async reconcilePendingOrders(user) {
