@@ -21,8 +21,22 @@ jest.mock('lib/evm-relay/client', () => {
   };
 });
 
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  AccountId: {
+    fromHex: () => {
+      throw new Error('WASM not initialized');
+    }
+  },
+  Address: {
+    fromBech32: () => {
+      throw new Error('WASM not initialized');
+    }
+  }
+}));
+
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
-const MIDEN_ACC = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
+const MIDEN_ACC = 'mm1azx6jytj04d48yt09s3pcqxqjy2e9g5p_qr7qqq9wr6w';
 const FAUCET_ID = 'mm1usdcxfaucet';
 const ARB_USDC: Address = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
 const TESTNET_SEPOLIA_WRONG_USDC: Address = '0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d';
@@ -233,8 +247,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           saved.push(r);
         },
         update: async () => {}
-      },
-      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex
+      }
     });
 
     const snap = makeSnapshot({ relayDeposit: false });
@@ -342,7 +355,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           handler: HANDLER,
           xReserve: EXECUTOR,
           usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
-          expectedMidenRecipient: `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex
+          expectedMidenRecipient: '0x000000000000000000000000000000008da911727d5b53916f2c221c00c09100' as Hex
         }
       }).op
     ).toBe('batch');
@@ -696,8 +709,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
               r.status !== 'failed' &&
               r.status !== 'restored'
           )
-      },
-      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex
+      }
     });
 
     // Fee-aware minimums: $1.5 deposit and $2 withdraw must both be rejected; $2 deposit and $2.5 withdraw succeed.
@@ -1664,7 +1676,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
   });
 
   it('refunds landed Arbitrum USDC to Miden under closeOnly:true on non-restored CCTP deposits and transitions terminally', async () => {
-    const recipientHex = `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex;
+    const recipientHex = '0x000000000000000000000000000000008da911727d5b53916f2c221c00c09100' as Hex;
     const closeOnlySnapshotGeo = {
       state: 'ready' as const,
       network: 'mainnet' as const,
@@ -1743,8 +1755,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       fetchRelayAccount: fetchRelayAccount as never,
       submitRelayFn: submitRelayFn as never,
       fetchRelayJobFn: fetchRelayJobFn as never,
-      transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] },
-      getRemoteRecipientHex: () => recipientHex
+      transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
     });
 
     const submittedDeposit: IPerpsTransfer = {

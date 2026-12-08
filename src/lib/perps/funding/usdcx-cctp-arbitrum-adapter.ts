@@ -30,10 +30,9 @@ import { initiateUsdcxBurn } from 'lib/usdcx/burn';
 import { estimateUsdcxBurnFeeReserve } from 'lib/usdcx/burn-fee';
 import { fetchCctpBurnQuote } from 'lib/usdcx/cctp';
 import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
-import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
 import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
-import { midenAccountHexToXReserveRecipient } from 'lib/usdcx/recipient';
+import { midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
 
 import {
@@ -149,13 +148,6 @@ function assertValidPerpsCctpConfig(snapshot: BridgeConfigSnapshot) {
   return { perps, cctp: normalizedCctp, relay, relayChain };
 }
 
-function resolveRemoteRecipient(accountPublicKey: string): Hex {
-  if (/^0x[0-9a-fA-F]{30}$/.test(accountPublicKey)) {
-    return midenAccountHexToXReserveRecipient(accountPublicKey);
-  }
-  return usdcxRemoteRecipientFor(accountPublicKey);
-}
-
 function resolveArbitrumWithdrawExecutorSource(
   snapshot: BridgeConfigSnapshot,
   cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp']
@@ -200,7 +192,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   const initiateBurn = deps.initiateBurn ?? initiateUsdcxBurn;
   const getUsdcxFaucetId = deps.getUsdcxFaucetId ?? requireUsdcxFaucetId;
   const transferStore = deps.transferStore ?? buildDexiePerpsTransferStore();
-  const getRemoteRecipient = deps.getRemoteRecipientHex ?? resolveRemoteRecipient;
+  const getRemoteRecipient = deps.getRemoteRecipientHex ?? midenAccountRefToXReserveRecipient;
   const getNow = deps.getNow ?? (() => Date.now());
 
   const fetchCctp =

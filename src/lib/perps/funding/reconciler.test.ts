@@ -37,7 +37,7 @@ jest.mock('lib/miden/repo', () => ({
 }));
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
-const MIDEN_ACC = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
+const MIDEN_ACC = 'mm1azx6jytj04d48yt09s3pcqxqjy2e9g5p_qr7qqq9wr6w';
 
 describe('perps funding reconciler', () => {
   it('completes restored rows via read-only polling without executing side-effecting sweeps and sweeps active completed deposits to Perp margin', async () => {
@@ -994,8 +994,7 @@ describe('perps funding reconciler', () => {
         txHash: `0x${'cc'.repeat(32)}` as `0x${string}`
       })),
       transferStore,
-      getUsdcxFaucetId: () => 'mm1usdcxfaucet',
-      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as `0x${string}`
+      getUsdcxFaucetId: () => 'mm1usdcxfaucet'
     });
 
     // While the deposit is non-terminal, executeWithdraw on that burner is blocked.
