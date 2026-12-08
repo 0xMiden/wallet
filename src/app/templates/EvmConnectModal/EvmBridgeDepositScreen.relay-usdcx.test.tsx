@@ -311,6 +311,17 @@ jest.mock('./useRelayFeeReserve', () => ({
     return { status: 'ready', perRelay: { agglayer: units, epoch: units, usdcx: units } };
   }
 }));
+// `mockClockAheadMs` moves the clock that judges the age of the exact fees, so a case can make them too old for the
+// start.
+let mockClockAheadMs = 0;
+jest.mock('./relay-arrival-fee', () => {
+  const actual = jest.requireActual<typeof import('./relay-arrival-fee')>('./relay-arrival-fee');
+  return {
+    ...actual,
+    arrivalPricingStale: (pricing: Parameters<typeof actual.arrivalPricingStale>[0], nowMs: number) =>
+      actual.arrivalPricingStale(pricing, nowMs + mockClockAheadMs)
+  };
+});
 const mockQuoteRelayFee = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
   ...jest.requireActual('lib/evm-relay/quote'),
@@ -518,6 +529,7 @@ beforeEach(() => {
   mockFee = FEE;
   mockQuoteRefused = false;
   mockGasMode = 'sponsor';
+  mockClockAheadMs = 0;
   mockReservePerRelay = 0n;
   reviewedFees.length = 0;
   mockAllowance = 0n;
@@ -830,6 +842,21 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       expect(decoded.args?.[0]).toBe(AMOUNT - relayFee - FEE);
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
       expect(reviewedFees).toEqual([relayFee]);
+    });
+
+    // Exact fees that are 60 s old at the start are priced again, at most two times. The start waits for each answer.
+    it('waits for the last pricing of fees that are too old, and starts with its fee and its burn', async () => {
+      const fees = [30_000n, 31_000n, 32_000n];
+      for (const fee of fees) mockQuoteRelayFee.mockResolvedValueOnce(checkedQuote(fee));
+      mockClockAheadMs = 61_000;
+      await depositArrives(AMOUNT);
+      await settle();
+
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(3);
+      expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+      expect(reviewedFees).toEqual([32_000n]);
+      const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+      expect(burn.args?.[0]).toBe(AMOUNT - 32_000n - FEE);
     });
 
     it('signs and sends nothing when the quoted fee is above the reserve', async () => {

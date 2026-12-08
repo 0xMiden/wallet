@@ -4394,6 +4394,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           }
           break;
         }
+        // A pricing that is in flight answers first: the start then goes on from `idle` with its fees.
+        case 'pricing':
         case 'starting':
           return;
       }
