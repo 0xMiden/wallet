@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
+import { parseUnits } from 'viem';
 
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
@@ -13,7 +14,7 @@ import {
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
-import type { DepositFee } from 'screens/deposit-flow/types';
+import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 /** What the screen shows of a tracked deposit row. */
@@ -83,6 +84,21 @@ function failureIdOf(inputs: IBridgedReceiveExtraInputs | undefined): UserErrorI
   return isUserErrorId(inputs.errorId) ? inputs.errorId : 'raw_bridge_deposit_failed';
 }
 
+function feeFromTrackedOutput(
+  sent: DepositAmountValue | undefined,
+  outputAmount: string | undefined,
+  fallback: DepositFee
+): DepositFee {
+  if (typeof sent?.amount !== 'bigint' || outputAmount === undefined) return fallback;
+
+  try {
+    const fee = sent.amount - parseUnits(outputAmount, sent.decimals);
+    return fee > 0n ? { kind: 'amount', value: { amount: fee, decimals: sent.decimals } } : { kind: 'none' };
+  } catch {
+    return fallback;
+  }
+}
+
 export interface RelayDepositProgressProps {
   /** The `bridged-receive` row of the deposit. */
   txId: string;
@@ -118,16 +134,18 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   const { row } = useTransactionRow(txId);
   const inputs: IBridgedReceiveExtraInputs | undefined = row?.id === txId ? row.extraInputs : undefined;
   const progress = relayDepositProgressOf(inputs?.phase);
+  const trackedReceived =
+    inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
 
   switch (progress.kind) {
     case 'success':
       return (
         <DepositSuccessView
           sent={sent}
-          received={received}
+          received={trackedReceived}
           networkName={networkName}
           routeName={routeName}
-          bridgeFee={bridgeFee}
+          bridgeFee={feeFromTrackedOutput(sent.value, inputs?.outputAmount, bridgeFee)}
           feeSymbol={feeSymbol}
           onDone={onDone}
           onDepositAgain={onDepositAgain}
@@ -144,7 +162,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
           {progress.kind === 'failed' ? (
             <DepositProcessingView
               sent={sent}
-              received={received}
+              received={trackedReceived}
               activeStep={1}
               slow={slow}
               failure={{
@@ -153,7 +171,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
               }}
             />
           ) : (
-            <DepositProcessingView sent={sent} received={received} activeStep={progress.step} slow={slow} />
+            <DepositProcessingView sent={sent} received={trackedReceived} activeStep={progress.step} slow={slow} />
           )}
         </>
       );

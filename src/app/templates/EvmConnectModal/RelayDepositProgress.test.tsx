@@ -5,12 +5,7 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
 
-import {
-  hasOpenRelayJob,
-  RelayDepositProgress,
-  relayDepositProgressOf,
-  useOpenRelayJob
-} from './RelayDepositProgress';
+import { hasOpenRelayJob, RelayDepositProgress, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -110,6 +105,11 @@ describe('RelayDepositProgress', () => {
         onDepositAgain={jest.fn()}
       />
     );
+
+    expect(screen.getByTestId('deposit-badge-received')).toHaveTextContent('1.49 ETH');
+
+    act(() => mockNext?.(rowWith({ phase: 'delivering', outputAmount: '1.496' })));
+    expect(screen.getByTestId('deposit-badge-received')).toHaveTextContent('1.496 ETH');
 
     act(() => mockNext?.(rowWith({ phase: 'received', outputAmount: '1.496' })));
 
