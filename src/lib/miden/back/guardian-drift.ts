@@ -394,14 +394,11 @@ async function runGuardianDriftPass(
     );
 
   const onChain = await withWasmClientLock(async hold => {
-    const sdkAccount = await midenClientProxy.getAccount(accountPublicKey);
-    // The account handle is a BORROW of the client it came from, not a snapshot,
-    // so reading its storage below is a WASM call on a client an eviction may
-    // already have handed to a successor. It fails silently too:
-    // `getGuardianCommitmentFromAccount` catches and answers `undefined`, which
-    // this path cannot tell from "no guardian on chain".
+    const commitment = await midenClientProxy.getGuardianDriftCommitment(accountPublicKey, step =>
+      assertWasmHoldCurrent(hold, 'guardian drift', step)
+    );
     assertWasmHoldCurrent(hold, 'guardian drift, after the account read');
-    return sdkAccount ? getGuardianCommitmentFromAccount(sdkAccount) : undefined;
+    return commitment;
   }, GUARDIAN_DRIFT_LOCK_OPTIONS);
   if (!onChain) return { status: 'in-sync', changed: false };
 

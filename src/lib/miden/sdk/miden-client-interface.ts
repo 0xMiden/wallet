@@ -42,6 +42,7 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
+import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -2015,6 +2016,10 @@ export class MidenClientInterface {
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {
+    return readGuardianDriftCommitment(this.client.accounts, accountId, assertLive);
   }
 
   async getBalanceVaultSnapshot(

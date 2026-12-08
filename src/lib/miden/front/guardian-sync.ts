@@ -2592,7 +2592,7 @@ async function runGuardianAccountsSync(generation: number): Promise<void> {
 
     try {
       const service = await getOrCreateMultisigService(account.publicKey, zustandProvider, true);
-      await service.sync();
+      await service.sync({ reuseLocalAccount: true });
 
       // The rotation that landed while this request was open makes the result
       // above a statement about an operator this account no longer points at.

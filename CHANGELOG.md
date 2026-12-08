@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).
 - [CHANGE][ios] Distinguish transaction-details edge swipes in opt-in screen visit analytics (#1969).
 - [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
 - [FIX][all] Look up Send review recipients without scanning unrelated transaction history (#2567).

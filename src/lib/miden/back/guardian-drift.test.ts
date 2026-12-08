@@ -38,6 +38,11 @@ jest.mock('../sdk/miden-client', () => ({
   }
 }));
 
+const mockMidenClient = jest.requireMock<{ getMidenClient: jest.Mock }>('../sdk/miden-client').getMidenClient;
+const mockGuardianCommitment = jest.requireMock<{
+  getGuardianCommitmentFromAccount: jest.Mock<string | undefined, []>;
+}>('lib/miden/guardian/account').getGuardianCommitmentFromAccount;
+
 let currentWasmHold: object = {};
 jest.mock('lib/miden/guardian/operator-map', () => ({
   checkEndpointCommitment: jest.fn(),
@@ -119,7 +124,10 @@ beforeEach(async () => {
   // and the silent-drift run is PERSISTED (it has to survive a realm restart), so
   // clearing it is async and has to be awaited or it leaks into the next case.
   await __resetGuardianDriftProbeCooldownForTest();
-  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount: jest.fn(async () => ({})) });
+  mockMidenClient.mockResolvedValue({
+    getAccount: jest.fn(async () => ({})),
+    getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
+  });
 });
 
 it('stays in-sync when on-chain commitment equals the stored baseline', async () => {
@@ -973,7 +981,10 @@ it('returns in-sync without any reads or writes when the account is not in the v
 });
 
 it('returns in-sync without writes when the account has no on-chain SDK record', async () => {
-  (getMidenClient as jest.Mock).mockResolvedValue({ getAccount: jest.fn(async () => undefined) });
+  mockMidenClient.mockResolvedValue({
+    getAccount: jest.fn(async () => undefined),
+    getGuardianDriftCommitment: jest.fn(async () => null)
+  });
   const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc' });
 
   expect(await resolveGuardianDrift(vault as never, 'pk')).toEqual({ status: 'in-sync', changed: false });
@@ -1511,7 +1522,12 @@ describe('post-await liveness guards refuse a hold the mutex has moved on from',
     });
 
   it('refuses the drift pass when the client was replaced under its account read', async () => {
-    stealTheHoldDuringTheAccountRead();
+    mockMidenClient.mockResolvedValue({
+      getGuardianDriftCommitment: async () => {
+        currentWasmHold = {};
+        return 'abc';
+      }
+    });
     const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc' });
 
     await expect(resolveGuardianDrift(vault as never, 'pk')).rejects.toMatchObject({

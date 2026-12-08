@@ -775,6 +775,13 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(dtos));
   },
 
+  getGuardianDriftCommitment: async (context, client, accountId: string) => {
+    const commitment = await client.getGuardianDriftCommitment(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getGuardianDriftCommitment', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(commitment));
+  },
+
   getBalanceVaultSnapshot: async (context, client, accountId: string) => {
     const snapshot = await client.getBalanceVaultSnapshot(accountId, step =>
       assertWasmHoldCurrent(context.hold, 'in offscreen getBalanceVaultSnapshot', step)

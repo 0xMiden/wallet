@@ -61,6 +61,7 @@ import {
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
+import { readGuardianSyncAccount } from './sync-account-read';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
@@ -1330,20 +1331,20 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync(): Promise<void> {
+  sync({ reuseLocalAccount = false }: { reuseLocalAccount?: boolean } = {}): Promise<void> {
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(reuseLocalAccount: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1366,7 +1367,19 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const multisig = this.multisig;
+            const result: SyncStateResult | undefined = reuseLocalAccount
+              ? await multisig.syncState((client, cachedAccount, accountId, readFullAccount) =>
+                  readGuardianSyncAccount(
+                    client.accounts,
+                    cachedAccount,
+                    accountId,
+                    () => multisig.account,
+                    readFullAccount,
+                    step => assertWasmHoldCurrent(hold, 'guardian periodic sync', step)
+                  )
+                )
+              : await multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
