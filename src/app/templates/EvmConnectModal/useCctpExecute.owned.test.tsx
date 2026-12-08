@@ -284,6 +284,27 @@ describe('from a relay address', () => {
     }
   });
 
+  it('persists the destination relay job before an owned execute returns', async () => {
+    const { id, leg } = await funded();
+    const source = getUsdcxExecutorSource(11155111);
+    const job = { chainId: source.target.chain.id, id: `0x${'ab'.repeat(32)}` as const, deadline: 1 };
+    let savedDuringSubmission: unknown;
+    relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
+      await hooks.beforeSign?.();
+      await hooks.onJob?.(job);
+      savedDuringSubmission = (await Repo.transactions.get(id))?.extraInputs.cctp?.executeRelayJob;
+      return FORWARD_HASH;
+    });
+
+    const root = renderHook(useCctpExecute);
+    try {
+      await expect(root.result.current(id, 11155111, leg)).resolves.toBe(FORWARD_HASH);
+      expect(savedDuringSubmission).toEqual(job);
+    } finally {
+      root.unmount();
+    }
+  });
+
   it('reserves the attempt once when the relay asks for two signatures, and keeps it when the outcome is not known', async () => {
     const { id, leg } = await funded();
     const reserved: unknown[] = [];
