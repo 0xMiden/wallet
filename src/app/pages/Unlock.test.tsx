@@ -6,6 +6,7 @@ import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
+import { takeHomeReveal } from './home-reveal';
 import Unlock, { retireLockoutRecord, useRetireLockoutOnReady } from './Unlock';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
@@ -1951,5 +1952,22 @@ describe('explicit extension passkey unlock', () => {
       finish?.({ credentialId: 'AQIDBA', prfSecret: 'A'.repeat(43) });
     });
     expect(mockPlatformUnlock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Unlock home reveal arming', () => {
+  afterEach(() => {
+    takeHomeReveal();
+  });
+
+  it('arms the Home load-in reveal when Unlock mounts after an earlier reveal was taken', () => {
+    takeHomeReveal();
+    expect(takeHomeReveal()).toBe(false);
+
+    mockIsExtension = true;
+    render(<Unlock />);
+
+    expect(takeHomeReveal()).toBe(true);
+    expect(takeHomeReveal()).toBe(false);
   });
 });

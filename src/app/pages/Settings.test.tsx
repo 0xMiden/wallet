@@ -92,6 +92,7 @@ const mockIsEndpointOverrideActive = jest.fn(() => Promise.resolve(mockShowDevEn
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   isEndpointOverrideActive: () => mockIsEndpointOverrideActive(),
   getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => 'https://rpc.example',
   subscribeEffectiveEndpoints: () => () => undefined
 }));
 

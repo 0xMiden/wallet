@@ -183,6 +183,7 @@ function resetControl() {
     signingInputsDeserialize: jest.fn(() => ({ variantType: 1, free: jest.fn() })),
     prepareCustomRequestBytes: jest.fn(async (_client: unknown, _account: string, bytes: Uint8Array) => bytes),
     inlineGetAccount: jest.fn(async () => ({ __inlineAccount: true })),
+    inlineGetBalanceVaultSnapshot: jest.fn(async () => null),
     // The inline (flag-off) client also exposes the slice-3/4/5 methods so the
     // flag-off pass-through of each is assertable against a spy.
     inlineSyncState: jest.fn(async () => ({ __syncSummary: true, blockNum: () => 5000 })),
@@ -274,6 +275,7 @@ function resetControl() {
       getDetailsCommitmentMatches: (...a: any[]) => G.__px.inlineGetDetailsCommitmentMatches(...a),
       getTransactionCommitState: (...a: any[]) => G.__px.inlineGetTransactionCommitState(...a),
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
+      getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
       sendTransaction: (...a: any[]) => G.__px.inlineSendTransaction(...a),
@@ -1329,6 +1331,63 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
     await flush();
     fireReady();
     expect(await p).toEqual([]);
+  });
+});
+
+describe('MidenClientProxy balance vault snapshots', () => {
+  it('checks inline hold ownership after building the client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn(() => {
+      throw new Error('hold replaced');
+    });
+
+    await expect(midenClientProxy.getBalanceVaultSnapshot('acc-1', assertLive)).rejects.toThrow('hold replaced');
+    expect(assertLive).toHaveBeenCalledWith('after the balance vault client build');
+    expect(G.__px.inlineGetBalanceVaultSnapshot).not.toHaveBeenCalled();
+  });
+
+  const snapshot = {
+    accountNonce: '5',
+    vaultAssets: [{ faucetId: 'mtst1qfaucet', amountBaseUnits: '200' }]
+  };
+
+  it.each([snapshot, null])('decodes an explicit offscreen snapshot or absent account: %p', async value => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(value)).toString('base64'),
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getBalanceVaultSnapshot('acc-1');
+    await flush();
+    fireReady();
+    expect(await result).toEqual(value);
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getBalanceVaultSnapshot', deadline_ms: 15_000, argsB64: ['s:"acc-1"'] })
+    );
+  });
+
+  it.each([
+    null,
+    Buffer.from(JSON.stringify({ ...snapshot, accountNonce: '1.5' })).toString('base64'),
+    Buffer.from(
+      JSON.stringify({ ...snapshot, vaultAssets: [{ faucetId: 'mtst1qfaucet', amountBaseUnits: '-1' }] })
+    ).toString('base64')
+  ])('rejects missing bytes or malformed offscreen values: %p', async resultB64 => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64,
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getBalanceVaultSnapshot('acc-1');
+    await flush();
+    fireReady();
+    await expect(result).rejects.toThrow();
   });
 });
 

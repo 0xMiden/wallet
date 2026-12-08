@@ -211,7 +211,8 @@ import {
   pendingRelayDepositOf,
   relayRouteOf,
   type RelayRoute,
-  startPendingRelayDeposit
+  startPendingRelayDeposit,
+  trackedRelayDeposit
 } from './relay-deposit-record';
 import {
   agglayerBridgeArgs,
@@ -3459,6 +3460,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
   }, [fundFlow, onClose, releaseDepositAttempt]);
 
   const handleConfirm = useCallback(async (): Promise<ConfirmResult> => {
+    const pendingRelayDepositId = relaySource === undefined ? undefined : pendingDeposit?.id;
     // A tap that lands once a row exists (Review is still on screen while the Navigator leaves it) changes nothing.
     if (confirming.current || relayJobOpen) {
       fundFlow?.recordActionWithoutProgress();
@@ -3550,7 +3552,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           sourceAmount: depositAmount.trim(),
           sourceSymbol: tokenSymbol,
           outputAmount,
-          outputSymbol: outputSymbolFor(route, tokenSymbol, deliveredSymbol ?? '')
+          outputSymbol: outputSymbolFor(route, tokenSymbol, deliveredSymbol ?? ''),
+          ...(pendingRelayDepositId === undefined ? {} : { pendingRelayDepositId })
         });
       await assertReviewedEvmWallet(true);
       const txId = await startBridgeReceiveSubmission(
@@ -3595,6 +3598,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     midenUsdc,
     navigateTo,
     outputAmount,
+    pendingDeposit,
     relayJobOpen,
     relaySource,
     fundFlow,
@@ -3936,7 +3940,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     let cancelled = false;
     setRelayStep('restoring');
     readPendingRelayDeposits(relayAccountKey)
-      .then(deposits => {
+      .then(async deposits => {
         if (cancelled) return;
         const deposit = deposits.find(entry => entry.id === pendingDepositId);
         const form = deposit?.address === relayAddress ? decodeRelayDepositForm(deposit.form) : null;
@@ -3944,6 +3948,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           setRelayStep('amount');
           return;
         }
+        const tracked = await trackedRelayDeposit(deposit);
+        if (cancelled) return;
         setPickedChainId(form.chainId);
         selectTokenRef.current(form.token);
         setRoute(form.route);
@@ -3951,7 +3957,12 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         setRelayStartError(null);
         setStartPhase('idle');
         setPendingDeposit(deposit);
-        setRelayStep('address');
+        if (tracked === undefined) {
+          setRelayStep('address');
+          return;
+        }
+        setBridgeTxId(tracked.id);
+        setRelayStep('processing');
       })
       .catch(err => {
         console.warn('[EvmBridgeDepositScreen] the pending deposit read failed', err);
@@ -4194,8 +4205,14 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     async (deposit: PendingRelayDeposit) => {
       let startResult: PendingDepositStart;
       let result: ConfirmResult | undefined;
+      let trackedId: string | undefined;
       try {
-        startResult = await startPendingRelayDeposit(deposit.accountPublicKey, deposit.id, async () => {
+        startResult = await startPendingRelayDeposit(deposit.accountPublicKey, deposit.id, async pending => {
+          const tracked = await trackedRelayDeposit(pending);
+          if (tracked !== undefined) {
+            trackedId = tracked.id;
+            return false;
+          }
           result = await handleConfirm();
           return result.kind === 'started';
         });
@@ -4211,7 +4228,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         onExit();
         return;
       }
-      if (startResult === 'started') {
+      if (startResult === 'started' || trackedId !== undefined) {
+        if (trackedId !== undefined) setBridgeTxId(trackedId);
         setRelayStep('processing');
         return;
       }
@@ -4722,8 +4740,15 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}
-            bridgeFee={pendingDepositFee(pendingDeposit)}
-            feeSymbol={pendingDeposit.token.symbol}
+            onSettled={() => {
+              if (bridgeTxId !== pendingDeposit.id) return;
+              void removePendingRelayDeposit(pendingDeposit.accountPublicKey, pendingDeposit.id).catch(err =>
+                console.warn(
+                  '[EvmBridgeDepositScreen] the settled deposit could not be removed from the pending list',
+                  err
+                )
+              );
+            }}
             slow={pendingRoute === 'agglayer'}
             onDone={onExit}
             onDepositAgain={handleDepositAgain}

@@ -25,8 +25,9 @@ describe('DetailSection', () => {
     );
 
     const heading = screen.getByRole('heading', { level: 2, name: 'Transfer Details' });
-    // The `md` label: 16px Nunito, muted.
+    // The `md` label: 16px Nunito, muted, read to screen readers only on the plain surface.
     expect(heading).toHaveClass('text-row-title', 'text-muted');
+    expect(heading.closest('.sr-only')).not.toBeNull();
     expect(heading).not.toHaveClass('rounded-full', 'bg-fill');
 
     const section = container.querySelector('section')!;
@@ -42,5 +43,15 @@ describe('DetailSection', () => {
     const { container } = render(<DetailSection className="mt-6">row</DetailSection>);
     const card = container.querySelector('section > div')!;
     expect(card).toHaveClass('mt-6');
+  });
+
+  it('keeps the title on screen when showTitle is set, as a failure card does', () => {
+    render(
+      <DetailSection title="error" showTitle>
+        row
+      </DetailSection>
+    );
+    const heading = screen.getByRole('heading', { level: 2, name: 'error' });
+    expect(heading.closest('.sr-only')).toBeNull();
   });
 });

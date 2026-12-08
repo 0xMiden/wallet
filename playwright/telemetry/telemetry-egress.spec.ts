@@ -392,7 +392,7 @@ test.describe('Usage analytics egress', () => {
       }
     });
 
-    await test.step('visible features and explicit selections reach the sink with closed labels', async () => {
+    await test.step('feature exposure, selections and visit sources reach the sink with closed labels', async () => {
       const sidePanel = await extensionContext.newPage();
       await sidePanel.setViewportSize({ width: 360, height: 640 });
       await sidePanel.bringToFront();
@@ -415,6 +415,7 @@ test.describe('Usage analytics egress', () => {
         })
       );
       const beforeSelection = discovery().length;
+      const beforeNavigation = sink.requests.length;
       await send.click();
       await expect(sidePanel).toHaveURL(/#\/send$/);
       await expect
@@ -429,6 +430,42 @@ test.describe('Usage analytics egress', () => {
             })
           })
         );
+
+      const bottomHome = sidePanel.getByRole('navigation').getByRole('button', { name: 'Home', exact: true });
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await bottomHome.click();
+      await expect(sidePanel).toHaveURL(/#\/$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await sidePanel.evaluate(() => window.history.back());
+      await expect(sidePanel).toHaveURL(/#\/send$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await sidePanel.evaluate(() => window.history.pushState(null, '', '#/me'));
+      await expect(sidePanel).toHaveURL(/#\/me$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await bottomHome.click();
+      await expect(sidePanel).toHaveURL(/#\/$/);
+
+      const visitSources = () =>
+        sink.requests
+          .slice(beforeNavigation)
+          .map(request => JSON.parse(request.body) as Record<string, unknown>)
+          .filter(envelope => String(envelope.eventName).endsWith('_visit'))
+          .map(envelope => envelope.props as Record<string, unknown>)
+          .filter(props => props.surface === 'side_panel')
+          .map(props => [props.screen, props.navSource]);
+
+      await expect.poll(visitSources).toEqual(
+        expect.arrayContaining([
+          ['send', 'home_actions'],
+          ['overview', 'bottom_nav'],
+          ['send', 'back'],
+          ['me', 'push']
+        ])
+      );
+
       await sidePanel.close();
       for (const request of received()) assertEnvelopeShape(request);
     });
@@ -584,7 +621,9 @@ function assertEnvelopeShape(request: SinkRequest): void {
   const visitProps = envelope.props as Record<string, unknown>;
   expect(VISIT_SCREENS).toContain(isVisit ? visitProps.screen : VISIT_SCREENS[0]);
   expect(isVisit ? visitProps.screen : 'x').toBe(isVisit ? String(envelope.eventName).replace(/_visit$/, '') : 'x');
-  expect(['initial', 'push', 'back', 'replace', 'resume']).toContain(isVisit ? visitProps.navSource : 'initial');
+  expect(['initial', 'push', 'back', 'replace', 'resume', 'bottom_nav', 'home_actions']).toContain(
+    isVisit ? visitProps.navSource : 'initial'
+  );
   expect(['popup', 'side_panel', 'full_page', 'app']).toContain(isVisit || isDiscovery ? visitProps.surface : 'popup');
   if (isDiscovery) assertFeatureDiscoveryProps(visitProps);
   if (String(envelope.eventName).endsWith('_step')) assertTaskStepProps(String(envelope.eventName), visitProps);

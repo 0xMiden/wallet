@@ -142,7 +142,7 @@ export async function resolveMidenName(label: string, { signal }: ResolveOptions
   throwIfAborted(signal);
 
   const scope = captureEffectiveScope(config.network);
-  const cacheKey = `${scope.network}|${scope.rpcUrl}|forward|${label}`;
+  const cacheKey = `${scope.registryScope}|${label}`;
   const cached = readCache(cacheKey);
   if (cached) return cached.value;
 

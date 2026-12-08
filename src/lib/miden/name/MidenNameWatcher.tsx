@@ -1,10 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { useMidenContext } from 'lib/miden/front/client';
-import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
 
 import { isMidenNameSupported } from './config';
+import { subscribeMidenNameScope } from './scope';
 
 export const MIDEN_NAME_TRACKER_INTERVAL_MS = 10_000;
 const TRACKER_LOCK_NAME = 'miden-name-tracker';
@@ -41,7 +41,7 @@ export function MidenNameWatcher(): null {
   const { signTransaction } = useMidenContext();
   const signRef = useRef(signTransaction);
   signRef.current = signTransaction;
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
 
   useEffect(() => {
     if (!supported) return undefined;

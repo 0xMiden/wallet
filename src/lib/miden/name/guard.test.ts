@@ -1,12 +1,15 @@
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
+import { setMidenNameDeployment } from './deployment';
 import {
   MidenNameInvalidLabelError,
   MidenNamePriceChangedError,
   MidenNameRegistrationExpiredError,
   MidenNameRegistrationInputError,
+  MidenNameRegistryMismatchError,
   MidenNameScriptMismatchError,
   MidenNameScriptNotAllowedError,
   MidenNameTakenError,
@@ -18,8 +21,48 @@ import {
   MIDEN_NAME_RECLAIM_SAFETY_BLOCKS
 } from './guard';
 import type { MidenNameQuote } from './reads';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: jest.fn() }));
+let mockWasmReady = false;
+const mockEnsureSdkWasmReady = jest.fn(async () => {
+  mockWasmReady = true;
+});
+const mockInitBridgeConfig = jest.fn(async () => undefined);
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: jest.fn(),
+  getEffectiveRpcUrl: () => 'https://rpc-a.example'
+}));
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  initBridgeConfig: () => mockInitBridgeConfig()
+}));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual('@miden-sdk/miden-sdk/lazy');
+  const map: Record<string, string> = {
+    mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x16fb70069eed60110c6207189c8237',
+    mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x4cbdcaffe75f0a317482224dae6436',
+    mtst1altregqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x23a06079cc4393101e5b486cb78313'
+  };
+  return {
+    ...actual,
+    AccountId: Object.assign(jest.fn(), actual.AccountId, {
+      fromHex: jest.fn((hex: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        return { toString: () => hex.toLowerCase() };
+      })
+    }),
+    Address: Object.assign(jest.fn(), actual.Address, {
+      fromBech32: jest.fn((bech32: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        const hex = map[bech32];
+        if (!hex) throw new Error(`Unknown bech32 address: ${bech32}`);
+        return { accountId: () => ({ toString: () => hex }) };
+      })
+    })
+  };
+});
 jest.mock('./reads', () => ({
   fetchMidenNameQuote: jest.fn(),
   getChainTip: jest.fn()
@@ -37,6 +80,8 @@ const scripts = jest.requireMock<{
 const mockLoadScript = scripts.loadRegisterDomainScript;
 
 const PRICE = 20_000_000n;
+const REGISTRY_BECH32 = 'mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const PAYMENT_BECH32 = 'mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 const scriptFree = jest.fn();
 
 function quote(overrides: Partial<MidenNameQuote> = {}): MidenNameQuote {
@@ -57,6 +102,8 @@ function registerRow(extraInputs: object): ITransaction {
     id: 'reg-1',
     type: 'register-name',
     accountId: 'acc-1',
+    secondaryAccountId: REGISTRY_BECH32,
+    faucetId: PAYMENT_BECH32,
     status: ITransactionStatus.GeneratingTransaction,
     initiatedAt: 1,
     displayIcon: 'SEND',
@@ -73,10 +120,22 @@ const LIVE_INPUTS = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockWasmReady = false;
+  _resetCanonicalWalletAccountIdsForTest();
+  mockEnsureSdkWasmReady.mockReset();
+  mockEnsureSdkWasmReady.mockImplementation(async () => {
+    mockWasmReady = true;
+  });
+  mockInitBridgeConfig.mockReset();
+  mockInitBridgeConfig.mockResolvedValue(undefined);
   mockNetwork.mockReturnValue(MIDEN_NETWORK_NAME.TESTNET);
   reads.fetchMidenNameQuote.mockResolvedValue(quote());
   reads.getChainTip.mockResolvedValue(1000);
   mockLoadScript.mockResolvedValue({ free: scriptFree });
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('assertRegistrationPreconditions', () => {
@@ -121,6 +180,16 @@ describe('assertRegistrationPreconditions', () => {
 });
 
 describe('assertMidenNameRegistrationLive', () => {
+  it('refuses a queued request when the configured registry changes', async () => {
+    const row = registerRow(LIVE_INPUTS);
+    setMidenNameDeployment('testnet', {
+      ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+      registryAccountIdHex: '0x23a06079cc4393101e5b486cb78313'
+    });
+    await expect(assertMidenNameRegistrationLive(row)).rejects.toBeInstanceOf(MidenNameRegistryMismatchError);
+    expect(reads.fetchMidenNameQuote).not.toHaveBeenCalled();
+  });
+
   it('passes for a live registration', async () => {
     await expect(assertMidenNameRegistrationLive(registerRow(LIVE_INPUTS))).resolves.toBeUndefined();
     expect(reads.fetchMidenNameQuote).toHaveBeenCalledWith('alice', { fresh: true });
@@ -168,5 +237,29 @@ describe('assertMidenNameRegistrationLive', () => {
     await expect(
       assertMidenNameRegistrationLive(registerRow({ ...LIVE_INPUTS, reclaimHeight: '1300' }))
     ).rejects.toBeInstanceOf(MidenNameRegistrationInputError);
+  });
+
+  it('hydrates bridge config and awaits WASM readiness before validating a bech32 row on cold threads', async () => {
+    setMidenNameDeployment('testnet', undefined);
+    mockInitBridgeConfig.mockImplementationOnce(async () => {
+      setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+    });
+    await expect(assertMidenNameRegistrationLive(registerRow(LIVE_INPUTS))).resolves.toBeUndefined();
+    expect(mockInitBridgeConfig).toHaveBeenCalledTimes(1);
+    expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a queued request when the deployment scope rotates while WASM initializes', async () => {
+    mockEnsureSdkWasmReady.mockImplementationOnce(async () => {
+      setMidenNameDeployment('testnet', {
+        ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+        registryAccountIdHex: '0x23a06079cc4393101e5b486cb78313'
+      });
+      mockWasmReady = true;
+    });
+    await expect(assertMidenNameRegistrationLive(registerRow(LIVE_INPUTS))).rejects.toBeInstanceOf(
+      MidenNameRegistryMismatchError
+    );
+    expect(reads.fetchMidenNameQuote).not.toHaveBeenCalled();
   });
 });

@@ -3,6 +3,7 @@ import {
   AccountFile,
   type AccountId,
   Address,
+  type AssetVault,
   type AuthSecretKey,
   Endpoint,
   type ConsumableNoteRecord,
@@ -60,7 +61,7 @@ import {
   isOneClickDeadlineError
 } from 'lib/one-click/deadline';
 import { isMobile } from 'lib/platform';
-import type { AuthScheme } from 'lib/shared/types';
+import type { AuthScheme, BalanceVaultSnapshotDto } from 'lib/shared/types';
 import { annotateCrash, type CrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
 // Deep path, not the `lib/telemetry` barrel: the barrel re-exports
@@ -2014,6 +2015,74 @@ export class MidenClientInterface {
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getBalanceVaultSnapshot(
+    accountId: string,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<BalanceVaultSnapshotDto | null> {
+    const scope = cacheScope();
+    const checkRead = (step: string) => {
+      assertLive(step);
+      if (cacheScope() !== scope) throw new Error('Balance vault snapshot endpoint changed during the read');
+    };
+    const owned: { free?: () => void }[] = [];
+    const own = <T extends { free?: () => void }>(handle: T): T => {
+      owned.push(handle);
+      return handle;
+    };
+    const serialize = (vault: AssetVault) => {
+      const assets = vault.fungibleAssets();
+      assets.forEach(own);
+      return assets.map(asset => ({
+        faucetId: getBech32AddressFromAccountId(own(asset.faucetId())),
+        amountBaseUnits: asset.amount().toString()
+      }));
+    };
+
+    let trapped = false;
+    try {
+      checkRead('before the balance vault read');
+      if (this.network === 'mock') {
+        const account = await this.getAccount(accountId);
+        if (account) own(account);
+        checkRead('after the mock account read');
+        if (!account) return null;
+        return {
+          accountNonce: own(account.nonce()).asInt().toString(),
+          vaultAssets: serialize(own(account.vault()))
+        };
+      }
+
+      const wasm = await getWasmOrThrow();
+      checkRead('after WASM initialization');
+      const reader = await getRealmReaderClient();
+      checkRead('after the reader build');
+      const id: AccountId = own(resolveAccountId(wasm, accountId));
+      const accountHex = id.toString();
+
+      // Listing latest headers distinguishes an absent account from a failed SDK read.
+      const headers = await reader.getAccounts();
+      headers.forEach(own);
+      checkRead('after the account headers read');
+      const header = headers.find(candidate => own(candidate.id()).toString() === accountHex);
+      if (!header) return null;
+      const accountNonce = own(header.nonce()).asInt().toString();
+      const expectedRoot = own(header.vaultCommitment()).toHex();
+
+      const vault = own(await reader.getAccountVault(id));
+      checkRead('after the vault read');
+      // The reads can observe different versions of the account. The root binds these assets to the nonce's header.
+      if (own(vault.root()).toHex() !== expectedRoot) throw new Error('Balance vault root changed during the read');
+      return { accountNonce, vaultAssets: serialize(vault) };
+    } catch (error) {
+      trapped = error instanceof WebAssembly.RuntimeError;
+      throw error;
+    } finally {
+      if (!trapped) {
+        for (const handle of owned.reverse()) handle.free?.();
+      }
+    }
   }
 
   async importAccountById(accountId: string) {
