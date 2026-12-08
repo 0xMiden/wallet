@@ -2,6 +2,7 @@ import type { Address } from 'viem';
 
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import type { OneClickQuoteResponse, OneClickStatusResponse } from 'lib/one-click/types';
+import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -118,7 +119,10 @@ describe('near-intents perps funding adapter', () => {
         add: async row => {
           savedRows.push(row);
         },
-        update: async () => {}
+        update: async (id, patch) => {
+          const idx = savedRows.findIndex(r => r.id === id);
+          if (idx >= 0) savedRows[idx] = { ...savedRows[idx]!, ...patch };
+        }
       }
     });
 
@@ -227,7 +231,10 @@ describe('near-intents perps funding adapter', () => {
         add: async row => {
           savedRows.push(row);
         },
-        update: async () => {}
+        update: async (id, patch) => {
+          const idx = savedRows.findIndex(r => r.id === id);
+          if (idx >= 0) savedRows[idx] = { ...savedRows[idx]!, ...patch };
+        }
       }
     });
 
@@ -242,10 +249,11 @@ describe('near-intents perps funding adapter', () => {
       })
     ).rejects.toThrow('Auth canceled');
 
-    // Available Spot is 20 - 15 = 5, so deficit must be 20 (NOT 25 or 5), rolled back when spotSend fails.
+    // Available Spot is 20 - 15 = 5, so deficit must be 20 (NOT 25 or 5), rolled back and failed when spotSend fails definitely.
     expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(1, 'mainnet', MIDEN_ACC, 0, BURNER, '20', false);
     expect(mockUsdClassTransfer).toHaveBeenNthCalledWith(2, 'mainnet', MIDEN_ACC, 0, BURNER, '20', true);
-    expect(savedRows).toHaveLength(0);
+    expect(savedRows).toHaveLength(1);
+    expect(savedRows[0]!.status).toBe('failed');
 
     // Even if rollback itself throws (e.g., Close-Only mode), preserve original spotSend error.
     mockUsdClassTransfer.mockClear();
@@ -266,5 +274,175 @@ describe('near-intents perps funding adapter', () => {
     ).rejects.toThrow('Wrong credential');
     expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2);
     expect(adapter.getMinWithdrawUsd?.(makeSnapshot())).toBe(2);
+  });
+
+  it('persists pending row before deposit/withdraw dispatch and leaves NETWORK/RATE_LIMITED failures pending', async () => {
+    const savedRows: IPerpsTransfer[] = [];
+    const events: string[] = [];
+    let statusDuringMidenDispatch: string | undefined;
+    let statusDuringSpotSend: string | undefined;
+    let corr = 0;
+
+    const mockQuote = jest.fn<Promise<OneClickQuoteResponse>, unknown[]>(async () => ({
+      correlationId: `corr-${++corr}`,
+      timestamp: '2026-12-07T00:00:00Z',
+      signature: 'ed25519:sig',
+      quoteRequest: {
+        dry: false,
+        swapType: 'EXACT_INPUT',
+        slippageTolerance: 50,
+        originAsset: 'nep141:miden-usdc.omft.near',
+        depositType: 'ORIGIN_CHAIN',
+        destinationAsset: 'nep141:hl-usdc.omft.near',
+        amount: '25000000',
+        refundTo: MIDEN_ACC,
+        refundType: 'ORIGIN_CHAIN',
+        recipient: BURNER,
+        recipientType: 'DESTINATION_CHAIN',
+        deadline: '2026-12-08T00:00:00Z'
+      },
+      quote: {
+        amountIn: '25000000',
+        amountInFormatted: '25',
+        amountInUsd: '25',
+        minAmountIn: '25000000',
+        amountOut: '24900000',
+        amountOutFormatted: '24.9',
+        amountOutUsd: '24.9',
+        minAmountOut: '24500000',
+        depositAddress: DEPOSIT_ADDR,
+        deadline: '2026-12-08T00:00:00Z',
+        timeEstimate: 15
+      }
+    }));
+
+    const initiateMidenDeposit = jest.fn(async () => {
+      events.push('initiateMidenDeposit');
+      statusDuringMidenDispatch = savedRows[savedRows.length - 1]?.status;
+      return 'miden-tx-pending-test';
+    });
+    const mockUsdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const mockSpotSend = jest.fn(async () => {
+      events.push('spotSend');
+      statusDuringSpotSend = savedRows[savedRows.length - 1]?.status;
+      return { status: 'ok' };
+    });
+
+    const updateStore = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      events.push(`update:${patch.status ?? 'patch'}`);
+      const idx = savedRows.findIndex(r => r.id === id);
+      if (idx >= 0) savedRows[idx] = { ...savedRows[idx]!, ...patch };
+    });
+    const fetchSpotClearinghouseState = jest.fn(async () => ({
+      balances: [{ coin: 'USDC', token: 0, total: '25', hold: '0' }]
+    }));
+
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: mockQuote as unknown as typeof import('lib/one-click/client').requestOneClickQuote,
+      initiateMidenDeposit:
+        initiateMidenDeposit as unknown as typeof import('lib/one-click/tracking').initiateOneClickMidenDeposit,
+      exchangeClient: {
+        spotSend: mockSpotSend,
+        usdClassTransfer: mockUsdClassTransfer
+      } as unknown as PerpsExchangeClient,
+      infoClient: {
+        fetchSpotClearinghouseState
+      } as unknown as PerpsInfoClient,
+      transferStore: {
+        add: async row => {
+          events.push(`add:${row.status}`);
+          savedRows.push({ ...row });
+        },
+        update: updateStore
+      }
+    });
+
+    await adapter.executeDeposit({
+      snapshot: makeSnapshot(),
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(statusDuringMidenDispatch).toBe('pending');
+    expect(events.slice(0, 3)).toEqual(['add:pending', 'initiateMidenDeposit', 'update:submitted']);
+    expect(savedRows[0]!.externalId).toBe('corr-1');
+    expect(savedRows[0]!.depositAddress).toBe(DEPOSIT_ADDR);
+
+    // Definite failure transitions pre-persisted pending deposit to failed.
+    initiateMidenDeposit.mockRejectedValueOnce(new Error('Popup closed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Popup closed');
+    expect(savedRows[1]!.status).toBe('failed');
+
+    // Withdraw: pending saved before spotSend; ambiguous NETWORK/RATE_LIMITED preserves pending row for reconciler.
+    await adapter.executeWithdraw({
+      snapshot: makeSnapshot(),
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(statusDuringSpotSend).toBe('pending');
+
+    mockSpotSend.mockRejectedValueOnce(new PerpsError('RATE_LIMITED', 'perpsErrorRateLimited', '429', true));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('429');
+    expect(savedRows[3]!.status).toBe('pending');
+
+    // Post-dispatch store.update failure leaves the pre-persisted pending row intact.
+    updateStore.mockRejectedValueOnce(new Error('IndexedDB update failed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('IndexedDB update failed');
+    expect(savedRows[4]!.status).toBe('pending');
+
+    // Failure in deficit usdClassTransfer marks pre-persisted pending row failed without calling spotSend or rollback.
+    fetchSpotClearinghouseState.mockResolvedValueOnce({
+      balances: [{ coin: 'USDC', token: 0, total: '0', hold: '0' }]
+    });
+    mockUsdClassTransfer.mockRejectedValueOnce(new Error('Insufficient perp margin'));
+    const spotSendCountBefore = mockSpotSend.mock.calls.length;
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Insufficient perp margin');
+    expect(savedRows[5]!.status).toBe('failed');
+    expect(mockSpotSend).toHaveBeenCalledTimes(spotSendCountBefore);
   });
 });

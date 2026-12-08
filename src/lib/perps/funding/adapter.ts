@@ -7,6 +7,7 @@ import type {
   PerpsTransferStatus
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { classifyHyperliquidError } from 'lib/perps/errors';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 export interface PerpsFundingQuote {
@@ -107,4 +108,26 @@ export function selectPerpsFundingAdapter(
     if (match) return match;
   }
   return null;
+}
+
+export function isAmbiguousHyperliquidError(err: unknown): boolean {
+  const code = classifyHyperliquidError(err).code;
+  return code === 'NETWORK' || code === 'RATE_LIMITED';
+}
+
+export async function markPerpsTransferFailedBestEffort(
+  transferStore: PerpsTransferStore,
+  id: string,
+  err: unknown,
+  updatedAt: number
+): Promise<void> {
+  try {
+    await transferStore.update(id, {
+      status: 'failed',
+      errorMessage: err instanceof Error ? err.message : String(err),
+      updatedAt
+    });
+  } catch {
+    // Best-effort status update; preserve the original dispatch error.
+  }
 }

@@ -523,4 +523,123 @@ describe('perps funding reconciler', () => {
     expect(storeRows[sweepRow.id]!.status).toBe('completed');
     expect(statusUpdates).toEqual(['settling', 'completed']);
   });
+
+  it('serializes reconciler Spot sweep and concurrent near-intents executeWithdraw under perps-spot mutex', async () => {
+    const { buildNearIntentsPerpsFundingAdapter } = await import('./near-intents-adapter');
+    const trace: string[] = [];
+    let releaseReconcilerSpot!: () => void;
+    const reconcilerSpotGate = new Promise<void>(resolve => {
+      releaseReconcilerSpot = resolve;
+    });
+    let withdrawSpotFetchCalls = 0;
+
+    const completedDepositRow: IPerpsTransfer = {
+      id: 'dep-ni-sweep-race',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '50',
+      depositAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    const nearConfig = {
+      serviceUrl: 'https://one-click.example',
+      spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+      midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', faucetId: 'mm1usdcxfaucet', decimals: 6 }],
+      chains: [
+        {
+          id: 'hypercore',
+          name: 'HyperCore',
+          addressKind: 'evm',
+          tokens: [{ symbol: 'USDC', assetId: 'nep141:hl-usdc.omft.near', decimals: 6, miden: ['usdcx'] }]
+        }
+      ]
+    };
+
+    const fetchSpotClearinghouseState = jest.fn(async () => {
+      if (trace.length === 0) {
+        trace.push('sweep:fetchSpot');
+        await reconcilerSpotGate;
+        return { balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }] };
+      }
+      withdrawSpotFetchCalls += 1;
+      trace.push('withdraw:fetchSpot');
+      return { balances: [{ coin: 'USDC', token: 0, total: '0', hold: '0' }] };
+    });
+
+    const usdClassTransfer = jest.fn(
+      async (_net: string, _acc: string, _idx: number, _burner: Address, amt: string, toPerp: boolean) => {
+        trace.push(toPerp ? `sweep:usdClassTransfer(${amt},toPerp)` : `withdraw:usdClassTransfer(${amt},toSpot)`);
+        return { status: 'ok' };
+      }
+    );
+
+    const spotSend = jest.fn(async () => {
+      trace.push('withdraw:spotSend');
+      return { status: 'ok' };
+    });
+
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => nearConfig as never,
+      requestQuote: jest.fn(async () => ({
+        correlationId: 'corr-race',
+        quote: {
+          amountOutFormatted: '24.9',
+          depositAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          timeEstimate: 15
+        }
+      })) as never,
+      fetchStatus: jest.fn(async () => ({ status: 'SUCCESS' })) as never,
+      exchangeClient: { usdClassTransfer, spotSend } as unknown as PerpsExchangeClient,
+      infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+      transferStore: { add: jest.fn(async () => {}), update: jest.fn(async () => {}) }
+    });
+
+    const storeRows: Record<string, IPerpsTransfer> = { [completedDepositRow.id]: { ...completedDepositRow } };
+    const snap = { network: 'mainnet', config: { perps: { isTestnet: false } } } as never;
+
+    const reconcilePromise = reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => Object.values(storeRows),
+        getById: async id => storeRows[id],
+        update: async (id, patch) => {
+          storeRows[id] = { ...storeRows[id]!, ...patch };
+        }
+      }
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const withdrawPromise = adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 25));
+    expect(withdrawSpotFetchCalls).toBe(0);
+    releaseReconcilerSpot();
+
+    await Promise.all([reconcilePromise, withdrawPromise]);
+    expect(trace).toEqual([
+      'sweep:fetchSpot',
+      'sweep:usdClassTransfer(50,toPerp)',
+      'withdraw:fetchSpot',
+      'withdraw:usdClassTransfer(25,toSpot)',
+      'withdraw:spotSend'
+    ]);
+  });
 });

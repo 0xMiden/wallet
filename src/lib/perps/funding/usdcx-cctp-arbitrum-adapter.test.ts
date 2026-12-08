@@ -2,6 +2,7 @@ import { decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Addr
 
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
+import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -944,5 +945,144 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       status: 'failed',
       errorMessage: expect.any(String)
     });
+  });
+
+  it('persists pending row before initiateBurn and withdraw3 dispatch, leaving ambiguous errors pending and definite errors failed', async () => {
+    const snap = makeSnapshot();
+    const rows: IPerpsTransfer[] = [];
+    let statusDuringBurn: string | undefined;
+    let statusDuringWithdraw3: string | undefined;
+
+    const initiateBurn = jest.fn(async () => {
+      statusDuringBurn = rows[rows.length - 1]?.status;
+      return 'miden-burn-pend-1';
+    });
+    const withdraw3 = jest.fn(async () => {
+      statusDuringWithdraw3 = rows[rows.length - 1]?.status;
+      return { status: 'ok' };
+    });
+
+    const updateStore = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const idx = rows.findIndex(r => r.id === id);
+      if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+    });
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        faucetId: FAUCET_ID,
+        reserve: 1000n,
+        scope: 'public' as const
+      })),
+      initiateBurn,
+      getUsdcxFaucetId: () => FAUCET_ID,
+      signer: {} as PerpsSignerPort,
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: updateStore,
+        listNonTerminalByBurner: async (accountId, burnerAddress) =>
+          rows.filter(
+            r =>
+              r.accountId === accountId &&
+              r.burnerAddress.toLowerCase() === burnerAddress.toLowerCase() &&
+              r.rail === 'usdcx-cctp' &&
+              r.status !== 'completed' &&
+              r.status !== 'failed' &&
+              r.status !== 'restored'
+          )
+      }
+    });
+
+    // Deposit definite failure marks pre-persisted pending row failed (allowing subsequent retry).
+    initiateBurn.mockRejectedValueOnce(new Error('Burn rejected'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '50',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Burn rejected');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe('failed');
+
+    await adapter.executeDeposit({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '50',
+      slippageBps: 50
+    });
+    expect(statusDuringBurn).toBe('pending');
+    expect(rows[1]!.status).toBe('submitted');
+    rows[1]!.status = 'completed';
+
+    // Withdraw ambiguous NETWORK timeout leaves pending row intact for Hop 2 reconciliation.
+    withdraw3.mockRejectedValueOnce(new PerpsError('NETWORK', 'perpsErrorNetwork', 'timeout', true));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('timeout');
+    expect(rows[2]!.status).toBe('pending');
+    rows[2]!.status = 'failed';
+
+    // Definite withdraw failure marks pre-persisted pending row failed.
+    withdraw3.mockImplementationOnce(async () => {
+      statusDuringWithdraw3 = rows[rows.length - 1]?.status;
+      throw new Error('Auth canceled');
+    });
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('Auth canceled');
+    expect(statusDuringWithdraw3).toBe('pending');
+    expect(rows[3]!.status).toBe('failed');
+
+    // Successful withdraw transitions pre-persisted pending row to submitted.
+    await adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '10',
+      slippageBps: 50
+    });
+    expect(rows[4]!.status).toBe('submitted');
+    rows[4]!.status = 'completed';
+
+    // Post-dispatch store.update failure leaves the pre-persisted pending row intact.
+    updateStore.mockRejectedValueOnce(new Error('IndexedDB update failed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '50',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('IndexedDB update failed');
+    expect(rows[5]!.status).toBe('pending');
   });
 });

@@ -37,6 +37,8 @@ import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
 
 import {
   buildDexiePerpsTransferStore,
+  isAmbiguousHyperliquidError,
+  markPerpsTransferFailedBestEffort,
   type PerpsFundingAdapter,
   type PerpsFundingDepositInput,
   type PerpsFundingPollResult,
@@ -552,40 +554,61 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         }
         const faucetId = getUsdcxFaucetId();
         const amountBase = parseUnits(input.amountUsd, 6);
-        const midenTxId = await initiateBurn({
-          senderPublicKey: input.accountPublicKey,
-          faucetId,
-          amount: amountBase,
-          destinationAddress: input.burnerAddress,
-          destinationChainId: cctp.chainId,
-          networkFeeBudget: {
-            faucetId: feeEst.faucetId,
-            maxAmount: feeEst.reserve.toString(),
-            scope: feeEst.scope
-          }
-        });
-
         const now = getNow();
         const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
-        const transfer: IPerpsTransfer = {
-          id: `perps-cctp-dep-${midenTxId}`,
+        const suffix = Math.random().toString(36).slice(2, 8);
+        const transferId = `perps-cctp-dep-${input.burnerIndex}-${now}-${suffix}`;
+        const pendingRow: IPerpsTransfer = {
+          id: transferId,
           accountId: input.accountPublicKey,
           burnerIndex: input.burnerIndex,
           burnerAddress: input.burnerAddress,
           direction: 'deposit',
           rail: 'usdcx-cctp',
-          status: 'submitted',
+          status: 'pending',
           amountUsd: formatPerpsDecimal(input.amountUsd),
           feeUsd: '0.025',
           expectedNetUsd: formatPerpsDecimal(
             BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))
           ),
-          midenTxId,
           createdAt: now,
           updatedAt: now
         };
-        await transferStore.add(transfer);
-        return { transfer };
+        await transferStore.add(pendingRow);
+
+        let midenTxId: string;
+        try {
+          midenTxId = await initiateBurn({
+            senderPublicKey: input.accountPublicKey,
+            faucetId,
+            amount: amountBase,
+            destinationAddress: input.burnerAddress,
+            destinationChainId: cctp.chainId,
+            networkFeeBudget: {
+              faucetId: feeEst.faucetId,
+              maxAmount: feeEst.reserve.toString(),
+              scope: feeEst.scope
+            }
+          });
+        } catch (err) {
+          await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+          throw err;
+        }
+
+        const updatedAt = getNow();
+        await transferStore.update(transferId, {
+          status: 'submitted',
+          midenTxId,
+          updatedAt
+        });
+        return {
+          transfer: {
+            ...pendingRow,
+            status: 'submitted',
+            midenTxId,
+            updatedAt
+          }
+        };
       });
     },
 
@@ -620,33 +643,54 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
         }
         const network = perps.isTestnet ? 'testnet' : 'mainnet';
-        await deps.exchangeClient.withdraw3(
-          network,
-          input.accountPublicKey,
-          input.burnerIndex,
-          input.burnerAddress,
-          input.burnerAddress,
-          formatPerpsDecimal(gross),
-          input.credential
-        );
-
         const now = getNow();
-        const transfer: IPerpsTransfer = {
-          id: `perps-cctp-wd-${input.burnerIndex}-${now}`,
+        const suffix = Math.random().toString(36).slice(2, 8);
+        const transferId = `perps-cctp-wd-${input.burnerIndex}-${now}-${suffix}`;
+        const pendingRow: IPerpsTransfer = {
+          id: transferId,
           accountId: input.accountPublicKey,
           burnerIndex: input.burnerIndex,
           burnerAddress: input.burnerAddress,
           direction: 'withdraw',
           rail: 'usdcx-cctp',
-          status: 'submitted',
+          status: 'pending',
           amountUsd: formatPerpsDecimal(gross),
           feeUsd: formatPerpsDecimal(PERPS_WITHDRAW3_FEE_USD),
           expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD))),
           createdAt: now,
           updatedAt: now
         };
-        await transferStore.add(transfer);
-        return { transfer };
+        await transferStore.add(pendingRow);
+
+        try {
+          await deps.exchangeClient.withdraw3(
+            network,
+            input.accountPublicKey,
+            input.burnerIndex,
+            input.burnerAddress,
+            input.burnerAddress,
+            formatPerpsDecimal(gross),
+            input.credential
+          );
+        } catch (err) {
+          if (!isAmbiguousHyperliquidError(err)) {
+            await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+          }
+          throw err;
+        }
+
+        const updatedAt = getNow();
+        await transferStore.update(transferId, {
+          status: 'submitted',
+          updatedAt
+        });
+        return {
+          transfer: {
+            ...pendingRow,
+            status: 'submitted',
+            updatedAt
+          }
+        };
       });
     },
 

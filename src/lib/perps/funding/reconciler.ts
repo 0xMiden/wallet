@@ -120,19 +120,21 @@ export async function reconcilePerpsTransfers(deps: {
         // Active NEAR Intents deposits move landed HyperCore Spot USDC -> Perp margin automatically.
         if (needsNearIntentsSweep) {
           try {
-            const spotState = await deps.infoClient.fetchSpotClearinghouseState(row.burnerAddress as Address);
-            const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
-            const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
-            if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
-              await deps.exchangeClient.usdClassTransfer(
-                deps.network,
-                row.accountId,
-                row.burnerIndex,
-                row.burnerAddress as Address,
-                formatPerpsDecimal(usdcSpot),
-                true
-              );
-            }
+            await withPerpsMutex(`perps-spot:${row.burnerAddress.toLowerCase()}`, async () => {
+              const spotState = await deps.infoClient.fetchSpotClearinghouseState(row.burnerAddress as Address);
+              const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
+              const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
+              if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
+                await deps.exchangeClient.usdClassTransfer(
+                  deps.network,
+                  row.accountId,
+                  row.burnerIndex,
+                  row.burnerAddress as Address,
+                  formatPerpsDecimal(usdcSpot),
+                  true
+                );
+              }
+            });
             await store.update(row.id, {
               status: 'completed',
               updatedAt: getNow()
