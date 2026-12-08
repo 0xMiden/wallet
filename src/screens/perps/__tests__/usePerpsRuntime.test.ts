@@ -30,6 +30,8 @@ jest.mock('lib/miden/front', () => ({
 
 let mockAvailabilityValue = {
   closeOnly: false,
+  configResolved: true,
+  tradeAvailable: true,
   snapshot: {
     network: 'mainnet',
     version: 1,
@@ -161,6 +163,8 @@ describe('usePerpsRuntime', () => {
     mockAccountPublicKey = 'mid1acct';
     mockAvailabilityValue = {
       closeOnly: false,
+      configResolved: true,
+      tradeAvailable: true,
       snapshot: {
         network: 'mainnet',
         version: 1,
@@ -747,6 +751,59 @@ describe('usePerpsRuntime', () => {
     await waitFor(() => {
       expect(usePerpsStore.getState().loaded).toBe(true);
       expect(usePerpsStore.getState().burnerLoadError).toBeNull();
+    });
+    unmount();
+  });
+
+  it('skips transfer reconciliation while configResolved is false and forces closeOnly when tradeAvailable is false', async () => {
+    mockAvailabilityValue = {
+      ...mockAvailabilityValue,
+      closeOnly: false,
+      tradeAvailable: false,
+      configResolved: false
+    };
+    const { rerender, unmount } = renderHook(() => usePerpsRuntime());
+
+    await waitFor(() => {
+      expect(mockPerpsListBurners).toHaveBeenCalled();
+    });
+    expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
+
+    mockAvailabilityValue = {
+      ...mockAvailabilityValue,
+      closeOnly: false,
+      tradeAvailable: false,
+      configResolved: true
+    };
+    rerender();
+
+    await waitFor(() => {
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(expect.objectContaining({ closeOnly: true }));
+    });
+
+    // Updating tradeAvailable true -> false while configResolved stays true restarts the effect with closeOnly: true.
+    mockReconcilePerpsTransfers.mockClear();
+    mockAvailabilityValue = {
+      ...mockAvailabilityValue,
+      closeOnly: false,
+      tradeAvailable: true,
+      configResolved: true
+    };
+    rerender();
+    await waitFor(() => {
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(expect.objectContaining({ closeOnly: false }));
+    });
+
+    mockReconcilePerpsTransfers.mockClear();
+    mockAvailabilityValue = {
+      ...mockAvailabilityValue,
+      closeOnly: false,
+      tradeAvailable: false,
+      configResolved: true
+    };
+    rerender();
+    await waitFor(() => {
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(expect.objectContaining({ closeOnly: true }));
     });
     unmount();
   });

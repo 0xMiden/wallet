@@ -162,4 +162,126 @@ describe('usePerpsTransferReconciler', () => {
       jest.useRealTimers();
     }
   });
+
+  it('enforces Close-Only when complete snapshot denies trade availability and chains closeOnly escalations instead of sharing closeOnly=false promises', async () => {
+    const geoBlockedSnapshot: BridgeConfigSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { perps: true },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: 'v1'
+        }
+      } as unknown as BridgeConfigSnapshot['config'],
+      geo: {
+        state: 'ready',
+        allowed: { wallet: true, earn: true, swap: true, perps: false }
+      } as unknown as BridgeConfigSnapshot['geo'],
+      derived: null,
+      lastFetch: null
+    };
+
+    const featureOffSnapshot: BridgeConfigSnapshot = {
+      ...geoBlockedSnapshot,
+      config: {
+        ...(geoBlockedSnapshot.config as unknown as Record<string, unknown>),
+        features: { perps: false }
+      } as unknown as BridgeConfigSnapshot['config'],
+      geo: {
+        state: 'ready',
+        allowed: { wallet: true, earn: true, swap: true, perps: true }
+      } as unknown as BridgeConfigSnapshot['geo']
+    };
+
+    mockReconcilePerpsTransfers.mockResolvedValue({ checked: 0, updated: 0 });
+    // Minimal snapshots lacking features/geo/platforms fall back to caller closeOnly safely without crashing.
+    await runSharedPerpsTransferReconcile({
+      accountId: 'acc-incomplete',
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: readySnapshot()
+    });
+    expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(expect.objectContaining({ closeOnly: false }));
+
+    await runSharedPerpsTransferReconcile({
+      accountId: 'acc-geo',
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: geoBlockedSnapshot
+    });
+    expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(expect.objectContaining({ closeOnly: true }));
+
+    mockReconcilePerpsTransfers.mockClear();
+    mockDexieRows = [{ id: 'tx-kill', accountId: 'acc-kill', status: 'submitted', restoredFromBackup: false }];
+    const { unmount } = renderHook(() => usePerpsTransferReconciler(true, 'acc-kill', featureOffSnapshot, false));
+    await waitFor(() => {
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 'acc-kill', closeOnly: true })
+      );
+    });
+    expect(
+      mockReconcilePerpsTransfers.mock.calls.some(args => (args[0] as { closeOnly?: boolean }).closeOnly === false)
+    ).toBe(false);
+    unmount();
+
+    // If a closeOnly=false pass is already running, a closeOnly=true call waits for it to finish and then runs closeOnly=true sequentially.
+    mockReconcilePerpsTransfers.mockReset();
+    let releaseOpen!: () => void;
+    const events: string[] = [];
+    mockReconcilePerpsTransfers
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            events.push('open-start');
+            releaseOpen = () => {
+              events.push('open-end');
+              resolve({ checked: 1, updated: 0 });
+            };
+          })
+      )
+      .mockImplementationOnce(async (opts: { closeOnly: boolean }) => {
+        events.push(`second-start:${String(opts.closeOnly)}`);
+        return { checked: 1, updated: 1 };
+      });
+
+    const pOpen = runSharedPerpsTransferReconcile({
+      accountId: 'acc-escalate',
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient
+    });
+    const pEscalate = runSharedPerpsTransferReconcile({
+      accountId: 'acc-escalate',
+      network: 'mainnet',
+      closeOnly: true,
+      adapters: [],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['open-start']);
+
+    releaseOpen();
+    const [openRes, escRes] = await Promise.all([pOpen, pEscalate]);
+    expect(openRes).toEqual({ checked: 1, updated: 0 });
+    expect(escRes).toEqual({ checked: 1, updated: 1 });
+    expect(events).toEqual(['open-start', 'open-end', 'second-start:true']);
+  });
 });

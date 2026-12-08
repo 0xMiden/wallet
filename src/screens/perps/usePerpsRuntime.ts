@@ -89,7 +89,8 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   const accountPublicKey = account.publicKey;
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
-  const { snapshot, closeOnly } = usePerpsAvailability();
+  const { snapshot, closeOnly, tradeAvailable, configResolved } = usePerpsAvailability();
+  const effectiveCloseOnly = closeOnly || !tradeAvailable;
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const perpsConfig = selectPerpsConfig(snapshot);
@@ -241,7 +242,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
   // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
   useEffect(() => {
-    if (!infoClient || !exchangeClient || !accountPublicKey) return undefined;
+    if (!configResolved || !infoClient || !exchangeClient || !accountPublicKey) return undefined;
     let cancelled = false;
     const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
 
@@ -250,7 +251,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       void runSharedPerpsTransferReconcile({
         accountId: accountPublicKey,
         network,
-        closeOnly,
+        closeOnly: effectiveCloseOnly,
         adapters: fundingAdapters,
         infoClient,
         exchangeClient,
@@ -270,7 +271,16 @@ export function usePerpsRuntime(): PerpsRuntimeState {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [accountPublicKey, burnersKey, closeOnly, exchangeClient, fundingAdapters, infoClient, perpsConfig?.isTestnet]);
+  }, [
+    accountPublicKey,
+    burnersKey,
+    configResolved,
+    effectiveCloseOnly,
+    exchangeClient,
+    fundingAdapters,
+    infoClient,
+    perpsConfig?.isTestnet
+  ]);
 
   useEffect(() => {
     if (!accountPublicKey) {

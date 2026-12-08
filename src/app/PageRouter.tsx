@@ -754,7 +754,12 @@ const PageRouter: FC = () => {
   const perps = usePerpsAvailability();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
   usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
-  usePerpsTransferReconciler(miden.ready && !miden.locked, accountId, perps.snapshot, perps.closeOnly);
+  usePerpsTransferReconciler(
+    miden.ready && !miden.locked && perps.configResolved,
+    accountId,
+    perps.snapshot,
+    perps.closeOnly || !perps.tradeAvailable
+  );
   const lockPending = backgroundLockPending.useValue();
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();

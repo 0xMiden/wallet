@@ -1316,6 +1316,7 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
   it('wires root transfer reconciler and keeps /perps* in suspense while configResolved is false', () => {
     mockPerpsAvailability.canOpenPerps = false;
     mockPerpsAvailability.closeOnly = false;
+    mockPerpsAvailability.tradeAvailable = false;
     mockPerpsAvailability.configResolved = false;
 
     for (const path of ['/perps', '/perps/market/BTC', '/perps/trade/BTC', '/perps/position/BTC']) {
@@ -1325,7 +1326,20 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
       unmount();
     }
 
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), true);
+
+    mockUsePerpsTransferReconciler.mockClear();
+    mockPerpsAvailability.configResolved = true;
+    const { unmount: unmountResolved } = renderAt('/perps', ready);
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), true);
+    unmountResolved();
+
+    mockUsePerpsTransferReconciler.mockClear();
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.canOpenPerps = true;
+    const { unmount: unmountTrade } = renderAt('/perps', ready);
     expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
+    unmountTrade();
 
     mockUsePerpsTransferReconciler.mockClear();
     renderAt('/perps', { ready: true, locked: true, hydrated: true });
