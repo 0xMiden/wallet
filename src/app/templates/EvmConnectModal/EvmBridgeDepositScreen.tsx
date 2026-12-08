@@ -3233,8 +3233,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     onClose();
   }, [fundFlow, onClose, releaseDepositAttempt]);
 
-  const pendingRelayDepositId = relaySource === undefined ? undefined : pendingDeposit?.id;
   const handleConfirm = useCallback(async (): Promise<ConfirmResult> => {
+    const pendingRelayDepositId = relaySource === undefined ? undefined : pendingDeposit?.id;
     // A tap that lands once a row exists (Review is still on screen while the Navigator leaves it) changes nothing.
     if (confirming.current || relayJobOpen) {
       fundFlow?.recordActionWithoutProgress();
@@ -3373,7 +3373,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     midenUsdc,
     navigateTo,
     outputAmount,
-    pendingRelayDepositId,
+    pendingDeposit,
     relayJobOpen,
     relaySource,
     fundFlow,
