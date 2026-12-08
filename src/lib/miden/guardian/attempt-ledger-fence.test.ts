@@ -218,6 +218,9 @@ const ALLOWED: Record<string, string[]> = {
     'NULL_BODY_STATUSES',
     'probeHolds'
   ],
+  // One Guardian commitment snapshot per account store. Reuse requires the
+  // current account header to match the cached account commitment.
+  'src/lib/miden/guardian/sync-account-read.ts': ['driftSnapshots'],
   // Static proposal and error-name catalogs, with no per-account retry state.
   'src/lib/miden/guardian/index.ts': ['BUILTIN_PROPOSAL_TYPES', 'POST_PUSH_PROPOSAL_VERIFICATION_NAMES'],
   // One promise chain per account, which serializes that account's guardian
