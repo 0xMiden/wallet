@@ -56,16 +56,28 @@ jest.mock('../sdk/miden-client', () => ({
 jest.mock('lib/miden/sdk/miden-client', () => jest.requireMock('../sdk/miden-client'));
 
 const mockVerifyProtector = jest.fn(async () => {});
-jest.mock('lib/miden/repo', () => ({
-  transactions: {
-    where: () => ({ anyOf: () => ({ filter: () => ({ limit: () => ({ toArray: async () => [] }) }) }) }),
-    filter: () => ({ toArray: async () => [] })
-  },
-  perpsTransfers: {
-    filter: () => ({ first: async () => undefined }),
-    clear: async () => {}
-  }
-}));
+jest.mock('lib/miden/repo', () => {
+  const rows: Array<Record<string, unknown>> = [];
+  return {
+    __predictionsRows: rows,
+    transactions: {
+      where: () => ({ anyOf: () => ({ filter: () => ({ limit: () => ({ toArray: async () => [] }) }) }) }),
+      filter: () => ({ toArray: async () => [] })
+    },
+    perpsTransfers: {
+      filter: () => ({ first: async () => undefined }),
+      clear: async () => {}
+    },
+    predictionsTransfers: {
+      filter: (fn: (r: Record<string, unknown>) => boolean) => ({
+        first: async () => rows.find(fn)
+      }),
+      clear: async () => {
+        rows.length = 0;
+      }
+    }
+  };
+});
 
 const TEST_ROOT_EVM_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const TEST_ACC_PUB = '0xaccpubkey0001';
@@ -132,6 +144,7 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
   beforeEach(() => {
     mockGetMidenClient.mockClear();
     mockVerifyProtector.mockClear();
+    (Repo as unknown as { __predictionsRows: unknown[] }).__predictionsRows.length = 0;
     spyVerifyProtector = jest.spyOn(Vault, 'verifyProtector').mockImplementation(mockVerifyProtector);
   });
 
@@ -385,5 +398,16 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
         closeOnly: true
       })
     ).rejects.toThrow(PublicError);
+  });
+
+  it('blocks removeSeedPhrase when an active non-restored predictionsTransfer exists and ignores restored rows', async () => {
+    const vault = await createSeededVault();
+    const rows = (Repo as unknown as { __predictionsRows: Array<Record<string, unknown>> }).__predictionsRows;
+    rows.push({ id: 'active-pred', status: 'settling', restoredFromBackup: false });
+    await expect(vault.removeSeedPhrase()).rejects.toThrow(PublicError);
+
+    rows[0]!.restoredFromBackup = true;
+    await expect(vault.removeSeedPhrase()).rejects.toThrow(/WASM|seedRemovalFailed/);
+    expect(mockGetMidenClient).toHaveBeenCalled();
   });
 });

@@ -17,7 +17,7 @@ import {
 } from 'lib/telemetry/crash-diagnostics';
 
 import { advanceCursorToTarget, historyRowFromCursor, RANGE_ANY, RANGE_BOUND } from './db/index-query';
-import { IPerpsTransfer, ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
+import { IPerpsTransfer, IPredictionsTransfer, ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 
 export enum Table {
@@ -25,7 +25,8 @@ export enum Table {
   SpendingLimits = 'spendingLimits',
   PortfolioObservations = 'portfolioObservations',
   PositionEvents = 'positionEvents',
-  PerpsTransfers = 'perpsTransfers'
+  PerpsTransfers = 'perpsTransfers',
+  PredictionsTransfers = 'predictionsTransfers'
 }
 
 /**
@@ -78,6 +79,7 @@ export const PORTFOLIO_OBSERVATIONS_V3_3_STORE =
 export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+faucetId+seq]';
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
 export const PERPS_TRANSFERS_V3_7_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
+export const PREDICTIONS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -465,6 +467,16 @@ function defineSchema(target: Dexie): void {
     [Table.PerpsTransfers]: PERPS_TRANSFERS_V3_7_STORE
   });
 
+  // v3.8 - add crash-safe predictionsTransfers table (omitted from exports, neutralized on import).
+  target.version(3.8).stores({
+    [Table.Transactions]: TRANSACTIONS_V3_4_STORE,
+    [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE,
+    [Table.PositionEvents]: POSITION_EVENTS_V3_6_STORE,
+    [Table.PerpsTransfers]: PERPS_TRANSFERS_V3_7_STORE,
+    [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_8_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -721,6 +733,7 @@ export const spendingLimits = db.table<PersistedSpendingLimit, string>(Table.Spe
 export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
+export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1037,6 +1050,7 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
 };
 
 const IN_FLIGHT_PERPS_STATUSES = new Set(['pending', 'submitted', 'settling']);
+const TERMINAL_PREDICTIONS_IMPORT_STATUSES = new Set(['completed', 'failed', 'refunded', 'restored']);
 
 function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTransfer {
   const mapped = mapValues(row, fromSerializable) as unknown as IPerpsTransfer;
@@ -1044,10 +1058,18 @@ function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTr
   return { ...mapped, status, restoredFromBackup: true };
 }
 
+function neutralizeImportedPredictionsTransfer(row: Record<string, unknown>): IPredictionsTransfer {
+  const mapped = mapValues(row, fromSerializable) as unknown as IPredictionsTransfer;
+  const status = TERMINAL_PREDICTIONS_IMPORT_STATUSES.has(mapped.status) ? mapped.status : 'restored';
+  const { substage: _substage, sweepPendingSince: _sweepPendingSince, ...rest } = mapped;
+  return { ...rest, status, restoredFromBackup: true };
+}
+
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
+  const rawPredictions = data[Table.PredictionsTransfers];
 
   const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
     ? rawTx.map((tx: object) => {
@@ -1073,14 +1095,17 @@ export async function importDb(dump: string): Promise<void> {
   const perpsToImport = Array.isArray(rawPerps)
     ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedPerpsTransfer(row))
     : null;
+  const predictionsToImport = Array.isArray(rawPredictions)
+    ? rawPredictions.map((row: Record<string, unknown>) => neutralizeImportedPredictionsTransfer(row))
+    : null;
 
   if (transactionsToImport) {
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
   }
 
-  if (transactionsToImport || perpsToImport) {
-    await db.transaction('rw', [transactions, perpsTransfers], async () => {
+  if (transactionsToImport || perpsToImport || predictionsToImport) {
+    await db.transaction('rw', [transactions, perpsTransfers, predictionsTransfers], async () => {
       if (transactionsToImport) {
         await transactions.clear();
         await transactions.bulkAdd(transactionsToImport);
@@ -1088,6 +1113,10 @@ export async function importDb(dump: string): Promise<void> {
       await perpsTransfers.clear();
       if (perpsToImport && perpsToImport.length > 0) {
         await perpsTransfers.bulkAdd(perpsToImport);
+      }
+      await predictionsTransfers.clear();
+      if (predictionsToImport && predictionsToImport.length > 0) {
+        await predictionsTransfers.bulkAdd(predictionsToImport);
       }
     });
   }

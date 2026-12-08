@@ -561,14 +561,14 @@ export class Vault {
           { limit: 1 }
         );
         if (pending) throw new PublicError(getMessage('seedRemovalBusy'));
-        const activePerps = await Repo.perpsTransfers
-          .filter(
-            row =>
-              !row.restoredFromBackup &&
-              (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling')
-          )
-          .first();
-        if (activePerps) throw new PublicError(getMessage('seedRemovalBusy'));
+        const isActiveTransfer = (row: { restoredFromBackup?: boolean; status: string }) =>
+          !row.restoredFromBackup &&
+          (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling');
+        const [activePerps, activePredictions] = await Promise.all([
+          Repo.perpsTransfers.filter(isActiveTransfer).first(),
+          Repo.predictionsTransfers.filter(isActiveTransfer).first()
+        ]);
+        if (activePerps || activePredictions) throw new PublicError(getMessage('seedRemovalBusy'));
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);

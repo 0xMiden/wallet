@@ -85,6 +85,10 @@ jest.mock('lib/miden/repo', () => {
       clear: async () => {
         rows.length = 0;
       }
+    },
+    predictionsTransfers: {
+      filter: () => ({ first: async () => undefined }),
+      clear: async () => {}
     }
   };
 });

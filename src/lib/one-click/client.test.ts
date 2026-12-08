@@ -497,4 +497,23 @@ describe('1Click client', () => {
     await expect(streaming).rejects.toMatchObject({ name: 'AbortError' });
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
+
+  it('forwards optional 6th AbortSignal parameter through fetchOneClickStatus', async () => {
+    const controller = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+    fetchMock.mockImplementation((_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true
+        });
+      });
+    });
+
+    const pending = fetchOneClickStatus(config, wetDepositAddress, undefined, pinnedWetQuote, fetchMock, controller.signal);
+    expect(capturedSignal?.aborted).toBe(false);
+    controller.abort('timed out');
+    expect(capturedSignal?.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });

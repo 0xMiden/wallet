@@ -1,10 +1,27 @@
 import type { Address } from 'viem';
 
 import { resetUserRoleRateLimiterForTests } from 'lib/perps/user-role-rate-limiter';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
+import * as Repo from 'lib/miden/repo';
 
-import { fetchPredictionBurnerAccountSnapshot } from './use-predictions-exposure-bootstrap';
+import {
+  fetchPredictionBurnerAccountSnapshot,
+  syncActivePredictionsTransfers
+} from './use-predictions-exposure-bootstrap';
+
+jest.mock('lib/miden/repo', () => {
+  const rows: Array<Record<string, unknown>> = [];
+  return {
+    __predRows: rows,
+    predictionsTransfers: {
+      filter: (fn: (row: Record<string, unknown>) => boolean) => ({
+        toArray: async () => rows.filter(fn)
+      })
+    }
+  };
+});
 
 const BURNER = { index: 0, address: '0x1111111111111111111111111111111111111111' as Address };
 
@@ -32,6 +49,19 @@ const MARKET_5: PredictionOutcomeMarket = {
 describe('Predictions exposure bootstrap snapshot fetcher', () => {
   beforeEach(() => {
     resetUserRoleRateLimiterForTests();
+    (Repo as unknown as { __predRows: unknown[] }).__predRows.length = 0;
+    usePredictionsStore.getState().resetOnLock();
+  });
+
+  it('syncs hasActiveTransfers from Repo.predictionsTransfers while ignoring restored backup rows', async () => {
+    const rows = (Repo as unknown as { __predRows: Array<Record<string, unknown>> }).__predRows;
+    rows.push({ id: 'restored', accountId: 'acc1', status: 'pending', restoredFromBackup: true });
+    expect(await syncActivePredictionsTransfers('acc1')).toBe(false);
+    expect(usePredictionsStore.getState().hasActiveTransfers).toBe(false);
+
+    rows.push({ id: 'live', accountId: 'acc1', status: 'settling', restoredFromBackup: false });
+    expect(await syncActivePredictionsTransfers('acc1')).toBe(true);
+    expect(usePredictionsStore.getState().hasActiveTransfers).toBe(true);
   });
 
   it('queries settledOutcome strictly for non-zero +<enc> holdings and respects shared userRole rate limiter', async () => {

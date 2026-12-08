@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
+import type { PredictionsTransferStatus } from 'lib/miden/db/types';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import * as Repo from 'lib/miden/repo';
 import { tryAcquireUserRoleSlot } from 'lib/perps/user-role-rate-limiter';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -24,6 +26,7 @@ import { selectPredictionsConfig } from 'lib/remote-config/values';
 
 const MAX_BOOTSTRAP_RETRIES = 3;
 const INITIAL_BOOTSTRAP_RETRY_DELAY_MS = 2_000;
+const ACTIVE_PREDICTIONS_TRANSFER_STATUSES = new Set<PredictionsTransferStatus>(['pending', 'submitted', 'settling']);
 
 const MISSING_EVM_KEY_ERROR_RE = /Account has no EVM key|EVM key not found/i;
 
@@ -33,10 +36,27 @@ export function isMissingEvmKeyError(err: unknown): boolean {
 }
 
 /**
- * Syncs `hasActiveTransfers` from Dexie once Layer 4 `predictionsTransfers` is installed.
+ * Syncs `hasActiveTransfers` from Dexie `predictionsTransfers` for `accountPublicKey`.
  */
-export async function syncActivePredictionsTransfers(_accountPublicKey: string): Promise<boolean | undefined> {
-  return false;
+export async function syncActivePredictionsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+  try {
+    const activeRows = await Repo.predictionsTransfers
+      .filter(
+        row =>
+          row.accountId === accountPublicKey &&
+          !row.restoredFromBackup &&
+          ACTIVE_PREDICTIONS_TRANSFER_STATUSES.has(row.status)
+      )
+      .toArray();
+    const active = activeRows.length > 0;
+    const latest = usePredictionsStore.getState();
+    if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
+      latest.setHasActiveTransfers(active);
+    }
+    return active;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface FetchPredictionBurnerSnapshotResult {
