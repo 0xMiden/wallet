@@ -352,4 +352,47 @@ describe('usePerpsRuntime', () => {
     await pendingRefresh;
     expect(usePerpsStore.getState().burnerSnapshots[0]?.address).toBe(B_ACC2);
   });
+
+  it('deduplicates overlapping runReconcile invocations until an in-flight pass finishes', async () => {
+    mockAccountPublicKey = 'mid1acct';
+    jest.useFakeTimers();
+    let rejectFirstReconcile!: (err: Error) => void;
+    try {
+      renderHook(() => usePerpsRuntime());
+
+      await waitFor(() => {
+        expect(usePerpsStore.getState().burners.length).toBeGreaterThan(0);
+      });
+      mockReconcilePerpsTransfers.mockClear();
+      mockReconcilePerpsTransfers.mockImplementationOnce(
+        () =>
+          new Promise((_res, rej) => {
+            rejectFirstReconcile = rej;
+          })
+      );
+
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      // In-flight pass is still pending, so the second 15s tick must NOT launch an overlapping pass.
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        rejectFirstReconcile(new Error('transient reconcile fail'));
+        await Promise.resolve();
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(15_000);
+      });
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

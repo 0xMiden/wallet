@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import type { Address } from 'viem';
 
-import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import type { HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
 import * as Repo from 'lib/miden/repo';
 import { PERPS_DUST_EXPOSURE_USD } from 'lib/perps/config';
@@ -15,6 +15,8 @@ import type { PerpsFundingAdapter } from './adapter';
 
 export interface ReconcileStore {
   listNonTerminal: (accountId?: string) => Promise<IPerpsTransfer[]>;
+  getById?: (id: string) => Promise<IPerpsTransfer | undefined>;
+  getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
   update: (id: string, patch: Partial<IPerpsTransfer>) => Promise<void>;
 }
 
@@ -26,6 +28,12 @@ export function buildDexieReconcileStore(): ReconcileStore {
       return Repo.perpsTransfers
         .filter(row => !TERMINAL_STATUSES.has(row.status) && (!accountId || row.accountId === accountId))
         .toArray();
+    },
+    getById(id) {
+      return Repo.perpsTransfers.get(id);
+    },
+    async getTransactionStatus(id) {
+      return (await Repo.transactions?.get(id))?.status;
     },
     async update(id, patch) {
       await Repo.perpsTransfers.update(id, patch);
@@ -53,25 +61,54 @@ export async function reconcilePerpsTransfers(deps: {
   );
   let updated = 0;
 
-  for (const row of rows) {
-    const adapter = deps.adapters.find(a => a.rail === row.rail);
+  for (const staleRow of rows) {
+    const adapter = deps.adapters.find(a => a.rail === staleRow.rail);
     if (!adapter) continue;
     try {
-      const didUpdate = await withPerpsMutex(`perps-reconcile:${row.id}`, async () => {
-        const poll = await adapter.pollTransferStatus(row, snapshot);
-        const isRestored = row.restoredFromBackup === true || row.status === 'restored';
+      const didUpdate = await withPerpsMutex(`perps-reconcile:${staleRow.id}`, async () => {
+        const row = (await store.getById?.(staleRow.id)) ?? staleRow;
         const wasTerminal = TERMINAL_STATUSES.has(row.status);
+        if (wasTerminal) return false;
+
+        const isRestored = row.restoredFromBackup === true || row.status === 'restored';
+        if (
+          !isRestored &&
+          row.direction === 'deposit' &&
+          row.midenTxId &&
+          (row.status === 'pending' || row.status === 'submitted') &&
+          !row.txHash
+        ) {
+          const txStatus = await store.getTransactionStatus?.(row.midenTxId);
+          if (txStatus === ITransactionStatus.Failed) {
+            await store.update(row.id, {
+              status: 'failed',
+              errorMessage: 'Miden funding transaction failed',
+              updatedAt: getNow()
+            });
+            return true;
+          }
+        }
+
+        const poll = await adapter.pollTransferStatus(row, snapshot);
         let rowUpdated = false;
 
+        const needsNearIntentsSweep =
+          !isRestored &&
+          !deps.closeOnly &&
+          row.direction === 'deposit' &&
+          row.rail === 'near-intents' &&
+          poll.status === 'completed';
+
+        const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
+
         if (
-          !wasTerminal &&
-          (poll.status !== row.status ||
-            poll.txHash !== row.txHash ||
-            poll.errorMessage !== row.errorMessage ||
-            (poll.externalId !== undefined && poll.externalId !== row.externalId))
+          nextStatus !== row.status ||
+          poll.txHash !== row.txHash ||
+          poll.errorMessage !== row.errorMessage ||
+          (poll.externalId !== undefined && poll.externalId !== row.externalId)
         ) {
           await store.update(row.id, {
-            status: poll.status,
+            status: nextStatus,
             ...(poll.externalId ? { externalId: poll.externalId } : {}),
             ...(poll.txHash ? { txHash: poll.txHash } : {}),
             ...(poll.errorMessage ? { errorMessage: poll.errorMessage } : {}),
@@ -81,26 +118,28 @@ export async function reconcilePerpsTransfers(deps: {
         }
 
         // Active NEAR Intents deposits move landed HyperCore Spot USDC -> Perp margin automatically.
-        if (
-          !wasTerminal &&
-          !isRestored &&
-          !deps.closeOnly &&
-          row.direction === 'deposit' &&
-          row.rail === 'near-intents' &&
-          poll.status === 'completed'
-        ) {
-          const spotState = await deps.infoClient.fetchSpotClearinghouseState(row.burnerAddress as Address);
-          const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
-          const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
-          if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
-            await deps.exchangeClient.usdClassTransfer(
-              deps.network,
-              row.accountId,
-              row.burnerIndex,
-              row.burnerAddress as Address,
-              formatPerpsDecimal(usdcSpot),
-              true
-            );
+        if (needsNearIntentsSweep) {
+          try {
+            const spotState = await deps.infoClient.fetchSpotClearinghouseState(row.burnerAddress as Address);
+            const usdcBal = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
+            const usdcSpot = BigNumber.max(0, new BigNumber(usdcBal?.total ?? '0').minus(usdcBal?.hold ?? '0'));
+            if (usdcSpot.gt(PERPS_DUST_EXPOSURE_USD)) {
+              await deps.exchangeClient.usdClassTransfer(
+                deps.network,
+                row.accountId,
+                row.burnerIndex,
+                row.burnerAddress as Address,
+                formatPerpsDecimal(usdcSpot),
+                true
+              );
+            }
+            await store.update(row.id, {
+              status: 'completed',
+              updatedAt: getNow()
+            });
+            rowUpdated = true;
+          } catch {
+            // Keep non-terminal 'settling' persisted so the next pass retries the sweep.
           }
         }
 

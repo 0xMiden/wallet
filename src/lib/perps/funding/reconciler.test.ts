@@ -1,6 +1,6 @@
 import type { Address } from 'viem';
 
-import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 
@@ -8,12 +8,17 @@ import type { PerpsFundingAdapter } from './adapter';
 import { buildDexieReconcileStore, reconcilePerpsTransfers } from './reconciler';
 
 const mockDexieTransfers: IPerpsTransfer[] = [];
+const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus }> = [];
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
+    get: jest.fn(async (id: string) => mockDexieTransfers.find(row => row.id === id)),
     filter: (fn: (row: IPerpsTransfer) => boolean) => ({
       toArray: async () => mockDexieTransfers.filter(fn)
     }),
     update: jest.fn(async () => 1)
+  },
+  transactions: {
+    get: jest.fn(async (id: string) => mockDexieTransactions.find(tx => tx.id === id))
   }
 }));
 
@@ -228,6 +233,10 @@ describe('perps funding reconciler', () => {
     const dexieStore = buildDexieReconcileStore();
     const scopedRows = await dexieStore.listNonTerminal(MIDEN_ACC);
     expect(scopedRows.map(r => r.id)).toEqual(['acct-a-open']);
+    await expect(dexieStore.getById?.('acct-a-open')).resolves.toMatchObject({ id: 'acct-a-open' });
+    mockDexieTransactions.length = 0;
+    mockDexieTransactions.push({ id: 'tx-dead', status: ITransactionStatus.Failed });
+    await expect(dexieStore.getTransactionStatus?.('tx-dead')).resolves.toBe(ITransactionStatus.Failed);
 
     // Default store omitted + unscoped custom store both filter to deps.accountId only.
     const defaultPoll = jest.fn(async (_row: IPerpsTransfer) => ({ status: 'submitted' as const }));
@@ -334,7 +343,14 @@ describe('perps funding reconciler', () => {
       })
     };
 
-    const rowState: IPerpsTransfer = { ...activeRow, id: 't-mutex-row' };
+    let dbRow: IPerpsTransfer = { ...activeRow, id: 't-mutex-row' };
+    const cloneStore = () => ({
+      listNonTerminal: async () => [{ ...dbRow }],
+      getById: async (id: string) => (id === dbRow.id ? { ...dbRow } : undefined),
+      update: async (id: string, patch: Partial<IPerpsTransfer>) => {
+        if (id === dbRow.id) dbRow = { ...dbRow, ...patch };
+      }
+    });
     const run1 = reconcilePerpsTransfers({
       accountId: MIDEN_ACC,
       network: 'mainnet',
@@ -346,12 +362,7 @@ describe('perps funding reconciler', () => {
         }))
       } as unknown as PerpsInfoClient,
       exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
-      store: {
-        listNonTerminal: async () => [rowState],
-        update: async (_id, patch) => {
-          Object.assign(rowState, patch);
-        }
-      }
+      store: cloneStore()
     });
     await new Promise(r => setTimeout(r, 20));
     const run2 = reconcilePerpsTransfers({
@@ -365,12 +376,7 @@ describe('perps funding reconciler', () => {
         }))
       } as unknown as PerpsInfoClient,
       exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
-      store: {
-        listNonTerminal: async () => [rowState],
-        update: async (_id, patch) => {
-          Object.assign(rowState, patch);
-        }
-      }
+      store: cloneStore()
     });
     await new Promise(r => setTimeout(r, 25));
     try {
@@ -379,8 +385,142 @@ describe('perps funding reconciler', () => {
       releaseFirstPoll();
     }
     await Promise.all([run1, run2]);
-    expect(events).toEqual(['poll-1-start', 'poll-1-end', 'poll-2']);
+    expect(events).toEqual(['poll-1-start', 'poll-1-end']);
     expect(usdClassTransfer).toHaveBeenCalledTimes(1);
     expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '60', true);
+  });
+
+  it('fails submitted deposits whose local midenTxId resolved Failed and persists settling before NEAR Intents Spot sweep', async () => {
+    const failedMidenRow: IPerpsTransfer = {
+      id: 't-miden-failed',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '20',
+      midenTxId: 'miden-tx-dead',
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const sweepRow: IPerpsTransfer = {
+      id: 't-near-sweep',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '35',
+      createdAt: 2,
+      updatedAt: 2
+    };
+    const storeRows: Record<string, IPerpsTransfer> = {
+      [failedMidenRow.id]: { ...failedMidenRow },
+      [sweepRow.id]: { ...sweepRow }
+    };
+    const statusUpdates: string[] = [];
+
+    const cctpPoll = jest.fn(async () => ({ status: 'submitted' as const }));
+    const nearPoll = jest.fn(async () => ({
+      status: 'completed' as const,
+      externalId: 'near-ext-1',
+      txHash: '0xsweephash'
+    }));
+    const usdClassTransfer = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('transient hyperliquid 502'))
+      .mockResolvedValueOnce({ status: 'ok' });
+    const fetchSpotClearinghouseState = jest.fn(async () => {
+      // Must already have persisted non-terminal 'settling' before Spot query / usdClassTransfer.
+      expect(storeRows[sweepRow.id]!.status).toBe('settling');
+      return { balances: [{ coin: 'USDC', token: 0, total: '35', hold: '0' }] };
+    });
+
+    const store = {
+      listNonTerminal: async () =>
+        Object.values(storeRows)
+          .filter(r => r.status !== 'completed' && r.status !== 'failed')
+          .map(r => ({ ...r })),
+      getById: async (id: string) => (storeRows[id] ? { ...storeRows[id]! } : undefined),
+      getTransactionStatus: async (txId: string) =>
+        txId === 'miden-tx-dead' ? ITransactionStatus.Failed : ITransactionStatus.Completed,
+      update: async (id: string, patch: Partial<IPerpsTransfer>) => {
+        if (id === sweepRow.id && patch.status) statusUpdates.push(patch.status);
+        storeRows[id] = { ...storeRows[id]!, ...patch };
+      }
+    };
+
+    const pass1 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [
+        {
+          rail: 'usdcx-cctp',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: cctpPoll
+        },
+        {
+          rail: 'near-intents',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: nearPoll
+        }
+      ],
+      infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store
+    });
+
+    // Dead Miden deposit failed immediately without calling cctpPoll; sweepRow remained non-terminal 'settling'.
+    expect(cctpPoll).not.toHaveBeenCalled();
+    expect(storeRows[failedMidenRow.id]!.status).toBe('failed');
+    expect(storeRows[failedMidenRow.id]!.errorMessage).toBeTruthy();
+    expect(storeRows[sweepRow.id]!.status).toBe('settling');
+    expect(pass1.updated).toBe(2);
+
+    // Retry pass 2 sweeps from 'settling' and promotes to 'completed' only after usdClassTransfer succeeds.
+    const pass2 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [
+        {
+          rail: 'usdcx-cctp',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: cctpPoll
+        },
+        {
+          rail: 'near-intents',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: nearPoll
+        }
+      ],
+      infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store
+    });
+
+    expect(pass2).toEqual({ checked: 1, updated: 1 });
+    expect(usdClassTransfer).toHaveBeenCalledTimes(2);
+    expect(storeRows[sweepRow.id]!.status).toBe('completed');
+    expect(statusUpdates).toEqual(['settling', 'completed']);
   });
 });

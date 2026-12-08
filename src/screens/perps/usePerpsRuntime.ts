@@ -204,6 +204,7 @@ export function usePerpsRuntime(): PerpsRuntimeState {
   }, [accountPublicKey, activeBurnerIndex, burners.length, infoClient, refreshSnapshot]);
 
   // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
+  const reconcileInFlightRef = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     if (!infoClient || !exchangeClient || !accountPublicKey) return undefined;
     let cancelled = false;
@@ -211,15 +212,24 @@ export function usePerpsRuntime(): PerpsRuntimeState {
 
     const runReconcile = () => {
       if (cancelled) return;
-      void reconcilePerpsTransfers({
-        accountId: accountPublicKey,
-        network,
-        closeOnly,
-        adapters: fundingAdapters,
-        infoClient,
-        exchangeClient,
-        snapshot
-      }).catch(() => undefined);
+      if (!reconcileInFlightRef.current) {
+        const task = reconcilePerpsTransfers({
+          accountId: accountPublicKey,
+          network,
+          closeOnly,
+          adapters: fundingAdapters,
+          infoClient,
+          exchangeClient,
+          snapshot
+        })
+          .catch(() => undefined)
+          .finally(() => {
+            if (reconcileInFlightRef.current === task) {
+              reconcileInFlightRef.current = null;
+            }
+          });
+        reconcileInFlightRef.current = task;
+      }
 
       const currentBurners = usePerpsStore.getState().burners;
       for (const burner of currentBurners) {
