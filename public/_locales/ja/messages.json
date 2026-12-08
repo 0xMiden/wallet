@@ -11426,6 +11426,10 @@
     "message": "ブリッジ手数料",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "入金額から受取額を差し引いた額",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "変更",
     "englishSource": "Change"

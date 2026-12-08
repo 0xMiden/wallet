@@ -11426,6 +11426,10 @@
     "message": "브리지 수수료",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "입금된 금액에서 수령한 금액을 뺀 금액",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "변경",
     "englishSource": "Change"

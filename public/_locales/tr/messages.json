@@ -11428,6 +11428,10 @@
     "message": "Köprü ücreti",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Para yatırılan tutar ile alınan tutarın farkı",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Değişiklik",
     "englishSource": "Change"

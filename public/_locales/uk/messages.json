@@ -11428,6 +11428,10 @@
     "message": "Комісія за міст",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Поповнено мінус отримано",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Зміна",
     "englishSource": "Change"

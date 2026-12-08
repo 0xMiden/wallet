@@ -11432,6 +11432,10 @@
     "message": "Комиссия за мост",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Пополненный минус полученный",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Изменение",
     "englishSource": "Change"

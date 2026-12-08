@@ -2450,6 +2450,7 @@
   "depositFlowTokenOnNetwork": "$token$ on $network$",
   "depositFlowTokenOnNetworkChange": "$token$ on $network$、変更",
   "depositFlowBridgeFee": "ブリッジ手数料",
+  "depositFlowFundedMinusReceived": "入金額から受取額を差し引いた額",
   "depositFlowChange": "変更",
   "depositFlowArrivesIn": "到着",
   "depositFlowNetworkGas": "ネットワークガス",

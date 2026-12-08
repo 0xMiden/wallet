@@ -2450,6 +2450,7 @@
   "depositFlowTokenOnNetwork": "$token$ on $network$",
   "depositFlowTokenOnNetworkChange": "$token$ on $network$, 변경",
   "depositFlowBridgeFee": "브리지 수수료",
+  "depositFlowFundedMinusReceived": "입금된 금액에서 수령한 금액을 뺀 금액",
   "depositFlowChange": "변경",
   "depositFlowArrivesIn": "도착:",
   "depositFlowNetworkGas": "네트워크 가스",

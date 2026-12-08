@@ -11426,6 +11426,10 @@
     "message": "桥接费",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "已入金减去已收款",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "变更",
     "englishSource": "Change"

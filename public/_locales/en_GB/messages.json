@@ -11426,6 +11426,10 @@
     "message": "Bridge fee",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Funded minus received",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Change",
     "englishSource": "Change"

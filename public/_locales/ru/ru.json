@@ -2444,6 +2444,7 @@
   "depositFlowTokenOnNetwork": "$token$ в сети $network$",
   "depositFlowTokenOnNetworkChange": "$token$ в сети $network$, изменение",
   "depositFlowBridgeFee": "Комиссия за мост",
+  "depositFlowFundedMinusReceived": "Пополненный минус полученный",
   "depositFlowChange": "Изменение",
   "depositFlowArrivesIn": "Поступает в",
   "depositFlowNetworkGas": "Сетевой газ",

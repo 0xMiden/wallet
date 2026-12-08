@@ -11431,6 +11431,10 @@
     "message": "Frais de pont",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Solde créditeur moins montants reçus",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Modification",
     "englishSource": "Change"

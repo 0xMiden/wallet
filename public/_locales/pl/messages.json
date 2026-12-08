@@ -11431,6 +11431,10 @@
     "message": "Opłata za most",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Wpłacone minus otrzymane",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Zmiana",
     "englishSource": "Change"

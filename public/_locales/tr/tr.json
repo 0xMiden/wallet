@@ -2448,6 +2448,7 @@
   "depositFlowTokenOnNetwork": "$token$, $network$ üzerinde",
   "depositFlowTokenOnNetworkChange": "$token$ üzerinde $network$, değişiklik",
   "depositFlowBridgeFee": "Köprü ücreti",
+  "depositFlowFundedMinusReceived": "Para yatırılan tutar ile alınan tutarın farkı",
   "depositFlowChange": "Değişiklik",
   "depositFlowArrivesIn": "Şu anda",
   "depositFlowNetworkGas": "Ağ gazı",

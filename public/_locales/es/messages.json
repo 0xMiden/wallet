@@ -11434,6 +11434,10 @@
     "message": "Comisión de puente",
     "englishSource": "Bridge fee"
   },
+  "depositFlowFundedMinusReceived": {
+    "message": "Saldo disponible menos recibidos",
+    "englishSource": "Funded minus received"
+  },
   "depositFlowChange": {
     "message": "Cambio",
     "englishSource": "Change"

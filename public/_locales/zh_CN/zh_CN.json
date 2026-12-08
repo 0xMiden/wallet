@@ -2450,6 +2450,7 @@
   "depositFlowTokenOnNetwork": "$token$在$network$上",
   "depositFlowTokenOnNetworkChange": "$token$在$network$上的变更",
   "depositFlowBridgeFee": "桥接费",
+  "depositFlowFundedMinusReceived": "已入金减去已收款",
   "depositFlowChange": "变更",
   "depositFlowArrivesIn": "到达",
   "depositFlowNetworkGas": "网络 gas",

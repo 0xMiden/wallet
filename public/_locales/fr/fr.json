@@ -2445,6 +2445,7 @@
   "depositFlowTokenOnNetwork": "$token$ sur $network$",
   "depositFlowTokenOnNetworkChange": "$token$ sur $network$, modification",
   "depositFlowBridgeFee": "Frais de pont",
+  "depositFlowFundedMinusReceived": "Solde créditeur moins montants reçus",
   "depositFlowChange": "Modification",
   "depositFlowArrivesIn": "Arrive dans",
   "depositFlowNetworkGas": "Gas du réseau",
