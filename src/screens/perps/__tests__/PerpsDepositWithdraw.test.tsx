@@ -272,4 +272,21 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
     expect(screen.getByText('$9.50')).toBeInTheDocument();
   });
+
+  it('refreshes target burner snapshot on PerpsWithdraw and PerpsDeposit mount so external Spot/activation changes appear under shared PerpsRuntimeProvider', async () => {
+    render(<PerpsWithdraw />);
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+    });
+
+    mockRefreshSnapshot.mockClear();
+    render(<PerpsDeposit />);
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+    });
+    fireEvent.click(screen.getByTestId('perps-deposit-burner-1'));
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(1);
+    });
+  });
 });

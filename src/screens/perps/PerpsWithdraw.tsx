@@ -34,9 +34,15 @@ export const PerpsWithdraw: FC = () => {
   const slippageBps = usePerpsStore(state => state.slippageBps);
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const activeBurnerIdx = activeBurner?.index;
   const burnerSnap = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const withdrawableStr = burnerSnap?.withdrawableUsd ?? '0';
   const spotUsdcStr = burnerSnap?.spotUsdcUsd ?? '0';
+
+  useEffect(() => {
+    if (activeBurnerIdx === undefined) return;
+    void refreshSnapshot(activeBurnerIdx);
+  }, [activeBurnerIdx, refreshSnapshot]);
 
   const [amountUsd, setAmountUsd] = useState('25');
   const [quote, setQuote] = useState<PerpsFundingQuote | null>(null);

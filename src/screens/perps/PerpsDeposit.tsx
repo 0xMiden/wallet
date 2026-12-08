@@ -39,8 +39,14 @@ export const PerpsDeposit: FC = () => {
     () => burners.find(b => b.index === selectedIndex) ?? burners[0],
     [burners, selectedIndex]
   );
+  const selectedBurnerIdx = selectedBurner?.index;
   const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
   const activated = selectedSnap?.activated ?? false;
+
+  useEffect(() => {
+    if (selectedBurnerIdx === undefined) return;
+    void refreshSnapshot(selectedBurnerIdx);
+  }, [refreshSnapshot, selectedBurnerIdx]);
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
