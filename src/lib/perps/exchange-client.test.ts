@@ -642,7 +642,9 @@ describe('perps exchange-client', () => {
     let holdExternalEnsure = false;
     let firstOrderRejected = false;
     let openOrdersReady = false;
-    let openOrdersHold: (() => void) | null = null;
+    let holdOpenOrders = false;
+    let openOrdersEntered = false;
+    let releaseOpenOrders: () => void = () => {};
     const seenCloids: Hex[] = [];
 
     const signer = makeSigner({
@@ -691,14 +693,11 @@ describe('perps exchange-client', () => {
         return jsonRes(0);
       }
       if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
-        if (openOrdersHold) {
-          const release = openOrdersHold;
-          openOrdersHold = null;
+        if (holdOpenOrders) {
+          holdOpenOrders = false;
+          openOrdersEntered = true;
           await new Promise<void>(r => {
-            setTimeout(() => {
-              release();
-              r();
-            }, 30);
+            releaseOpenOrders = r;
           });
         }
         return jsonRes(
@@ -764,10 +763,15 @@ describe('perps exchange-client', () => {
     await expect(orderPromise).rejects.toThrow();
     expect(agentEvents).toEqual(['initial-cached', 'external-start', 'external-end', 'force-rotate']);
 
-    // Now seed one unresolved CLOID and verify reconcilePendingOrders + concurrent placeOrder share perps-cloid-journal.
+    // Now verify reconcilePendingOrders does NOT hold perps-cloid-journal across /info HTTP calls,
+    // and preserves mid-flight CLOIDs appended by concurrent placeOrder.
     openOrdersReady = true;
-    openOrdersHold = () => {};
+    holdOpenOrders = true;
     const reconcilePromise = exchangeClient.reconcilePendingOrders(BURNER);
+    await new Promise(r => setTimeout(r, 40));
+    expect(openOrdersEntered).toBe(true);
+
+    let secondOrderSettled = false;
     const secondOrderPromise = exchangeClient
       .placeOrder({
         accountPublicKey: ACC,
@@ -785,13 +789,130 @@ describe('perps exchange-client', () => {
           }
         ]
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        secondOrderSettled = true;
+      });
+
+    await new Promise(r => setTimeout(r, 120));
+    try {
+      expect(secondOrderSettled).toBe(true);
+      const midFlight = (await backing.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
+        | Array<{ cloid: Hex }>
+        | undefined;
+      expect(midFlight?.map(e => e.cloid)).toEqual([seenCloids[0], seenCloids[1]]);
+    } finally {
+      holdOpenOrders = false;
+      releaseOpenOrders();
+    }
 
     const [reconcileResult] = await Promise.all([reconcilePromise, secondOrderPromise]);
-    expect(reconcileResult).toEqual({ matched: [seenCloids[0]], remaining: 0 });
+    expect(reconcileResult).toEqual({ matched: [seenCloids[0]], remaining: 1 });
     const afterAll = (await backing.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[PERPS_PENDING_CLOIDS_STORAGE_KEY] as
       | Array<{ cloid: Hex }>
       | undefined;
     expect(afterAll?.map(e => e.cloid)).toEqual([seenCloids[1]]);
+  });
+
+  it('evicts verified-absent expired CLOIDs at TTL while preserving fresh, other-user, and unverified entries on /info errors', async () => {
+    const storage = createMemoryStorage();
+    const OTHER: Address = '0x9999999999999999999999999999999999999999';
+    const TEN_MIN = 10 * 60_000;
+    const baseNow = 1_700_000_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(baseNow);
+
+    const matchedExpiredCloid = ('0x' + 'aa'.repeat(16)) as Hex;
+    const absentAtTtlCloid = ('0x' + 'bb'.repeat(16)) as Hex;
+    const nearTtlCloid = ('0x' + 'cc'.repeat(16)) as Hex;
+    const otherUserExpiredCloid = ('0x' + 'dd'.repeat(16)) as Hex;
+
+    await storage.set({
+      [PERPS_PENDING_CLOIDS_STORAGE_KEY]: [
+        {
+          cloid: matchedExpiredCloid,
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          user: BURNER,
+          coin: 'BTC',
+          submittedAt: baseNow - TEN_MIN - 5_000
+        },
+        {
+          cloid: absentAtTtlCloid,
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          user: BURNER,
+          coin: 'ETH',
+          submittedAt: baseNow - TEN_MIN
+        },
+        {
+          cloid: nearTtlCloid,
+          accountPublicKey: ACC,
+          burnerIndex: 0,
+          user: BURNER,
+          coin: 'SOL',
+          submittedAt: baseNow - TEN_MIN + 1
+        },
+        {
+          cloid: otherUserExpiredCloid,
+          accountPublicKey: ACC,
+          burnerIndex: 1,
+          user: OTHER,
+          coin: 'BTC',
+          submittedAt: baseNow - TEN_MIN - 60_000
+        }
+      ]
+    });
+
+    let failInfoPoll = true;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/info') && body.type === 'frontendOpenOrders') {
+        if (failInfoPoll) return jsonRes({ error: 'upstream 503' }, 503);
+        return jsonRes([{ oid: 901, cloid: matchedExpiredCloid, coin: 'BTC', side: 'B' }]);
+      }
+      if (url.endsWith('/info') && body.type === 'userFillsByTime') {
+        return jsonRes([]);
+      }
+      return jsonRes([]);
+    });
+
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    const exchangeClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer: makeSigner(),
+      storage,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    try {
+      // Failed /info poll must reject without pruning unverified expired entries.
+      await expect(exchangeClient.reconcilePendingOrders(BURNER)).rejects.toThrow();
+      const afterFailedPoll = (await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[
+        PERPS_PENDING_CLOIDS_STORAGE_KEY
+      ] as Array<{ cloid: Hex }>;
+      expect(afterFailedPoll.map(e => e.cloid)).toEqual([
+        matchedExpiredCloid,
+        absentAtTtlCloid,
+        nearTtlCloid,
+        otherUserExpiredCloid
+      ]);
+
+      // Successful poll matches matchedExpiredCloid, evicts absentAtTtlCloid (>= TTL), preserves nearTtlCloid and OTHER user.
+      failInfoPoll = false;
+      await expect(exchangeClient.reconcilePendingOrders(BURNER)).resolves.toEqual({
+        matched: [matchedExpiredCloid],
+        remaining: 2
+      });
+      const afterCleanPoll = (await storage.get([PERPS_PENDING_CLOIDS_STORAGE_KEY]))[
+        PERPS_PENDING_CLOIDS_STORAGE_KEY
+      ] as Array<{ cloid: Hex }>;
+      expect(afterCleanPoll.map(e => e.cloid)).toEqual([nearTtlCloid, otherUserExpiredCloid]);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

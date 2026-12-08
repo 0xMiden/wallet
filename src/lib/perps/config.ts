@@ -24,4 +24,5 @@ export const PERPS_DEFAULT_TESTNET_API_URL = 'https://api.hyperliquid-testnet.xy
 export const PERPS_DEFAULT_TESTNET_WS_URL = 'wss://api.hyperliquid-testnet.xyz/ws';
 
 export const PERPS_PENDING_CLOIDS_STORAGE_KEY = 'perps_pending_cloids_v1';
+export const PERPS_PENDING_CLOID_TTL_MS = 10 * 60_000;
 export const PERPS_PREFS_STORAGE_KEY = 'perps_prefs_v1';

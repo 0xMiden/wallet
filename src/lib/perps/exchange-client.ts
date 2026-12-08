@@ -20,7 +20,7 @@ import {
   type HyperliquidWireOrder,
   type HyperliquidWireOrderType
 } from './canonicalize';
-import { PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
+import { PERPS_PENDING_CLOID_TTL_MS, PERPS_PENDING_CLOIDS_STORAGE_KEY } from './config';
 import { classifyHyperliquidError, PerpsError } from './errors';
 import type { PerpsInfoClient } from './info-client';
 import { withPerpsMutex } from './lock';
@@ -197,10 +197,12 @@ export function buildPerpsExchangeClient(opts: {
     return (statuses ?? []).map(m => m.resting?.cloid ?? m.filled?.cloid).filter((c): c is Hex => Boolean(c));
   }
 
-  async function clearPendingCloidsInner(cloids: Hex[]): Promise<void> {
+  async function clearPendingCloidsInner(cloids: Hex[]): Promise<number> {
     const drop = new Set(cloids.map(c => c.toLowerCase()));
     const existing = await readPendingJournal();
-    await writePendingJournal(existing.filter(e => !drop.has(e.cloid.toLowerCase())));
+    const kept = existing.filter(e => !drop.has(e.cloid.toLowerCase()));
+    await writePendingJournal(kept);
+    return kept.length;
   }
 
   async function addPendingCloids(newEntries: PendingCloidEntry[]): Promise<void> {
@@ -213,7 +215,7 @@ export function buildPerpsExchangeClient(opts: {
   }
 
   async function clearPendingCloids(cloids: Hex[]): Promise<void> {
-    return withPerpsMutex('perps-cloid-journal', () => clearPendingCloidsInner(cloids));
+    await withPerpsMutex('perps-cloid-journal', () => clearPendingCloidsInner(cloids));
   }
 
   async function postExchange(body: unknown): Promise<RawExchangeEnvelope> {
@@ -488,20 +490,31 @@ export function buildPerpsExchangeClient(opts: {
       });
     },
 
-    reconcilePendingOrders(user) {
-      return withPerpsMutex('perps-cloid-journal', async () => {
-        const targetUser = user.toLowerCase();
+    async reconcilePendingOrders(user) {
+      const targetUser = user.toLowerCase();
+      const snapshot = await withPerpsMutex('perps-cloid-journal', async () => {
         const all = await readPendingJournal();
         const mine = all.filter(e => e.user.toLowerCase() === targetUser);
-        if (mine.length === 0) return { matched: [], remaining: all.length };
-        const matched = await reconcileByCloids(user, mine);
-        const matchedCloids = extractMatchedCloids(matched);
-        if (matchedCloids.length > 0) {
-          await clearPendingCloidsInner(matchedCloids);
-        }
-        const remaining = (await readPendingJournal()).length;
-        return { matched: matchedCloids, remaining };
+        return { mine, totalCount: all.length };
       });
+      if (snapshot.mine.length === 0) {
+        return { matched: [], remaining: snapshot.totalCount };
+      }
+      const matched = await reconcileByCloids(user, snapshot.mine);
+      const matchedCloids = extractMatchedCloids(matched);
+      const matchedSet = new Set(matchedCloids.map(c => c.toLowerCase()));
+      const pollAt = getNow();
+      const expiredCheckedCloids = snapshot.mine
+        .filter(
+          entry =>
+            !matchedSet.has(entry.cloid.toLowerCase()) && pollAt - entry.submittedAt >= PERPS_PENDING_CLOID_TTL_MS
+        )
+        .map(entry => entry.cloid);
+      const toPrune = [...matchedCloids, ...expiredCheckedCloids];
+      const remaining = await withPerpsMutex('perps-cloid-journal', async () =>
+        toPrune.length > 0 ? clearPendingCloidsInner(toPrune) : (await readPendingJournal()).length
+      );
+      return { matched: matchedCloids, remaining };
     }
   };
 }
