@@ -507,6 +507,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       }
     },
 
+    getMinWithdrawUsd: () => PERPS_CCTP_MIN_WITHDRAW_USD,
+
     async quoteDeposit(input: PerpsFundingDepositInput) {
       const { cctp } = assertValidPerpsCctpConfig(input.snapshot);
       const gross = new BigNumber(input.amountUsd);

@@ -265,5 +265,6 @@ describe('near-intents perps funding adapter', () => {
       })
     ).rejects.toThrow('Wrong credential');
     expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2);
+    expect(adapter.getMinWithdrawUsd?.(makeSnapshot())).toBe(2);
   });
 });

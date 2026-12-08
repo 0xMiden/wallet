@@ -75,6 +75,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd;
     mockCloseOnly = false;
     mockHasHardwareProtector = false;
     mockAdapter.isAvailable.mockReturnValue(true);
@@ -246,5 +247,29 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await waitFor(() => {
       expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
     });
+  });
+
+  it('PerpsWithdraw uses adapter.getMinWithdrawUsd and renders quote.feeUsd instead of hardcoded withdraw3 constants', async () => {
+    (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd = jest.fn(() => 2.5);
+    mockAdapter.quoteWithdraw.mockResolvedValue({
+      rail: 'usdcx-cctp',
+      direction: 'withdraw',
+      inputAmountUsd: '11',
+      feeUsd: '1.50',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '9.50',
+      estimatedSeconds: 240
+    });
+    render(<PerpsWithdraw />);
+
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '2.25' } });
+    expect(screen.getByText('perpsWithdrawMinError:{"min":2.5}')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '11' } });
+    await waitFor(() => {
+      expect(screen.getByText('-$1.50')).toBeInTheDocument();
+    });
+    expect(screen.getByText('$9.50')).toBeInTheDocument();
   });
 });

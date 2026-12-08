@@ -86,6 +86,7 @@ export function buildDexiePerpsTransferStore(): PerpsTransferStore {
 export interface PerpsFundingAdapter {
   readonly rail: PerpsTransferRail;
   isAvailable: (snapshot: BridgeConfigSnapshot, direction: PerpsTransferDirection) => boolean;
+  getMinWithdrawUsd?: (snapshot: BridgeConfigSnapshot) => number;
   quoteDeposit: (input: PerpsFundingDepositInput) => Promise<PerpsFundingQuote>;
   executeDeposit: (input: PerpsFundingDepositInput) => Promise<PerpsFundingExecutionResult>;
   quoteWithdraw: (input: PerpsFundingWithdrawInput) => Promise<PerpsFundingQuote>;

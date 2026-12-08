@@ -6,7 +6,7 @@ import { fetchOneClickStatus, requestOneClickQuote } from 'lib/one-click/client'
 import { getPerpsNearIntentsConfig } from 'lib/one-click/config';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
 import type { OneClickAsset } from 'lib/one-click/types';
-import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
+import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { formatPerpsDecimal } from 'lib/perps/precision';
@@ -102,6 +102,8 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
     isAvailable(snapshot, direction) {
       return getConfig(snapshot, { allowCloseOnly: direction === 'withdraw' }) !== null;
     },
+
+    getMinWithdrawUsd: () => PERPS_WITHDRAW3_MIN_USD,
 
     async quoteDeposit(input: PerpsFundingDepositInput) {
       const cfg = requireConfig({ snapshot: input.snapshot, allowCloseOnly: false });

@@ -753,6 +753,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         slippageBps: 50
       })
     ).resolves.toMatchObject({ inputAmountUsd: '2.5' });
+    expect(adapter.getMinWithdrawUsd?.(snap)).toBe(2.5);
 
     // Per-burner active CCTP exclusivity blocks overlapping executeDeposit / executeWithdraw.
     const dep = await adapter.executeDeposit({

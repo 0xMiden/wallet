@@ -7,7 +7,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { PERPS_WITHDRAW3_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
+import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
@@ -52,8 +52,9 @@ export const PerpsWithdraw: FC = () => {
   );
   const adapter = useMemo(() => selectPerpsFundingAdapter(adapters, snapshot, 'withdraw'), [adapters, snapshot]);
 
+  const minWithdrawUsd = adapter?.getMinWithdrawUsd?.(snapshot) ?? PERPS_WITHDRAW3_MIN_USD;
   const amountNum = Number(amountUsd);
-  const belowMin = amountUsd.trim() !== '' && (!Number.isFinite(amountNum) || amountNum < PERPS_WITHDRAW3_MIN_USD);
+  const belowMin = amountUsd.trim() !== '' && (!Number.isFinite(amountNum) || amountNum < minWithdrawUsd);
 
   useEffect(() => {
     if (!adapter || !activeBurner || !accountPublicKey || belowMin || amountUsd.trim() === '') {
@@ -184,16 +185,14 @@ export const PerpsWithdraw: FC = () => {
       </label>
 
       {belowMin && (
-        <ErrorLine errorId="perpsWithdrawFailed">
-          {t('perpsWithdrawMinError', { min: PERPS_WITHDRAW3_MIN_USD })}
-        </ErrorLine>
+        <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
       )}
 
       {quote && !belowMin && (
         <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('perpsFundingFeeRow')}</span>
-            <span className="text-ink">{formatNegativeUsd(PERPS_WITHDRAW3_FEE_USD)}</span>
+            <span className="text-ink">{formatNegativeUsd(quote.feeUsd)}</span>
           </div>
           <div className="flex items-center justify-between border-t border-hairline pt-1.5 font-semibold">
             <span className="text-ink">{t('perpsWithdrawNetRow')}</span>
