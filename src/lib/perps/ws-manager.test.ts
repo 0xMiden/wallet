@@ -150,7 +150,10 @@ describe('perps ws-manager', () => {
     unsub2();
 
     // Non-price subscriptions do not mark the price feed stale even past threshold.
-    const unsubEvents = mgr.subscribe({ type: 'userEvents', user: '0x1111111111111111111111111111111111111111' }, jest.fn());
+    const unsubEvents = mgr.subscribe(
+      { type: 'userEvents', user: '0x1111111111111111111111111111111111111111' },
+      jest.fn()
+    );
     jest.advanceTimersByTime(6_000);
     expect(mgr.isFeedStale()).toBe(false);
     unsubEvents();
