@@ -7388,6 +7388,10 @@
     "message": "Yürütülüyor…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Bu Circle yatırma işlemini tamamlamak için gas ücretinin karşılanması gerekiyor. Sponsorluk şu anda kullanılamıyor.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "Transfer, $network$ üzerinde gerçekleştirildi. Miden'de USDCx basılmadan önce Circle'ın yatırımı onaylamasını bekliyoruz.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
@@ -12107,6 +12111,14 @@
   "depositFlowRelayFee": {
     "message": "Aktarım ücreti",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Tahmini aktarım ücreti",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maksimum aktarım ücreti",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Bread'e para yatırma",

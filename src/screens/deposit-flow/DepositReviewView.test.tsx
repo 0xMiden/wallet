@@ -3,6 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { DepositReviewView, type DepositReviewViewProps } from './DepositReviewView';
+import type { DepositFee } from './types';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -77,6 +78,31 @@ describe('DepositReviewView', () => {
     // The bridge fee keeps its own row with its own value.
     expect(screen.getByTestId('deposit-review-fee')).toHaveTextContent('0.21');
     expect(screen.getByTestId('deposit-review-facts')).not.toHaveTextContent('depositFlowNetworkGas');
+  });
+
+  it('shows the estimated relay fee in its own review row, and none without an estimate', () => {
+    const { rerender } = render(
+      <DepositReviewView {...props({ relayFeeEstimate: { kind: 'amount', value: { amount: '0.05' } } })} />
+    );
+
+    const row = screen.getByTestId('deposit-review-relay-fee-estimate');
+    expect(row).toHaveTextContent('depositFlowRelayFeeEstimate');
+    expect(row).toHaveTextContent('0.05 USDC');
+
+    rerender(<DepositReviewView {...props()} />);
+    expect(screen.queryByTestId('deposit-review-relay-fee-estimate')).toBeNull();
+  });
+
+  it('names the relay fee row with the label of the route when it gives one', () => {
+    const relayFee: DepositFee = { kind: 'amount', value: { amount: '0.1' } };
+    const { rerender } = render(<DepositReviewView {...props({ relayFee, relayFeeLabel: 'Maximum relay fee' })} />);
+
+    const row = screen.getByTestId('deposit-review-relay-fee');
+    expect(row).toHaveTextContent('Maximum relay fee');
+    expect(row).not.toHaveTextContent('depositFlowRelayFee');
+
+    rerender(<DepositReviewView {...props({ relayFee })} />);
+    expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('depositFlowRelayFee');
   });
 
   it('leaves out the USD line when there is no price', () => {

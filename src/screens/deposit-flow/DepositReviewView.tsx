@@ -50,6 +50,8 @@ export interface DepositReviewViewProps {
    * value, in the source token, in the place of `networkGas`.
    */
   relayFee?: DepositFee;
+  relayFeeLabel?: string;
+  relayFeeEstimate?: DepositFee;
   /** Every fee as a share of the deposit (0.08 = 8%). Above 0.05 the review warns. */
   feeShare?: number;
   /** A notice under the fee card, such as a failed slide. */
@@ -80,6 +82,8 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
   arrivesIn,
   networkGas,
   relayFee,
+  relayFeeLabel,
+  relayFeeEstimate,
   feeShare,
   notice,
   onConfirm,
@@ -140,12 +144,17 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
           <DepositFactRow label={t('depositFlowBridgeFee')} data-testid="deposit-review-fee">
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
           </DepositFactRow>
+          {relayFeeEstimate !== undefined && (
+            <DepositFactRow label={t('depositFlowRelayFeeEstimate')} data-testid="deposit-review-relay-fee-estimate">
+              <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
+            </DepositFactRow>
+          )}
           {relayFee === undefined ? (
             <DepositFactRow label={t('depositFlowNetworkGas')}>
               {networkGas ?? t('depositFlowPaidByBread')}
             </DepositFactRow>
           ) : (
-            <DepositFactRow label={t('depositFlowRelayFee')} data-testid="deposit-review-relay-fee">
+            <DepositFactRow label={relayFeeLabel ?? t('depositFlowRelayFee')} data-testid="deposit-review-relay-fee">
               <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} />
             </DepositFactRow>
           )}

@@ -16,7 +16,7 @@
  * - Epoch: the calls that the Epoch SDK sends as one EIP-5792 batch through the relay provider: the approval of The
  *   Compact (an ERC-20 whose allowance is below the typed amount) and the deposit. When the allowance is not 0, the
  *   quote also has an `approve(0)` first: the SDK sends one for some tokens, and the quote must not be too low.
- * - Circle (`usdcx`): no exact fee. The deposit keeps the reserve of the review.
+ * - Circle (`usdcx`): the approval and deposit or burn. A forwarded burn needs a Circle quote for its final amount.
  *
  * The fee of the deposit must fit in the reserve of the review. A fee above it is a `RelayFeeRefusedError`
  * (`above-reserve`): the user then never receives less than the review showed.
@@ -26,7 +26,7 @@
  * knows for the chain (letter case is ignored). Else the module throws `CompactAddressMismatchError` before it reads
  * anything, and the deposit does not start.
  */
-import type { Address } from 'viem';
+import { type Address, formatUnits } from 'viem';
 
 import { midenAddrToEvmAddr } from 'lib/agglayer';
 import type { CompactLockConfig } from 'lib/epoch/bridge-in-lock-scan';
@@ -37,10 +37,21 @@ import { quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-re
 import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import { CIRCLE_USDC_DECIMALS, type UsdcxSourceChain } from 'lib/usdcx/constant';
+import { buildDepositToRemoteArgs } from 'lib/usdcx/deposit';
+import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import { buildDepositForBurnWithHookAndFeesArgs, quoteExecutorBurnForBudget } from 'lib/usdcx/executor';
 
 import type { RelayRoute } from './relay-deposit-record';
-import { agglayerBridgeCalls, compactDepositCalls, erc20ApproveCall } from './relay-fee-estimate';
 import {
+  agglayerBridgeCalls,
+  compactDepositCalls,
+  erc20ApproveCall,
+  executorDepositCalls,
+  xReserveDepositCalls
+} from './relay-fee-estimate';
+import {
+  arrivalFeeUnits,
   recordedFeeReserveOf,
   type RelayArrivalFees,
   RelayFeeRefusedError,
@@ -58,6 +69,7 @@ export interface RelayArrivalEffects {
   readAllowance(spender: Address): Promise<bigint>;
   /** Tests replace the quote. */
   quote?: typeof quoteRelayFee;
+  planExecutorBurn?: typeof quoteExecutorBurnForBudget;
 }
 
 export interface RelayArrivalFeeInput {
@@ -75,6 +87,7 @@ export interface RelayArrivalFeeInput {
   epochLock: CompactLockConfig | undefined;
   /** The Compact address that the wallet itself knows for the chain, or undefined when it knows none. */
   knownCompact: string | undefined;
+  usdcxSource?: UsdcxSourceChain;
   texts: RelayFeeTexts;
   effects: RelayArrivalEffects;
 }
@@ -267,10 +280,46 @@ async function priceEpoch(
   return exactFeesOf(context, epochQuoteCalls(calls, address, lock.compact, allowance));
 }
 
+/** Quote the relay for a provisional burn, then use the exact relay fee to size the final Circle burn. */
+async function priceCircle(context: ArrivalContext, source: UsdcxSourceChain): Promise<RelayArrivalFees> {
+  const { input, provisional, typed } = context;
+  const depositor = input.source.address;
+  const recipient = usdcxRemoteRecipientFor(input.midenAccountId);
+  switch (source.route) {
+    case 'xreserve': {
+      const amount = formatUnits(provisional, CIRCLE_USDC_DECIMALS);
+      const args = buildDepositToRemoteArgs(amount, recipient, source.chain.id, source);
+      const allowance = await input.effects.readAllowance(source.xReserve);
+      const approval = allowance < typed ? { spender: source.xReserve, value: provisional } : null;
+      return exactFeesOf(context, xReserveDepositCalls(source.usdc, source.xReserve, args, approval));
+    }
+    case 'cctp-executor': {
+      const planBurn = input.effects.planExecutorBurn ?? quoteExecutorBurnForBudget;
+      const provisionalBurn = await planBurn(provisional, source, recipient, depositor);
+      const args = buildDepositForBurnWithHookAndFeesArgs(
+        source,
+        provisionalBurn.intent,
+        provisionalBurn.quote,
+        depositor
+      );
+      const allowance = await input.effects.readAllowance(source.tokenMessengerWithFees);
+      const provisionalSpend = provisionalBurn.intent.value + provisionalBurn.quote.feeTotalAmount;
+      const approval = allowance < typed ? { spender: source.tokenMessengerWithFees, value: provisionalSpend } : null;
+      const fees = await exactFeesOf(context, executorDepositCalls(source, args, approval));
+      const budget = typed - arrivalFeeUnits(fees);
+      const circleBurn =
+        budget === provisional
+          ? provisionalBurn
+          : await planBurn(budget, source, recipient, depositor, undefined, provisionalBurn.quote.feeTotalAmount);
+      return { ...fees, circleBurn };
+    }
+  }
+}
+
 /**
  * The exact relay fee of a pending deposit whose funds are at the deposit address. Null when the deposit keeps the
- * reserve of the review: the token is not known, the reserve is 0 or takes all of the typed amount, the route is
- * Circle, the route config or the lock settings are not known, or the calls cannot be built.
+ * reserve of the review: the token is not known, the reserve is 0 or takes all of the typed amount, the route config
+ * or the lock settings are not known, or the calls cannot be built.
  *
  * It throws `CompactAddressMismatchError` (see the security rule above), `RelayFeeRefusedError` for a fee that does
  * not fit in the reserve or that the relay refuses, and every other error of the reads and the quote as it is.
@@ -290,8 +339,7 @@ export async function priceRelayArrival(input: RelayArrivalFeeInput): Promise<Re
   };
   switch (input.route) {
     case 'usdcx':
-      // Circle has no exact price here: the deposit keeps the reserve of the review.
-      return null;
+      return input.usdcxSource === undefined ? null : priceCircle(context, input.usdcxSource);
     case 'agglayer':
       return input.agglayer === undefined ? null : priceAgglayer(context, input.agglayer);
     case 'epoch':

@@ -7389,6 +7389,10 @@
     "message": "Виконується…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Щоб завершити цей депозит Circle, спонсор має оплатити комісію за газ. Зараз спонсорування недоступне.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "Переказ було здійснено в мережі $network$. Очікуємо, поки Circle підтвердить депозит, перш ніж USDCx буде випущено на Miden.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
@@ -12107,6 +12111,14 @@
   "depositFlowRelayFee": {
     "message": "Комісія за ретрансляцію",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Орієнтовна комісія за ретрансляцію",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Максимальна комісія за ретрансляцію",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Депозит у Bread",

@@ -7396,6 +7396,10 @@
     "message": "Wird ausgeführt…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Für den Abschluss dieser Circle-Einzahlung müssen die Gasgebühren übernommen werden. Das ist derzeit nicht möglich.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "Die Überweisung wurde über $network$ ausgeführt. Wir warten darauf, dass Circle die Einzahlung bestätigt, bevor USDCx auf Miden geprägt wird.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
@@ -12115,6 +12119,14 @@
   "depositFlowRelayFee": {
     "message": "Relay-Gebühr",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Geschätzte Relay-Gebühr",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Maximale Relay-Gebühr",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "Einzahlung bei Bread",

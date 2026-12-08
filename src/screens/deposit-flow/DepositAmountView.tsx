@@ -75,6 +75,8 @@ export interface DepositAmountViewProps {
    * value, in the source token, in the place of `networkGas`.
    */
   relayFee?: DepositFee;
+  relayFeeLabel?: string;
+  relayFeeEstimate?: DepositFee;
   /** What arrives, in `receivedToken` units. Omit while there is no quote: the total reads 0.00. */
   received?: DepositAmountValue;
   /** `received` in USD. */
@@ -118,6 +120,8 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   arrivesIn,
   networkGas,
   relayFee,
+  relayFeeLabel,
+  relayFeeEstimate,
   received,
   receivedUsd,
   depositCapUsd,
@@ -232,6 +236,14 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
               <b className={s.RC3_VALUE}>{arrivesIn}</b>
             </div>
           )}
+          {relayFeeEstimate !== undefined && (
+            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-relay-fee-estimate">
+              <span className={s.ROW_LABEL}>{t('depositFlowRelayFeeEstimate')}</span>
+              <b className={s.RC3_VALUE}>
+                <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
+              </b>
+            </div>
+          )}
           {relayFee === undefined ? (
             <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-gas">
               <span className={s.ROW_LABEL}>{t('depositFlowNetworkGas')}</span>
@@ -239,7 +251,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
             </div>
           ) : (
             <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-relay-fee">
-              <span className={s.ROW_LABEL}>{t('depositFlowRelayFee')}</span>
+              <span className={s.ROW_LABEL}>{relayFeeLabel ?? t('depositFlowRelayFee')}</span>
               <b className={s.RC3_VALUE}>
                 <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
               </b>

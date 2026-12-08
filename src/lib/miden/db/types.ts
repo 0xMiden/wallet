@@ -395,6 +395,8 @@ export interface IUsdcxCctpLeg {
   messageTransmitter?: string;
   /** Destination wallet invocation ownership; hashless uncertainty never grants another gas prompt. */
   executeAttempt?: { id: string; phase: 'uncertain' | 'known'; hash?: string };
+  /** The Arc relay job, committed before submission. */
+  executeRelayJob?: RelayJobRef;
   /** The attested CCTP message and Circle's signature, kept once Iris reports them. */
   message?: string;
   attestation?: string;

@@ -7387,6 +7387,10 @@
     "message": "執行中……",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "完成這筆 Circle 存款需要有人代付 Gas 費。目前無法代付。",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "該筆轉帳已於 $network$ 上執行。目前正在等待 Circle 確認存款，之後才會於 Miden 上鑄造 USDCx。",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
@@ -12105,6 +12109,14 @@
   "depositFlowRelayFee": {
     "message": "中繼費",
     "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "預估中繼手續費",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "最高中繼手續費",
+    "englishSource": "Maximum relay fee"
   },
   "depositFlowTokenGroupInBread": {
     "message": "在 Bread 中存款",
