@@ -307,6 +307,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           midenDomain: 100,
           executor: EXECUTOR,
           handler: HANDLER,
+          xReserve: EXECUTOR,
+          usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
           expectedMidenRecipient: `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as Hex
         }
       }).op

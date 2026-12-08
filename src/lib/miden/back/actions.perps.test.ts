@@ -398,7 +398,9 @@ describe('Actions Perps backend handlers', () => {
         withdrawTarget: expect.objectContaining({
           midenDomain: 100,
           executor: TEST_EXECUTOR,
-          handler: TEST_HANDLER
+          handler: TEST_HANDLER,
+          xReserve: TEST_EXECUTOR,
+          usdc: '0x7777777777777777777777777777777777777777'
         })
       })
     );
@@ -411,6 +413,51 @@ describe('Actions Perps backend handlers', () => {
     await Actions.perpsSignBurnerEvmOp(TEST_ACC_PUB, 0, req);
     expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
     expect(mockUsdcxRemoteRecipientFor).toHaveBeenCalledWith(TEST_ACC_PUB);
+  });
+
+  it('fails closed on withdrawTarget when xReserve or usdc is missing from executor chain config', async () => {
+    const req: RelaySignRequest = {
+      op: 'batch',
+      chainId: 42161,
+      calls: [{ to: '0x8888888888888888888888888888888888888888', value: '0', data: '0x01' }],
+      batchNonce: '0',
+      salt: `0x${'00'.repeat(32)}`,
+      deadline: 9999999999
+    };
+
+    // Missing xReserve deposit config
+    const noXReserve = makeSnapshot();
+    noXReserve.config!.supportedEvmChains.ethereum!.bridges.usdcx!.deposit = undefined;
+    mockSnapshot = noXReserve;
+    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({
+      op: 'batch',
+      digest: `0x${'aa'.repeat(32)}`,
+      signature: '0xbb'
+    });
+    await Actions.perpsSignBurnerEvmOp(TEST_ACC_HEX, 0, req);
+    expect(mockVault.signPerpsBurnerEvmOp).toHaveBeenLastCalledWith(
+      TEST_ACC_HEX,
+      0,
+      req,
+      expect.objectContaining({ withdrawTarget: undefined })
+    );
+
+    // Missing executor chain USDC token address
+    const noUsdc = makeSnapshot();
+    noUsdc.config!.supportedEvmChains.ethereum!.bridges.usdcx!.tokens = {};
+    mockSnapshot = noUsdc;
+    mockVault.signPerpsBurnerEvmOp.mockResolvedValueOnce({
+      op: 'batch',
+      digest: `0x${'aa'.repeat(32)}`,
+      signature: '0xbb'
+    });
+    await Actions.perpsSignBurnerEvmOp(TEST_ACC_HEX, 0, req);
+    expect(mockVault.signPerpsBurnerEvmOp).toHaveBeenLastCalledWith(
+      TEST_ACC_HEX,
+      0,
+      req,
+      expect.objectContaining({ withdrawTarget: undefined })
+    );
   });
 
   it('invokes registered lock listeners synchronously inside lockForResetInTurn without awaiting external promises', async () => {

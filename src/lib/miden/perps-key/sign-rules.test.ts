@@ -1,11 +1,35 @@
-import { encodeAbiParameters, encodeFunctionData, erc20Abi, zeroAddress, type Address, type Hex } from 'viem';
+import {
+  concatHex,
+  encodeAbiParameters,
+  encodeFunctionData,
+  erc20Abi,
+  zeroAddress,
+  type Address,
+  type Hex
+} from 'viem';
 import { arbitrum, arc } from 'viem/chains';
 
 import { batchNonceOf } from 'lib/evm-relay/batch';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import type { UsdcxExecutorSource } from 'lib/usdcx/constant';
-import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, encodeHookFrame } from 'lib/usdcx/executor';
-import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
+import {
+  addressToBytes32,
+  buildDepositForBurnWithHookAndFeesArgs,
+  buildExecutorBurnIntent,
+  encodeExecutorHookData,
+  encodeExecutorPayload,
+  encodeHookFrame
+} from 'lib/usdcx/executor';
+import {
+  CCTP_EXECUTOR_HOOK_NAME,
+  CCTP_EXECUTOR_PAYLOAD_VERSION,
+  CCTP_FORWARD_HOOK_NAME,
+  ERC20_APPROVE_ABI,
+  TOKEN_MESSENGER_WITH_FEES_ABI,
+  USDCX_DEPOSIT_HOOK_DATA,
+  USDCX_DEPOSIT_MAX_FEE,
+  XRESERVE_ABI
+} from 'lib/usdcx/protocol';
 
 import {
   PerpsSignRuleError,
@@ -333,6 +357,8 @@ describe('planPerpsBurnerEvmSignature', () => {
           midenDomain: 99,
           executor: EXECUTOR,
           handler: HANDLER,
+          xReserve: XRESERVE,
+          usdc: USDC,
           expectedMidenRecipient: MIDEN_RECIPIENT
         }
       }
@@ -362,10 +388,262 @@ describe('planPerpsBurnerEvmSignature', () => {
             midenDomain: 99,
             executor: EXECUTOR,
             handler: HANDLER,
+            xReserve: XRESERVE,
+            usdc: USDC,
             expectedMidenRecipient: `0x${'00'.repeat(17)}${'cd'.repeat(15)}`
           }
         }
       )
+    ).toThrow(PerpsSignRuleError);
+  });
+
+  it('rejects unframed, wrong-frame, multi-frame, or non-ABI deposit hooks and tampered withdraw hook fields', () => {
+    const makeDepositReq = (hookData: Hex) => ({
+      op: 'batch',
+      chainId: CCTP.chainId,
+      calls: [
+        { to: USDC, value: '0', data: approveData },
+        {
+          to: MESSENGER,
+          value: '0',
+          data: encodeFunctionData({
+            abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+            functionName: 'depositForBurnWithHookAndFees',
+            args: [
+              9_500_000n,
+              CCTP.hyperEvmDomain,
+              `0x000000000000000000000000${FORWARDER.slice(2)}`,
+              USDC,
+              `0x000000000000000000000000${FORWARDER.slice(2)}`,
+              hookData,
+              { signedQuote: '0x1234', refundAddress: BURNER }
+            ]
+          })
+        }
+      ],
+      batchNonce: batchNonceOf(1n).toString(),
+      salt: SALT,
+      deadline: NOW + 600
+    });
+    const depositCtx = {
+      burnerAddress: BURNER,
+      cctpConfig: CCTP,
+      relayConfig: RELAY,
+      nowSeconds: NOW,
+      closeOnly: false
+    };
+
+    const badDepositHooks: Hex[] = [
+      // Empty hook
+      '0x',
+      // Unframed <66-char hook containing burnerAddress
+      `0xdead${BURNER.slice(2)}` as Hex,
+      // Wrong frame name with burner address embedded
+      encodeHookFrame('wrong-hook-name', encodeAbiParameters([{ type: 'address' }], [BURNER])),
+      // Wrong frame version
+      concatHex([forwardHook.slice(0, 50) as Hex, '0x00000002', `0x${forwardHook.slice(58)}` as Hex]),
+      // Extra trailing frame alongside hypercore-deposit
+      concatHex([forwardHook, encodeHookFrame('extra-frame', '0x1234')]),
+      // Extra garbage bytes around burner address inside payload (not exact ABI address)
+      encodeHookFrame('hypercore-deposit', concatHex(['0xdeadbeef', BURNER])),
+      // Trailing bytes after 32-byte ABI-encoded address
+      encodeHookFrame(
+        'hypercore-deposit',
+        concatHex([encodeAbiParameters([{ type: 'address' }], [BURNER]), '0xdeadbeef'])
+      ),
+      // Wrong burner address inside valid ABI frame
+      encodeHookFrame(
+        'hypercore-deposit',
+        encodeAbiParameters([{ type: 'address' }], ['0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'])
+      )
+    ];
+    for (const badHook of badDepositHooks) {
+      expect(() => planPerpsBurnerEvmSignature(makeDepositReq(badHook), depositCtx)).toThrow(PerpsSignRuleError);
+    }
+
+    const OTHER_ADDR: Address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const validTarget = {
+      midenDomain: 99,
+      executor: EXECUTOR,
+      handler: HANDLER,
+      xReserve: XRESERVE,
+      usdc: USDC,
+      expectedMidenRecipient: MIDEN_RECIPIENT
+    };
+    const makeWithdrawReq = (hookData: Hex) => ({
+      op: 'batch',
+      chainId: CCTP.chainId,
+      calls: [
+        { to: USDC, value: '0', data: approveData },
+        {
+          to: MESSENGER,
+          value: '0',
+          data: encodeFunctionData({
+            abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+            functionName: 'depositForBurnWithHookAndFees',
+            args: [
+              9_500_000n,
+              99,
+              addressToBytes32(EXECUTOR),
+              USDC,
+              addressToBytes32(EXECUTOR),
+              hookData,
+              { signedQuote: '0xabcd', refundAddress: BURNER }
+            ]
+          })
+        }
+      ],
+      batchNonce: batchNonceOf(2n).toString(),
+      salt: SALT,
+      deadline: NOW + 600
+    });
+    const withdrawCtx = {
+      burnerAddress: BURNER,
+      cctpConfig: CCTP,
+      relayConfig: RELAY,
+      nowSeconds: NOW,
+      closeOnly: true,
+      withdrawTarget: validTarget
+    };
+    const wrapExecPayload = (handlerData: Hex) => {
+      const payload = encodeAbiParameters(
+        [{ type: 'uint8' }, { type: 'bytes32' }, { type: 'address' }, { type: 'bytes' }],
+        [CCTP_EXECUTOR_PAYLOAD_VERSION, addressToBytes32(BURNER), HANDLER, handlerData]
+      );
+      return concatHex([
+        encodeHookFrame(CCTP_FORWARD_HOOK_NAME, '0x'),
+        encodeHookFrame(CCTP_EXECUTOR_HOOK_NAME, payload)
+      ]);
+    };
+    const validCalldata = encodeFunctionData({
+      abi: XRESERVE_ABI,
+      functionName: 'depositToRemote',
+      args: [0n, 99, MIDEN_RECIPIENT, USDC, USDCX_DEPOSIT_MAX_FEE, USDCX_DEPOSIT_HOOK_DATA]
+    });
+    const makeHandlerData = (
+      xReserveTarget: Address,
+      approvalTarget: Address,
+      depositCalldata: Hex,
+      amountIndices: readonly bigint[]
+    ) =>
+      encodeAbiParameters(
+        [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'uint256[]' }],
+        [xReserveTarget, approvalTarget, depositCalldata, amountIndices]
+      );
+
+    const source: UsdcxExecutorSource = {
+      route: 'cctp-executor',
+      chain: arbitrum,
+      domain: 3,
+      usdc: USDC,
+      tokenMessengerWithFees: MESSENGER,
+      irisApi: 'https://iris-api.circle.com',
+      target: {
+        domain: 99,
+        midenDomain: 99,
+        chain: arc,
+        xReserve: XRESERVE,
+        executor: EXECUTOR,
+        handler: HANDLER,
+        usdc: USDC,
+        attestationApi: 'https://iris-api.circle.com',
+        irisApi: 'https://iris-api.circle.com'
+      }
+    };
+    const validExecHook = encodeExecutorHookData(source.target, MIDEN_RECIPIENT, BURNER);
+    const badWithdrawHooks: Hex[] = [
+      // Leading unvalidated frame
+      concatHex([encodeHookFrame('evil-prefix', '0x1234'), validExecHook]),
+      // Tampered forward frame payload
+      concatHex([
+        encodeHookFrame(CCTP_FORWARD_HOOK_NAME, '0x1234'),
+        encodeHookFrame(CCTP_EXECUTOR_HOOK_NAME, encodeExecutorPayload(source.target, MIDEN_RECIPIENT, BURNER))
+      ]),
+      // Tampered xReserveTarget
+      wrapExecPayload(makeHandlerData(OTHER_ADDR, XRESERVE, validCalldata, [4n])),
+      // Tampered approvalTarget
+      wrapExecPayload(makeHandlerData(XRESERVE, OTHER_ADDR, validCalldata, [4n])),
+      // Tampered amountIndices
+      wrapExecPayload(makeHandlerData(XRESERVE, XRESERVE, validCalldata, [36n])),
+      // Extra amountIndices entry
+      wrapExecPayload(makeHandlerData(XRESERVE, XRESERVE, validCalldata, [4n, 4n])),
+      // Tampered value !== 0n
+      wrapExecPayload(
+        makeHandlerData(
+          XRESERVE,
+          XRESERVE,
+          encodeFunctionData({
+            abi: XRESERVE_ABI,
+            functionName: 'depositToRemote',
+            args: [1n, 99, MIDEN_RECIPIENT, USDC, USDCX_DEPOSIT_MAX_FEE, USDCX_DEPOSIT_HOOK_DATA]
+          }),
+          [4n]
+        )
+      ),
+      // Tampered localToken !== target.usdc
+      wrapExecPayload(
+        makeHandlerData(
+          XRESERVE,
+          XRESERVE,
+          encodeFunctionData({
+            abi: XRESERVE_ABI,
+            functionName: 'depositToRemote',
+            args: [0n, 99, MIDEN_RECIPIENT, OTHER_ADDR, USDCX_DEPOSIT_MAX_FEE, USDCX_DEPOSIT_HOOK_DATA]
+          }),
+          [4n]
+        )
+      ),
+      // Tampered maxFee !== USDCX_DEPOSIT_MAX_FEE
+      wrapExecPayload(
+        makeHandlerData(
+          XRESERVE,
+          XRESERVE,
+          encodeFunctionData({
+            abi: XRESERVE_ABI,
+            functionName: 'depositToRemote',
+            args: [0n, 99, MIDEN_RECIPIENT, USDC, 1n, USDCX_DEPOSIT_HOOK_DATA]
+          }),
+          [4n]
+        )
+      ),
+      // Tampered depositToRemote hookData !== USDCX_DEPOSIT_HOOK_DATA
+      wrapExecPayload(
+        makeHandlerData(
+          XRESERVE,
+          XRESERVE,
+          encodeFunctionData({
+            abi: XRESERVE_ABI,
+            functionName: 'depositToRemote',
+            args: [0n, 99, MIDEN_RECIPIENT, USDC, USDCX_DEPOSIT_MAX_FEE, '0x1234']
+          }),
+          [4n]
+        )
+      )
+    ];
+    for (const badWithdraw of badWithdrawHooks) {
+      expect(() => planPerpsBurnerEvmSignature(makeWithdrawReq(badWithdraw), withdrawCtx)).toThrow(PerpsSignRuleError);
+    }
+
+    // Single [executorFrame] without forwardFrame is permitted
+    const singleExecHook = encodeHookFrame(
+      CCTP_EXECUTOR_HOOK_NAME,
+      encodeExecutorPayload(source.target, MIDEN_RECIPIENT, BURNER)
+    );
+    expect(planPerpsBurnerEvmSignature(makeWithdrawReq(singleExecHook), withdrawCtx).op).toBe('batch');
+
+    // All-zero Miden recipient is rejected even if expectedMidenRecipient is omitted
+    const zeroRecipientHook = encodeExecutorHookData(source.target, `0x${'00'.repeat(32)}` as Hex, BURNER);
+    expect(() =>
+      planPerpsBurnerEvmSignature(makeWithdrawReq(zeroRecipientHook), {
+        ...withdrawCtx,
+        withdrawTarget: {
+          midenDomain: 99,
+          executor: EXECUTOR,
+          handler: HANDLER,
+          xReserve: XRESERVE,
+          usdc: USDC
+        }
+      })
     ).toThrow(PerpsSignRuleError);
   });
 

@@ -1078,6 +1078,9 @@ async function resolvePerpsWithdrawTarget(
   const execUsdcx = cfg.supportedEvmChains[deposit.executorChain]?.bridges.usdcx;
   const executorCfg = execUsdcx?.executor;
   if (!executorCfg) return undefined;
+  const xReserve = execUsdcx.deposit?.route === 'xreserve' ? execUsdcx.deposit.xReserve : undefined;
+  const usdc = execUsdcx.tokens.USDC?.contractAddress;
+  if (!xReserve || !usdc) return undefined;
   let expectedMidenRecipient: Hex;
   if (/^0x[0-9a-fA-F]{30}$/.test(accountPublicKey)) {
     expectedMidenRecipient = midenAccountHexToXReserveRecipient(accountPublicKey);
@@ -1090,6 +1093,8 @@ async function resolvePerpsWithdrawTarget(
     midenDomain,
     executor: executorCfg.address,
     handler: executorCfg.handler,
+    xReserve,
+    usdc,
     expectedMidenRecipient
   };
 }

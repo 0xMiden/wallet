@@ -15,9 +15,12 @@ import { isRecord } from 'lib/update/guards';
 import {
   CCTP_EXECUTOR_HOOK_NAME,
   CCTP_EXECUTOR_PAYLOAD_VERSION,
+  CCTP_FORWARD_HOOK_NAME,
   CCTP_HOOK_VERSION,
   ERC20_APPROVE_ABI,
   TOKEN_MESSENGER_WITH_FEES_ABI,
+  USDCX_DEPOSIT_HOOK_DATA,
+  USDCX_DEPOSIT_MAX_FEE,
   XRESERVE_ABI
 } from 'lib/usdcx/protocol';
 
@@ -259,6 +262,8 @@ export interface PerpsBurnerEvmWithdrawTarget {
   midenDomain: number;
   executor: Address;
   handler: Address;
+  xReserve: Address;
+  usdc: Address;
   expectedMidenRecipient?: Hex;
 }
 
@@ -340,24 +345,49 @@ function validateDepositHook(hookData: Hex, burnerAddress: Address): void {
   if (hookData === '0x' || hookData.length < 42) {
     throw new PerpsSignRuleError('cctp-hook', 'missing HyperCore deposit hook');
   }
-  const burnerSuffix = lower(burnerAddress).slice(2);
-  if (hookData.startsWith('0x') && hookData.length >= 66) {
-    const frames = decodeComposableHookFrames(hookData);
-    if (frames.length > 0) {
-      const targetMatch = frames.some(frame => lower(frame.payload).includes(burnerSuffix));
-      if (!targetMatch) throw new PerpsSignRuleError('cctp-hook', 'hook missing burner recipient');
-      return;
-    }
+  const frames = decodeComposableHookFrames(hookData);
+  if (frames.length !== 1) {
+    throw new PerpsSignRuleError('cctp-hook', 'deposit hook must contain exactly one frame');
   }
-  if (!lower(hookData).includes(burnerSuffix)) {
-    throw new PerpsSignRuleError('cctp-hook', 'deposit hook does not encode burner address');
+  const [frame] = frames;
+  if (!frame || frame.name !== 'hypercore-deposit' || frame.version !== CCTP_HOOK_VERSION) {
+    throw new PerpsSignRuleError('cctp-hook', 'invalid HyperCore deposit hook frame');
+  }
+  if (frame.payload.length !== 66) {
+    throw new PerpsSignRuleError('cctp-hook', 'deposit hook payload must be an ABI-encoded address');
+  }
+  let decodedAddr: Address;
+  try {
+    [decodedAddr] = decodeAbiParameters([{ type: 'address' }], frame.payload);
+  } catch {
+    throw new PerpsSignRuleError('cctp-hook', 'undecodable deposit hook address');
+  }
+  if (lower(decodedAddr) !== lower(burnerAddress)) {
+    throw new PerpsSignRuleError('cctp-hook', 'deposit hook burner address mismatch');
   }
 }
 
 function validateWithdrawHook(hookData: Hex, burnerAddress: Address, target: PerpsBurnerEvmWithdrawTarget): void {
   const frames = decodeComposableHookFrames(hookData);
-  const execFrame = frames.find(frame => frame.name === CCTP_EXECUTOR_HOOK_NAME);
-  if (!execFrame || execFrame.version !== CCTP_HOOK_VERSION) {
+  let execFrame: DecodedHookFrame;
+  if (frames.length === 1) {
+    execFrame = frames[0]!;
+  } else if (frames.length === 2) {
+    const [forwardFrame, secondFrame] = frames;
+    if (
+      !forwardFrame ||
+      forwardFrame.name !== CCTP_FORWARD_HOOK_NAME ||
+      forwardFrame.version !== CCTP_HOOK_VERSION ||
+      forwardFrame.payload !== '0x'
+    ) {
+      throw new PerpsSignRuleError('cctp-hook', 'invalid forward hook frame');
+    }
+    execFrame = secondFrame!;
+  } else {
+    throw new PerpsSignRuleError('cctp-hook', 'unexpected withdraw hook frame count');
+  }
+
+  if (execFrame.name !== CCTP_EXECUTOR_HOOK_NAME || execFrame.version !== CCTP_HOOK_VERSION) {
     throw new PerpsSignRuleError('cctp-hook', 'missing executor hook frame');
   }
   try {
@@ -372,19 +402,42 @@ function validateWithdrawHook(hookData: Hex, burnerAddress: Address, target: Per
     ) {
       throw new PerpsSignRuleError('cctp-hook', 'executor payload mismatch');
     }
-    const [, , depositCalldata] = decodeAbiParameters(
+    const [xReserveTarget, approvalTarget, depositCalldata, amountIndices] = decodeAbiParameters(
       [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'uint256[]' }],
       handlerData
     );
+    if (
+      lower(xReserveTarget) !== lower(target.xReserve) ||
+      lower(approvalTarget) !== lower(target.xReserve) ||
+      amountIndices.length !== 1 ||
+      amountIndices[0] !== 4n
+    ) {
+      throw new PerpsSignRuleError('cctp-hook', 'invalid xReserve handler data');
+    }
     const decoded = decodeFunctionData({ abi: XRESERVE_ABI, data: depositCalldata });
     if (decoded.functionName !== 'depositToRemote') {
       throw new PerpsSignRuleError('cctp-hook', 'invalid xReserve deposit calldata');
     }
-    const [, remoteDomain, remoteRecipient] = decoded.args;
+    const [value, remoteDomain, remoteRecipient, localToken, maxFee, depositHookData] = decoded.args;
+    if (value !== 0n) {
+      throw new PerpsSignRuleError('cctp-hook', 'invalid xReserve deposit value');
+    }
     if (remoteDomain !== target.midenDomain) {
       throw new PerpsSignRuleError('cctp-hook', 'wrong Miden remote domain');
     }
-    if (target.expectedMidenRecipient && lower(remoteRecipient) !== lower(target.expectedMidenRecipient)) {
+    if (lower(localToken) !== lower(target.usdc)) {
+      throw new PerpsSignRuleError('cctp-hook', 'wrong xReserve local token');
+    }
+    if (maxFee !== USDCX_DEPOSIT_MAX_FEE) {
+      throw new PerpsSignRuleError('cctp-hook', 'invalid xReserve maxFee');
+    }
+    if (lower(depositHookData) !== lower(USDCX_DEPOSIT_HOOK_DATA)) {
+      throw new PerpsSignRuleError('cctp-hook', 'invalid xReserve deposit hookData');
+    }
+    if (
+      /^0x0{64}$/i.test(remoteRecipient) ||
+      (target.expectedMidenRecipient && lower(remoteRecipient) !== lower(target.expectedMidenRecipient))
+    ) {
       throw new PerpsSignRuleError('cctp-hook', 'wrong Miden recipient');
     }
   } catch (err) {
