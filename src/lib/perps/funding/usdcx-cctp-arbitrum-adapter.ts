@@ -819,9 +819,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       }
       if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
         const successStatus =
-          opts?.closeOnly && row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE
-            ? 'refunded'
-            : 'completed';
+          row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE ? 'refunded' : 'completed';
         return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal, successStatus);
       }
       const closeOnlyRefund = opts?.closeOnly === true && row.direction === 'deposit';

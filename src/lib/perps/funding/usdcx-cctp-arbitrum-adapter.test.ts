@@ -1729,6 +1729,19 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     );
     expect(completedRefund.status).toBe('refunded');
 
+    // Flipping closeOnly back to false while settling must still settle as 'refunded', never misclassifying a refund as 'completed'.
+    const completedRefundAfterFlip = await adapter.pollTransferStatus(
+      {
+        ...submittedDeposit,
+        status: 'settling',
+        externalId: settlingRefund.externalId,
+        errorMessage: settlingRefund.errorMessage
+      },
+      makeSnapshot({ relayDeposit: true }),
+      { closeOnly: false }
+    );
+    expect(completedRefundAfterFlip.status).toBe('refunded');
+
     const preExistingSettling = await adapter.pollTransferStatus(
       {
         ...submittedDeposit,
